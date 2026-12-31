@@ -392,6 +392,8 @@ export interface GateJudgeInput {
   goldenHeights?: Record<string, number>;
   /** Prod's interactive elements over its whole page, same keys, from `--golden`. */
   goldenInteractive?: Record<string, number>;
+  /** Bytes of prod's server HTML, same keys, from `--golden`. */
+  goldenHtml?: Record<string, number>;
 }
 
 const R = TOLERANCES.clickProbe.blockedShareMin.value;
@@ -402,6 +404,7 @@ function judgeEntry(
   b: GateEntry,
   prodHeight: number | undefined,
   prodInteractive: number | undefined,
+  prodHtml: number | undefined,
 ): { bad: string[]; good: string[]; judgedOn: string[]; skipped: string[]; unknown: string[] } {
   const unknown: string[] = [];
   const bad: string[] = [];
@@ -452,8 +455,17 @@ function judgeEntry(
 
   if (b.htmlBytes && cur.htmlBytes !== null) {
     on.push("html-size");
-    if (cur.htmlBytes < b.htmlBytes * T.htmlCollapseRatio.value) {
-      bad.push(`server HTML ${kb(b.htmlBytes)} -> ${kb(cur.htmlBytes)}`);
+    const share = T.htmlCollapseRatio.value;
+    if (cur.htmlBytes < b.htmlBytes * share) {
+      const text = `server HTML ${kb(b.htmlBytes)} -> ${kb(cur.htmlBytes)}`;
+      // A page that server-renders what prod defers halves its document when it is fixed. Prod's size says so only
+      // while the page came closer to it and did not collapse against it too: that is still a loader that throws.
+      const toward =
+        prodHtml !== undefined &&
+        cur.htmlBytes >= prodHtml * share &&
+        Math.abs(cur.htmlBytes - prodHtml) < Math.abs(b.htmlBytes - prodHtml);
+      if (toward) good.push(`${text}, toward prod's ${kb(prodHtml)}`);
+      else bad.push(prodHtml === undefined ? text : `${text}, prod has ${kb(prodHtml)}`);
     }
   }
 
@@ -612,6 +624,7 @@ export function judgeGate(input: GateJudgeInput): GateReport {
       b,
       input.goldenHeights?.[o.key],
       input.goldenInteractive?.[o.key],
+      input.goldenHtml?.[o.key],
     );
     if (bad.length)
       return {
@@ -721,11 +734,15 @@ const pathAndQuery = (url: string): string => {
  * screenshot's header, in CSS px, the unit `scrollHeight` is in: the visual pass pins the pixel ratio to 1, so the
  * viewport's own ratio is divided out only of an image wide enough to have been taken at it. A page whose screenshot is gone simply has no height. The interactive count is read
  * from prod's recorded DOM with the selector the gate counts by; a DOM with none is no reading, not a count of 0.
+ * The server HTML's size is of the body as recorded, unzipped: against a candidate measured zipped it can only make the gate stricter.
  */
-export function goldenPages(
-  dir: string,
-):
-  | { pages: string[]; heights: Record<string, number>; interactive: Record<string, number> }
+export function goldenPages(dir: string):
+  | {
+      pages: string[];
+      heights: Record<string, number>;
+      interactive: Record<string, number>;
+      html: Record<string, number>;
+    }
   | { error: string } {
   const g = loadGolden(dir);
   if ("error" in g) return g;
@@ -734,6 +751,7 @@ export function goldenPages(
   const pages: string[] = [];
   const heights: Record<string, number> = {};
   const interactive: Record<string, number> = {};
+  const html: Record<string, number> = {};
   for (const c of candPages.filter((p) => p.pass === "visual")) {
     const path = pathAndQuery(c.url);
     if (!pages.includes(path)) pages.push(path);
@@ -748,8 +766,9 @@ export function goldenPages(
     }
     const controls = prod?.html ? cheerio.load(prod.html)(INTERACTIVE_SELECTOR).length : 0;
     if (controls) interactive[gateKey(path, c.viewport)] = controls;
+    if (prod?.serverHtml) html[gateKey(path, c.viewport)] = Buffer.byteLength(prod.serverHtml);
   }
-  return { pages, heights, interactive };
+  return { pages, heights, interactive, html };
 }
 
 // ---- capture ------------------------------------------------------------------------------------
@@ -939,6 +958,7 @@ async function gateCommandInner(flags: GateFlags, deps: GateDeps, meta: GateMeta
   let paths: string[] | null = null;
   let heights: Record<string, number> | undefined;
   let interactive: Record<string, number> | undefined;
+  let html: Record<string, number> | undefined;
   try {
     const explicit = resolveExplicitPages(flags.pagesFile, flags.pages);
     if (explicit) paths = explicit.map((p) => normalize(p.cand));
@@ -951,6 +971,7 @@ async function gateCommandInner(flags: GateFlags, deps: GateDeps, meta: GateMeta
     paths ??= g.pages;
     heights = g.heights;
     interactive = g.interactive;
+    html = g.html;
   }
   const only = flags.only ? parsePageList(flags.only, { fallback: [] }).map(normalize) : null;
   if (!paths && baseline) {
@@ -1025,6 +1046,7 @@ async function gateCommandInner(flags: GateFlags, deps: GateDeps, meta: GateMeta
     baseline,
     goldenHeights: heights,
     goldenInteractive: interactive,
+    goldenHtml: html,
   });
   if (flags.json) {
     console.log(

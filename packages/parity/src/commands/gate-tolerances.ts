@@ -55,7 +55,7 @@ export const GATE_TOLERANCES = {
     value: 0.5,
     unit: "ratio (0-1) of the baseline server HTML bytes",
     basis: "assumed",
-    note: "A server document smaller than this share of the baseline's is a regression (a loader that now throws and renders its empty branch). Looser than candHealth.bytesCollapseRatio on purpose: that one says a SERVER is sick, this one says the CODE changed what it serves, and a changed page can legitimately shrink by a third.",
+    note: "A server document smaller than this share of the baseline's is a regression (a loader that now throws and renders its empty branch). Looser than candHealth.bytesCollapseRatio on purpose: that one says a SERVER is sick, this one says the CODE changed what it serves, and a changed page can legitimately shrink by a third. With --golden, a page that shrank toward production's size and kept at least this share of it is an improvement: it stopped server-rendering what production defers.",
   },
   weightRel: {
     value: 0.1,

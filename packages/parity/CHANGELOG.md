@@ -208,6 +208,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **`parity gate --golden` reads production's height on phones and tablets right.** The recording's screenshots are
   taken at pixel ratio 1, and the height was still divided by the device's ratio, so production looked 2 to 2.6 times
   shorter: a page cut short counted as moving toward it.
+* **`parity gate --golden` no longer refuses a page that stops server-rendering what production defers.** Server HTML
+  that fell below half of the baseline is an improvement when it moved toward production's size and kept at least half of
+  it; a page that collapsed against production too is still a regression.
 
 * **The run loop takes over a run the plugin started (#907).** Porting reads a `partial` component as still to
   build, not finished; the plugin's one perf optimization is not run again at go-live once its cards or the
