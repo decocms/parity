@@ -133,7 +133,20 @@ const hasSite = (f: Pick<Form, "prodUrl">) => f.prodUrl.trim() !== "";
 /** The options that differ from the chosen preset's: the "personalizado (n)" and the "n alteradas". */
 export function changedOptions(f: Form): string[] {
   const d = presetDefaults(f.preset, hasSite(f));
-  return OPTION_KEYS.filter((k) => f[k] !== d[k]);
+  return OPTION_KEYS.filter((k) => effective(k, f[k]) !== effective(k, d[k]));
+}
+
+/**
+ * A limit as the run will read it, so "10 " or "010" against the preset's "10" is not an ajuste, nor a blank ceiling
+ * against none: the count must not claim a change the intake does not carry. A blank or unreadable hunt is the
+ * server's 30 (`round-hunt.ts`), the same as the preset's.
+ */
+function effective(k: keyof Options, v: unknown): unknown {
+  if (typeof v !== "string") return v;
+  if (k === "fixRounds" || k === "maxParallel") return int(v);
+  if (k === "huntMinutes") return huntOf(v) ?? 30;
+  if (k === "maxUsd") return dollars(v);
+  return v;
 }
 
 /** Choosing a preset sets its options; the rest of the form (store, target, repo, design file) is kept. */
@@ -293,6 +306,8 @@ export function newRepoName(f: Form): string {
 // ---- the intake -----------------------------------------------------------------------------------
 
 const int = (s: string) => (/^\d+$/.test(s.trim()) && Number(s) > 0 ? Number(s) : undefined);
+/** Minutes of hunt per round: 0 turns it off; blank or unreadable is absent (the server's default). */
+const huntOf = (s: string) => (/^0+$/.test(s.trim()) ? 0 : int(s));
 /** Dollars as a person types them ("50", "50,5", "US$ 50"): anything else does not start (`missing`). */
 export const dollars = (s: string) => {
   const t = s.trim().replace(/^(us\$|\$)\s*/i, "").replace(",", ".");
@@ -360,7 +375,7 @@ export function buildIntake(f: Form): Record<string, unknown> {
       onDoubt: f.mode ? ("conservative" as const) : undefined,
       // By name, as the hard stop is lifted (`target-repo.ts`): only the repository this screen showed.
       authorized: f.allowCreateRepo && !existing && !optimize ? [`create-repo:${newRepoName(f)}`] : undefined,
-      huntMinutes: f.huntMinutes.trim() === "0" ? 0 : int(f.huntMinutes),
+      huntMinutes: huntOf(f.huntMinutes),
       merge: f.hubMerges ? ("hub" as const) : ("person" as const),
     }),
     ...(str(f.notes) ? { notes: str(f.notes) } : {}),
@@ -472,10 +487,29 @@ export function summary(f: Form, targetLabel?: string): string {
     : designUsed(f) && !hasSite(f)
       ? "Sem código-fonte: o arquivo do Figma é a fonte."
       : "Sem código-fonte: usamos o site no ar.";
+  // The default hunt and no ceiling are the run as it always was: said in full under "ver tudo", not here.
+  const [rounds, agents, hunt, cap] = limitWords(f);
+  const pace = [rounds, agents, ...(effective("huntMinutes", f.huntMinutes) !== 30 ? [hunt] : []), ...(dollars(f.maxUsd) ? [cap] : []), f.mode === "supervised" ? "pedindo confirmação a cada passo" : "sem pedir confirmação a cada passo"];
+  const [first = "", ...rest] = pace;
+  return `${from} para ${targetLabel ?? "o destino que você escolher"}, ${how}, ${where}. ${code} ${first.charAt(0).toUpperCase()}${first.slice(1)}${rest.map((p) => `, ${p}`).join("")}.`;
+}
+
+/**
+ * The limits as the intake carries them, never as typed: "0" or "abc" rounds send none, and a run with no round
+ * budget does not start its loop (`router.ts`), so "no padrão" would promise a default that does not exist. No
+ * agents is the machine's capacity default; no hunt minutes is the server's 30.
+ */
+function limitWords(f: Form): string[] {
   const rounds = int(f.fixRounds);
   const agents = int(f.maxParallel);
-  const pace = [rounds ? `Até ${rounds} ${rounds === 1 ? "rodada" : "rodadas"}` : "Rodadas no padrão", agents ? `${agents} ${agents === 1 ? "agente" : "agentes"} ao mesmo tempo` : "agentes no padrão", f.mode === "supervised" ? "pedindo confirmação a cada passo" : "sem pedir confirmação a cada passo"];
-  return `${from} para ${targetLabel ?? "o destino que você escolher"}, ${how}, ${where}. ${code} ${pace.join(", ")}.`;
+  const hunt = huntOf(f.huntMinutes);
+  const cap = dollars(f.maxUsd);
+  return [
+    rounds ? `até ${rounds} ${rounds === 1 ? "rodada" : "rodadas"} de correção` : "sem número de rodadas (o loop de correção não começa sem um)",
+    agents ? `${agents} ${agents === 1 ? "agente" : "agentes"} ao mesmo tempo` : "agentes ao mesmo tempo no padrão da máquina",
+    hunt === 0 ? "sem caça a defeitos" : `${hunt ?? 30} minutos de caça a defeitos por rodada${hunt === undefined ? " (o padrão)" : ""}`,
+    cap ? `gasto total até US$ ${cap} (preço de tabela)` : "sem teto de gasto",
+  ];
 }
 
 /** The whole contract, in the words a person confirms ("ver tudo"). */
@@ -512,8 +546,8 @@ export function contractWords(f: Form, target?: { label: string; platformLogin: 
         : "O hub mergeia sozinho, quando revisão, QA e testes passam, no repositório novo.",
   );
   if (list(f.milestonePages).length) out.push(`Primeiro marco: ${list(f.milestonePages).join(", ")}${list(f.milestoneFlows).length ? ` (fluxos ${list(f.milestoneFlows).join(", ")})` : ""}, fechado antes do resto do site.`);
-  const cap = dollars(f.maxUsd);
-  out.push(`Orçamento: até ${f.fixRounds.trim() || "o padrão de"} rodadas de correção, ${f.maxParallel.trim() || "o padrão de"} agentes ao mesmo tempo${f.huntMinutes.trim() && f.huntMinutes.trim() !== "0" ? `, ${f.huntMinutes.trim()} minutos de caça a defeitos por rodada` : ""}; ${cap ? `gasto total até US$ ${cap} (preço de tabela); ao chegar nele, nada novo começa e você escolhe um teto novo` : "sem teto de gasto"}.`);
+  const [rounds, agents, hunt, cap] = limitWords(f);
+  out.push(`Orçamento: ${rounds}, ${agents}, ${hunt}; ${dollars(f.maxUsd) ? `${cap}; ao chegar nele, nada novo começa e você escolhe um teto novo` : cap}.`);
   out.push(
     f.mode === "supervised"
       ? "Pede sua confirmação a cada decisão."

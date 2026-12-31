@@ -190,6 +190,74 @@ describe("the go-live gate and hand-over", () => {
     expect(readQuestions(dir)[1]?.question).toContain("or leave it off");
   });
 
+  describe("says what the run knows about Actions, in the PR body and the questions", () => {
+    const setTarget = (actions?: string) => {
+      const file = join(dir, "migration.json");
+      const state = JSON.parse(readFileSync(file, "utf8"));
+      writeFileSync(
+        file,
+        JSON.stringify({ ...state, target: { ...state.target, ...(actions ? { actions } : {}) } }),
+      );
+    };
+    const keepOn = () => {
+      const q = parkQuestion(dir, {
+        ...{
+          kind: "hard-stop",
+          phase: "repo-setup",
+          question: "switch off?",
+          options: ["disable", "keep on"],
+        },
+        ...{ applied: "blocked", blocks: "repo-setup: disable-actions:acme/store" },
+      });
+      expect(q.ok && answerQuestion(dir, q.value.id, "keep on").ok).toBe(true);
+    };
+    const go = async () => {
+      const x = deps({ readiness: readiness(READY_BUT_CUTOVER) });
+      await runGoLive({ dir }, x.d);
+      const create = x.gh.find((a) => a[2] === "create") ?? [];
+      const prBody = create[create.indexOf("--body") + 1] ?? "";
+      const qs = readQuestions(dir).filter((q) => q.phase === "go-live");
+      const of = (item: string) => qs.find((q) => q.blocks === `go-live: ${item}`)?.question;
+      return { prBody, qs, of };
+    };
+
+    it("off when repo-setup recorded it off", async () => {
+      setTarget("disabled");
+      const { prBody, of } = await go();
+      expect(prBody).toContain("Actions are off on this repository since repo-setup");
+      expect(of("deploy")).toContain("(with Actions off it has none)");
+      expect(of("actions")).toMatch(/^GitHub Actions is off for acme\/store since repo-setup\./);
+    });
+
+    it("on when the owner kept them on at repo-setup: no 'off', no Actions question", async () => {
+      keepOn();
+      const { prBody, qs, of } = await go();
+      expect(qs.map((q) => q.blocks)).toEqual(["go-live: deploy", "go-live: dns"]);
+      expect(prBody).toContain("the owner chose to keep them on at repo-setup");
+      expect(prBody).not.toMatch(/Actions are off|questions parked for the deploy, Actions/);
+      expect(of("deploy")).not.toMatch(/Actions off|Actions are off/);
+    });
+
+    it("a recorded 'disabled' wins over an older 'keep on'", async () => {
+      keepOn();
+      setTarget("disabled");
+      const { prBody, qs } = await go();
+      expect(qs).toHaveLength(3);
+      expect(prBody).toContain("Actions are off");
+    });
+
+    it("unknown when nothing was recorded, said as unknown", async () => {
+      const { prBody, of } = await go();
+      expect(prBody).toContain("whether Actions are on is not recorded");
+      expect(prBody).not.toContain("Actions are off");
+      expect(of("deploy")).toContain("(if Actions are off it has none)");
+      expect(of("actions")).toMatch(
+        /^Whether GitHub Actions is on for acme\/store is not recorded/,
+      );
+      expect(of("actions")).not.toContain("is off for");
+    });
+  });
+
   it("is done only when the gate passes with the cutover and the owner did all three", async () => {
     const prs = [{ number: 12, url: "u", state: "OPEN" }];
     const all: Item[] = [

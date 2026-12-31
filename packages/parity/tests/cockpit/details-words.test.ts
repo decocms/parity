@@ -18,7 +18,7 @@ describe("the run's details say what happened in Portuguese", () => {
     expect(phaseWord("fix")).toBe("correção");
     expect(phaseWord("brand-new-phase")).toBe("brand-new-phase");
     expect(S.phase("triage")).toBe("fase triagem");
-    expect(stopWord("fix-round-budget")).toBe("acabaram os rounds do orçamento");
+    expect(stopWord("fix-round-budget")).toBe("acabaram as rodadas do orçamento");
     expect(stopWord("brand-new-reason")).toBe("brand-new-reason");
   });
 
@@ -41,7 +41,7 @@ describe("the run's details say what happened in Portuguese", () => {
   });
 
   const CASES: Array<[HubEvent, string]> = [
-    [ev("phase-change", { phase: "fix", round: 3 }), "fase → correção (round 3)"],
+    [ev("phase-change", { phase: "fix", round: 3 }), "fase → correção (rodada 3)"],
     [ev("phase-change", { phase: "brand-new-phase" }), "fase → brand-new-phase"],
     [ev("score", { score: 83, page: "/shoes" }), "nota 83 em /shoes"],
     [ev("agent-start", { task: "port Header" }), "começou: port Header"],
@@ -79,7 +79,7 @@ describe("the run's details say what happened in Portuguese", () => {
     expect(rows.map((r) => r.what)).toEqual([
       "brand-new-event",
       "limite de uso da conta",
-      "acabaram os rounds do orçamento",
+      "acabaram as rodadas do orçamento",
     ]);
   });
 

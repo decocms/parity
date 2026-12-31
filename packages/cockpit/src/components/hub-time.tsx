@@ -77,7 +77,7 @@ export function TimeBody({ t, hub }: { t: TimeReport | null | undefined; hub: Hu
       </div>
       {t.rounds.length > 0 && (
         <div>
-          <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Horas por round</div>
+          <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Horas por rodada</div>
           <ul className="space-y-1">
             {t.rounds.map((r) => (
               <li key={r.round} className="grid grid-cols-[3.5rem_1fr_9rem] items-center gap-2 text-xs">

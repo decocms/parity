@@ -238,7 +238,7 @@ describe("what stops Start, said on the button", () => {
 describe("the summary above the button", () => {
   it("says the whole run in one or two sentences, the missing code in words", () => {
     expect(summary(io(), "FastStore v4")).toBe(
-      "VTEX IO para FastStore v4, igual ao atual, em repositório novo. Sem código-fonte: usamos o site no ar. Até 10 rodadas, 3 agentes ao mesmo tempo, sem pedir confirmação a cada passo.",
+      "VTEX IO para FastStore v4, igual ao atual, em repositório novo. Sem código-fonte: usamos o site no ar. Até 10 rodadas de correção, 3 agentes ao mesmo tempo, sem pedir confirmação a cada passo.",
     );
   });
   it("counts the adjustments, names an existing repo and branch, and a supervised run", () => {
@@ -246,9 +246,51 @@ describe("the summary above the button", () => {
     expect(s).toContain("igual, só que mais rápido, com 2 ajustes");
     expect(s).toContain("na branch parity/migration de acme/store");
     expect(s).toContain("Código-fonte de acme/io, só leitura.");
-    expect(s).toContain("Até 4 rodadas");
+    expect(s).toContain("Até 4 rodadas de correção");
     expect(s).toContain("pedindo confirmação a cada passo");
     expect(summary(emptyForm())).toContain("o destino que você escolher");
+  });
+  it("every count and sentence about the limits is what the intake carries, for every combination", () => {
+    const ROUNDS = ["10", "4", "1", "0", "", "abc", " 10 ", "010"];
+    const AGENTS = ["3", "1", "0", ""];
+    const HUNT = ["30", "0", "", "15", "abc", "00"];
+    const CAP = ["", "80", "  "];
+    let seen = 0;
+    for (const fixRounds of ROUNDS)
+      for (const maxParallel of AGENTS)
+        for (const huntMinutes of HUNT)
+          for (const maxUsd of CAP) {
+            const f = io({ fixRounds, maxParallel, huntMinutes, maxUsd });
+            const at = JSON.stringify({ fixRounds, maxParallel, huntMinutes, maxUsd });
+            const i = buildIntake(f) as { budget?: { fixRounds?: number; maxParallel?: number; maxUsd?: number }; autonomy?: { huntMinutes?: number } };
+            const b = i.budget ?? {};
+            const hunt = i.autonomy?.huntMinutes ?? 30;
+            // What changed, as the run reads it, against the preset's 10 rounds, 3 agents, 30 minutes, no ceiling.
+            const changed = [b.fixRounds !== 10, b.maxParallel !== 3, hunt !== 30, b.maxUsd !== undefined].filter(Boolean).length;
+            const s = summary(f, "FastStore v4");
+            const words = contractWords(f).find((w) => w.startsWith("Orçamento:")) ?? "";
+            expect(changedOptions(f), at).toHaveLength(changed);
+            if (changed) expect(s, at).toContain(`com ${changed} ${changed === 1 ? "ajuste" : "ajustes"}`);
+            else expect(s, at).not.toContain("ajuste");
+            for (const text of [s, words]) {
+              const r = b.fixRounds;
+              expect(text, at).toMatch(r ? new RegExp(`[Aa]té ${r} ${r === 1 ? "rodada" : "rodadas"} de correção`) : /[Ss]em número de rodadas \(o loop de correção não começa sem um\)/);
+              const n = b.maxParallel;
+              expect(text, at).toContain(n ? `${n} ${n === 1 ? "agente" : "agentes"} ao mesmo tempo` : "agentes ao mesmo tempo no padrão da máquina");
+              expect(text, at).not.toMatch(/undefined|abc|até 0 | 0 agentes|padrão de rodadas|Rodadas no padrão/);
+              if (b.maxUsd) expect(text, at).toContain(`gasto total até US$ ${b.maxUsd}`);
+              else expect(text, at).not.toContain("US$");
+            }
+            // The full contract says the hunt and the ceiling always; the summary only when they differ from the run as it was.
+            expect(words, at).toContain(hunt === 0 ? "sem caça a defeitos" : `${hunt} minutos de caça a defeitos por rodada`);
+            expect(words, at).toContain(b.maxUsd ? "ao chegar nele" : "sem teto de gasto");
+            if (hunt === 0) expect(s, at).toContain("sem caça a defeitos");
+            else if (hunt !== 30) expect(s, at).toContain(`${hunt} minutos de caça`);
+            else expect(s, at).not.toContain("caça");
+            seen++;
+          }
+    expect(seen).toBe(ROUNDS.length * AGENTS.length * HUNT.length * CAP.length);
+    expect(seen).toBe(576);
   });
   it("the full contract names the markup rule and does not invent a site", () => {
     const text = contractWords(io(), { label: "FastStore v4", platformLogin: true }).join(" ");

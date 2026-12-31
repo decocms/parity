@@ -24,7 +24,7 @@ export const PERSONAS: Record<string, Persona> = {
   "card-reviewer": { name: "Clara Cards", role: "confere se cada card está bem escrito", color: "#38bdf8" },
   "cms-writer": { name: "Carla CMS", role: "escreve as entradas no CMS de destino", color: "#e879f9" },
   reconciler: { name: "Rui Reconcilia", role: "traz as mudanças da loja que seguiu mudando", color: "#facc15" },
-  sweeper: { name: "Vera Varredura", role: "varre o que sobrou no fim do round", color: "#4ade80" },
+  sweeper: { name: "Vera Varredura", role: "varre o que sobrou no fim da rodada", color: "#4ade80" },
   deployer: { name: "Davi Deploy", role: "publica o candidato", color: "#f97316" },
   runner: { name: "Ronaldo Runner", role: "roda os comandos do run", color: "#818cf8" },
   builder: { name: "Bruno Build", role: "constrói e valida o projeto", color: "#d6a77a" },
