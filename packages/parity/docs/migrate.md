@@ -928,14 +928,19 @@ loop does not call it yet. It holds `.parity/porting.lock` while its process liv
   newest capture, the file to write in the target, the target's rules and gates, and what the last attempts came
   back with.
 - **Ported is a fact.** Each component has a branch of its own. Code checks that its file is in the commits and
-  not empty, merges it into the batch's branch, runs `conventions.gates` there (`<pm> run build` when none is
-  recorded), and only then moves the batch's branch and sets the row `done`. One lands at a time.
+  not empty, merges it into the batch's branch, runs `conventions.gates` there one by one (`<pm> run build` when
+  none is recorded), and only then moves the batch's branch and sets the row `done`. One lands at a time. A gate
+  that fails with the port and passed on the batch before it rejects the port. A gate that failed on the batch
+  already (a tree right after the transpiler) cannot judge it: the port lands, its `land` event names those gates
+  in `redBefore`, and the PR lists them. Each gate's exit is recorded per git tree (`port-gates`), so the batch is
+  asked only when a gate fails, once per tree, and a landing killed after its check is not judged again.
 - **The build is green, or a person looks.** With nothing left to port, code runs `<pm> run build` on the batch's
-  branch, or on the target's when no batch holds work (after a merge). Green is exit 0 on that very commit with
-  files written; a build that wrote nothing gives no verdict. A red one goes to `builder` with its log, three
+  branch, or on the target's when no batch holds work (after a merge), then every gate not already seen passing on
+  that tree. Green is exit 0 on that very commit with files written, and every gate passing; a build that wrote
+  nothing gives no verdict, and a failing gate is red like the build. A red one goes to `builder` with its log, three
   times at most, and a fix that drops a ported file is red too. Twice no verdict (an install that fails) is a
   question, not the builder's work.
-- **One PR per batch.** With nothing left and the build green, the batch (`parity/port-<n>-<id>`) becomes one PR to `target.branch`,
+- **One PR per batch.** With nothing left and the build and gates green, the batch (`parity/port-<n>-<id>`) becomes one PR to `target.branch`,
   and a person merges it. GitHub says that it is merged, not the answer.
 - **Questions.** A component with no known source (`retry`, `from-capture`, `skip`), or with two failed attempts
   (`retry`, `skip`). The others go on; the PR waits for all of them.

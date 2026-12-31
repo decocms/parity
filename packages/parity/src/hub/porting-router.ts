@@ -3,8 +3,8 @@
  * `porting.ts` carries the answer out.
  *
  * One branch per batch. Each component is ported on a branch of its own, and CODE lands it on the batch's
- * branch, one at a time, after the target's gates passed there. When nothing in scope is left and that branch
- * builds, the batch is one PR, which a person merges, as in the page loop. A PR per component would make each one wait for a person to
+ * branch, one at a time, after the target's gates found nothing it broke there. When nothing in scope is left and that branch
+ * builds and passes every gate, the batch is one PR, which a person merges, as in the page loop. A PR per component would make each one wait for a person to
  * merge what it imports, and conflict on the files that register sections; stacked PRs per page break when the
  * first one is squashed.
  */

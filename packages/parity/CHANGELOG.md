@@ -250,6 +250,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   answered with the URL, which the run records as `parity.preview` (never production's own host); `workflows` records it itself when the migration
   branch is the default branch the control plane deploys. A page measured with `--golden` against this migration's
   own recording gets its score.
+* **A port is judged by what it changed, not by a tree that was red before it (#967).** Right after a transpiler the
+  target does not pass its gates, so every port was rejected for errors it did not cause, used up its attempts and
+  became a question before the build step could fix the tree. Each gate now runs on its own: one that passed on the
+  batch and fails with the port rejects it; one that already failed on the batch cannot judge it, so the port lands
+  and its `land` event names those gates (`redBefore`), and the PR lists them. Exits are recorded by git tree
+  (`port-gates`), so the base runs once and a landing killed after its check is not judged again. The build step
+  now runs every gate after the build, and the PR opens only when all of them pass; a red gate goes to `builder`.
 * **The run loop takes over a run the plugin started (#907).** Porting reads a `partial` component as still to
   build, not finished; the plugin's one perf optimization is not run again at go-live once its cards or the
   summary of its round are on record (before, `perf.optimizeRound` alone counted, #1012 review);

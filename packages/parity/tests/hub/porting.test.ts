@@ -1,8 +1,8 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { lastPorting, portingGitHub } from "../../src/hub/porting.ts";
+import { gateScript, lastPorting, portingGitHub, readGates } from "../../src/hub/porting.ts";
 import { setGhRunner } from "../../src/hub/pr-state.ts";
 import { answerQuestion, readQuestions } from "../../src/questions.ts";
 import { waitFor } from "../helpers/wait-for.ts";
@@ -119,7 +119,7 @@ describe("facts decide, not the porter's word", () => {
     [
       "the gate fails",
       ({ cwd, file }) => commit(cwd, { [file]: `${Math.random()}`, broken: "" }),
-      /gates failed \(exit 1\)/,
+      /gates failed: `test ! -e broken` exited 1 and passed before this port/,
     ],
   ];
   it.each(cases)("%s: two attempts, a question, and the others go on", async (_, bad, why) => {
@@ -532,6 +532,129 @@ describe("the build", () => {
     git(s.work, "push", "-q", "origin", "trunk");
     (s.prs[0] as { state: string }).state = "merged";
     expect(await s.run(good)).toMatchObject({ end: "stop", why: "ported" });
+  });
+});
+
+describe("a tree that does not pass its gates before the first port", () => {
+  const RED = "test ! -e broken";
+  const isBuilder = (o: { component: string }) => o.component === "undefined";
+  /** The trunk as a transpiler leaves it: a gate fails before anything is ported. */
+  const redTrunk = () => commit(s.work, { broken: "" });
+  const treeOf = (ref: string) => git(s.remote, "rev-parse", `${ref}^{tree}`);
+  const gateRuns = () => s.events("port-gates");
+
+  it("lands each port, says which gates could not judge it, and the PR waits for every gate", async () => {
+    redTrunk();
+    s.only("Hero", "Card");
+    const base = treeOf("trunk");
+    await s.run((o) => {
+      if (!isBuilder(o)) return good(o);
+      git(o.cwd, "rm", "-q", "broken");
+      return commit(o.cwd, {});
+    });
+    expect(s.ends("land").map((e) => e.outcome)).toEqual(["ok", "ok"]);
+    expect(s.ends("land").map((e) => e.redBefore)).toEqual([[RED], [RED]]);
+    expect(s.status()).toEqual({ Hero: "done", Card: "done" });
+    // Two porters and one builder: nobody was sent again for a gate that was red before them.
+    expect(s.seen.map((x) => x.component).sort()).toEqual(["Card", "Hero", "undefined"]);
+    // The base is asked once; the second port's base is the tree the first landing was judged on.
+    expect(gateRuns().length).toBeGreaterThan(0);
+    expect(gateRuns().filter((e) => e.tree === base)).toHaveLength(1);
+    // The build passed and the gate did not: that is red, and the builder got the gate's name.
+    expect(s.ends("build").map((e) => e.outcome)).toEqual(["rejected", "ok"]);
+    expect(s.seen.find(isBuilder)?.prompt).toContain(
+      `The build passed; the gate \`${RED}\` exited 1`,
+    );
+    expect(s.seen.find(isBuilder)?.prompt).toContain(`gates: ${JSON.stringify([RED])}`);
+    expect(s.prs).toHaveLength(1);
+    expect(s.prs[0]?.body).toContain("passes its gates");
+    expect(s.prs[0]?.body).toMatch(/could not judge it:\n\n- Hero \(`test ! -e broken`\)\n- Card/);
+  });
+
+  it("still rejects a port that turns a gate red that was green", async () => {
+    s.cleanup();
+    s = store({ conventions: { packageManager: "bun", gates: [RED, "test ! -e worse"] } });
+    redTrunk();
+    s.only("Hero");
+    await s.run((o) => {
+      if (isBuilder(o)) {
+        git(o.cwd, "rm", "-q", "broken");
+        return commit(o.cwd, {});
+      }
+      if (s.seen.length === 1) return commit(o.cwd, { [o.file]: "x", worse: "" });
+      git(o.cwd, "rm", "-q", "worse");
+      return good(o);
+    });
+    const lands = s.ends("land");
+    expect(lands.map((e) => e.outcome)).toEqual(["rejected", "ok"]);
+    expect(lands[0]?.reason).toContain("`test ! -e worse` exited 1 and passed before this port");
+    expect(lands[0]?.reason).not.toContain(RED);
+    expect(lands[1]?.redBefore).toEqual([RED]);
+    expect(s.at(s.batch(), "worse")).toBeNull();
+  });
+
+  it("killed after the gates judged it, it lands once and does not run them again", async () => {
+    redTrunk();
+    s.only("Hero");
+    // No builder fixes anything: the run ends on the build's question, after the landing.
+    await s.run((o) => (isBuilder(o) ? OK : good(o)));
+    const landed = s.ends("land")[0];
+    expect(landed).toMatchObject({ outcome: "ok", redBefore: [RED] });
+    const judged = gateRuns().filter((e) => e.id === landed?.id);
+    expect(judged).toHaveLength(2);
+    // As if it died before its push: the batch's branch is where it was, and neither the plan nor an end says
+    // it landed. What the gates said is on record.
+    const log = join(s.dir, "events.jsonl");
+    const lines = readFileSync(log, "utf8").split("\n");
+    const cut = lines.findIndex((l) => l.includes('"port-end"') && l.includes('"land"'));
+    writeFileSync(
+      log,
+      `${lines.filter((l, i) => i < cut || l.includes('"port-gates"')).join("\n")}\n`,
+    );
+    git(s.remote, "update-ref", `refs/heads/${s.batch()}`, git(s.remote, "rev-parse", "trunk"));
+    const plan = JSON.parse(readFileSync(join(s.dir, "migration-plan.json"), "utf8"));
+    for (const c of plan.components) c.status = "pending";
+    s.put("migration-plan.json", plan);
+
+    await s.run((o) => (isBuilder(o) ? OK : good(o)));
+    expect(s.seen.filter((x) => !isBuilder(x)).length).toBe(1);
+    const lands = s.ends("land");
+    expect(lands.map((e) => e.outcome)).toEqual(["lost", "ok"]);
+    expect(gateRuns().filter((e) => e.id === lands[1]?.id)).toHaveLength(0);
+    expect(git(s.remote, "log", "--merges", "--format=%s", s.batch()).split("\n")).toEqual([
+      "port: Hero",
+    ]);
+  });
+});
+
+describe("the gates' exits", () => {
+  const run = (gates: string[], nonce = "n0nce") =>
+    readGates(
+      (() => {
+        try {
+          return execFileSync("sh", ["-c", gateScript(gates, nonce)], { encoding: "utf8" });
+        } catch (e) {
+          return String((e as { stdout?: string }).stdout ?? "");
+        }
+      })(),
+      gates,
+      nonce,
+    );
+
+  it("reads each gate's exit and output, whatever the gate prints", () => {
+    const gates = ["echo one", "printf two >&2; exit 3", "printf 'no newline'; false"];
+    const got = run(gates);
+    expect(got.size).toBe(3);
+    expect(got.get("echo one")).toEqual({ exit: 0, log: "one" });
+    expect(got.get("printf two >&2; exit 3")?.exit).toBe(3);
+    expect(got.get("printf two >&2; exit 3")?.log).toContain("two");
+    // Output with no newline at its end does not swallow the line that says the exit.
+    expect(got.get("printf 'no newline'; false")?.exit).toBe(1);
+  });
+
+  it("has no exit for a gate the shell could not run", () => {
+    const got = run(["echo fine", "echo ("]);
+    expect(got.has("echo (")).toBe(false);
   });
 });
 
