@@ -16,6 +16,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Shorter output from `probe` and `gate`, and heatmap regions joined by cause (#1081).** Agents were cutting
+  these outputs by hand (`head -c`, `tail -8`, a file parsed with jq or python) in 108 of 140 `probe` calls and 49 of
+  53 `gate` calls. The default is now a short answer: exit, verdict and summary first, then whatever could not be
+  judged, then per viewport what differs, with equal reads as one count; every list says how many entries it left
+  out, and the whole text stays under 3,000 characters. The full result is always written to a file under
+  `$TMPDIR/parity-out/` whose path is the last line. `probe --json` (new) and `--pretty` print the full JSON, and
+  `gate --json` is unchanged, so code callers read the same shape. `probe --console` counts what is new on the
+  candidate per class (`newByClass`, additive). `heatmap`'s text (and the brief the hub gives a fixer) joins regions
+  where the same element shows the same property with the same values into one line, with the count and the largest
+  region; the JSON still lists every region. The agent files stop naming commands a role has no step for
+  (`parity routes`, `capacity --strays`, `parity section` as a checkpoint example, `parity run` in the gate note),
+  and fixer, porter and qa are told to use `parity html` instead of a hand `curl` for markup.
 * **Scout searches nothing when the owner said there is no code (#1078).** With `codeAccess: none`, or `live-only`
   answered to the source question, the scout's brief tells it not to look for a repository. An answer that searched
   nowhere is valid and is recorded as such (`source.searched: []`, with `source.notSearched` saying why). Before

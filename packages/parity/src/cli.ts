@@ -3416,7 +3416,7 @@ program
 program
   .command("gate")
   .description(
-    "Fast pre-commit regression gate: did this change break a page that was fine at the last accepted state? Loads each page x viewport once (one browser, sequential, primed) and compares status, server HTML size, NEW section-crash / hydration / uncaught errors, page height after the scroll, interactive element count, server-rendered first-viewport sections and click-blocking overlays against `<dir>/gate-baseline.json`, a baseline of the candidate itself (NOT prod: that is `parity run`). No flows, no pixel diff, no vitals: it judges a page as it loads, so an interaction that breaks (a drawer that opens and ignores clicks) is not caught. Exits 0 no regression with at least one page compared, 1 a regression, 2 could not judge (cold or degraded candidate, no pages, no baseline, nothing compared) -- never 0 on an empty comparison. --update-baseline accepts the current state, and refuses when any page is unjudgeable.",
+    "Fast pre-commit regression gate: did this change break a page that was fine at the last accepted state? Loads each page x viewport once (one browser, sequential, primed) and compares status, server HTML size, NEW section-crash / hydration / uncaught errors, page height after the scroll, interactive element count, server-rendered first-viewport sections and click-blocking overlays against `<dir>/gate-baseline.json`, a baseline of the candidate itself (NOT prod: that is `parity run`). No flows, no pixel diff, no vitals: it judges a page as it loads, so an interaction that breaks (a drawer that opens and ignores clicks) is not caught. Exits 0 no regression with at least one page compared, 1 a regression, 2 could not judge (cold or degraded candidate, no pages, no baseline, nothing compared) -- never 0 on an empty comparison. --update-baseline accepts the current state, and refuses when any page is unjudgeable. The text leads with the exit code, the verdict and the summary, then what could not be judged, then per viewport the cells that moved with their reasons (unchanged ones as a count); the full result is always written to a file named on the last line, so do not cut the output with tail.",
   )
   .requiredOption("--cand <url>", "Candidate base URL")
   .option(
@@ -3436,7 +3436,7 @@ program
     "Accept the current state as the baseline (merges; refuses if any page is unjudgeable)",
     false,
   )
-  .option("--json", "Emit one-line JSON instead of text", false)
+  .option("--json", "Print the full result as one-line JSON instead of the short text (it is in the file either way)", false)
   .action(async (opts) => {
     process.exit(await gateCommand(opts));
   });
@@ -3449,7 +3449,7 @@ const probeStep = probeSteps.collect;
 program
   .command("probe")
   .description(
-    "Read ONE page, fast, and print only what was asked (compact JSON): section tops and heights, which links / images / text differ (multiset diff, normalised hrefs), console messages matching a pattern, matching network responses, an element's box and computed style (by CSS selector or by its visible text), or whether a click lands and what it does. Use it INSTEAD of a throwaway browser script. It is `capturePage --lean` (the gate's fixed-depth scroll, animations frozen) plus in-page reads, on --cand and/or --prod, both viewports. --golden takes prod's side from a recording so prod is not hit in a fix loop (inventories, console and requests only: a recording holds no geometry). Every mode states how many items it read; a selector that matches nothing, a side that did not answer, zero items on both sides, or an empty diff on a page that appends on scroll is inconclusive, never a match. Exits 0 read and nothing differs, 1 something differs, 2 could not read or compare. With one side only nothing is compared (`compared: false`).",
+    "Read ONE page, fast, and print only what was asked: section tops and heights, which links / images / text differ (multiset diff, normalised hrefs), console messages matching a pattern, matching network responses, an element's box and computed style (by CSS selector or by its visible text), or whether a click lands and what it does. Use it INSTEAD of a throwaway browser script. It is `capturePage --lean` (the gate's fixed-depth scroll, animations frozen) plus in-page reads, on --cand and/or --prod, both viewports. --golden takes prod's side from a recording so prod is not hit in a fix loop (inventories, console and requests only: a recording holds no geometry). Every mode states how many items it read; a selector that matches nothing, a side that did not answer, zero items on both sides, or an empty diff on a page that appends on scroll is inconclusive, never a match. Exits 0 read and nothing differs, 1 something differs, 2 could not read or compare. With one side only nothing is compared (`compared: false`). Prints a short answer: exit and summary first, then anything that could not be judged, then per viewport the page height of each side and what differs (5 entries per list, with how many more), equal reads as one count; the full result is always written to a file whose path is the last line. --json prints that full result instead (the shape code reads).",
   )
   .option("--cand <url>", "Candidate base URL")
   .option("--prod <url>", "Production base URL (live)")
@@ -3462,7 +3462,7 @@ program
   .option("--images", "Distinct image sources and the diff", false)
   .option("--text", "Leaf text blocks (HTML text, not layout-visible) and the diff", false)
   .option("--within <selector>", "Scope --links / --images / --text to elements matching this CSS selector")
-  .option("--console", "Console errors and warnings per side, classified; which are new on cand", false)
+  .option("--console", "Console errors and warnings per side, classified; lists only what is NEW on cand, counted by class (hydration, section-crash, csp, not-found, request-failed, generic): no grep needed. --match narrows by message text", false)
   .option("--requests", "Network responses matching --match: counts by status, first ones, the diff", false)
   .option("--match <regex>", "Pattern for --console (message text) and --requests (URL); substring when not a valid regex")
   .option("--select <css>", "An element's box, computed style, text and links per side, and the diff")
@@ -3518,7 +3518,8 @@ program
   )
   .option("--limit <n>", "Entries listed per category (totals are always complete)", "20")
   .option("--text-max <n>", "Cut text blocks at this many characters", "120")
-  .option("--pretty", "Indent the JSON", false)
+  .option("--json", "Print the full result as one-line JSON instead of the short answer (it is in the file either way)", false)
+  .option("--pretty", "Print the full result as indented JSON", false)
   .addHelpText(
     "after",
     `
@@ -3526,6 +3527,7 @@ Question -> flag (one example each; every call reads both viewports unless --vie
   Where does each section start, how tall?   probe --cand $C --prod $P --sections
   WHICH links differ (not how many)?         probe --cand $C --golden $G --links [--within 'header']
   Which images / text blocks differ?         probe --cand $C --golden $G --images | --text
+  What console errors are NEW on cand?       probe --cand $C --golden $G --console   (new ones only, by class)
   Does this console message appear?          probe --cand $C --golden $G --console --match 'hydrat|script tag'
   Which requests matched, with what status?  probe --cand $C --golden $G --requests --match '/api/'
   Where is this element, what style?         probe --cand $C --prod $P --text-anchor 'Frete gratis' --ancestors 3
@@ -3534,7 +3536,9 @@ Question -> flag (one example each; every call reads both viewports unless --vie
   Choose an option, then read?               probe --cand $C --prod $P --select-option 'select.sort=price asc' --links --ordered
   Chain steps in order, then read?           probe --cand $C --prod $P --click '#buy' --click-role 'button:Close' --text --within '.drawer'
 Steps run in argument order, the same on both sides; a step that fails makes that side inconclusive (exit 2), never a match.
-Exit 0 read and nothing differs, 1 differs, 2 could not read or compare (never a pass).`,
+Exit 0 read and nothing differs, 1 differs, 2 could not read or compare (never a pass).
+Output: short by default, and the full JSON is always written to the file named on the last line: read that file
+rather than measuring again, and never cut the output with head/tail (it is already bounded and says what it left out).`,
   )
   .action(async (opts) => {
     process.exit(await probeCommand({ ...opts, steps: probeSteps.steps }));
