@@ -113,8 +113,35 @@ several and proposes; `parity lesson accept <id> <folders...>` is a person takin
 - **An empty folder says so.** Each folder is reported with its events, cards and standing findings, or why it was
   not read; an empty one never reads as "no lessons".
 
-Not built from #1073: telling which knowledge gap a candidate is (none covers it, or one covers it and nobody loaded
-it), linking a defect to the card that shipped it, opening the lesson as a pull request, and the A/B check of a lesson.
+### What finished migrations repeat (`parity lesson repeats`)
+
+`candidates` reads what agents found out; `parity lesson repeats <folders...>` reads what went wrong, across the same
+folders, and groups what repeats in at least `--min` (2) migrations.
+
+- **What counts.** A failure is an `agent-stop` with `ok: false` that the agent ended on (not `denied`, an API error,
+  a limit or a pause), or a `step-stop` with `outcome: failed`. A defect is a gate's `review-verdict` of `changes` that
+  judged something (one per reason), or a `card-followup`. Grouped by `signatureOf`, or by the gate's rule when every
+  reason is keyed (`file|rule`; the file is the store's, the rule is the kind of defect).
+- **Each group** says in how many migrations, cards and dispatches, and points at the record: the folder's number,
+  its origin, the line of `events.jsonl`, the card, and the card whose change carried it (the card the gate judged,
+  or the `of` of a `card-followup`), else `not recorded`.
+- **The gap, from the record only.** `no-file`: no `skills/knowledge/**.md` names the signature or rule (a literal
+  search; a paraphrase does not count, so read it as "names", not "covers"). `not-loaded`: a file names it and the
+  steps ledger (`.parity/steps/<dispatch>.jsonl`) of every dispatch that made the change shows no read of it, a
+  routing gap. `loaded`: one of them read it. `unknown`: no knowledge was read, the signature is too plain to look up,
+  or a dispatch that made the change has no whole ledger or none is linked; a read nobody recorded is not a read
+  nobody made. For a gate's defect the dispatch that made the change is the last writer to stop on that card before
+  the verdict.
+- **Floors.** Fewer than `--min` folders with events says "too few migrations" and calls nothing repeating; a problem
+  seen in fewer migrations is counted, not listed. A folder that is missing or whose record cannot be read is an
+  error for that folder (exit 1), never "nothing found"; an empty result says how many failures and defects it read.
+- **Drafts.** `--drafts <dir>` writes one markdown per group: the facts, the gap and what it asks of a person
+  (write a file, route an existing one, amend one that was read), with the "when / do" left for them. Text is scrubbed
+  as `candidates` scrubs it, and the page paths of every plan read come out first. The folder may not be inside one
+  being read; the records are never written, no model is called, nothing is adopted or opened as a PR.
+
+Not built from #1073: opening a lesson as a pull request, the hub's view of these groups (it reads one migration;
+this reads several finished ones), check ids from measurements, and the A/B check of a lesson.
 
 Not built: extracting lessons from issues with a model, a store of lessons per organization, a promotion of
 what the hub learned with no person reading it, and evidence on
