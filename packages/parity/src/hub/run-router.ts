@@ -61,6 +61,11 @@ export const STEP_ENDS = {
   transpile: { event: "transpile-end", done: ["transpiled", "none"] },
   /** `runScaffold` (`scaffold.ts`): what the transpiler's scaffold misses, each item a `decision`. */
   scaffold: { event: "scaffold-end", done: ["done"] },
+  /**
+   * `runContent` (`content.ts`): the pages' content into the target's CMS, or why there is none to write. `unsourced`
+   * goes on with the pages left `code`, said in its reason: it is not `written`.
+   */
+  content: { event: "content-end", done: ["written", "skipped", "unsourced"] },
 } as const satisfies Record<string, { event: string; done: readonly string[] }>;
 export type StepId = keyof typeof STEP_ENDS;
 /**
@@ -80,10 +85,13 @@ export type RunStep =
 /** One step's end, from its event. `done`: one of the statuses that event calls a success. */
 export interface StepRun {
   atMs: number;
-  status: "done" | "waiting" | "failed";
+  /** `limited`: the account's usage limit ended it, which is no failure of the step. */
+  status: "done" | "waiting" | "failed" | "limited";
   reason?: string;
   /** `waiting`: the question it parked for a person. */
   question?: string;
+  /** `limited`: when the limit resets, as the refusal or the halt said it. */
+  resetMs?: number;
 }
 
 /** What the migration has recorded. */
@@ -290,11 +298,6 @@ const BY_HAND: Record<string, { file: string; todo: string; next: string[]; issu
     todo: "move the site to the framework's next major with the upstream script, and turn its report into cards",
     next: ["build-green", "content"],
   },
-  content: {
-    file: "content.md",
-    todo: "move the CMS content into the target's CMS branch",
-    next: ["nav-strategy"],
-  },
   catalog: {
     file: "catalog.md",
     todo: "move the product catalog to the target's commerce backend",
@@ -345,6 +348,7 @@ const BY_STEPS: Record<
   },
   "template-bootstrap": { steps: ["template", "conventions"], next: () => "workflows" },
   "nav-strategy": { steps: ["nav-strategy"], next: () => "triage" },
+  content: { steps: ["content"], next: () => "nav-strategy" },
   // A pair with a transpiler has no target tree before it ran: `wrangler.jsonc`, whose identity `workflows`
   // sets, is the transpiler's output. Its `workflows` and `conventions` run in `migrate-script`, after it
   // (`phases/transpile.md`, "Order").
@@ -605,6 +609,32 @@ export function runRoute(state: RunState): RunDecision {
       if (!q || q.status === "open")
         return waitFor(q ? [q.id] : [], `${step} waits for a person: ${last.reason ?? ""}`, about);
       why = `${q.id} was answered "${q.answer}" after the last ${step} parked it`;
+    }
+    // The usage limit, as porting reads it: tried again when it resets (or probed), a person past a dozen.
+    if (last?.status === "limited") {
+      const runs = ends.map((d) => ({
+        startMs: d.atMs,
+        end: d.status === "limited" ? "paused" : d.status,
+        why: d.status === "limited" ? "usage-limit" : undefined,
+      }));
+      const streak = limitStreak(runs);
+      if (streak >= MAX_LIMIT_TRIES)
+        return need(
+          "run: limit",
+          `${streak} runs of ${step} in a row ended on the account's usage limit, the last with: ${last.reason ?? ""}. Free an account or wait for the reset, then answer "retry".`,
+          `${streak} runs of ${step} in a row hit the usage limit`,
+        );
+      const limit = limitOf({ startMs: last.atMs, resetMs: last.resetMs });
+      if (now < limit.until)
+        return say({
+          do: "wait",
+          for: "limit",
+          on: [step],
+          until: limit.until,
+          reason: `${step} hit the usage limit: ${last.reason ?? ""}; ${limit.how} at ${new Date(limit.until).toISOString()}`,
+          facts: { ...about, how: limit.how },
+        });
+      why = `${step} hit the usage limit, and ${limit.how} now`;
     }
     const ended = ends.map((d) => ({ ...d, failed: d.status === "failed" }));
     return (

@@ -50,6 +50,11 @@ export interface Target {
    * checkout by the hub's transpile step. A source with no entry goes straight to porting.
    */
   transpilers?: Record<string, Transpiler>;
+  /**
+   * The CMS outside the repository that holds the pages' content, which the hub's `content` step fills through
+   * `cms-writer`. Absent = the content is in the repository (decofiles), and the step has nothing to write.
+   */
+  cms?: "vtex-cms";
 }
 
 export interface TargetWorkflows {
@@ -116,6 +121,8 @@ const FASTSTORE_V4: Target = {
     themeAt: "src/themes/custom-theme.scss",
   },
   platformLogin: true,
+  // The VTEX Headless CMS: the sections are in the repository, what they say is in the Content Platform.
+  cms: "vtex-cms",
 };
 
 const FASTSTORE_NEXT: Target = {

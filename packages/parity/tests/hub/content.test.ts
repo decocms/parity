@@ -1,0 +1,392 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { emitEvent } from "../../src/events.ts";
+import { runContent } from "../../src/hub/content.ts";
+import { readEvents } from "../../src/hub/data.ts";
+import type { DispatchInput, DispatchResult } from "../../src/hub/dispatch.ts";
+import { answerQuestion, parkQuestion, readQuestions } from "../../src/questions.ts";
+import { git, rig } from "./dispatch.rig.ts";
+
+let r: ReturnType<typeof rig>;
+let source: string;
+
+function put(path: string, body: unknown) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, typeof body === "string" ? body : JSON.stringify(body));
+}
+function setState(over: Record<string, unknown> = {}, autonomy: Record<string, unknown> = {}) {
+  put(join(r.dir, "migration.json"), {
+    phase: "content",
+    autonomy: {
+      ...{ mode: "autonomous", confirmedAt: "2026-12-30T10:00:00.000Z", decisions: "owner" },
+      authorized: ["cms-write"],
+      ...autonomy,
+    },
+    source: { repo: source, kind: "deco-fresh" },
+    target: { platform: "faststore-v4", repo: "acme/store", dir: r.work, branch: "trunk" },
+    ...over,
+  });
+}
+const PAGES = [
+  { path: "/", kind: "home", status: "pending" },
+  { path: "/about", kind: "other", status: "pending" },
+  // A product page: the source has no decofile page for it.
+  { path: "/shoe/p", kind: "pdp", status: "pending" },
+  { path: "/old", kind: "other", status: "skipped" },
+];
+
+beforeEach(() => {
+  r = rig("trunk", "trunk");
+  source = join(r.path, "source");
+  for (const name of ["home", "about"])
+    put(join(source, ".deco/blocks", `pages-${name}.json`), { path: `/${name}`, sections: [] });
+  put(join(r.dir, "source-project.json"), {
+    components: {},
+    tokenFiles: [],
+    notes: [],
+    totals: { components: 0, pages: 2 },
+    pages: [
+      ...[{ path: "/", file: ".deco/blocks/pages-home.json" }],
+      { path: "/about", file: ".deco/blocks/pages-about.json" },
+    ].map((p) => ({
+      ...p,
+      name: p.path,
+      sections: [{ type: "site/sections/Hero.tsx", propKeys: ["title", "subtitle"] }],
+      sectionsTruncated: false,
+    })),
+  });
+  put(join(r.dir, "migration-plan.json"), {
+    url: "https://shop.example.com",
+    source: { kind: "deco-fresh", label: "deco", dir: null, notes: [] },
+    target: { name: "faststore-v4" },
+    pages: PAGES,
+    components: [],
+  });
+  setState();
+});
+afterEach(() => r.cleanup());
+
+const ENTRY: Record<string, string> = { "/": "e-home", "/about": "e-about" };
+const result = (over: Record<string, unknown> = {}) =>
+  `PARITY_RESULT: ${JSON.stringify({ refsUsed: [], ok: true, entry: null, contentType: "landingPage", commit: "c-1", rendered: true, login: false, mapping: [], signal: "2 sections written", blocked: null, ...over })}`;
+const pageOf = (prompt: string) => /the page (\S+), as one entry/.exec(prompt)?.[1] ?? "?";
+
+/** A scripted `parity cms`, and an agent that writes the entry of the page it is sent to. */
+function cms(
+  o: {
+    whoami?: number;
+    listed?: string[];
+    answer?: (page: string, input: DispatchInput) => string | Partial<DispatchResult>;
+  } = {},
+) {
+  const calls: string[] = [];
+  const order: string[] = [];
+  const run = async (args: string[]) => {
+    calls.push(args.join(" "));
+    order.push(args.slice(0, 2).join(" "));
+    const ok = (v: unknown) => ({ exit: 0, out: JSON.stringify(v), err: "" });
+    if (args[0] === "whoami")
+      return o.whoami
+        ? { exit: o.whoami, out: "", err: "logged out: run vtex-cms login acme" }
+        : ok({});
+    if (args[0] === "export")
+      return ok({ dir: "vtex-cms-output/export/main-1", exported: 9, failed: [] });
+    if (args[0] === "branch" && args[1] === "ls") return ok([{ id: "main", name: "main" }]);
+    if (args[0] === "branch" && args[1] === "create") return ok({ id: "b-1", name: args[2] });
+    if (args[0] === "status")
+      return ok({
+        entries: (o.listed ?? Object.values(ENTRY)).map((id) => ({ id, tag: "changed" })),
+      });
+    return { exit: 1, out: "", err: `unscripted: ${args.join(" ")}` };
+  };
+  const seen: DispatchInput[] = [];
+  const dispatch = vi.fn(async (input: DispatchInput) => {
+    seen.push(input);
+    const page = pageOf(input.prompt);
+    order.push(`dispatch ${page}`);
+    const a = o.answer?.(page, input) ?? result({ entry: ENTRY[page] });
+    return {
+      ...{ status: "done", dispatchId: `d-${seen.length}`, sessionId: null },
+      ...{ costUsd: 0, stepsLost: 0 },
+      ...(typeof a === "string" ? { text: a } : a),
+    } as DispatchResult;
+  });
+  return { calls, order, seen, dispatch, deps: { env: process.env, dispatch, cms: run } };
+}
+const run = (c: ReturnType<typeof cms>) => runContent({ dir: r.dir }, c.deps);
+const json = (f: string) => JSON.parse(readFileSync(join(r.dir, f), "utf8"));
+const statuses = () => json("migration-plan.json").pages.map((p: { status: string }) => p.status);
+const pageEvents = () => readEvents(r.dir).filter((e) => e.type === "content-page");
+
+describe("the content phase", () => {
+  it("snapshots, opens one branch, writes one entry per dispatch, reads each back", async () => {
+    const c = cms();
+    const out = await run(c);
+    expect(out).toMatchObject({
+      status: "written",
+      written: ["/", "/about"],
+      failed: [],
+      unsourced: ["/shoe/p"],
+    });
+    // The snapshot before the branch, the branch before the first write, and a read back after each.
+    expect(c.order).toEqual([
+      ...["whoami --json", "export --branch", "branch ls", "branch create"],
+      ...["dispatch /", "status --branch", "dispatch /about", "status --branch"],
+    ]);
+    expect(c.calls).toContain("export --branch main --json");
+    expect(c.calls.filter((x) => x.startsWith("status")).every((x) => x.includes("b-1"))).toBe(
+      true,
+    );
+    expect(json("migration.json").cms).toEqual({
+      snapshot: join(dirname(r.dir), "vtex-cms-output/export/main-1"),
+      branchId: "b-1",
+    });
+    expect(c.seen).toHaveLength(2);
+    const prompt = c.seen[0]?.prompt ?? "";
+    expect(c.seen[0]?.agent).toBe("cms-writer");
+    expect(prompt).toContain("`b-1`");
+    expect(prompt).toContain(join(source, ".deco/blocks/pages-home.json"));
+    expect(prompt).toContain("site/sections/Hero.tsx (title, subtitle)");
+    expect(prompt).toContain("It is `owner`");
+    // Written pages keep their status for the page loop to measure; the one with no source is left code.
+    expect(statuses()).toEqual(["pending", "pending", "code", "skipped"]);
+    expect(readEvents(r.dir).at(-1)).toMatchObject({ type: "content-end", status: "written" });
+    expect(git(r.work, "worktree", "list").split("\n")).toHaveLength(1);
+
+    // Resumed: nothing is taken, created or written again.
+    const again = cms();
+    expect(await run(again)).toMatchObject({ status: "written", written: ["/", "/about"] });
+    expect(again.dispatch).not.toHaveBeenCalled();
+    expect(again.calls).toEqual(["whoami --json"]);
+  });
+
+  it("is skipped, with why, when the target keeps its content in the repository", async () => {
+    setState({
+      target: { platform: "tanstack-deco", repo: "acme/store", dir: r.work, branch: "trunk" },
+    });
+    const c = cms();
+    const out = await run(c);
+    expect(out).toMatchObject({ status: "skipped" });
+    expect(out.status === "skipped" && out.reason).toContain(
+      "tanstack-deco keeps its content in the repository",
+    );
+    expect(c.calls).toEqual([]);
+    expect(c.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("is skipped when the intake opted out of the content", async () => {
+    setState({ siteProfile: "commerce" });
+    put(join(r.dir, "intake.json"), { scope: { cmsContent: false } });
+    const c = cms();
+    const out = await run(c);
+    expect(out).toMatchObject({ status: "skipped" });
+    expect(out.status === "skipped" && out.reason).toContain("scope.cmsContent is false");
+    expect(c.calls).toEqual([]);
+  });
+
+  it("with no source to read, says so, leaves the pages code and is never written", async () => {
+    setState({ source: { kind: "live-only", confirmed: "live-only" } });
+    const c = cms();
+    const out = await run(c);
+    expect(out.status).toBe("unsourced");
+    expect(out.status === "unsourced" && out.reason).toContain("the pages stay code");
+    expect(statuses()).toEqual(["code", "code", "code", "skipped"]);
+    expect(c.calls).toEqual([]);
+    expect(c.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("asks once before writing what the contract does not authorise, and writes after a yes", async () => {
+    setState({}, { authorized: [] });
+    const c = cms();
+    const out = await run(c);
+    expect(out).toMatchObject({ status: "waiting" });
+    expect(c.calls).toEqual([]);
+    expect(await run(c)).toMatchObject({ status: "waiting" });
+    const asked = readQuestions(r.dir).filter((q) => q.blocks === "content: cms-write");
+    expect(asked).toHaveLength(1);
+    answerQuestion(r.dir, asked[0]?.id as string, "write", { by: "owner" });
+    expect(await run(c)).toMatchObject({ status: "written", written: ["/", "/about"] });
+  });
+
+  it("parks one question for a login, whether the CMS says it first or an agent does", async () => {
+    const c = cms({ whoami: 1 });
+    expect(await run(c)).toMatchObject({ status: "waiting" });
+    expect(c.calls).toEqual(["whoami --json"]);
+    expect(c.dispatch).not.toHaveBeenCalled();
+    let asked = readQuestions(r.dir).filter((q) => q.blocks === "content: cms login");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.question).toContain("vtex-cms login acme");
+    answerQuestion(r.dir, asked[0]?.id as string, "retry", { by: "owner" });
+
+    const mid = cms({
+      answer: () =>
+        result({ ok: false, entry: null, commit: null, login: true, blocked: "session expired" }),
+    });
+    expect(await run(mid)).toMatchObject({ status: "waiting" });
+    // The first page's agent said it: the second is not sent into the same wall.
+    expect(mid.seen).toHaveLength(1);
+    asked = readQuestions(r.dir).filter((q) => q.blocks === "content: cms login");
+    expect(asked.filter((q) => q.status === "open")).toHaveLength(1);
+  });
+
+  it("parks the mapping of one page for the owner, and the other pages go on", async () => {
+    const mapping = [{ from: "Hero.subtitle", to: "Hero.caption", why: "renamed in the port" }];
+    const c = cms({
+      answer: (page) =>
+        page === "/"
+          ? result({
+              ok: false,
+              entry: null,
+              commit: null,
+              mapping,
+              blocked: "the field mapping needs the owner",
+            })
+          : result({ entry: ENTRY[page] }),
+    });
+    const out = await run(c);
+    expect(out).toMatchObject({ status: "waiting" });
+    expect(pageEvents().map((e) => [e.page, e.status])).toEqual([
+      ["/", "held"],
+      ["/about", "written"],
+    ]);
+    expect(statuses()).toEqual(["code", "pending", "code", "skipped"]);
+    const [q] = readQuestions(r.dir).filter((x) => x.blocks === "content: mapping /");
+    expect(q?.question).toContain("Hero.subtitle → Hero.caption");
+
+    // Still open: nobody is sent again.
+    const idle = cms();
+    expect(await run(idle)).toMatchObject({ status: "waiting", questionId: q?.id });
+    expect(idle.dispatch).not.toHaveBeenCalled();
+
+    answerQuestion(r.dir, q?.id as string, "write", { by: "owner" });
+    const after = cms();
+    expect(await run(after)).toMatchObject({ status: "written", written: ["/", "/about"] });
+    expect(after.seen.map((s) => pageOf(s.prompt))).toEqual(["/"]);
+    expect(after.seen[0]?.prompt).toContain(`The owner approved the mapping asked in ${q?.id}`);
+  });
+
+  it("leaves the page code when the owner declines its mapping", async () => {
+    const mapping = [{ from: "Hero.subtitle", to: null, why: "dropped as as-is" }];
+    const c = cms({
+      answer: (page) =>
+        page === "/"
+          ? result({ ok: false, entry: null, commit: null, mapping })
+          : result({ entry: ENTRY[page] }),
+    });
+    await run(c);
+    const [q] = readQuestions(r.dir).filter((x) => x.blocks === "content: mapping /");
+    answerQuestion(r.dir, q?.id as string, "leave", { by: "owner" });
+    const after = cms();
+    expect(await run(after)).toMatchObject({
+      status: "written",
+      written: ["/about"],
+      declined: ["/"],
+    });
+    expect(after.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("with delegated decisions, writes the conservative mapping and logs each as delegated", async () => {
+    setState({}, { decisions: "delegated" });
+    const mapping = [{ from: "Hero.subtitle", to: "Hero.caption", why: "the nearest field" }];
+    const c = cms({
+      answer: (page) => result({ entry: ENTRY[page], mapping: page === "/" ? mapping : [] }),
+    });
+    expect(await run(c)).toMatchObject({ status: "written", written: ["/", "/about"] });
+    expect(c.seen[0]?.prompt).toContain("It is `delegated`");
+    expect(readEvents(r.dir).filter((e) => e.type === "decision")).toEqual([
+      expect.objectContaining({
+        ...{ surface: "content", page: "/", delegated: true },
+        decision: "Hero.subtitle → Hero.caption",
+      }),
+    ]);
+    expect(readQuestions(r.dir)).toEqual([]);
+  });
+
+  it("leaves a page code with the reason when its entry is not verified, and fails when none is", async () => {
+    // "/" renders nothing; "/about" says written and is not on the branch.
+    const c = cms({
+      listed: [],
+      answer: (page) => result({ entry: ENTRY[page], rendered: page !== "/" }),
+    });
+    const out = await run(c);
+    expect(out.status).toBe("failed");
+    expect(pageEvents().map((e) => [e.page, e.status, e.reason])).toEqual([
+      ["/", "failed", expect.stringContaining("not verified to render")],
+      ["/about", "failed", expect.stringContaining("does not list it as new or changed")],
+    ]);
+    expect(statuses()).toEqual(["code", "code", "code", "skipped"]);
+    // A push that could not verify is not taken as one that did.
+    const unverified = cms({ answer: (page) => result({ entry: ENTRY[page], rendered: null }) });
+    await run(unverified);
+    expect(pageEvents().filter((e) => e.status === "written")).toEqual([]);
+    // Two failures of a page and it is not sent again.
+    const third = cms();
+    expect(await run(third)).toMatchObject({ status: "failed" });
+    expect(third.dispatch).not.toHaveBeenCalled();
+    // Until the person the router asks says to try again: then it is, with its two tries back.
+    const q = parkQuestion(r.dir, {
+      ...{
+        kind: "hard-stop",
+        phase: "run",
+        question: "content failed twice",
+        blocks: "run: content",
+      },
+      ...{ options: ["retry", "stop"], applied: "blocked" },
+    });
+    answerQuestion(r.dir, (q.ok && q.value.id) || "", "retry", { by: "owner" });
+    expect(await run(cms())).toMatchObject({ status: "written", written: ["/", "/about"] });
+  });
+
+  it("does not take one entry for two pages", async () => {
+    const out = await run(cms({ answer: () => result({ entry: "e-home" }) }));
+    expect(out).toMatchObject({ status: "written", written: ["/"] });
+    expect(pageEvents().at(-1)).toMatchObject({
+      ...{ page: "/about", status: "failed" },
+      reason: expect.stringContaining("already holds /"),
+    });
+  });
+
+  it("writes nothing over a snapshot that missed entries", async () => {
+    const c = cms();
+    const all = c.deps.cms;
+    c.deps.cms = async (args) =>
+      args[0] === "export"
+        ? { exit: 0, out: JSON.stringify({ dir: "x", exported: 8, failed: ["e-9"] }), err: "" }
+        : all(args);
+    expect(await run(c)).toMatchObject({ status: "failed" });
+    expect(c.dispatch).not.toHaveBeenCalled();
+    expect(json("migration.json").cms?.snapshot).toBeUndefined();
+  });
+
+  it("is not written when the owner declined every page", async () => {
+    const mapping = [{ from: "Hero.subtitle", to: null, why: "no field" }];
+    await run(cms({ answer: () => result({ ok: false, entry: null, commit: null, mapping }) }));
+    const qs = readQuestions(r.dir).filter((x) => x.blocks?.startsWith("content: mapping"));
+    expect(qs).toHaveLength(2);
+    for (const q of qs) answerQuestion(r.dir, q.id, "leave", { by: "owner" });
+    expect(await run(cms())).toMatchObject({ status: "skipped" });
+  });
+
+  it("tells the agent when an earlier dispatch for the page was killed with no record", async () => {
+    emitEvent(r.dir, "content-dispatch", { page: "/", branch: "b-1" });
+    const c = cms();
+    await run(c);
+    expect(c.seen[0]?.prompt).toContain("An earlier dispatch for this page ended with no record");
+    expect(c.seen[1]?.prompt).not.toContain("An earlier dispatch");
+  });
+
+  it("ends limited on the usage limit, with when it resets", async () => {
+    const c = cms({
+      answer: () => ({
+        status: "limited",
+        limit: "usage",
+        reason: "out",
+        resetAt: "2027-01-01T05:00:00.000Z",
+      }),
+    });
+    expect(await run(c)).toMatchObject({ status: "limited", resetAt: "2027-01-01T05:00:00.000Z" });
+    expect(c.seen).toHaveLength(1);
+    expect(pageEvents()).toEqual([]);
+  });
+});

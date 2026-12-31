@@ -701,20 +701,15 @@ describe("what it never does", () => {
   });
 
   it("skips a phase it has no code for: it asks, and the answer moves it", async () => {
-    s = site({ phase: "content" }, ["/"]);
+    s = site({ phase: "stack-review" }, ["/"]);
     s.scores.splice(0, 1, 100);
     const page = vi.fn(pages);
     const out = await run({ page });
-    expect(out.decisions).toEqual(["park run: phase content"]);
+    expect(out.decisions).toEqual(["park run: phase stack-review"]);
     expect(page).not.toHaveBeenCalled();
-    answer(out.questions[0] as string, "nav-strategy");
-    const nav = async () => emitEvent(s.dir, "nav-strategy-end", { status: "decided" });
-    const more = await run({ page, steps: { "nav-strategy": nav } });
-    expect(more.decisions).toEqual([
-      ...["phase nav-strategy", "nav-strategy #1"],
-      ...["phase triage", "page / #1", "close /", "verification #1"],
-      ...GO_LIVE,
-    ]);
+    answer(out.questions[0] as string, "done");
+    const more = await run({ page });
+    expect(more.decisions).toEqual(["phase done"]);
   });
 });
 
@@ -844,6 +839,7 @@ describe("the whole run", () => {
       porting,
       verification,
       "nav-strategy": end("nav-strategy-end", "decided"),
+      content: end("content-end", "skipped"),
       // The go-live's real steps, on scripted commands and GitHub.
       "go-live-sources": (signal: AbortSignal) => {
         emitEvent(s.dir, "golive-sources-start", { key: `g${Number(state().round) || 0}` });
@@ -861,7 +857,6 @@ describe("the whole run", () => {
     // hand-over the go-live leaves to a person.
     const person: Record<string, string> = {
       "run: phase build-green": "content",
-      "run: phase content": "nav-strategy",
       "go-live: deploy": "done",
       "go-live: actions": "done",
       "go-live: dns": "done",
@@ -882,7 +877,7 @@ describe("the whole run", () => {
       ...["phase template-bootstrap", "template #1", "conventions #1", "phase workflows"],
       ...["workflows #1", "phase transpile", "transpile #1"],
       ...["phase porting", "porting #1", "phase build-green", "porting #1"],
-      ...["park run: phase build-green", "phase content", "park run: phase content"],
+      ...["park run: phase build-green", "phase content", "content #1"],
       ...["phase nav-strategy", "nav-strategy #1", "phase triage"],
       // Round 0: the page closes, the verification files a card on it, and it is reopened for the card.
       ...["page / #1", "close /", "verification #1", "reopen /", "round 1 [/]"],

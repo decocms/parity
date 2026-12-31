@@ -1,0 +1,559 @@
+/**
+ * The `content` phase (`skills/migration-orchestrator/phases/content.md`): the pages' content, which a deco source
+ * keeps in its decofiles, written into the target's CMS through `cms-writer`, one entry per dispatch. It replaces the
+ * by-hand todo the run router gave a person after `build-green`.
+ *
+ * What holds:
+ *   - Skipped, with why, when `cms-content` is off (the intake's `scope.cmsContent: false`, or the capability turned
+ *     off), or when the target keeps its content in the repository (no `cms` on its entry in `migrate/targets/`).
+ *   - No readable source (no source repo, or no decofile page for a path): said, the page left `code`. A step that
+ *     wrote nothing because it found nothing ends `unsourced`, never `written`.
+ *   - Order: the CMS snapshot (`cms export --branch main`) before the first write, recorded as `cms.snapshot` and
+ *     never taken again; one working branch, recorded as `cms.branchId`, never `main`; then one `cms-writer` per page;
+ *     then the read back (`cms status` lists the entry as new or changed, and `push` did not say it renders nothing);
+ *     then the page's status. Publishing to production is not in this file: `cms-writer` never passes `--allow-main`,
+ *     and a call that would is the dispatch policy's approval (`dispatch-policy.ts`, `cms-publish`).
+ *   - Nothing is written before the contract authorises it (`cms-write` in `autonomy.authorized`) or the owner
+ *     answered `write` to the one question that asks. A missing credential or a login only a person can do parks one
+ *     question for the whole step, never one per page.
+ *   - A field split, renamed or dropped: `decisions: delegated` writes the conservative mapping and logs each as a
+ *     delegated `decision`; `owner` parks that page's mapping, writes nothing for it, and the other pages go on.
+ *   - A page confirmed by the read back is never dispatched again; a dispatch with no record after it (killed) is
+ *     told so, and diffs before it pushes. A page that failed twice is left `code` with its reason.
+ *   - A written page keeps its status: `done` without a measurement is a person's decision to the run router
+ *     (`run-router.ts`, "A person's `done`"), and the page loop that measures it is what closes it.
+ */
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { z } from "zod";
+import { budgetVerdict } from "../commands/budget.ts";
+import { emitEvent } from "../events.ts";
+import { skillPart } from "../llm/skill.ts";
+import { type UsageLine, summarizeUsage } from "../llm/usage.ts";
+import { normPath } from "../migrate/coverage.ts";
+import { findPage, loadPlan, savePlan } from "../migrate/plan.ts";
+import type { SourceProject } from "../migrate/sources/project.ts";
+import { getTarget } from "../migrate/targets/index.ts";
+import { type Question, parkQuestion, readQuestions } from "../questions.ts";
+import { capabilitiesOff } from "../scope/capabilities.ts";
+import { inScope, resolveRoutesScope } from "../scope/routes.ts";
+import type { OrgTools } from "../server/hub-accounts.ts";
+import { contractGate, contractView } from "./contract.ts";
+import { type ConventionsDeps, type ConventionsOptions, worktreeOf } from "./conventions.ts";
+import { readEvents, readJson, readJsonl } from "./data.ts";
+import { withWriteLock } from "./dir-lock.ts";
+import { readResult } from "./discovery.ts";
+import { type DispatchResult, dispatch } from "./dispatch.ts";
+import { gitChildEnv } from "./org-git.ts";
+import { type Json, patchState } from "./page-loop-record.ts";
+import { AGENT_LIMITS } from "./page-loop-steps.ts";
+import { said, tools } from "./target-repo.ts";
+import { runProcess } from "./worker.ts";
+
+type Cms = (
+  args: string[],
+  signal: AbortSignal,
+) => Promise<{ exit: number | null; out: string; err: string }>;
+
+export interface ContentDeps extends ConventionsDeps {
+  /** `parity cms <args>` on the organization's CMS credential: `cmsProcess` in the hub, a script in tests. */
+  cms: Cms;
+}
+
+export type ContentOutcome =
+  | { status: "skipped" | "unsourced"; reason: string }
+  | {
+      status: "written";
+      written: string[];
+      failed: string[];
+      declined: string[];
+      unsourced: string[];
+    }
+  | { status: "waiting"; reason: string; questionId: string }
+  | { status: "limited"; reason: string; resetAt?: string }
+  | { status: "failed"; reason: string };
+
+/** The name the contract authorises the writes by, as `create-repo:<repo>` authorises a repository. */
+export const CMS_WRITE = "cms-write";
+const ASK_WRITE = "content: cms-write";
+const ASK_LOGIN = "content: cms login";
+const ASK_TOKENS = "content: tokens";
+const mappingOf = (page: string) => `content: mapping ${page}`;
+/** Two failures of a page and it is left `code` with the last reason: the same rule as a step's. */
+const MAX_TRIES = 2;
+
+const Mapping = z.array(
+  z.object({ from: z.string().min(1), to: z.string().nullable(), why: z.string().min(1) }),
+);
+const Answer = z.object({
+  ok: z.boolean(),
+  entry: z.string().nullable(),
+  contentType: z.string().nullable().optional(),
+  commit: z.string().nullable(),
+  signal: z.string(),
+  blocked: z.string().nullable(),
+  rendered: z.boolean().nullable().optional(),
+  login: z.boolean().optional(),
+  mapping: Mapping.optional(),
+});
+
+/** `parity cms` as a child of this process, with the organization's CMS credential and nothing of the machine's. */
+export const cmsProcess =
+  (dir: string, orgTools?: (agent: string) => OrgTools): Cms =>
+  async (args, signal) => {
+    const own = orgTools?.("cms-writer");
+    if (own && "error" in own) return { exit: null, out: "", err: own.error };
+    let env: NodeJS.ProcessEnv;
+    try {
+      env = gitChildEnv({ ...process.env });
+    } catch (e) {
+      return { exit: null, out: "", err: (e as Error).message };
+    }
+    // An `undefined` there means "take the machine's out" (`toolsEnv`), not "leave it".
+    for (const [k, v] of Object.entries(own?.env ?? {}))
+      if (v === undefined) delete env[k];
+      else env[k] = v;
+    return runProcess(
+      [process.execPath, ...process.execArgv, resolve(process.argv[1] ?? ""), "cms", ...args],
+      { cwd: dirname(resolve(dir)), env, signal },
+    );
+  };
+
+export async function runContent(
+  o: ConventionsOptions,
+  deps: ContentDeps,
+): Promise<ContentOutcome> {
+  const dir = resolve(o.dir);
+  const signal = o.signal ?? new AbortController().signal;
+  const end = (out: ContentOutcome): ContentOutcome => {
+    emitEvent(dir, "content-end", out);
+    return out;
+  };
+  const failed = (reason: string) => end({ status: "failed", reason });
+  const gate = contractGate(dir);
+  if (gate) return failed(`the content phase did not start: ${gate}`);
+  const state = readJson<Json>(join(dir, "migration.json"));
+  if (!state) return failed(`cannot read ${join(dir, "migration.json")}`);
+  const plan = loadPlan(dir);
+  if (!plan) return failed(`no migration-plan.json in ${dir}`);
+
+  // ---- does this migration have content to write -------------------------------------------------
+  let off: string | undefined;
+  try {
+    off = capabilitiesOff(dir)["cms-content"]?.reason;
+  } catch (e) {
+    return failed((e as Error).message);
+  }
+  if (contractView(dir).items.find((i) => i.item === "cms-content")?.value === false)
+    off ??= "intake: scope.cmsContent is false";
+  if (off) return end({ status: "skipped", reason: `cms-content is off (${off})` });
+  const platform = state.target?.platform ?? state.target?.name ?? plan.target.name;
+  const target = platform ? getTarget(platform) : undefined;
+  if (!target) return failed(`no registered target is recorded (${platform ?? "none"})`);
+  if (!target.cms)
+    return end({
+      status: "skipped",
+      reason: `${target.id} keeps its content in the repository: there is no separate CMS to fill`,
+    });
+
+  const routes = resolveRoutesScope(dir);
+  const scope = routes.state === "valid" ? routes.scope : null;
+  const pages = plan.pages.filter(
+    (p) =>
+      p.status !== "skipped" && p.status !== "done" && (!scope || inScope(normPath(p.path), scope)),
+  );
+  const live = /^(live-only|design)$/.test(state.source?.confirmed ?? "");
+  const sourceDir = live
+    ? undefined
+    : [state.source?.repo, plan.source.dir].find(
+        (d): d is string => typeof d === "string" && existsSync(d),
+      );
+  const project = readJson<SourceProject>(
+    join(dir, plan.source.project?.file ?? "source-project.json"),
+  );
+  const decofileOf = (path: string) => {
+    const c = project?.pages?.find((x) => normPath(x.path) === normPath(path));
+    return c && sourceDir && existsSync(join(sourceDir, c.file))
+      ? { file: join(sourceDir, c.file), sections: c.sections }
+      : null;
+  };
+  /** Left without content: `code` ("awaiting content"), unless it is further along already. */
+  const leaveCode = (paths: string[]) => {
+    if (!paths.length) return;
+    withWriteLock(dir, () => {
+      const p = loadPlan(dir);
+      if (!p) return;
+      for (const path of paths) {
+        const row = findPage(p, path);
+        if (row && (row.status ?? "pending") === "pending") row.status = "code";
+      }
+      savePlan(dir, p);
+    });
+  };
+  const sourced = pages.filter((p) => decofileOf(p.path));
+  const unsourced = pages.filter((p) => !decofileOf(p.path)).map((p) => p.path);
+  if (!sourced.length) {
+    leaveCode(unsourced);
+    const why = !sourceDir
+      ? live
+        ? `the source is ${state.source?.confirmed}: there is no source repository to read content from`
+        : "no source repository is on disk (source.repo, the plan's source.dir)"
+      : !project?.pages?.length
+        ? "source-project.json lists no CMS page of the source"
+        : `no page in scope has a decofile in the source (${unsourced.join(", ") || "none in scope"})`;
+    return end({
+      status: "unsourced",
+      reason: `no content to migrate: ${why}; the pages stay code`,
+    });
+  }
+
+  // ---- may it write, and can it ----------------------------------------------------------------------
+  const questions = readQuestions(dir);
+  const last = (blocks: string) => questions.filter((q) => q.blocks === blocks).at(-1);
+  const waiting = (q: Pick<Question, "id">, reason: string) =>
+    end({ status: "waiting", reason, questionId: q.id });
+  const ask = (blocks: string, question: string, options: string[], why: string) => {
+    const open = last(blocks);
+    if (open?.status === "open") return waiting(open, why);
+    const q = parkQuestion(dir, {
+      kind: "hard-stop",
+      phase: "content",
+      question,
+      options,
+      applied: "blocked",
+      blocks,
+    });
+    if (!q.ok) return failed(`the question could not be parked: ${q.error}`);
+    return waiting(q.value, why);
+  };
+  const authorized: unknown[] = Array.isArray(state.autonomy?.authorized)
+    ? state.autonomy.authorized
+    : [];
+  if (!authorized.includes(CMS_WRITE)) {
+    const q = last(ASK_WRITE);
+    if (q?.status !== "answered")
+      return ask(
+        ASK_WRITE,
+        `The content phase would write the content of ${sourced.length} page(s) into the target's CMS, each as a commit on one working branch (never main; publishing stays a person's act in the Admin). The contract does not authorise it (${CMS_WRITE} in autonomy.authorized). Answer "write" to let it, or "skip" to leave the content out.`,
+        ["write", "skip"],
+        "the contract does not authorise writing to the CMS",
+      );
+    if (!/^\s*write\b/i.test(q.answer ?? "")) {
+      leaveCode(pages.map((p) => p.path));
+      return end({
+        status: "skipped",
+        reason: `${q.id} was answered "${q.answer}": nothing is written to the CMS, and the pages stay code`,
+      });
+    }
+  }
+  const loginQuestion = (said: string) =>
+    ask(
+      ASK_LOGIN,
+      `The CMS refuses the run: ${said.slice(0, 400)}. With an organization, an admin adds or renews its vtex-cms credential under Configurações › Credenciais; without one, a person runs \`parity cms login <account>\` on the hub's machine (it opens a browser). Then answer "retry".`,
+      ["retry"],
+      "a person must log in to the CMS, or add its credential",
+    );
+  const credential = o.tools?.("cms-writer");
+  if (credential && "error" in credential) return loginQuestion(credential.error);
+  const who = await deps.cms(["whoami", "--json"], signal);
+  if (who.exit !== 0) return loginQuestion(said(who));
+
+  // ---- the snapshot, then the branch: once each, both recorded ---------------------------------------------
+  const cmsState = (): Json => readJson<Json>(join(dir, "migration.json"))?.cms ?? {};
+  const record = (patch: Json) =>
+    patchState(
+      dir,
+      ["cms"],
+      (s) => {
+        s.cms = { ...s.cms, ...patch };
+      },
+      "content",
+    );
+  if (!cmsState().snapshot) {
+    const out = await deps.cms(["export", "--branch", "main", "--json"], signal);
+    let snap: { dir?: unknown; failed?: unknown[] } | null = null;
+    try {
+      snap = JSON.parse(out.out);
+    } catch {}
+    // An export with entries it could not read is not a record of what the client had: nothing is written over it.
+    if (out.exit !== 0 || typeof snap?.dir !== "string" || snap.failed?.length)
+      return failed(`the CMS snapshot was not taken, so nothing was written: ${said(out)}`);
+    record({ snapshot: resolve(dirname(dir), snap.dir) });
+  }
+  let branchId: unknown = cmsState().branchId;
+  if (typeof branchId !== "string" || !branchId) {
+    const name = `parity migration ${state.target?.repo ?? ""}`.trim().slice(0, 60);
+    // Created by a run that died before it recorded the id: the name finds it, and a second is never made.
+    const ls = await deps.cms(["branch", "ls", "--json"], signal);
+    let found: Array<{ id?: unknown; name?: unknown }> = [];
+    try {
+      found = JSON.parse(ls.out);
+    } catch {}
+    if (ls.exit !== 0 || !Array.isArray(found))
+      return failed(`the CMS branches cannot be listed: ${said(ls)}`);
+    branchId = found.find((b) => b.name === name)?.id;
+    if (typeof branchId !== "string") {
+      const made = await deps.cms(["branch", "create", name, "--yes", "--json"], signal);
+      try {
+        branchId = JSON.parse(made.out)?.id;
+      } catch {}
+      if (made.exit !== 0 || typeof branchId !== "string")
+        return failed(`the CMS branch was not created: ${said(made)}`);
+    }
+    if (branchId === "main")
+      return failed("the CMS branch the run found is main, which it never writes");
+    record({ branchId });
+  }
+  const branch = branchId as string;
+
+  // ---- one page at a time ------------------------------------------------------------------------------------
+  const records = () => readEvents(dir).filter((e) => e.type === "content-page");
+  const t: Json = state.target ?? {};
+  if (!t.dir || !t.branch)
+    return failed("target.dir and target.branch are not recorded: repo-setup records them");
+  const { git } = tools(t.dir, { env: deps.env, run: deps.run }, signal, { untrusted: true });
+  const work = mkdtempSync(join(tmpdir(), "parity-content-"));
+  const tree = join(work, "tree");
+  // The router asks after two failed steps in a row, and the person's "retry" there gives each page its tries back.
+  const retry = last("run: content");
+  const retriedAt =
+    retry?.status === "answered" && /^\s*retry\b/i.test(retry.answer ?? "")
+      ? Date.parse(String(retry.ts ?? "")) || 0
+      : 0;
+  const written: string[] = [];
+  const fails: string[] = [];
+  const declined: string[] = [];
+  const held: Question[] = [];
+  try {
+    const added = await worktreeOf(git, t.branch, tree);
+    if (added.exit !== 0)
+      return failed(`no worktree of ${t.branch} for cms-writer's doctor: ${said(added)}`);
+    for (const page of sourced) {
+      if (signal.aborted) return failed("stopped before every page was written");
+      const path = page.path;
+      const mine = records().filter((e) => e.page === path);
+      const lastRecord = mine.at(-1);
+      if (lastRecord?.status === "written" || lastRecord?.status === "declined") {
+        (lastRecord.status === "written" ? written : declined).push(path);
+        continue;
+      }
+      // Held on an approval its own call asked for: dispatched again only once it is answered.
+      const asked = questions.find((q) => q.id === lastRecord?.question);
+      if (lastRecord?.status === "held" && asked?.status === "open") {
+        held.push(asked);
+        continue;
+      }
+      const tries = mine.filter((e) => e.status === "failed" && Date.parse(e.ts) >= retriedAt);
+      if (tries.length >= MAX_TRIES) {
+        fails.push(`${path}: ${tries.at(-1)?.reason ?? ""}`);
+        continue;
+      }
+      const mq = last(mappingOf(path));
+      if (mq?.status === "open") {
+        held.push(mq);
+        continue;
+      }
+      const approved = mq?.status === "answered" && /^\s*write\b/i.test(mq.answer ?? "");
+      if (mq?.status === "answered" && !approved) {
+        emitEvent(dir, "content-page", {
+          ...{ page: path, status: "declined", question: mq.id },
+          reason: `${mq.id} was answered "${mq.answer}": the mapping is not written`,
+        });
+        leaveCode([path]);
+        declined.push(path);
+        continue;
+      }
+      // Tokens, as porting reads them: the timeline's reading or the ledger, whichever is higher.
+      const limit = Number(readJson<Json>(join(dir, "migration.json"))?.budget?.tokens) || null;
+      const ledger = summarizeUsage(readJsonl<Partial<UsageLine>>(join(dir, "llm-usage.jsonl")));
+      const counted =
+        Number(
+          readEvents(dir)
+            .filter((e) => e.type === "budget-usage")
+            .at(-1)?.used,
+        ) || 0;
+      const used = Math.max(counted, (ledger.tokens ?? 0) + (ledger.agents.tokens ?? 0));
+      if (budgetVerdict(limit, used) === "spent")
+        return ask(
+          ASK_TOKENS,
+          `The migration's token budget is spent (${used} of ${limit}) with the content of ${sourced.length - written.length} page(s) left. Raise budget.tokens, then answer "retry".`,
+          ["retry"],
+          "the token budget is spent",
+        );
+
+      const source = decofileOf(path) as NonNullable<ReturnType<typeof decofileOf>>;
+      // A dispatch with no record after it was killed mid-way, maybe after its push.
+      const interrupted =
+        readEvents(dir)
+          .filter((e) => /^content-(dispatch|page)$/.test(e.type) && e.page === path)
+          .at(-1)?.type === "content-dispatch";
+      emitEvent(dir, "content-dispatch", { page: path, branch });
+      let res: DispatchResult;
+      try {
+        res = await (deps.dispatch ?? dispatch)(
+          {
+            dir,
+            agent: "cms-writer",
+            prompt: [
+              skillPart("dispatch", "content", {
+                page: path,
+                decofile: source.file,
+                sections: source.sections
+                  .map((s) => `${s.type} (${s.propKeys.join(", ")})`)
+                  .join("; "),
+                branch,
+                decisions: state.autonomy?.decisions === "delegated" ? "delegated" : "owner",
+              }),
+              ...(interrupted ? [skillPart("dispatch", "content-resume")] : []),
+              ...(approved && mq
+                ? [skillPart("dispatch", "content-approved", { id: mq.id, asked: mq.question })]
+                : []),
+            ].join("\n\n"),
+            cwd: tree,
+            ...(AGENT_LIMITS["cms-writer"] as { maxTurns: number; maxBudgetUsd: number }),
+            task: { phase: "content", page: path, attempt: tries.length + 1 },
+            credential: o.credential,
+            tools: o.tools,
+            approvals: o.approvals,
+            signal,
+          },
+          { sdk: deps.sdk, agentsDir: deps.agentsDir, abortGraceMs: deps.abortGraceMs },
+        );
+      } catch (e) {
+        return failed(`cms-writer could not be dispatched: ${(e as Error).message}`);
+      }
+      const pageEnd = (status: string, reason: string, more: Json = {}) => {
+        emitEvent(dir, "content-page", {
+          ...{ page: path, status, reason, dispatchId: res.dispatchId },
+          ...more,
+        });
+        if (status === "failed") {
+          fails.push(`${path}: ${reason}`);
+          leaveCode([path]);
+        }
+      };
+      if (res.status === "aborted") return failed(`stopped while ${path} was written`);
+      if (res.status === "limited" && res.limit === "usage")
+        return end({
+          status: "limited",
+          reason: `cms-writer hit the usage limit on ${path}: ${res.reason ?? ""}`,
+          ...(res.resetAt ? { resetAt: res.resetAt } : {}),
+        });
+      // An approval the agent's call asked for (a write the policy holds): the page waits on it, the others go on.
+      if (res.status === "parked" && res.questionId) {
+        const q = readQuestions(dir).find((x) => x.id === res.questionId);
+        if (q) held.push(q);
+        pageEnd("held", res.reason ?? "cms-writer waits for the owner", {
+          question: res.questionId,
+        });
+        leaveCode([path]);
+        continue;
+      }
+      if (res.status !== "done") {
+        pageEnd("failed", `cms-writer ${res.status}: ${res.reason ?? "no reason given"}`);
+        continue;
+      }
+      const read = readResult("cms-writer", res.text, Answer);
+      if ("reason" in read) {
+        pageEnd("failed", read.reason);
+        continue;
+      }
+      const a = read.data;
+      if (a.login) {
+        pageEnd("held", `the CMS wants a person to log in: ${a.blocked ?? a.signal}`);
+        leaveCode([path]);
+        return loginQuestion(a.blocked ?? a.signal);
+      }
+      const mapping = a.mapping ?? [];
+      if (!a.ok && mapping.length && state.autonomy?.decisions !== "delegated" && !approved) {
+        const q = parkQuestion(dir, {
+          kind: "judgement",
+          phase: "content",
+          question: `The content of ${path} needs fields mapped that the target names differently, and decisions are the owner's: ${mapping.map((m) => `${m.from} → ${m.to ?? "(no field)"} (${m.why})`).join("; ")}. Answer "write" to write this mapping, or "leave" to leave this page's content out (the page stays code).`,
+          options: ["write", "leave"],
+          applied: "blocked",
+          blocks: mappingOf(path),
+        });
+        if (!q.ok) return failed(`the question could not be parked: ${q.error}`);
+        held.push(q.value);
+        pageEnd("held", "the field mapping waits for the owner", { question: q.value.id });
+        leaveCode([path]);
+        continue;
+      }
+      if (!a.ok || !a.entry) {
+        pageEnd("failed", a.blocked ?? a.signal);
+        continue;
+      }
+      // One entry per page: a second page on the same entry overwrote the first one's content.
+      const other = records().find(
+        (e) => e.status === "written" && e.page !== path && e.entry === a.entry,
+      );
+      if (other) {
+        pageEnd("failed", `cms-writer wrote ${a.entry}, which already holds ${other.page}`, {
+          entry: a.entry,
+          commit: a.commit,
+        });
+        continue;
+      }
+      // ---- the read back: the entry is on the branch, and push did not say it renders nothing ----------------
+      if (a.rendered === false || (a.rendered !== true && a.commit)) {
+        pageEnd("failed", `written as ${a.commit}, and not verified to render: ${a.signal}`, {
+          entry: a.entry,
+          commit: a.commit,
+        });
+        continue;
+      }
+      const status = await deps.cms(["status", "--branch", branch, "--json"], signal);
+      let listed: Array<{ id?: unknown; tag?: unknown }> = [];
+      try {
+        listed = JSON.parse(status.out)?.entries ?? [];
+      } catch {}
+      const on = Array.isArray(listed)
+        ? listed.find((e) => e.id === a.entry && (e.tag === "new" || e.tag === "changed"))
+        : undefined;
+      if (status.exit !== 0 || !on) {
+        pageEnd(
+          "failed",
+          status.exit !== 0
+            ? `the branch could not be read back: ${said(status)}`
+            : `cms-writer says ${a.entry} was written, and the branch does not list it as new or changed`,
+          { entry: a.entry, commit: a.commit },
+        );
+        continue;
+      }
+      if (state.autonomy?.decisions === "delegated" && !approved)
+        for (const m of mapping)
+          emitEvent(dir, "decision", {
+            ...{ surface: "content", page: path, delegated: true, by: "content" },
+            decision: `${m.from} → ${m.to ?? "kept as is"}`,
+            why: m.why,
+          });
+      pageEnd("written", a.signal, {
+        entry: a.entry,
+        contentType: a.contentType ?? null,
+        commit: a.commit,
+      });
+      written.push(path);
+    }
+  } finally {
+    await git("worktree", "remove", "--force", tree);
+    rmSync(work, { recursive: true, force: true });
+  }
+
+  leaveCode(unsourced);
+  const open = held.find((q) => readQuestions(dir).find((x) => x.id === q.id)?.status === "open");
+  if (open)
+    return waiting(
+      open,
+      `${held.length} page(s) wait for the owner (${held.map((q) => q.blocks ?? q.id).join(", ")}); the others went on`,
+    );
+  if (!written.length && fails.length)
+    return failed(`no page's content was written: ${fails.join("; ").slice(0, 600)}`);
+  if (!written.length)
+    return end({
+      status: "skipped",
+      reason: `the owner left out the content of every page (${declined.join(", ")}): nothing was written, and the pages stay code`,
+    });
+  return end({ status: "written", written, failed: fails, declined, unsourced });
+}
