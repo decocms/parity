@@ -151,6 +151,47 @@ export const S = {
     noneRunning: "nenhum rodando",
     lost: "perdidos (sessão encerrada)",
   },
+  /** An optimize run's rounds (#1069): what each tried and why they stopped (`OptimizeStop`, src/hub/optimize.ts). */
+  optimize: {
+    tried: "Tentado",
+    noCause: "nenhuma causa sobrando",
+    status: {
+      improved: "mais rápido, sem mudar a página: ficou",
+      flat: "sem ganho além do ruído",
+      worse: "ficou mais lento",
+      changed: "mais rápido, mas mudou o visual ou o conteúdo",
+      nothing: "nada mudou",
+      failed: "o agente falhou",
+      unmeasured: "não medido",
+    } as Record<string, string>,
+    before: "antes",
+    after: "depois",
+    pr: (n: number) => `PR #${n}`,
+    stopTitle: "Por que parou",
+    stop: (s: { kind: string; numbers: Record<string, number | string | null> }) => {
+      const n = s.numbers;
+      switch (s.kind) {
+        case "target":
+          return `Chegou à meta: toda página medida está em ${n.target} ou mais; a pior é ${n.at}, com ${n.lowest}${n.notMeasured ? ` (${n.notMeasured} não medidas)` : ""}.`;
+        case "no-gain":
+          return `Duas rodadas seguidas sem ganho além do ruído (rodadas ${n.rounds}; ganho médio ${n.gains}).`;
+        case "rounds":
+          return `Acabaram as rodadas do contrato: ${n.rounds} de ${n.limit}.`;
+        case "time":
+          return `Acabou o tempo do contrato: ${n.minutes} de ${n.limit} minutos.`;
+        case "money":
+          return `Acabou o dinheiro do contrato: US$ ${n.usd} de US$ ${n.limit}${n.unpriced ? ` (${n.unpriced} sem preço, contadas pelo teto do agente)` : ""}.`;
+        case "exhausted":
+          return `Não sobrou causa que este modo possa mexer (${n.tried} tentadas em ${n.rounds} rodadas).`;
+        case "inconclusive":
+          return `Inconclusiva: a rodada ${n.round} não mediu nada, e a execução parou por isso.`;
+        case "owner":
+          return `Parada por você na rodada ${n.round}.`;
+        default:
+          return s.kind;
+      }
+    },
+  },
   section: {
     where: "Onde o run está",
     now: "Agora",
@@ -574,7 +615,9 @@ export const S = {
       `O código é o da própria loja, ${repo}; o trabalho vai para a branch ${branch} e PRs, nunca direto na branch padrão.`,
       "Primeiro o inventário da loja; depois a medição de uma página por template (de 3 a 8 páginas), no celular e no computador, com Lighthouse, bytes transferidos, bytes de JavaScript e tempo bloqueado por tarefas longas.",
       "Uma página que não deu para medir fica como não medida, nunca como zero nem como aprovada.",
-      "O agente de performance ataca as causas mais caras; uma mudança só fica com ganho medido acima do ruído e sem mudar o visual nem o conteúdo em relação à página de antes.",
+      "O agente de performance ataca a causa mais cara, uma por rodada; uma mudança só fica com ganho medido acima do ruído e sem mudar o visual nem o conteúdo em relação à página de antes da execução.",
+      "Uma mudança que ficou é mergeada na branch antes da próxima rodada, que mede de novo e pega a causa mais cara que sobrou. Uma causa já tentada não volta.",
+      "As rodadas param quando a meta é atingida, quando duas rodadas seguidas não ganham nada além do ruído, quando acabam as rodadas, o tempo ou o dinheiro do contrato, ou quando não sobra causa para mexer. Uma medição que não mediu nada para tudo como inconclusiva.",
       "No fim, a mesma medição compara produção com o que ficou.",
       "Template, porte dos componentes, conteúdo do CMS, navegação, catálogo e ida ao ar não se aplicam: ficam registrados como não necessários.",
     ],

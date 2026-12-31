@@ -59,6 +59,7 @@ export function RoundCard({ s, clamp = "line-clamp-2" }: { s: RoundSummary; clam
         <span className="ml-auto text-xs text-muted-foreground">{s.ts ? `${ago(s.ts)} ago` : ""}</span>
       </button>
       {s.text && <p className={`mt-1.5 text-sm text-muted-foreground ${open ? "" : clamp}`}>{s.text}</p>}
+      {s.optimize && <OptimizeRound o={s.optimize} open={open} />}
       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
         {s.prs && s.prs.length > 0 && (
           <span>PRs merged: {s.prs.map((p) => <span key={p.n} className="mr-1 font-mono" title={p.title}>#{p.n}</span>)}</span>
@@ -83,5 +84,27 @@ export function RoundCard({ s, clamp = "line-clamp-2" }: { s: RoundSummary; clam
         </div>
       )}
     </article>
+  );
+}
+
+/** An optimize run's round: what it tried, how it ended, and each page and viewport before and after. */
+function OptimizeRound({ o, open }: { o: NonNullable<RoundSummary["optimize"]>; open: boolean }) {
+  const T = S.optimize;
+  return (
+    <div className="mt-1.5 text-sm" data-testid="optimize-round">
+      <p>
+        <span className="text-muted-foreground">{T.tried}:</span> {o.cause ? <span className="font-mono">{o.causeTitle ?? o.cause}</span> : T.noCause}
+        {" · "}
+        <span className={o.kept ? "text-tone-ok" : "text-muted-foreground"}>{T.status[o.status] ?? o.status}</span>
+        {o.pr !== undefined && <span className="ml-2 font-mono text-xs text-muted-foreground">{T.pr(o.pr)}</span>}
+      </p>
+      {open && o.pages.length > 0 && (
+        <ul className="mt-1 space-y-0.5 font-mono text-xs">
+          {o.pages.map((p) => (
+            <li key={p.at}>{p.at}: {T.before} {p.before ?? "—"} → {T.after} {p.after ?? "—"}</li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

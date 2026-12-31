@@ -789,8 +789,13 @@ function DetailsBody({
           <ComponentsChart series={series} total={comps.length} measure={measure} />
         </Section>
       )}
-      {hub.summaries.length > 0 && (
+      {(hub.summaries.length > 0 || hub.optimizeStop) && (
         <Section title={S.section.rounds}>
+          {hub.optimizeStop && (
+            <p className="mb-2 text-sm" data-testid="optimize-stop" title={hub.optimizeStop.reason}>
+              <b>{S.optimize.stopTitle}:</b> {S.optimize.stop(hub.optimizeStop)}
+            </p>
+          )}
           <div className="max-h-[40rem] space-y-2 overflow-auto">
             {hub.summaries.map((r) => (
               <RoundCard key={r.round} s={r} clamp="line-clamp-3" />

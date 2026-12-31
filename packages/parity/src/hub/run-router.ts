@@ -19,6 +19,7 @@ import { type RoutesResolution, inScope } from "../scope/routes.ts";
 import { candidateUrl } from "./candidate-url.ts";
 import { SUPERVISED } from "./contract.ts";
 import { devServer, heldBlocks } from "./go-live-sources.ts";
+import type { OptimizeBudget, OptimizeStop } from "./optimize.ts";
 import type { nextAfterGoLiveSources } from "./go-live-sources.ts";
 import type { nextAfterVerification } from "./round-verify.ts";
 import { sorted } from "./router.ts";
@@ -221,8 +222,11 @@ export interface RunState {
       cards: string[];
       tries: Array<{ atMs: number; end: "inconclusive" | "killed"; reason: string }>;
     };
-    /** Each `perf-opt-end`, oldest first: one optimization per run, so not only this round's. */
-    perf: Array<{ atMs: number; status: string; reason: string }>;
+    /**
+     * Each `perf-opt-end`, oldest first: one optimization per run, so not only this round's. An optimize run's carry
+     * their `round`: it optimizes once per round.
+     */
+    perf: Array<{ atMs: number; status: string; reason: string; round?: number }>;
     /** Each `golive-end`, oldest first. */
     ends: Array<{
       atMs: number;
@@ -232,6 +236,33 @@ export interface RunState {
     }>;
     /** The last `round-start` comes after the last phase change in the log: a round opened in this phase. */
     roundSincePhase: boolean;
+  };
+  /** An optimize run's rounds (#1069, `optimizeOf` in `run-router-input.ts`); absent in every other run. */
+  optimize?: {
+    budget: OptimizeBudget;
+    /** The baseline's pages: what each round is opened on. */
+    pages: string[];
+    /** Each round that ended (not `inconclusive`), oldest first. `gain`: the mean score change it measured. */
+    rounds: Array<{
+      round: number;
+      atMs: number;
+      status: string;
+      kept: boolean;
+      cause: string | null;
+      pr: number | null;
+      gain: number | null;
+    }>;
+    /** What the rounds' agents cost, the unpriced ones at the agent's ceiling; `unpriced` counts those. */
+    spentUsd: number;
+    unpriced: number;
+    /** The lowest Lighthouse performance now over the page-viewports measured, and where it was read; null = none. */
+    lowest: {
+      score: number;
+      at: string;
+      measured: number;
+      notMeasured: number;
+      from: string;
+    } | null;
   };
 }
 
@@ -257,6 +288,8 @@ export type RunDecision = {
       to: string;
       slice?: string[];
       notNeeded?: Array<{ phase: string; reason: string }>;
+      /** An optimize run's rounds ended: why, with the numbers (`OptimizeStop`). */
+      stop?: OptimizeStop;
     }
   | {
       do: "step";
@@ -1493,12 +1526,14 @@ export function runRoute(state: RunState): RunDecision {
     );
   }
 
-  /** The run's one perf optimization, until it ends: a try that ended nothing twice in a row asks a person. */
-  function perfOptimization(first: string): RunDecision {
-    const g = state.goLive;
-    const perf = g.perf.at(-1);
+  /**
+   * The run's one perf optimization, until it ends: a try that ended nothing twice in a row asks a person. `perfs`:
+   * the ends it counts, an optimize run's round's alone.
+   */
+  function perfOptimization(first: string, perfs = state.goLive.perf): RunDecision {
+    const perf = perfs.at(-1);
     const tries: Array<{ atMs: number; failed: boolean; reason?: string }> = [];
-    for (const p of [...g.perf].reverse()) {
+    for (const p of [...perfs].reverse()) {
       if (p.status !== "inconclusive") break;
       tries.unshift({ atMs: p.atMs, failed: true, reason: p.reason });
     }
@@ -1519,9 +1554,15 @@ export function runRoute(state: RunState): RunDecision {
 
   // ---- an optimize run's work ------------------------------------------------------------------------
   /**
-   * The optimization of an optimize run (#1069): the go-live's one perf optimization (`go-live-perf.ts`), over the
-   * baseline's pages and its costliest causes. It needs no candidate (production is the page before) and no go-live
-   * source. Once it ended, whatever it judged, the final measurement says what is left of it.
+   * The optimization of an optimize run (#1069): rounds of the go-live's perf optimization (`go-live-perf.ts`), one
+   * cause each, in the rounds the run already has (`step: round`, `state.round`). It needs no candidate (production is
+   * the page before) and no go-live source. After each round, in this order:
+   *   - a round that measured nothing (`unmeasured`) stops the rounds as inconclusive: no number to go on;
+   *   - the stops that are facts, each written with its numbers (`optimizeStop`);
+   *   - else a kept round waits until its PR is merged into the run's branch, which the next round is cut from: a
+   *     person merges it (the hub's own merge stands on a review and a QA this step does not run, `auto-merge.ts`);
+   *   - then the next round.
+   * Whatever stopped it, the final measurement says what is left of the kept rounds.
    */
   function optimization(): RunDecision {
     if (!state.confirmed) return contract();
@@ -1533,16 +1574,112 @@ export function runRoute(state: RunState): RunDecision {
       );
     const blocked = github({ round: state.round });
     if (blocked) return blocked;
-    const perf = state.goLive.perf.at(-1);
-    if (!perf || perf.status === "inconclusive")
-      return perfOptimization("the baseline is measured, and the optimization");
+    const r = state.round;
+    const o = state.optimize;
+    const mine = state.goLive.perf.filter((p) => (p.round ?? 0) === r);
+    const last = mine.at(-1);
+    const toFinal = (stop: OptimizeStop): RunDecision =>
+      say({
+        ...{ do: "step", step: "phase", to: "final-measure", stop },
+        reason: `the rounds ended: ${stop.reason}`,
+        facts: { round: r, stop: stop.kind },
+      });
+    if (!last || last.status === "inconclusive") {
+      // Before a round starts: a baseline at the target, or a budget spent, is not worked on.
+      const stop = o && !last ? optimizeStop(o, null) : null;
+      if (stop) return toFinal(stop);
+      return perfOptimization("the baseline is measured, and this round's optimization", mine);
+    }
+    // The stops first: a kept PR waits for its merge only when another round is to be cut on top of it.
+    const stop = o ? optimizeStop(o, last) : null;
+    if (stop) return toFinal(stop);
+    const ended = o?.rounds.filter((x) => x.round === r).at(-1);
+    if (ended?.kept && ended.pr) {
+      const blocks = `run: optimize merge r${r}`;
+      const q = asked(blocks, last.atMs);
+      const about = { round: r, pr: ended.pr };
+      if (q?.status === "open") return waitFor([q.id], `PR ${ended.pr} is not merged yet`, about);
+      const said = q && answer(q);
+      if (said === "stop")
+        return toFinal({
+          kind: "owner",
+          reason: `${q?.id} was answered "stop" with PR ${ended.pr} kept and not merged`,
+          numbers: { round: r, pr: ended.pr },
+        });
+      if (said !== "merged")
+        return park(
+          blocks,
+          `Round ${r} made the site faster without changing it on screen (${last.reason}). Merge PR ${ended.pr} into the run's branch and answer "merged": the next round is cut from that branch, so it builds on this one. Answer "stop" to end the rounds here; the final measurement still times this PR.`,
+          `round ${r}'s PR ${ended.pr} is kept and waits for its merge`,
+          ["merged", "stop"],
+          { ...about, ...(q ? { unclear: q.id } : {}) },
+        );
+    }
     return say({
-      do: "step",
-      step: "phase",
-      to: "final-measure",
-      reason: `the optimization ended ${perf.status}: ${perf.reason}`,
-      facts: { perf: perf.atMs },
+      ...{ do: "step", step: "round", round: r + 1, pages: o?.pages ?? [] },
+      reason: `round ${r} ended ${last.status}: ${last.reason}; round ${r + 1} takes the costliest cause left`,
+      facts: { round: r, perf: last.atMs },
     });
+  }
+
+  /**
+   * Why the rounds end now, if they do, with the numbers it is decided on; null = one more round. `last`: the round
+   * that just ended, null before one starts. A round that measured nothing is `inconclusive`, never one of the facts.
+   */
+  function optimizeStop(
+    o: NonNullable<RunState["optimize"]>,
+    last: { status: string; reason: string } | null,
+  ): OptimizeStop | null {
+    const b = o.budget;
+    const ended = o.rounds;
+    const now = ended.at(-1);
+    if (last?.status === "unmeasured")
+      return {
+        kind: "inconclusive",
+        reason: `round ${now?.round ?? state.round} measured nothing: ${last.reason}`,
+        numbers: { round: now?.round ?? state.round },
+      };
+    const low = o.lowest;
+    if (low && low.score >= b.target)
+      return {
+        kind: "target",
+        reason: `every measured page reaches ${b.target}: the lowest is ${low.at} at ${low.score} (${low.from})${low.notMeasured ? `; ${low.notMeasured} not measured` : ""}`,
+        numbers: { target: b.target, lowest: low.score, at: low.at, notMeasured: low.notMeasured },
+      };
+    // `nothing` with no cause: the step found none left to try (`go-live-perf.ts`).
+    if (now && now.status === "nothing" && !now.cause)
+      return {
+        kind: "exhausted",
+        reason: `no cause is left that this mode may touch: ${last?.reason ?? ""}`,
+        numbers: { rounds: ended.length, tried: ended.filter((x) => x.cause).length },
+      };
+    const two = ended.slice(-2);
+    if (two.length === 2 && two.every((x) => !x.kept))
+      return {
+        kind: "no-gain",
+        reason: `rounds ${two.map((x) => `${x.round} (${x.status}${x.gain === null ? "" : `, ${x.gain.toFixed(1)}`})`).join(" and ")} gained nothing beyond the noise`,
+        numbers: { rounds: two.map((x) => x.round).join(","), gains: two.map((x) => (x.gain === null ? "-" : x.gain.toFixed(1))).join(",") },
+      };
+    if (ended.length >= b.rounds)
+      return {
+        kind: "rounds",
+        reason: `${ended.length} of the contract's ${b.rounds} rounds ran`,
+        numbers: { rounds: ended.length, limit: b.rounds },
+      };
+    const minutes = Math.floor((state.now - (state.phaseAtMs ?? state.now)) / 60_000);
+    if (minutes >= b.minutes)
+      return {
+        kind: "time",
+        reason: `${minutes} of the contract's ${b.minutes} minutes went by`,
+        numbers: { minutes, limit: b.minutes },
+      };
+    if (o.spentUsd >= b.usd)
+      return {
+        kind: "money",
+        reason: `the rounds cost $${o.spentUsd.toFixed(2)} of the contract's $${b.usd}${o.unpriced ? ` (${o.unpriced} unpriced, counted at the agent's ceiling)` : ""}`,
+        numbers: { usd: Number(o.spentUsd.toFixed(2)), limit: b.usd, unpriced: o.unpriced },
+      };
+    return null;
   }
 
   // ---- the round's verification ---------------------------------------------------------------------

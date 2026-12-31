@@ -21,6 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **An optimize run keeps going until the score stops (#1069).** After a round, the run measures again and takes the
+  costliest cause left, one cause per round, in the run's own rounds. It stops on a fact, written with its numbers:
+  the target reached (Lighthouse 90 on every measured page and viewport), two rounds in a row with no gain beyond the
+  noise, the contract's rounds, minutes or dollars spent (new contract item "Até onde otimizar", 5 rounds, 240
+  minutes, $20 by default), or no cause left. A round that measured nothing stops the run as inconclusive. A cause is
+  never tried twice; the next agent gets what was tried and what it measured. A kept round's PR is merged into the
+  run's branch (a person merges it; the run asks) before the next round is cut from it. The visual check compares
+  with the page as it was before the run, not before each round. The overview shows each round's cause, before and
+  after, and why the rounds stopped.
 * **Only make it faster: an optimize run (#1069).** The new-migration form has a fourth choice under "Como?", "Só
   otimizar, sem migrar", offered for a site on deco TanStack or FastStore with its repository. It migrates nothing: the
   site's own repository is the source and the target (intake `kind: "optimize"`), the work goes to `parity/optimize`

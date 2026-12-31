@@ -1537,23 +1537,58 @@ describe("the inventory (#1066)", () => {
   });
 });
 
+/** An optimize run's rounds as `optimizeOf` reads them: none yet, the baseline's lowest page at 60. */
+const opt = (extra: Partial<NonNullable<RunState["optimize"]>> = {}): NonNullable<RunState["optimize"]> => ({
+  budget: { target: 90, rounds: 5, minutes: 240, usd: 20 },
+  pages: ["/p/shoe", "/"],
+  rounds: [],
+  spentUsd: 0,
+  unpriced: 0,
+  lowest: { score: 60, at: "/p/shoe (mobile)", measured: 4, notMeasured: 0, from: "baseline" },
+  ...extra,
+});
+
 describe("an optimize run (#1069)", () => {
   const done = (at: number, said = "done"): RunState["steps"][keyof RunState["steps"]] => [
     { atMs: min(at), status: "done", said },
   ];
-  /** The run carried out as the run loop does, from `phase` on: each step ends done, each phase change moves on. */
+  /**
+   * The run carried out as the run loop does, from `phase` on: each step ends done, each phase change moves on, and
+   * each optimization round ends `flat` on a cause of its own, in the round the router opened.
+   */
   function walk(from: string, extra: Partial<RunState>, stop: string) {
     const seq: string[] = [];
     let steps: Partial<RunState["steps"]> = { "target-repo": done(1) };
     let goLive = NOT_LIVE;
     let at = 5;
     let phaseAtMs = min(2);
+    let round = 0;
+    let optimize = extra.kind === "optimize" ? opt() : undefined;
     const changes: RunDecision[] = [];
     for (let phase = from; seq.length < 20; ) {
-      const d = runRoute(base({ phase, phaseAtMs, steps, goLive, ...extra }));
+      const d = runRoute(
+        base({
+          ...{ phase, phaseAtMs, steps, goLive, round, now: phaseAtMs + 60_000 },
+          ...(optimize ? { optimize } : {}),
+          ...extra,
+        }),
+      );
       seq.push(`${phase}: ${line(d)}`);
-      if (d.do === "run" && d.step === "perf-optimization")
-        goLive = { ...goLive, perf: [{ atMs: min(at++), status: "flat", reason: "moved 1.0" }] };
+      if (d.do === "run" && d.step === "perf-optimization") {
+        const atMs = min(at++);
+        goLive = {
+          ...goLive,
+          perf: [...goLive.perf, { atMs, status: "flat", reason: "moved 1.0", round }],
+        };
+        if (optimize)
+          optimize = {
+            ...optimize,
+            rounds: [
+              ...optimize.rounds,
+              { round, atMs, status: "flat", kept: false, cause: `c${round}`, pr: null, gain: 1 },
+            ],
+          };
+      } else if (d.do === "step" && d.step === "round") round = d.round;
       else if (d.do === "run") steps = { ...steps, [d.step]: done(at++) };
       else if (d.do === "step" && d.step === "phase") {
         changes.push(d);
@@ -1574,10 +1609,15 @@ describe("an optimize run (#1069)", () => {
       "baseline: baseline #1",
       "baseline: step phase → optimization",
       "optimization: perf-optimization #1",
+      // Rounds, in the run's own: a round with no gain is followed by another, a second one stops them.
+      "optimization: round 1 [/p/shoe,/]",
+      "optimization: perf-optimization #1",
       "optimization: step phase → final-measure",
       "final-measure: final-measure #1",
       "final-measure: step phase → done",
     ]);
+    const toFinal = changes.find((c) => c.do === "step" && c.step === "phase" && c.to === "final-measure");
+    expect(toFinal && "stop" in toFinal ? toFinal.stop?.kind : null).toBe("no-gain");
     const first = changes[0] as Extract<RunDecision, { step: "phase" }>;
     const skipped = first.notNeeded?.map((n) => n.phase) ?? [];
     expect(skipped.length).toBeGreaterThanOrEqual(10);
@@ -1657,5 +1697,109 @@ describe("an optimize run (#1069)", () => {
     expect(next({ phase: "optimization", kind: "optimize", confirmed: false })).toBe(
       "wait contract [autonomy.confirmedAt]",
     );
+  });
+
+  describe("its rounds", () => {
+    type Round = NonNullable<RunState["optimize"]>["rounds"][number];
+    const ended = (round: number, status: string, more: Partial<Round> = {}): Round => ({
+      ...{ round, atMs: min(10 + round), status, kept: status === "improved" },
+      ...{ cause: `cause-${round}`, pr: status === "improved" ? 7 + round : null, gain: 0 },
+      ...more,
+    });
+    /** The optimization phase at `round`, with these rounds ended, each also as its `perf-opt-end`. */
+    const at = (round: number, rounds: Round[], extra: Partial<RunState> = {}, o = {}) =>
+      runRoute(
+        base({
+          // The phase started ten minutes ago.
+          ...{ phase: "optimization", kind: "optimize", round, candidate: null, phaseAtMs: min(590) },
+          goLive: {
+            ...NOT_LIVE,
+            perf: rounds.map((r) => ({ atMs: r.atMs, status: r.status, reason: `ended ${r.status}`, round: r.round })),
+          },
+          optimize: opt({ rounds, ...o }),
+          ...extra,
+        }),
+      );
+    const stopOf = (d: RunDecision) =>
+      d.do === "step" && d.step === "phase" && d.to === "final-measure" ? (d.stop ?? null) : null;
+
+    it("does not start a round on a baseline at the target, and says so with its numbers", () => {
+      const lowest = { score: 93, at: "/ (mobile)", measured: 4, notMeasured: 1, from: "baseline" };
+      const d = at(0, [], {}, { lowest });
+      expect(stopOf(d)).toMatchObject({
+        kind: "target",
+        numbers: { target: 90, lowest: 93, at: "/ (mobile)", notMeasured: 1 },
+      });
+      // Below it, the first round runs.
+      expect(line(at(0, []))).toBe("perf-optimization #1");
+    });
+
+    it("waits for a kept round's merge before the next round, and a stop ends the rounds", () => {
+      const kept = [ended(0, "improved", { gain: 9 })];
+      const parked = at(0, kept);
+      expect(line(parked)).toBe("park run: optimize merge r0");
+      if (parked.do === "park") expect(parked.question.question).toContain("PR 7");
+      const merged = [q("q-m", "run: optimize merge r0", 20, "merged")];
+      expect(line(at(0, kept, { questions: merged }))).toBe("round 1 [/p/shoe,/]");
+      const open = [q("q-m", "run: optimize merge r0", 20)];
+      expect(line(at(0, kept, { questions: open }))).toBe("wait answer [q-m]");
+      const stopped = at(0, kept, { questions: [q("q-m", "run: optimize merge r0", 20, "stop")] });
+      expect(stopOf(stopped)?.kind).toBe("owner");
+      // A round with no gain has nothing to merge: the next round follows at once.
+      expect(line(at(1, [...kept, ended(1, "worse")], { questions: merged }))).toBe(
+        "round 2 [/p/shoe,/]",
+      );
+    });
+
+    it("stops after two rounds in a row with no gain, and not after one between kept ones", () => {
+      const two = at(2, [ended(0, "improved"), ended(1, "flat", { gain: 2 }), ended(2, "changed")]);
+      expect(stopOf(two)).toMatchObject({ kind: "no-gain", numbers: { rounds: "1,2" } });
+      const merged = [q("q-m", "run: optimize merge r2", 20, "merged")];
+      const one = at(2, [ended(0, "flat"), ended(1, "improved"), ended(2, "improved")], {
+        questions: merged,
+      });
+      expect(line(one)).toBe("round 3 [/p/shoe,/]");
+    });
+
+    it("stops on the contract's rounds, time and money, each with its numbers", () => {
+      const rounds = [ended(0, "improved"), ended(1, "flat")];
+      const budget = (b: object) => ({ budget: { ...opt().budget, ...b } });
+      expect(stopOf(at(1, rounds, {}, budget({ rounds: 2 })))).toMatchObject({
+        kind: "rounds",
+        numbers: { rounds: 2, limit: 2 },
+      });
+      expect(stopOf(at(1, rounds, {}, budget({ minutes: 10 })))).toMatchObject({
+        kind: "time",
+        numbers: { minutes: 10, limit: 10 },
+      });
+      expect(line(at(1, rounds, {}, budget({ minutes: 11 })))).toBe("round 2 [/p/shoe,/]");
+      expect(stopOf(at(1, rounds, {}, { spentUsd: 21, unpriced: 1 }))).toMatchObject({
+        kind: "money",
+        numbers: { usd: 21, limit: 20, unpriced: 1 },
+      });
+    });
+
+    it("stops when no cause is left, and a round that measured nothing is inconclusive, never a fact", () => {
+      const none = at(1, [ended(0, "improved"), ended(1, "nothing", { cause: null })]);
+      expect(stopOf(none)?.kind).toBe("exhausted");
+      // Even with every page above the target: nothing measured is not "the target was reached".
+      const high = { score: 99, at: "/ (mobile)", measured: 4, notMeasured: 0, from: "round 0" };
+      const blind = at(1, [ended(0, "improved"), ended(1, "unmeasured")], {}, { lowest: high });
+      expect(stopOf(blind)).toMatchObject({ kind: "inconclusive", numbers: { round: 1 } });
+    });
+
+    it("counts only this round's tries that ended nothing", () => {
+      const d = at(1, [ended(0, "flat")], {
+        goLive: {
+          ...NOT_LIVE,
+          perf: [
+            ...[0, 1].map((m) => ({ atMs: min(m), status: "inconclusive", reason: "x", round: 0 })),
+            { atMs: min(3), status: "flat", reason: "flat", round: 0 },
+            { atMs: min(4), status: "inconclusive", reason: "no deploy yet", round: 1 },
+          ],
+        },
+      });
+      expect(line(d)).toBe("perf-optimization #2");
+    });
   });
 });

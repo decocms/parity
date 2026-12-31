@@ -16,10 +16,11 @@ import { discoverRuns } from "../storage/fs.ts";
 import { prodUrlsOf } from "./candidate-url.ts";
 import { defaultOutput, readEvents, readJson } from "./data.ts";
 import { alive } from "./dir-lock.ts";
-import { lastPerfOptimization } from "./go-live-perf.ts";
+import { lastPerfOptimization, perfOptEnds } from "./go-live-perf.ts";
 import { type GoLiveSourcesRecord, nextAfterGoLiveSources } from "./go-live-sources.ts";
 import type { Json } from "./page-loop-record.ts";
-import { candidateOf } from "./page-loop-steps.ts";
+import { lastBaseline, optimizeBudget } from "./optimize.ts";
+import { AGENT_LIMITS, candidateOf } from "./page-loop-steps.ts";
 import { lastHunt } from "./round-hunt.ts";
 import { type VerifyRecord, nextAfterVerification, verifyKey } from "./round-verify.ts";
 import { targetOf } from "./router-input.ts";
@@ -194,6 +195,63 @@ export function loadRunInput(
     leaseHeldBy: leaseHolder(dir, o.self),
     inherited: inheritedOf(events, readQuestions(dir)),
     goLive: goLiveOf(events, round, state),
+    ...(state.kind === "optimize" ? { optimize: optimizeOf(events, state) } : {}),
+  };
+}
+
+/**
+ * An optimize run's rounds from their `perf-opt-end` records, its budget, what they cost and where the page stands
+ * now (#1069). The router stops on these numbers and writes them on the stop.
+ */
+function optimizeOf(events: Ev[], state: Json): NonNullable<RunState["optimize"]> {
+  const base = lastBaseline(events as Array<{ type: string }>);
+  const ends = perfOptEnds(events).filter((e) => e.status !== "inconclusive");
+  const ceiling = AGENT_LIMITS["perf-optimizer"]?.maxBudgetUsd ?? 0;
+  const atMs = events
+    .filter((e) => e.type === "perf-opt-end" && e.status !== "inconclusive")
+    .map((e) => Date.parse(e.ts));
+  const rounds = ends.map((e, i) => {
+    const rows = Object.values(e.after?.pages ?? {});
+    const both = rows.filter((r) => r.before !== null && r.after !== null);
+    return {
+      ...{ round: Number(e.round ?? 0) || 0, atMs: atMs[i] ?? 0, status: e.status, kept: !!e.kept },
+      ...{ cause: e.cause?.id ?? null, pr: e.pr ?? null },
+      gain: both.length
+        ? both.reduce((n, r) => n + (r.after as number) - (r.before as number), 0) / both.length
+        : null,
+    };
+  });
+  // A round that dispatched has `costUsd` (null = the worker did not price it: counted at the agent's ceiling, as
+  // porting counts one); one that stopped before the agent cost nothing.
+  const paid = ends.filter((e) => "costUsd" in e);
+  const unpriced = paid.filter((e) => typeof e.costUsd !== "number").length;
+  const spentUsd = paid.reduce((n, e) => n + (typeof e.costUsd === "number" ? e.costUsd : ceiling), 0);
+  // Where the page stands: the last kept round's after, else the baseline. A page-viewport with no score is left
+  // out and counted, never read as reaching the target.
+  const kept = ends.filter((e) => e.kept && e.after).at(-1);
+  const scores: Array<[string, number | null]> = kept
+    ? Object.entries(kept.after?.pages ?? {}).map(([k, r]) => [k, r.after])
+    : Object.entries(base?.readings ?? {}).flatMap(([p, byVp]) =>
+        Object.entries(byVp).map(([vp, r]): [string, number | null] => [
+          `${p} (${vp})`,
+          r?.performance ?? null,
+        ]),
+      );
+  const known = scores.filter((x): x is [string, number] => typeof x[1] === "number");
+  const low = known.sort((a, b) => a[1] - b[1])[0];
+  return {
+    budget: optimizeBudget(state),
+    pages: base?.pages ?? [],
+    rounds,
+    spentUsd,
+    unpriced,
+    lowest: low
+      ? {
+          ...{ score: low[1], at: low[0], measured: known.length },
+          notMeasured: scores.length - known.length,
+          from: kept ? `round ${kept.round ?? 0}` : "baseline",
+        }
+      : null,
   };
 }
 
@@ -261,6 +319,8 @@ function goLiveOf(events: Ev[], round: number, state: Json): RunState["goLive"] 
         atMs: ms(e),
         status: String(e.status),
         reason: String(e.reason ?? ""),
+        // An optimize run's round; the first slice wrote none, in round 0.
+        ...(state.kind === "optimize" ? { round: Number(e.round ?? 0) || 0 } : {}),
       }));
       // The plugin's run of it has no end event and no time: only its round, read as the step reads it.
       const plugin = ends.length ? null : lastPerfOptimization(events, state);
