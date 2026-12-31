@@ -200,6 +200,11 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
     "",
     `Conventions (target repo): ${JSON.stringify(state.conventions?.rules ?? [])}`,
     `Gates (target repo): ${JSON.stringify(state.conventions?.gates ?? [])}`,
+    // Its own gate compares what it serves with a baseline of the deployed site: a difference in how
+    // the two are served must not stop a good fix before the hub's gate sees it.
+    ...(d.agent === "fixer"
+      ? ["", skillPart("dispatch", "fixing", { base: state.target?.branch ?? "the base branch" })]
+      : []),
     ...(d.agent === "fixer" ? sourceRules(state, x.plan, rowsOf(d.page, x)) : []),
     ...(x.pr && !triage ? [`The branch already has PR ${x.pr}: do not open another one.`] : []),
   ].join("\n");

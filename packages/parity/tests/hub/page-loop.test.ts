@@ -255,6 +255,27 @@ describe("what qa is told about a PR", () => {
   });
 });
 
+describe("which gate counts", () => {
+  it("the fixer is told the hub's, and that a reason only its change has still blocks", () => {
+    const prompt = (agent: string) =>
+      promptFor(
+        {
+          ...{ do: "dispatch", agent, page: "/", round: 0, attempt: 1, cards: [], refs: [] },
+          ...{ reason: "a card", facts: {} },
+        } as never,
+        {
+          ...{ dir: "/x/.parity", state: { target: { branch: "trunk" } } },
+          plan: { url: "https://example.com", pages: [], components: [] },
+          ...{ page: "/", cards: [], rows: [], events: [], branch: "parity/x" },
+        } as never,
+      );
+    expect(prompt("fixer")).toContain("that run is what counts");
+    expect(prompt("fixer")).toContain("look for the same reason on `trunk`");
+    expect(prompt("fixer")).toContain("still blocks: fix it or revert");
+    expect(prompt("qa")).not.toContain("Which gate counts");
+  });
+});
+
 describe("what the hub's gate compares with", () => {
   it("production's recorded height when there is a recording: a page brought back to it is not a page cut short", () => {
     s = site({ queue: [] });

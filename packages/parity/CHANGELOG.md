@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the base, byte for byte, then compares the two without the pixels the base itself could not repeat. There is still
   no tolerance. On macOS, an agent's here-documents (`parity exec <<'EOF'`) also work: zsh wrote them outside what
   the sandbox lets it write.
+* **A fixer's own gate no longer stops a good fix.** The agent compares a site it serves itself with a baseline of
+  the deployed one, so a difference in how the two are served read as its regression and the card ended with no pull
+  request. The hub now tells it to look for the same reason on the base branch served the same way, and that the
+  hub's gate on the pull request is the one that counts. A reason only the change has still blocks. The temporary
+  folder of a dispatch also has a shorter name: on macOS some tools could not open their socket in it.
 
 * **A dispatch the hub refuses is on the log, and `parity agents` counts refusals (#903 c).** The hub's `dispatch()`
   refused an agent whose capability is off, or any agent when `capabilities.json` is invalid, and left nothing behind.

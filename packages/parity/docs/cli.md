@@ -1198,7 +1198,7 @@ network/cache modules, and no prod capture.
 
 | Regressed (blocks) | Quiet (never blocks) |
 | --- | --- |
-| status 2xx -> not 2xx, or no answer after a good prime | a console error the baseline already had; an uncaught error the baseline has on another page (said in the cell); a third-party error; an app `console.error`; a 404/CSP/request-failed line |
+| status 2xx -> not 2xx, or no answer after a good prime | a console error the baseline already had; an uncaught error the baseline has on another page, from the same script (said in the cell; a chunk named only by its hash has no stable name, so its error blocks after a rebuild); a third-party error; an app `console.error`; a 404/CSP/request-failed line |
 | a NEW section-crash / hydration / uncaught error, by stable key (a crash is keyed by its section, not its message) | height change within `heightRel` (5%) or under `heightMinPx` (100 px) |
 | page height beyond tolerance; with `--golden`, only when it moved AWAY from prod's height | height moving toward prod (reported as improved) |
 | interactive elements dropped by `interactiveDropRel` (10%) and at least `interactiveDropMin` (3); with `--golden`, only when they are also that far below prod's count, or further from it than the baseline was | more elements; a drop that ends near prod's count (reported as improved) |
