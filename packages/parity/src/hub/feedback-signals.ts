@@ -208,11 +208,11 @@ export function feedbackSignals(input: SignalInput): Signal[] {
   }
   for (const [k, es] of decided) {
     if (es.length < REPEATED_DECISIONS) continue;
-    const verb = /^[\w-]+/.exec(str(es[0]?.decision) ?? "")?.[0] ?? "decision";
     out.push({
       cause: `repeated|${k}`,
       trigger: "repeated-decision",
-      reason: `the same delegated "${verb}" decision was taken ${REPEATED_DECISIONS}+ times in one run: a default policy is missing`,
+      // Not what was decided: a content mapping's decision starts with a field name of the store.
+      reason: `the same delegated decision was taken ${REPEATED_DECISIONS}+ times in one run: a default policy is missing`,
       evidence: `decision events ${at(es.slice(0, 10))}${es.length > 10 ? ` (+${es.length - 10})` : ""}`,
     });
   }

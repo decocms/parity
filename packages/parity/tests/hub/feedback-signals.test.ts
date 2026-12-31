@@ -1,7 +1,7 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { MigrationEvent } from "../../src/events.ts";
+import { type MigrationEvent, emitEvent } from "../../src/events.ts";
 import { readFeedback } from "../../src/feedback.ts";
 import { readEvents } from "../../src/hub/data.ts";
 import {
@@ -204,7 +204,6 @@ describe("the other signals", () => {
     });
     const got = signals(l.events);
     expect(got.map((s) => s.trigger)).toEqual(["repeated-decision"]);
-    expect(got[0]?.reason).toContain('"as-is"');
   });
 });
 
@@ -240,7 +239,22 @@ describe("recordFeedbackSignals", () => {
     expect(() => readFileSync(join(tmp.path, "feedback-filed.json"))).toThrow();
   });
 
-  it("never throws: an unreadable directory records nothing", () => {
-    expect(recordFeedbackSignals(join(tmp.path, "missing"))).toBe(0);
+  const thrice = () => {
+    for (let i = 0; i < REPEATED_DECISIONS; i++)
+      emitEvent(tmp.path, "decision", {
+        ...{ delegated: true, surface: "content", decision: "acmeBanner → hero", why: "renamed" },
+      });
+  };
+
+  it("a repeated mapping is recorded without the store's field name", () => {
+    thrice();
+    expect(recordFeedbackSignals(tmp.path)).toBe(1);
+    expect(readFileSync(join(tmp.path, "feedback.jsonl"), "utf8")).not.toContain("acmeBanner");
+  });
+
+  it("never throws: a signal that cannot be written is not recorded, and the loop goes on", () => {
+    thrice();
+    mkdirSync(join(tmp.path, "feedback.jsonl"));
+    expect(recordFeedbackSignals(tmp.path)).toBe(0);
   });
 });

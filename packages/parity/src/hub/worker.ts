@@ -195,13 +195,15 @@ export function runProcess(
  *
  * Two yarn 1 installs on one cache, both downloading, fail each other ("Integrity check failed", ENOENT in the
  * cache): its `--mutex` is read from `~/.yarnrc` and no variable, and waits for ever on a lock whose directory
- * does not exist. One killed while it holds the lock is waited out (~10 s), not for ever.
+ * does not exist. One killed while it holds the lock is waited out (~10 s), not for ever. For the commands that
+ * download only: a bare `--mutex` covers `yarn run` too, and a build that calls `yarn` waits for its own parent.
  */
 export function commandEnv(home: string, cache: string): NodeJS.ProcessEnv {
   mkdirSync(cache, { recursive: true });
+  const mutex = JSON.stringify(`file:${join(cache, "yarn.mutex")}`);
   writeFileSync(
     join(home, ".yarnrc"),
-    `--mutex ${JSON.stringify(`file:${join(cache, "yarn.mutex")}`)}\n`,
+    ["install", "add"].map((c) => `--${c}.mutex ${mutex}\n`).join(""),
   );
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
