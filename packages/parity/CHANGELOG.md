@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A fixer's own gate no longer stops a good fix.** The agent compares a site it serves itself with a baseline of
+  the deployed one, so a difference in how the two are served read as its regression and the card ended with no pull
+  request. The hub now tells it to look for the same reason on the base branch served the same way, and that the
+  hub's gate on the pull request is the one that counts. A reason only the change has still blocks. The temporary
+  folder of a dispatch also has a shorter name: on macOS some tools could not open their socket in it.
+
 * **An organization's agents install into their migration's cache, and the hub says when organizations share a
   machine (#909).** With sign-in on, an agent used the user's package caches, shared by every organization, so one's
   install script could write what another's next install ran. Its installs now use the migration's cache, the one the

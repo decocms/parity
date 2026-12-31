@@ -404,7 +404,8 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
   const model = input.model ?? def.model;
   const task = input.task ?? {};
   const steps = openSteps(dir, id);
-  const scratch = realpathSync(mkdtempSync(join(tmpdir(), "parity-dispatch-")));
+  // Short on purpose: tools put a unix socket under TMPDIR, and macOS refuses a path over 103 bytes.
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), "pd-")));
   const heard: Heard = { sessionId: null, result: null, usageLimit: null, tokens: new Map() };
   let out: DispatchResult = {
     status: "lost",

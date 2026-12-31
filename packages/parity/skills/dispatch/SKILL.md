@@ -19,6 +19,14 @@ Page {{page}} is at {{score}}, and that is the score held against the target {{t
 <!-- part: measured-triage -->
 It is all here: there is no command to run for it. Every issue in `issues_of_this_page` costs the page score, in any stage: file a finding with the issue's id in its `details`, or say in `deferred` why not.
 
+<!-- part: fixing -->
+## Which gate counts
+
+The hub builds this pull request and runs `parity gate` on it itself, and that run is what counts. Yours, on a site you serve yourself, is there to catch a regression early.
+- When yours blocks, look for the same reason on `{{base}}` without your change, built and served the same way. If it is there too, it comes from how the site is served, not from your fix: commit, push, open the pull request, and put the gate's reason and what you saw on `{{base}}` in `notes`.
+- A reason that only your change has still blocks: fix it or revert.
+- When you could not check `{{base}}`, say so in `notes`. Never call a reason old without having seen it there.
+
 <!-- part: porting -->
 ## This port
 
