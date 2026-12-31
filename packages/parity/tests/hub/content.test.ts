@@ -266,6 +266,22 @@ describe("the content phase", () => {
     expect(after.seen[0]?.prompt).toContain(`The owner approved the mapping asked in ${q?.id}`);
   });
 
+  it("parks an owner's mapping that the agent wrote anyway: the page is held, never written", async () => {
+    const mapping = [{ from: "Hero.subtitle", to: "Hero.caption", why: "renamed in the port" }];
+    const c = cms({
+      answer: (page) => result({ entry: ENTRY[page], mapping: page === "/" ? mapping : [] }),
+    });
+    expect(await run(c)).toMatchObject({ status: "waiting" });
+    expect(pageEvents().map((e) => [e.page, e.status, e.entry])).toEqual([
+      ["/", "held", "e-home"],
+      ["/about", "written", "e-about"],
+    ]);
+    const [q] = readQuestions(r.dir).filter((x) => x.blocks === "content: mapping /");
+    // The owner is told that it is on the branch already: a "leave" does not take it back.
+    expect(q?.question).toContain("already on the branch b-1 (entry e-home, commit c-1)");
+    expect(readEvents(r.dir).filter((e) => e.type === "decision")).toEqual([]);
+  });
+
   it("leaves the page code when the owner declines its mapping", async () => {
     const mapping = [{ from: "Hero.subtitle", to: null, why: "dropped as as-is" }];
     const c = cms({

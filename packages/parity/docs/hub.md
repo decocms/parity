@@ -572,7 +572,8 @@ resetAt?}` event:
   its status: the page loop's measurement closes it.
 - A field split, renamed or dropped: with `decisions: delegated`, `cms-writer` writes the conservative mapping and each
   is a `decision` event with `delegated: true`; with `owner`, that page parks `content: mapping <page>` (answer
-  `write` or `leave`) and the others go on. The step then ends `waiting` on it.
+  `write` or `leave`) and the others go on, also when the agent wrote the mapping without waiting: the page is `held`,
+  and the question says it is on the branch already. The step then ends `waiting` on it.
 - `limited`: the account's usage limit. The run router waits for the reset (or probes after 30 minutes), as it does
   for porting; it is never counted as a failure.
 

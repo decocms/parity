@@ -17,7 +17,8 @@
  *     answered `write` to the one question that asks. A missing credential or a login only a person can do parks one
  *     question for the whole step, never one per page.
  *   - A field split, renamed or dropped: `decisions: delegated` writes the conservative mapping and logs each as a
- *     delegated `decision`; `owner` parks that page's mapping, writes nothing for it, and the other pages go on.
+ *     delegated `decision`; `owner` parks that page's mapping, also when the agent wrote it anyway, and the other
+ *     pages go on.
  *   - A page confirmed by the read back is never dispatched again; a dispatch with no record after it (killed) is
  *     told so, and diffs before it pushes. A page that failed twice is left `code` with its reason.
  *   - A written page keeps its status: `done` without a measurement is a person's decision to the run router
@@ -466,18 +467,25 @@ export async function runContent(
         return loginQuestion(a.blocked ?? a.signal);
       }
       const mapping = a.mapping ?? [];
-      if (!a.ok && mapping.length && state.autonomy?.decisions !== "delegated" && !approved) {
+      // Whatever `ok` says: an agent that wrote a mapping nobody approved took the owner's decision, and a `written`
+      // page is never looked at again.
+      if (mapping.length && state.autonomy?.decisions !== "delegated" && !approved) {
+        const onBranch = a.commit
+          ? ` cms-writer wrote it without waiting: it is already on the branch ${branch} (entry ${a.entry ?? "not said"}, commit ${a.commit}), and "leave" does not take it back, so restore that entry before the branch is published.`
+          : "";
         const q = parkQuestion(dir, {
           kind: "judgement",
           phase: "content",
-          question: `The content of ${path} needs fields mapped that the target names differently, and decisions are the owner's: ${mapping.map((m) => `${m.from} → ${m.to ?? "(no field)"} (${m.why})`).join("; ")}. Answer "write" to write this mapping, or "leave" to leave this page's content out (the page stays code).`,
+          question: `The content of ${path} needs fields mapped that the target names differently, and decisions are the owner's: ${mapping.map((m) => `${m.from} → ${m.to ?? "(no field)"} (${m.why})`).join("; ")}.${onBranch} Answer "write" to write this mapping, or "leave" to leave this page's content out (the page stays code).`,
           options: ["write", "leave"],
           applied: "blocked",
           blocks: mappingOf(path),
         });
         if (!q.ok) return failed(`the question could not be parked: ${q.error}`);
         held.push(q.value);
-        pageEnd("held", "the field mapping waits for the owner", { question: q.value.id });
+        pageEnd("held", "the field mapping waits for the owner", {
+          ...{ question: q.value.id, entry: a.entry, commit: a.commit },
+        });
         leaveCode([path]);
         continue;
       }
