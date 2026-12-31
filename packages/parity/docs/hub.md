@@ -72,7 +72,15 @@ One server, two faces:
     its words, is one click away ("Ver o motivo técnico").
   - **How much is done**: the store's % from the inventory (`GET /api/inventory`, each page kind once), pages
     ready, the score of record and the estimate, and a table of page kinds: routes, % migrated, parity score
-    (the lowest of its templates), next step. No inventory and no plan: not drawn.
+    (the lowest of its templates), next step. No inventory and no plan: not drawn. A kind whose score leaves a
+    section out because its app was left out says so under its name ("a nota não cobre: …"). Below the table,
+    **Apps da loja**: each app, whose it is (da VTEX, de terceiro, da própria loja), where it shows, its decision
+    and who made it ("sugestão do hub" apart from "decidido por você"), and why in plain words. A block tree
+    not read reads "Os apps não foram lidos", never an empty list. In the loopback cockpit (`writes`) and,
+    on the hub, for its admin, each row has **Mudar**: `POST /api/inventory/app {app, decision, reason}` (on the
+    hub `x-parity-admin`, 403 without it), written as the owner's (never `delegated`); `leave-out` needs the
+    reason. Porting skips a pending component whose own app the owner left out, and takes it back to `pending`
+    when that decision changes: both when porting starts, so a change during it holds from the next start.
   - **Now** (agents and workers) while it runs, then **Custo e tempo** (`/api/time`, and `/api/cost` where the
     hub has it: a total with a part unpriced is "pelo menos"). A panel with nothing to say is not drawn.
   - **Detalhes**, closed and mounted only when opened: the go-live checklist, the contract item by item in
@@ -327,7 +335,9 @@ the list, which is what the MCP App's first view shows.
 One screen (the home's **+ Nova migração**, or **+ Nova** in a migration's bar; on a hub with no migration it is
 `/` itself, for whoever may start one), top to bottom:
 
-1. **Qual loja?** One field. Typing a name lists matches from the site directories; picking one, pasting an address
+1. **Qual loja?** One field. When the organization configured [its own list of stores](#the-organizations-list-of-stores-1068),
+   those stores show first, under **Da sua lista**, as soon as the field has focus, and narrow as the person types;
+   a list that failed is said in one quiet line under the field and nothing else changes. Typing a name lists matches from the site directories; picking one, pasting an address
    or pressing Enter runs `detect` at once and shows one line (platform, commerce, account, who owns login and
    checkout, sitemap URLs) with its evidence behind **detalhes**. An answer that arrives after the person changed
    the store is dropped. A failed read says why and asks for the platform. Below it, the current store's repository:
@@ -383,6 +393,50 @@ Without sign-in the admin token is asked once, in the bar, when the page does no
 that opened [the one-time address](#the-admins-browser-on-this-machine). The page reads the one the
 chat or the settings left in the tab, and never writes it anywhere: the compared sites' panes share the hub's origin. `--launch-root` sets where
 migrations are created (default `~/migrations`).
+
+### The organization's list of stores (#1068)
+
+A hub owner often keeps the stores they work with somewhere else: a CRM, a pipeline, a spreadsheet behind an
+endpoint. An admin of the organization points the hub at it in **Configurações** (in **Credenciais** with sign-in,
+in **Hub** without it), and the form offers those stores before anything is typed. It is off until configured, one
+per organization, and nothing changes for a hub without one: `GET /api/store-source/rows` answers
+`{"configured": false}` and no other route answers differently.
+
+| Shape | The hub calls |
+| --- | --- |
+| `json` | `GET <url>` with `authorization: Bearer <credential>`; the answer is a JSON list of `{name, url, platform?, status?, logo?}` |
+| `mcp` | the server at `<url>` over streamable HTTP (`initialize`, then `tools/call` of `tool` with the fixed `args`), with the same header; the tool's `structuredContent`, or its first text block as JSON |
+
+Either can carry a field map (`list`, `name`, `url`, `platform`, `status`, `logo`; `a.b` for a field inside another),
+because every source names them its own way: `{"list": "results", "name": "title", "url": "site.domain"}`. Without
+`list` the answer is the list itself, or the only list in it.
+
+| Route | Who | Does |
+| --- | --- | --- |
+| `GET /api/store-source/rows` | anyone of the organization (without sign-in, the hub token) | the rows, from a copy kept 5 minutes per organization (a failure, 30 s): `{configured: true, rows, error?}` |
+| `GET /api/store-source` | an admin of the organization (without sign-in, the admin token) | the configuration, with `hasCredential` and never the credential |
+| `PUT /api/store-source` | the same | saves `{enabled, shape, url, tool?, args?, map?, credential?}`, all or nothing. No `credential` keeps the stored one only while the address keeps its origin; `credential: null` drops it |
+| `DELETE /api/store-source` | the same | removes the configuration and the credential |
+| `POST /api/store-source/test` | the same | reads the saved source now: `{found, dropped, sample}` or `{found: 0, error}` |
+
+What the hub enforces, in `src/server/store-source.ts`:
+
+- **The address.** `https` only. A private, loopback or link-local address, as written or as resolved, and a
+  `.local` name are refused, except on a hub without sign-in that listens on loopback, where `http` to loopback is also
+  accepted. A redirect is followed only to the same origin and only for a GET. The resolve-then-fetch check leaves the
+  DNS-rebinding window that the notifier also has.
+- **The call.** 6 s for the whole read, at most 2 MB of answer and 1000 rows.
+- **The credential** is sealed in the organizations' credential box (`<accounts>/.orgs/<sha256 of the org>/.store-source.json`;
+  without sign-in `<accounts>/.store-source.json`) and leaves the hub only in that header. Errors are a fixed sentence
+  (`HTTP 500`, `não respondeu em 6 s`, `a resposta não tem uma lista de lojas`…), never the upstream's text, which could
+  echo it.
+- **The rows are data.** Each address becomes an origin (a row with no public address is dropped and counted); name,
+  platform and state become one line without control or direction characters, bounded to 120 and 40 characters. A row
+  the person picks fills the store exactly as a typed one does, and starts the same reading; nothing else of the list
+  reaches a run or an agent's prompt. `logo` is kept only as an `https` address and is not drawn: the hub's page loads
+  no image from another origin.
+- **Isolation.** The organization is the session's, never a value in the request: another organization's member reads
+  `{"configured": false}`, the same bytes as a hub with no list, and its admin sees an empty configuration.
 
 ### Who conducts a launch (#907)
 
@@ -502,12 +556,17 @@ porting (`porting`, `migrate-script`, `build-green` and the fix loop's phases): 
 - `failed` (nothing read, the structure of most pages not recognised, no URL) is tried once more; a second failure
   parks `run: inventory` with the last reason when the run reaches the plan, triage or porting, never earlier: the
   setup does not need it. A failed try keeps the last good `inventory.json`.
-- Each try ends with `inventory-end {status, reason, routes?, templates?, sections?, attention?, left?}`
+- After a try that wrote `inventory.json`, the apps nothing could classify (#1067, `docs/cli.md`) go into ONE
+  question for the store (`q-inventory-apps-<n>`, judgement), not one per app; a question already open is left
+  as it is. Under `autonomy.decisions: "delegated"` they are decided `port` instead, each a `decision` event and
+  a `state.decisions` entry with `delegated: true`. The end carries `apps: {asked? | open? | decided? | error?}`.
+- Each try ends with `inventory-end {status, reason, routes?, templates?, sections?, attention?, left?, apps?}`
   (`inventory-start {prod}` before it reads), and the router's decisions about it are in the step ledger like
   any step's. It makes no model call.
 
-`GET /m/<id>/api/inventory` (and the `INVENTORY` tool) returns `{inventory, progress}`: the inventory as written
-and `parity inventory --progress`'s figures (`docs/cli.md`). `inventory: null` = never run;
+`GET /m/<id>/api/inventory` (and the `INVENTORY` tool) returns `{inventory, progress, apps}`: the inventory as written,
+`parity inventory --progress`'s figures (`docs/cli.md`) and each app with its decision (`state: read | not-read |
+no-inventory`, `apps[]` with `decision`, `by`, `why`, `how`, `excludes`, and `undecided`). `inventory: null` = never run;
 `progress.measured: false` = not measured. A template no plan page stands for is in `progress.uncovered`: the
 plan must cover the inventory. So the `plan` step asks the capture (`--pages`) for one page of each template in
 the route scope; one left with no page (it did not load) is in `plan-end`'s `uncovered: [{template, page}]`.

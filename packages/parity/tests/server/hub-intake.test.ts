@@ -281,3 +281,34 @@ describe("hub: raising the round budget", () => {
     }
   });
 });
+
+describe("hub: deciding a store's app (#1067)", () => {
+  it("is the owner's: 403 without the admin token, a reason to leave out, and kept beside the rest of the state", async () => {
+    const tmp = makeTmpDir("hub-apps-");
+    const dir = join(tmp.path, ".parity");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "migration.json");
+    writeFileSync(file, JSON.stringify({ round: 3 }));
+    const footer = { vendor: "acme", name: "footer", major: 1, origin: "own", sections: [], pages: ["/"], evidence: [] };
+    writeFileSync(join(dir, "inventory.json"), JSON.stringify({ sections: [], templates: [], apps: [footer], appsRead: { state: "read" } }));
+    const h = await startHub({ port: 0, token: TOKEN, uiDir: "", adminToken: ADMIN, migrations: [{ id: "alpha", dir }] });
+    const post = (body: unknown, admin?: string) =>
+      fetch(`${h.url}/api/inventory/app`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", ...(admin ? { "x-parity-admin": admin } : {}) },
+        body: JSON.stringify(body),
+      });
+    const out = { app: "acme.footer@1.x", decision: "leave-out" };
+    try {
+      expect((await post({ ...out, reason: "r" })).status).toBe(403);
+      expect((await post(out, ADMIN)).status).toBe(400);
+      expect((await post({ ...out, app: "acme.gone@1.x", reason: "r" }, ADMIN)).status).toBe(400);
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ round: 3 });
+      expect((await post({ ...out, reason: "retired" }, ADMIN)).status).toBe(200);
+      expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ round: 3, decisions: [{ ...out, why: "retired", delegated: false, by: "hub" }] });
+    } finally {
+      await h.close();
+      tmp.cleanup();
+    }
+  });
+});

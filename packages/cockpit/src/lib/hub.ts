@@ -23,6 +23,7 @@ import type { UsageSummary } from "../../../parity/src/llm/usage.ts";
 import type { AgentsReport } from "../../../parity/src/timeline/agents.ts";
 import type { Coverage, CoverageRow } from "../../../parity/src/migrate/coverage.ts";
 import type { Inventory, InventoryProgress, TemplateProgress } from "../../../parity/src/migrate/inventory.ts";
+import type { AppRow, AppsView } from "../../../parity/src/migrate/app-decisions.ts";
 import type { CellState, ScenarioCell, ScenarioMatrix } from "../../../parity/src/hub/scenarios.ts";
 import type { ChecklistView } from "../../../parity/src/qa/checklist.ts";
 import type { LoopView } from "./loop.ts";
@@ -336,6 +337,22 @@ export async function waiveCoveragePage(path: string, reason: string): Promise<{
     return { error: (err as Error).message };
   }
 }
+/** The owner's decision on one app (`POST /api/inventory/app`): the local cockpit takes it as is, the hub with the admin token. */
+export async function decideApp(app: string, decision: string, reason: string, admin = ""): Promise<{ ok: true } | { error: string }> {
+  if (source().kind !== "http") return { error: "decisions happen in the local cockpit, not inside a host" };
+  try {
+    const r = await hubFetch(`${base()}/api/inventory/app`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(admin && admin !== "session" ? { "x-parity-admin": admin } : {}) },
+      body: JSON.stringify({ app, decision, reason }),
+    });
+    if (r.ok) return { ok: true };
+    const b = await r.json().catch(() => null);
+    return { error: b?.error ?? `HTTP ${r.status}` };
+  } catch (err) {
+    return { error: (err as Error).message };
+  }
+}
 /** A candidate preview the hub found running (or just stopped); see src/hub/previews.ts. */
 export interface Preview {
   id: string;
@@ -412,7 +429,9 @@ export const loadTools = () => get<ToolsReport>("/api/tools");
 
 /** `GET /api/inventory` (#1066): `inventory: null` = never run; `progress.measured: false` = not measured. */
 export type { Inventory, InventoryProgress, TemplateProgress };
-export const loadInventory = () => get<{ inventory: Inventory | null; progress: InventoryProgress }>("/api/inventory");
+/** `apps` (#1067): absent from a hub older than the apps; `state: "not-read"` is never "no apps". */
+export type { AppRow, AppsView };
+export const loadInventory = () => get<{ inventory: Inventory | null; progress: InventoryProgress; apps?: AppsView }>("/api/inventory");
 
 /**
  * `GET /api/cost` (#1072), only the fields the first screen reads. A hub without the route answers nothing, and the
@@ -820,6 +839,51 @@ async function intakeCall<T>(path: string, body?: unknown, admin?: string): Prom
 }
 export const intakeCapabilities = () => intakeCall<Capabilities>("capabilities");
 export const intakeSites = (q: string) => intakeCall<{ entries: SiteEntry[] }>(`sites?q=${encodeURIComponent(q)}`);
+
+// ── The organization's own list of stores (store-source.ts) ─────────────────────────────────────
+/** One store of the list, as the hub validated it: `url` is an origin, the text is one bounded line. */
+export interface StoreRow {
+  name: string;
+  url: string;
+  host: string;
+  platform?: string;
+  status?: string;
+  logo?: string;
+}
+/** What the form reads. `configured: false` for no list, one turned off, and any failure to ask. */
+export type StoreRows = { configured: false } | { configured: true; rows: StoreRow[]; error?: string };
+export async function loadStoreRows(): Promise<StoreRows> {
+  try {
+    const r = await hubFetch("/api/store-source/rows");
+    return r.ok ? ((await r.json()) as StoreRows) : { configured: false };
+  } catch {
+    return { configured: false };
+  }
+}
+export interface StoreSourceFields {
+  enabled: boolean;
+  shape: "json" | "mcp";
+  url: string;
+  tool?: string;
+  args?: Record<string, unknown>;
+  map?: Partial<Record<"list" | "name" | "url" | "platform" | "status" | "logo", string>>;
+}
+/** The settings screen's view: never the credential, only whether one is kept. */
+export type StoreSourceView = { configured: false; persisted: boolean; canWrite?: boolean } | ({ configured: true; persisted: boolean; hasCredential: boolean; updatedAt: string; canWrite?: boolean } & StoreSourceFields);
+/** The admin's calls: GET, PUT (fields, and `credential` to replace it or null to drop it), DELETE, and the test. */
+export async function storeSourceCall<T = StoreSourceView>(admin: string, method: "GET" | "PUT" | "DELETE" | "POST", body?: unknown): Promise<T | { error: string }> {
+  try {
+    const r = await hubFetch(method === "POST" ? "/api/store-source/test" : "/api/store-source", {
+      method,
+      headers: { "content-type": "application/json", "x-parity-admin": admin },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const j = await r.json().catch(() => ({}));
+    return r.ok ? (j as T) : { error: (j as { error?: string }).error ?? `HTTP ${r.status}` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
 /** `hasRepo`: the form's own field. Without the code there is no store access to ask about; with it, the hub is told only what the person said. */
 export const intakeDetect = (url: string, hasRepo: boolean) => intakeCall<Detection>(`detect?url=${encodeURIComponent(url)}&repo=${hasRepo ? "yes" : "none&config=none"}`);
 export const intakeTargets = () => intakeCall<TargetInfo[]>("targets");

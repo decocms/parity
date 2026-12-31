@@ -46,6 +46,7 @@ import { type ChatFetch, type ChatWatched, chatClient, chatSay, chatConfig, firs
 import { wakeSession } from "../task/wake.ts";
 import { SUBSCRIPTION_REFUSED, createAccounts, createOrgAccounts } from "./hub-accounts.ts";
 import { relayDoor, workerDoor } from "./hub-workers.ts";
+import { createStoreSources } from "./store-source.ts";
 import { type Logins, createLogins } from "./hub-login.ts";
 import type { ToolKind } from "./org-tools.ts";
 import { type Given, SETTING_KEYS, type SettingKey, createSettings } from "./hub-settings.ts";
@@ -156,6 +157,9 @@ export interface HubOptions {
   credentialsKeyFile?: string;
   /** Test seam: the calls to Anthropic that check a credential. */
   accountsFetch?: typeof fetch;
+  /** Test seams: the calls to an organization's list of stores (store-source.ts), and how its host resolves. */
+  storeSourceFetch?: typeof fetch;
+  storeSourceLookup?: (host: string) => Promise<Array<{ address: string }>>;
   /** Tests swap the `claude setup-token` runner. */
   logins?: Logins;
   /** Where "Usar nesta máquina" writes this host's machine credential (0600); `parity hub` sets `~/.config/parity/machine-token`. */
@@ -905,6 +909,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (ap) return accountsRoute(req, res, ap[1], ap[2]);
     const op = /^\/api\/org-accounts(?:\/(github|vtex-cms|nuvemshop))?(?:\/(accounts|login|import|probe)(?:\/([\w.-]+))?)?$/.exec(path);
     if (op) return orgAccountsRoute(req, res, op[1] as ToolKind | undefined, op[2], op[3]);
+    const ssp = /^\/api\/store-source(?:\/(test|rows))?$/.exec(path);
+    if (ssp) return storeSourceRoute(req, res, ssp[1] as "test" | "rows" | undefined);
     // The wizard asks before any migration exists, and the machine is one for all of them.
     if (path === "/api/capacity" && req.method === "GET" && !view.only) return sendJson(res, 200, capacityView(process.cwd()));
     if (path.startsWith("/api/intake/")) return intake(req, res, path, url);
@@ -1158,6 +1164,10 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   const accounts = createAccounts({ dir: opts.accountsDir, localCredentialFile: opts.localCredentialFile });
   const orgAccounts = createOrgAccounts({ dir: opts.accountsDir, key: opts.credentialsKey, keyFile: opts.credentialsKeyFile, probeFetch: opts.accountsFetch });
   const locked = signIn ? orgAccounts.problem() : null;
+  // Without sign-in the hub is the one organization (""), and a private address is only allowed when it also listens on loopback.
+  const storeSources = createStoreSources({ dir: opts.accountsDir, box: orgAccounts.box, local: !signIn && isLoopback(host), fetch: opts.storeSourceFetch, lookup: opts.storeSourceLookup });
+  /** Whose list a request reads: its session's organization, the hub's own without sign-in, nobody's otherwise. */
+  const sourceOrg = (req: IncomingMessage): string | undefined => (signIn ? people.get(req)?.org.id : "");
   if (locked) console.error(`hub: ${locked} (docs/hub.md, "Claude credentials per organization")`);
   /**
    * The local worker runs every organization's agents and the code they write as this hub's OS user, which can open
@@ -1315,6 +1325,44 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       r = store.addAccount(body);
     }
     return sendJson(res, r.status, r.status === 200 ? { ...view(), ...r.body } : r.body);
+  }
+
+  /**
+   * The organization's list of stores (store-source.ts): only its admins see or change how it is reached; its members
+   * only see the rows, in the form. The organization is the session's, so another's source is not even named here.
+   */
+  async function storeSourceRoute(req: IncomingMessage, res: ServerResponse, sub: "test" | "rows" | undefined) {
+    const org = sourceOrg(req);
+    const method = req.method ?? "GET";
+    // The form's read, for anyone of the organization: the rows, or `{configured: false}`, the same with no source at all.
+    // Not under /api/intake/, which is the operator's: the rows are the organization's, whoever opens the form.
+    if (sub === "rows") {
+      if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
+      return sendJson(res, 200, org === undefined ? { configured: false } : await storeSources.forForm(org));
+    }
+    if (org === undefined) return sendJson(res, 404, { error: "not found" });
+    const test = sub === "test";
+    if (test ? method !== "POST" : !["GET", "PUT", "DELETE"].includes(method)) return sendJson(res, 405, { error: "method not allowed" });
+    if (!adminOn(req)) return sendJson(res, 403, { error: "changing settings is off: give the hub an admin token" });
+    if (!isAdmin(req)) return sendJson(res, 403, { error: signIn ? "só administradores fazem isto: sua conta acompanha a migração" : "the admin token is required (x-parity-admin)" });
+    const view = () => ({ ...storeSources.view(org), canWrite: true });
+    if (test) {
+      const r = await storeSources.test(org);
+      return sendJson(res, r.status, r.body);
+    }
+    if (method === "GET") return sendJson(res, 200, view());
+    if (method === "DELETE") {
+      storeSources.remove(org);
+      return sendJson(res, 200, view());
+    }
+    let body: unknown;
+    try {
+      body = JSON.parse((await readBody(req)) || "{}");
+    } catch {
+      return sendJson(res, 400, { error: "the body must be JSON" });
+    }
+    const r = storeSources.save(org, body);
+    return r.error ? sendJson(res, r.status, { error: r.error }) : sendJson(res, 200, view());
   }
 
   /** What the settings page may see: where each key stands, never a secret's value. */

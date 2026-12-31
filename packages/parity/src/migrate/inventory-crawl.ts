@@ -33,6 +33,7 @@ import {
   blockedPage,
   buildInventory,
   readStructure,
+  thirdPartyHosts,
   unrecognised,
 } from "./inventory.ts";
 import { classifyLiveStack } from "./sources/classify.ts";
@@ -286,7 +287,14 @@ export async function crawlInventory(o: CrawlOptions, deps: CrawlDeps = {}): Pro
       unknown++;
       if (stack === "unknown") stack = classifyLiveStack(html).frontend;
     }
-    reads.set(path, { status: r.status, ...(why ? { notRead: why } : { structure }) });
+    // The hosts are read from the same HTML here, where the store's host is known: no second request.
+    const hosts = why ? [] : thirdPartyHosts(html, base.hostname);
+    reads.set(path, {
+      status: r.status,
+      ...(why
+        ? { notRead: why }
+        : { structure: hosts.length ? { ...structure, hosts } : structure }),
+    });
     for (const l of extractSameOriginLinks(visible, url)) {
       // A header or footer link is the store's navigation, on whichever page; a link in the body was crawled.
       add(l.path, l.zone === "content" ? "crawl" : "nav", path);

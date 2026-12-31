@@ -3343,7 +3343,27 @@ before any triage (#1066). Deterministic and model-free: plain GETs of the serve
   top of a page is not listed.
 - **Apps**: one row per `vendor.name@major`, `origin` `native` / `own` (the store's account) /
   `third-party`, `sections` (where it is used, nested blocks included: a section id, or a platform slot such as
-  `$after_pixels` for a tag manager), `templates`, and `decision: null`. Deciding is the next slice (#1067).
+  `$after_pixels` for a tag manager), `templates`, `pages` (the first five read that show it), `evidence` (the
+  block that names it, the script or address it loads) and `hosts` (`{host, kind: script | endpoint, url}`: each
+  `<script src>` and each absolute address inside an inline script, off the store's registrable domain and off
+  the platform's own CDN). A host whose name carries an app's vendor joins that app; any other is a
+  `third-party` app of its own, named by its registrable domain and with no `major` (a tag, a chat with no
+  block). `appsRead: {state: read | not-read, why?}` says whether a block tree was in any page read:
+  `not-read` is **not** "no apps", and the text says `block tree NOT READ`. `decision` stays `null` in the file:
+  decisions are below.
+- **App decisions** (#1067): `reuse` (the new site calls the same service), `port` (rebuild it) or `leave-out`
+  (needs a reason). Recorded like a coverage waiver, a `decision` event plus a `state.decisions` entry with
+  `surface: "app"`, `app`, `decision`, `why`, `delegated`; the answer to the apps question counts too. A
+  decision nobody recorded is a **suggestion**, computed on read and shown as one: native = the target's own
+  section (named, on a FastStore target) or `port`; a third party with a script or endpoint = `reuse` with
+  `how` (the script or endpoint production loads, public ids included); own = `port`. The hub never suggests
+  `leave-out`. An app nothing classifies (a third party with no host seen) is undecided: the hub's inventory
+  step parks ONE question for the store listing them (`q-inventory-apps-<n>`, answered with one word for all or
+  `<app>=<decision>: <reason>` per line), or, under `autonomy.decisions: "delegated"`, decides `port` and records
+  it `delegated: true`. A delegated `leave-out` is refused. The text and `--json` (`apps`) list each app with
+  its decision and who made it (`owner`, `delegated`, `suggested`, or undecided). A porter's brief for a
+  component from an app names it and its decision: `reuse` is integrated from its script or endpoint, never
+  copied from its rendered markup.
 - **Attention**: `landing` (no storefront kind), `orphan` (a landing or content page in the sitemap that none
   of the pages read links to; products and categories are not judged, since this reads one level of
   listings), `unlisted` (linked, not in the sitemap), `redirect`, `error` (4xx/5xx or a soft 404, with who
@@ -3371,6 +3391,14 @@ thousands of routes would make the store's number the product page's). Each temp
 parity score of a plan page standing for it, or "not measured". A template no plan page stands for is
 listed under `uncovered`: an open item. Plan rows naming no section the inventory saw are `stale`. No
 inventory or no plan prints "not measured" and exits 2, never 0% or 100%.
+
+A section whose app is `leave-out` is **left out** too (`status: "app left out"`, the app's reason), and only a
+section the app ships itself: an app nested in a row other apps share leaves nothing out. Its score is read
+without the findings that name the section (a critical one still counts), and the template says so in
+`notCovered: [{section, app, why}]` and in the text (`does not cover: footer#main (app acme.footer@1.x: …)`).
+`parity run` does the same: the left-out sections are accepted like an `as-is` row (out of the headline, in
+`rawScore`), the report carries `notCovered` (additive) and the score line is followed by the same
+`does not cover:` line.
 
 ## `parity inventory --kind` — what is on the page, not what it costs
 

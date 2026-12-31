@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **QA lists every defect in one pass, and the fixer reads the whole of each.** On a real run one card was refused
+  four times, each for one new defect, with a build, a review and a QA between them. QA now goes through every
+  viewport and every page a shared change reaches before it answers; a verdict that names a defect goes to the fixer
+  even when another part could not be measured, instead of running QA again; and a refusal's reasons are kept to 800
+  characters, not 200, which cut them before they said what to change.
 * **No push while GitHub Actions are on.** When the hub cannot switch the target repository's Actions off, the run now
   stops before the first push and asks; it used to ask and go on, spending the organization's minutes.
 * **Go-live for a migration that lands on the default branch.** It failed with "there is no PR to open"; it now opens
@@ -26,6 +31,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   organization (`org`) and an expiry (`expiresInDays`), both optional. Events say which worker did each task
   (`worker`, `workerKind: joined`), additive. See docs/hub.md, "Workers that join".
 
+* **The new-migration form suggests stores from a list the organization keeps elsewhere (#1068).** An admin of the
+  organization points the hub at it in Configurações (an HTTPS address that answers JSON, or one tool of an MCP server,
+  with a credential and, when the list names its fields its own way, a field map), tests it ("Encontrou 42 lojas")
+  and can turn it off. The form shows those stores above the other suggestions before anything is typed and narrows
+  them as the person types. The hub reads the list itself with a timeout, a size limit and a row cap, keeps the
+  answer for five minutes, and never sends the credential to the browser. Another organization sees neither the
+  stores nor that a list exists, and a hub with no list behaves as before. New routes: `GET /api/store-source/rows`,
+  `GET|PUT|DELETE /api/store-source`, `POST /api/store-source/test`.
+
+* **One decision for each app of a VTEX IO store, and sections from a left-out app out of the score (#1067).**
+  The inventory now lists, per app, the pages it shows on, the evidence (the block that names it, the script or
+  public endpoint its pages load) and the hosts it loads from; a third-party script with no block is an app of its
+  own, and a store whose block tree was not read says "not read", never "no apps". Each app has a decision:
+  `reuse`, `port` or `leave-out` (with a reason), recorded like a coverage waiver (`state.decisions` and a
+  `decision` event, `surface: "app"`). Undecided apps get a suggestion by kind (native: the target's section or
+  port; a third party with a script: reuse; the store's own: port), and the ones nothing classifies become one
+  question for the whole store, or are decided `port` under a delegation. A porter's brief names the app a
+  component comes from and its decision: a reused service is integrated from its script or endpoint, never copied
+  from its markup. A section whose app is left out leaves the page's score, and the score says what it does not
+  cover: in `parity run`'s text and report (`notCovered`), in `parity inventory --progress` and on the hub's page
+  row. The hub lists the apps with their decisions in Portuguese, and the owner changes one there (the
+  admin token) or in the local cockpit. A component whose own app the owner left out gets no porter.
 * **A card's agents start from what its earlier agents read and measured (#1081).** On one card of a real run,
   its agents read the same 45 files 150 times and fetched one production address 32 times. Each dispatch of a card
   now gets a section, under 6,000 characters, that code builds without a model call. Reviewer, security, QA and a

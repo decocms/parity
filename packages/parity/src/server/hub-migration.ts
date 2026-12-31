@@ -22,6 +22,7 @@ import { readToolUsage } from "../commands/tools.ts";
 import { capacityView, milestonesReport } from "../hub/milestones.ts";
 import { readiness } from "../hub/readiness.ts";
 import { routesPreviewFor, routesScopeView } from "../commands/routes.ts";
+import { decideApp } from "../migrate/app-decisions.ts";
 import { loadCoverage } from "../migrate/coverage.ts";
 import { inventoryView } from "../hub/inventory-step.ts";
 import { capabilitiesView, previewCapabilities, writeCapabilities } from "../scope/capabilities.ts";
@@ -246,6 +247,21 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
       const r = requestBudget(opts.dir, body.fixRounds, body.reason, "hub");
       if (!r.ok) return sendJson(res, 400, { error: r.error });
       return sendJson(res, 200, { ok: true, id: r.id, fixRounds: r.fixRounds, wake: wakeSession(opts.dir) });
+    }
+    // An app's decision (#1067) is the owner's, like the budget: the admin token, never the hub token.
+    if (path === "/api/inventory/app" && req.method === "POST") {
+      if (!admin) return sendJson(res, 403, { error: "the admin token is required to decide an app (x-parity-admin)" });
+      if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) {
+        return sendJson(res, 415, { error: "content-type must be application/json" });
+      }
+      try {
+        const body = JSON.parse((await readBody(req)) || "{}") as Record<string, unknown>;
+        const why = typeof body.reason === "string" ? body.reason : undefined;
+        const how = typeof body.how === "string" ? body.how : undefined;
+        return sendJson(res, 200, decideApp(opts.dir, String(body.app ?? ""), String(body.decision ?? ""), { why, how, delegated: false, by: "hub" }));
+      } catch (e) {
+        return sendJson(res, 400, { error: (e as Error).message });
+      }
     }
     // The run contract (#966 a): read with the hub token like every read; confirmed once, by the owner. With
     // sign-in `admin` is a person with the organization's owner or admin role, and `by` is who they are;

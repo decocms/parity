@@ -45,6 +45,7 @@ const WRITES = [
   "/api/claude-accounts/",
   "/api/contract/confirm",
   "/api/coverage/waive",
+  "/api/inventory/app",
   "/api/loop/page",
   "/api/loop/run/pause",
   "/api/loop/run/start",

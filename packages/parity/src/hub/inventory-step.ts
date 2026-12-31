@@ -12,6 +12,13 @@
  */
 import { join, resolve } from "node:path";
 import { emitEvent } from "../events.ts";
+import {
+  type AppsView,
+  appLeaveOutRules,
+  appsView,
+  notCoveredBy,
+  settleUndecidedApps,
+} from "../migrate/app-decisions.ts";
 import { type CrawlDeps, type CrawlResult, crawlInventory } from "../migrate/inventory-crawl.ts";
 import {
   type Inventory,
@@ -37,6 +44,8 @@ export type InventoryOutcome =
       /** Partial only: the bound that stopped it, and the requests it left. */
       left?: number;
       reason: string;
+      /** The undecided apps: the question asked (or already open), or what the delegation decided. */
+      apps?: { asked?: string; open?: string; decided?: string[]; error?: string };
     }
   | { status: "skipped" | "failed"; reason: string };
 
@@ -103,7 +112,16 @@ export async function runInventory(
   }
   if (!r.ok) return end({ status: "failed", reason: r.error });
   saveInventory(dir, r.inventory);
-  return end(outcomeOf(r.inventory));
+  // The apps nothing could classify: one question for the store, or decided under a delegation (#1067).
+  // A question that cannot be parked does not undo the inventory: the apps stay undecided, and said.
+  let apps: ReturnType<typeof settleUndecidedApps> | { error: string };
+  try {
+    apps = settleUndecidedApps(dir, appsView(dir, r.inventory));
+  } catch (e) {
+    apps = { error: (e as Error).message };
+  }
+  const out = outcomeOf(r.inventory);
+  return end(Object.keys(apps).length && "routes" in out ? { ...out, apps } : out);
 }
 
 export function outcomeOf(inv: Inventory): InventoryOutcome {
@@ -128,7 +146,7 @@ export function outcomeOf(inv: Inventory): InventoryOutcome {
 export function inventoryView(
   dir: string,
   output = defaultOutput(dir),
-): { inventory: Inventory | null; progress: InventoryProgress } {
+): { inventory: Inventory | null; progress: InventoryProgress; apps: AppsView } {
   const inv = loadInventory(dir);
   let plan: ReturnType<typeof loadPlan> = null;
   try {
@@ -137,6 +155,14 @@ export function inventoryView(
     /* a plan that does not parse measures nothing: said as "no plan" below */
   }
   const paths = plan?.pages.map((p) => p.path) ?? [];
-  const scores = inv && paths.length ? pageScoresOfRecord(dir, output, paths) : new Map();
-  return { inventory: inv, progress: inventoryProgress(inv, plan, scores) };
+  const apps = appsView(dir, inv);
+  const scores =
+    inv && paths.length
+      ? pageScoresOfRecord(dir, output, paths, undefined, appLeaveOutRules(apps))
+      : new Map();
+  return {
+    inventory: inv,
+    progress: inventoryProgress(inv, plan, scores, notCoveredBy(apps)),
+    apps,
+  };
 }
