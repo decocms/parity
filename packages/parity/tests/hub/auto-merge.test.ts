@@ -309,6 +309,50 @@ describe("hubMerge", () => {
     });
   });
 
+  describe("porting's batch: QA follows on the page, said at the caller", () => {
+    const noQa = passed.filter((v) => v.step !== "qa");
+    it("merges without QA only when the caller names the pages QA judges next", async () => {
+      const r = await hubMerge(
+        {
+          dir,
+          state: state(),
+          pr: 7,
+          prRepo: "acme/store",
+          verdicts: noQa,
+          what: "porting batch port-1",
+          qaFollowsOn: ["/"],
+        },
+        merger(),
+        clock,
+      );
+      expect(r.status).toBe("merged");
+      expect(readEvents(dir).find((e) => e.type === "hub-merged")).toMatchObject({
+        qa: "QA follows on the page",
+        pages: ["/"],
+      });
+    });
+
+    it("never a general relaxation: no pages named, or none at all, is a refusal for want of QA", async () => {
+      for (const qaFollowsOn of [undefined, []]) {
+        const r = await hubMerge(
+          {
+            dir,
+            state: state(),
+            pr: 7,
+            prRepo: "acme/store",
+            verdicts: noQa,
+            what: "x",
+            qaFollowsOn,
+          },
+          merger(),
+          clock,
+        );
+        expect("reason" in r && r.reason).toMatch(/there is no QA verdict/);
+      }
+      expect(merged).toEqual([]);
+    });
+  });
+
   describe("leaves it to a person, as before, with no event", () => {
     it("a contract confirmed before the setting existed", async () => {
       const r = await ask({ st: state(null) });

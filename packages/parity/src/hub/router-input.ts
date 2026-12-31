@@ -3,13 +3,13 @@
  * Apart from `router.ts` so the decision stays a pure function that a replay can feed by hand.
  */
 import { join, resolve } from "node:path";
+import { judgedNothing } from "../agent-runtime/parity-result.mjs";
 import { CAPACITY_DEFAULTS } from "../commands/capacity-tolerances.ts";
 import type { CapacityReport } from "../commands/capacity.ts";
 import { stagnation } from "../commands/loop.ts";
 import { loadMilestones } from "../commands/milestones.ts";
 import { findGate, recorded } from "../commands/route.ts";
 import { oneLine } from "../commands/summary.ts";
-import { judgedNothing } from "../agent-runtime/parity-result.mjs";
 import type { MigrationEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { issuesOn, pageScoresOfRecord } from "../migrate/page-score.ts";
@@ -320,6 +320,7 @@ export function loadRouterInput(
       decisions: Array.isArray(state.decisions) ? state.decisions : [],
       routes: resolveRoutesScope(dir),
       capabilities: resolveCapabilities(dir),
+      qaOwedSince: qaOwed(events, row.path),
     },
     results: {
       // A run with no readable time cannot be placed before or after a fix, so it proves nothing.
@@ -332,4 +333,19 @@ export function loadRouterInput(
       tokensUsed: num(events.filter((e) => e.type === "budget-usage").at(-1)?.used),
     },
   };
+}
+
+/** When the hub last merged a porting batch that left QA to this page (`auto-merge.ts`, `qaFollowsOn`); null = never. */
+export function qaOwed(events: MigrationEvent[], page: string): number | null {
+  const at = events
+    .filter(
+      (e) =>
+        e.type === "hub-merged" &&
+        e.qa !== undefined &&
+        Array.isArray(e.pages) &&
+        e.pages.some((p) => typeof p === "string" && normPath(p) === normPath(page)),
+    )
+    .map((e) => Date.parse(e.ts))
+    .filter(Number.isFinite);
+  return at.length ? Math.max(...at) : null;
 }

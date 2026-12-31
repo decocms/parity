@@ -122,8 +122,10 @@ export function mergeScope(
 export function judgedHead(
   verdicts: Verdict[],
   extra: string[] = [],
+  qaFollows = false,
 ): { sha: string; on: Verdict[] } | { refused: string } {
-  const needs = [...FLOOR, ...extra.filter((s) => !FLOOR.flat().includes(s)).map((s) => [s])];
+  const floor = qaFollows ? FLOOR.filter((n) => !n.includes("qa")) : FLOOR;
+  const needs = [...floor, ...extra.filter((s) => !FLOOR.flat().includes(s)).map((s) => [s])];
   const last = (step: string) => verdicts.filter((v) => v.step === step).at(-1);
   const on: Verdict[] = [];
   for (const need of needs) {
@@ -165,6 +167,12 @@ export async function hubMerge(
     extra?: string[];
     /** What is merged, for the event: "page /: C-1", "porting batch port-1". */
     what: string;
+    /**
+     * Porting's batch only: QA cannot judge a component before its page exists, so QA judges these pages in their
+     * page loop right after the merge, and none is done without it (`router.ts`). Empty or absent = QA is in the
+     * floor, as for every page-loop card: this is never a general relaxation.
+     */
+    qaFollowsOn?: string[];
   },
   merger: Merger | undefined,
   clock: Clock = realClock,
@@ -179,7 +187,8 @@ export async function hubMerge(
   const prRepo = repoSlug(o.prRepo);
   if (prRepo?.toLowerCase() !== scope.repo.toLowerCase())
     return refuse(`PR ${o.pr} is in ${prRepo ?? "an unknown repository"}, not in ${scope.repo}`);
-  const judged = judgedHead(o.verdicts, o.extra);
+  const qaFollows = !!o.qaFollowsOn?.length;
+  const judged = judgedHead(o.verdicts, o.extra, qaFollows);
   if ("refused" in judged) return refuse(judged.refused);
   if (!merger) return refuse("this process has no way to read GitHub");
 
@@ -237,6 +246,7 @@ export async function hubMerge(
   emitEvent(o.dir, "hub-merged", {
     ...{ pr: o.pr, repo: scope.repo, base: scope.base, sha: judged.sha, what: o.what },
     verdicts: judged.on.map((v) => ({ step: v.step, id: v.id })),
+    ...(qaFollows ? { qa: "QA follows on the page", pages: o.qaFollowsOn } : {}),
     // Zero checks is not green: what it stood on instead is the hub's own build on that head.
     ci: pr.checks.length
       ? `${pr.checks.length} green`

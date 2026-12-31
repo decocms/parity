@@ -127,6 +127,11 @@ export interface RouterState {
   decisions: Array<{ surface?: string; decision?: string; page?: string }>;
   routes: RoutesResolution;
   capabilities: CapabilitiesResolution;
+  /**
+   * Epoch ms of the last porting batch the hub merged with this page's components and without QA (`hub-merged`
+   * with `qa`, `auto-merge.ts`). That merge was owed a QA of the page: until one passes, the page is not done.
+   */
+  qaOwedSince?: number | null;
 }
 
 /** What was measured. */
@@ -900,6 +905,55 @@ export function route(state: RouterState, results: RouterResults): Decision {
     });
   }
 
+  /**
+   * The QA a porting batch's merge left to this page (`qaOwedSince`): QA judges the page as it is now, after the
+   * last change, and a page at target is not done before it passes. A refusal or no verdict is a person's.
+   * Null = nothing is owed, or it passed.
+   */
+  const pageQa = (): Decision | null => {
+    if (state.qaOwedSince == null) return null;
+    const blocks = `page ${page}: QA after porting`;
+    const since = Math.max(state.qaOwedSince, changedAt, retriedAt(blocks));
+    const tries = runs.filter(
+      (r) => r.step === "qa" && !r.cards.length && onPage(r) && r.startMs >= since,
+    );
+    if (tries.some((r) => r.outcome === "ok")) return null;
+    if (tries.some((r) => r.outcome === undefined))
+      return waitForRuns("QA judges the page the porting batch merged without it");
+    const last = tries.at(-1);
+    const extra = { qaOwedSince: state.qaOwedSince, dispatches: tries.map((r) => r.id) };
+    if (last?.outcome === "changes")
+      return ask(
+        blocks,
+        `QA refused ${page} after the porting merge (dispatch ${last.id}): fix it and retry, or stop?`,
+        `QA refused ${page}, which the porting batch was merged without`,
+        undefined,
+        extra,
+      );
+    if (tries.length >= MAX_ATTEMPTS)
+      return ask(
+        blocks,
+        `QA gave no verdict on ${page} in ${tries.length} attempts after the porting merge. Retry?`,
+        `QA gave no verdict on ${page} in ${tries.length} attempts`,
+        undefined,
+        extra,
+      );
+    // Never null here: that would let the page stop at target with the QA it is owed not run.
+    if (!admitted())
+      return say({
+        ...{ do: "wait", for: "capacity", on: liveAgents.map((r) => r.id) },
+        reason: holds.at(-1)?.reason ?? capacity.advice,
+        facts: extra,
+      });
+    return say({
+      do: "dispatch",
+      agent: "qa",
+      ...work([], [`plan:${page}`, ...tries.map((r) => `dispatch:${r.id}`)], tries.length + 1),
+      reason: "the porting batch was merged before QA could see the page: QA follows on the page",
+      facts: extra,
+    });
+  };
+
   const target = state.target as number;
   const fixRounds = state.fixRounds as number;
   const leftOpen = () => {
@@ -919,6 +973,8 @@ export function route(state: RouterState, results: RouterResults): Decision {
   const another = next < fixRounds && stagnation.verdict !== "stagnant";
   // At target with cards the round had no room for: they get their round while there is one.
   if (fresh.score >= target && !(waiting && another)) {
+    const owed = pageQa();
+    if (owed) return owed;
     leftOpen();
     return say({
       do: "stop",

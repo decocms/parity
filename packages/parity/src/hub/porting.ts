@@ -46,7 +46,7 @@ import { AGENT_LIMITS } from "./page-loop-steps.ts";
 import type { PageLoopOutcome } from "./page-loop.ts";
 import { portingGit } from "./porting-git.ts";
 import { type PortingInput, batchOf, loadPorting, runsOf, targetFile } from "./porting-input.ts";
-import { type PortingDecision, routePorting } from "./porting-router.ts";
+import { MAX_REVIEWS, type PortingDecision, routePorting } from "./porting-router.ts";
 import { ghCall } from "./pr-state.ts";
 import { redactSecrets } from "./redact.ts";
 import { lendKnowing } from "./shared-findings.ts";
@@ -93,7 +93,7 @@ const PM = /^(bun|npm|pnpm|yarn)$/;
 const nameOf = (d: PortingDecision): string =>
   d.do === "port"
     ? `port ${d.component} #${d.attempt}`
-    : d.do === "build" || d.do === "builder"
+    : d.do === "build" || d.do === "builder" || d.do === "review"
       ? `${d.do} ${d.sha.slice(0, 8)}`
       : d.do === "land" || d.do === "skip"
         ? `${d.do} ${d.component}`
@@ -300,8 +300,10 @@ export async function runPorting(
 
   /**
    * The batch's PR is ready: the hub merges it where the contract lets it (`auto-merge.ts`), and the question is
-   * not asked. Otherwise it is, with why the hub did not. The batch has the build (and gates) on its head and no
-   * review or QA of its own, so today that is said, not merged over.
+   * not asked. Otherwise it is, with why the hub did not. It stands on the reviewer, the build and the target's
+   * gates (the build step runs every gate: `build`), all on the PR's head. QA is not in it, said out loud: QA
+   * cannot judge a component before its page exists, so it judges each page of the batch in that page's loop,
+   * right after, and no page is done without it (`router.ts`).
    */
   async function mergeFirst(q: ParkInput, s: PortingInput): Promise<ParkInput | null> {
     const b = s.batch;
@@ -313,9 +315,20 @@ export async function runPorting(
         pr: b.pr,
         prRepo: s.state.target?.repo,
         verdicts: s.runs
-          .filter((x) => x.step === "build" && x.outcome !== undefined)
-          .map((x) => ({ step: "build", outcome: String(x.outcome), sha: x.sha, id: x.id })),
+          .filter((x) => /^(build|review)$/.test(x.step) && x.outcome !== undefined)
+          .flatMap((x) => {
+            const v = { outcome: x.outcome === "rejected" ? "changes" : String(x.outcome) };
+            const at = { sha: x.sha, id: x.id };
+            if (x.step === "review") return [{ step: "reviewer", ...v, ...at }];
+            // One run is both: the build step runs every gate on the commit it builds.
+            return [
+              { step: "build", ...v, ...at },
+              { step: "gates", ...v, ...at },
+            ];
+          }),
+        extra: ["gates"],
         what: `porting batch ${b.id}`,
+        qaFollowsOn: pagesOf(s, b.landed),
       },
       deps.merger,
     );
@@ -373,6 +386,69 @@ export async function runPorting(
       return dispatched(id, "porter", out);
     });
   }
+
+  /**
+   * The `reviewer` on the batch PR's head, as the page loop gives it a card's PR. A refusal goes back to the
+   * porters of the components it names (by the file each one landed, or its name): they are pending again, and
+   * their next attempt is told why (`refusals`). A refusal that names none of them is the person's, at the merge.
+   */
+  async function review(
+    d: Extract<PortingDecision, { do: "review" }>,
+    s: PortingInput,
+  ): Promise<void> {
+    const b = s.batch as NonNullable<PortingInput["batch"]>;
+    start({ batch: b.id, step: "review", sha: d.sha }, async (id) => {
+      // The commit the judge was given: a merge stands only on verdicts about the head it merges.
+      emitEvent(dir, "judge-head", { id, agent: "reviewer", pr: b.pr, sha: d.sha });
+      const out = await lend({
+        ...{ id, isolation: "port-review", branch: b.branch, write: false, sha: d.sha },
+        job: {
+          ...{ agent: "reviewer", prompt: reviewPrompt(dir, s, b, d) },
+          ...(AGENT_LIMITS.reviewer as { maxTurns: number; maxBudgetUsd: number }),
+          task: { phase: "porting", attempt: d.attempt },
+        },
+      });
+      const ended = dispatched(id, "reviewer", out);
+      if (out.status !== "done") return ended;
+      const v = readEvents(dir).find((e) => e.type === "review-verdict" && e.id === id);
+      const reasons = Array.isArray(v?.reasons) ? v.reasons.map(String) : [];
+      // Approved with a blocker is the reviewer that could not read the diff (`agents/reviewer.md`): nothing judged.
+      if (v?.verdict === "approve" && !reasons.length) return { ...ended, outcome: "ok" };
+      if (v?.verdict !== "changes")
+        return {
+          ...ended,
+          outcome: "inconclusive",
+          reason: reasons.join("; ") || "the reviewer gave no verdict",
+        };
+      const keys = Array.isArray(v.keys) ? v.keys.map(String) : [];
+      const said = [...reasons, ...keys].join("\n");
+      const files = landedFiles(b.id);
+      // The last refusal the bound allows is the person's: a port it would pay for is one nobody reviews.
+      const before = s.runs.filter(
+        (r) => r.step === "review" && r.batch === b.id && r.outcome === "rejected",
+      ).length;
+      const sent = (before + 1 >= MAX_REVIEWS ? [] : b.landed).filter((c) => {
+        const f = files.get(c);
+        return (f && said.includes(f)) || new RegExp(`\\b${escapeRe(c)}\\b`, "i").test(said);
+      });
+      const why = reasons.join("; ");
+      for (const c of sent)
+        setStatus(c, "pending", {
+          by: "orchestrator",
+          note: `the reviewer refused PR ${b.pr}: ${brief(why, 300)}`,
+        });
+      return { ...ended, outcome: "rejected", reason: why, sent };
+    });
+  }
+  /** Each component that landed on `batch`, and the file it landed. */
+  const landedFiles = (batch: string) =>
+    new Map(
+      readEvents(dir).flatMap((e) =>
+        e.type === "port-end" && e.step === "land" && e.outcome === "ok" && e.batch === batch
+          ? [[String(e.component), String(e.file ?? "")] as const]
+          : [],
+      ),
+    );
 
   /** How an agent's end counts. Its own "yes" is only what makes code look; its "no" is a no. */
   function dispatched(id: string, agent: string, out: TaskResult): Ended {
@@ -786,6 +862,7 @@ export async function runPorting(
         else if (d.do === "build") await build(d.sha, s);
         else if (d.do === "builder") await fixBuild(d, s);
         else if (d.do === "land") await land(d, s);
+        else if (d.do === "review") await review(d, s);
         else await port(d, s);
       }
     }
@@ -904,9 +981,65 @@ function captureOf(dir: string, row: PlanComponent): string | null {
 const refusals = (s: PortingInput, component: string) =>
   s.runs
     .filter(
-      (r) => r.component === component && /^(failed|rejected|conflict)$/.test(r.outcome ?? ""),
+      (r) =>
+        (r.component === component && /^(failed|rejected|conflict)$/.test(r.outcome ?? "")) ||
+        // The reviewer of the batch sent it back: what it said is what the porter fixes.
+        (r.step === "review" && r.sent?.includes(component)),
     )
     .slice(-2);
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The plan's pages that show any of `components`: the pages whose loop QA judges them in. */
+export function pagesOf(s: Pick<PortingInput, "plan">, components: string[]): string[] {
+  const names = new Set(
+    s.plan.components
+      .filter((c) => components.some((n) => key(n) === key(c.name)))
+      .flatMap((c) => [c.name, c.liveName ?? c.name].map(key)),
+  );
+  return s.plan.pages
+    .filter((p) => p.components?.some((c) => names.has(key(c))))
+    .map((p) => p.path);
+}
+
+/** What the page loop gives a card's reviewer (`promptFor`), for the batch's PR. */
+export function reviewPrompt(
+  dir: string,
+  s: PortingInput,
+  b: NonNullable<PortingInput["batch"]>,
+  d: { sha: string; attempt: number },
+): string {
+  const { state, plan } = s;
+  const facts: Record<string, unknown> = {
+    target_dir: "the current directory",
+    plan_path: join(dir, "migration-plan.json"),
+    plan_dir: dir,
+    source_dir: s.sourceDir,
+    prod_url: state.source?.prodUrl ?? plan.url,
+    pages: pagesOf(s, b.landed).join(", ") || undefined,
+    routes_file: join(dir, "routes.json"),
+    pr_number: b.pr,
+    repo: state.target?.repo,
+    head: d.sha,
+    base_branch: state.target?.branch,
+    branch: b.branch,
+    components: b.landed.join(", ") || undefined,
+  };
+  return [
+    `target: porting batch ${b.id}`,
+    "",
+    "## Task brief",
+    `Why now: the batch's PR builds and passes the target's gates at ${d.sha.slice(0, 8)}; the hub merges it only after your review. Attempt ${d.attempt}.`,
+    ...Object.entries(facts).flatMap(([k, v]) =>
+      v === undefined || v === null ? [] : [`${k}: ${v}`],
+    ),
+    "Name each blocker's `file`: a refusal goes back to the porter of the component whose file it names.",
+    "",
+    `Conventions (target repo): ${JSON.stringify(state.conventions?.rules ?? [])}`,
+    `Gates (target repo): ${JSON.stringify(state.conventions?.gates ?? [])}`,
+    `The branch already has PR ${b.pr}: do not open another one.`,
+  ].join("\n");
+}
 
 export function porterPrompt(
   dir: string,

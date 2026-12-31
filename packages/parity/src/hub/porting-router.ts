@@ -4,7 +4,8 @@
  *
  * One branch per batch. Each component is ported on a branch of its own, and CODE lands it on the batch's
  * branch, one at a time, after the target's gates found nothing it broke there. When nothing in scope is left and that branch
- * builds and passes every gate, the batch is one PR, which a person merges, as in the page loop. A PR per component would make each one wait for a person to
+ * builds and passes every gate, the batch is one PR. Where the contract lets the hub merge, the `reviewer` judges
+ * its head first (once per head); otherwise, or past the reviewer's bounds, a person merges it, as in the page loop. A PR per component would make each one wait for a person to
  * merge what it imports, and conflict on the files that register sections; stacked PRs per page break when the
  * first one is squashed.
  */
@@ -19,6 +20,8 @@ const MAX_CONFLICTS = 2;
 const MAX_BUILDERS = 3;
 /** How often in a row a check may give no verdict at all before a person is asked. */
 const MAX_ERRORS = 2;
+/** The reviewer's refusals of one batch that go back to its porters; the next one is a person's. */
+export const MAX_REVIEWS = 2;
 
 export interface PortComponent {
   name: string;
@@ -33,9 +36,13 @@ export interface PortComponent {
 
 export interface PortRun {
   id: string;
-  step: "port" | "land" | "build" | "builder";
-  /** The commit a build judged. */
+  step: "port" | "land" | "build" | "builder" | "review";
+  /** The commit a build or a review judged. */
   sha?: string;
+  /** The batch it ran on: what a review is counted against. */
+  batch?: string;
+  /** A review that refused: the components it sent back to their porters. */
+  sent?: string[];
   component?: string;
   /** The checkout a port ran in: its unfinished work is there. */
   slot?: number;
@@ -44,7 +51,8 @@ export interface PortRun {
    * Undefined = running. A port: `ok`, `failed` (its own ceiling too), and what is no attempt: `lost`,
    * `aborted`, `usage`, `parked`. A landing: `ok`, `rejected` (the facts or a gate say no), `conflict`, and
    * what judged nothing: `error`, `lost`, `aborted`, and `stale`, a landing on a batch whose PR was merged
-   * without it. A build has a landing's, a builder a port's.
+   * without it. A build has a landing's, a builder a port's. A review: `ok`, `rejected` (it asked for changes),
+   * and what judged nothing: `inconclusive`, `failed`, `lost`, `aborted`, `usage`, `parked`.
    */
   outcome?: string;
   reason?: string;
@@ -84,6 +92,8 @@ export interface PortingState {
   batch: PortBatch | null;
   /** The commit that has to build: the batch's, or the target's own when no batch holds work. Null = not read now. */
   head?: string | null;
+  /** The contract lets the hub merge the batch (`auto-merge.ts`): then the reviewer judges its head first. */
+  review?: boolean;
   maxParallel: number;
   /** Has the machine room for one more agent? Asked only when it matters: the answer costs a few processes. */
   admits: () => boolean;
@@ -102,6 +112,8 @@ export type PortingDecision =
   | { do: "build"; sha: string }
   | { do: "builder"; sha: string; attempt: number }
   | { do: "pr" }
+  /** The `reviewer` on the batch PR's head. */
+  | { do: "review"; sha: string; attempt: number }
   | { do: "park"; question: ParkInput }
   | { do: "wait"; for: "answer" | "running" | "machine"; reason: string }
   | { do: "stop"; why: "ported"; reason: string }
@@ -307,8 +319,34 @@ export function routePorting(s: PortingState): PortingDecision {
   const merge = `porting: merge PR ${b.pr}`;
   const q = latest(merge);
   if (q?.status === "open") return wait("answer", `${q.id} is open: ${q.question}`);
-  const how = `${what} is ready: merge it, answer "merged", and start the run again.`;
+  let why = "";
+  if (s.review && s.head) {
+    const r = review(b, s.head);
+    if (typeof r !== "string") return r;
+    why = r;
+  }
+  const how = `${what} is ready${why}: merge it, answer "merged", and start the run again.`;
   return { do: "park", question: ask(merge, how, ["merged"]) };
+
+  /**
+   * The reviewer on `head`, once: a judged head is not judged again, only a new one is (a refusal sends its
+   * components back to their porters, and their landings move the head). A string: there is nothing more to do, and
+   * what a person should know (empty = it approved).
+   */
+  function review(b: PortBatch, head: string): PortingDecision | string {
+    const mine = s.runs.filter((r) => r.step === "review" && r.batch === b.id);
+    const here = mine.filter((r) => r.sha === head);
+    if (here.some((r) => r.outcome === "ok")) return "";
+    const refused = mine.filter((r) => r.outcome === "rejected").length;
+    if (refused >= MAX_REVIEWS)
+      return `, and the reviewer refused it ${plural(refused, "time")}, so a person decides`;
+    if (here.some((r) => r.outcome === "rejected"))
+      return ", and the reviewer refused it naming no component of the batch, so a person decides";
+    if (here.length >= MAX_ERRORS)
+      return `, and the reviewer gave no verdict on ${head.slice(0, 8)} ${plural(here.length, "time")} (${here.at(-1)?.outcome}: ${here.at(-1)?.reason ?? "no reason was given"})`;
+    if (!s.admits()) return wait("machine", "the machine has no room for one more agent");
+    return { do: "review", sha: head, attempt: here.length + 1 };
+  }
 
   /** What to do until `sha` builds; null = it does. Only an `ok` on this very commit says so. */
   function build(sha: string): PortingDecision | null {

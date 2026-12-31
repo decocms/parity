@@ -20,6 +20,7 @@ import { classifyImports } from "../migrate/sources/project.ts";
 import { getTarget } from "../migrate/targets/index.ts";
 import { readQuestions } from "../questions.ts";
 import { inScope, resolveRoutesScope } from "../scope/routes.ts";
+import { mergeScope } from "./auto-merge.ts";
 import { readEvents, readJson, readJsonl } from "./data.ts";
 import type { Json } from "./page-loop-record.ts";
 import { AGENT_LIMITS } from "./page-loop-steps.ts";
@@ -190,6 +191,8 @@ export function runsOf(events: MigrationEvent[]): PortRun[] {
         ...(typeof s.component === "string" ? { component: s.component } : {}),
         ...(typeof s.sha === "string" ? { sha: s.sha } : {}),
         ...(typeof s.slot === "number" ? { slot: s.slot } : {}),
+        ...(typeof s.batch === "string" ? { batch: s.batch } : {}),
+        ...(e && Array.isArray(e.sent) ? { sent: e.sent.map(String) } : {}),
         ...(e
           ? {
               outcome: stale.has(String(s.id)) ? "stale" : String(e.outcome ?? "lost"),
@@ -263,6 +266,8 @@ export function loadPorting(dirIn: string, admits: () => boolean): PortingInput 
     runs: runsOf(events),
     questions: readQuestions(dir),
     batch: batchOf(events),
+    // Only where the hub may merge: a person who merges reviews it as they merge.
+    review: "repo" in mergeScope(state, events),
     maxParallel: num(state.budget?.maxParallel) ?? CAPACITY_DEFAULTS.maxParallel.value,
     limits: {
       usd: num(own.usd) ?? PORTING_LIMITS.usd,

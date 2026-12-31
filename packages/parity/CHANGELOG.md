@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Porting's batch PR is reviewed and merged by the hub where the contract lets it (#1078).** The `reviewer` judges
+  the batch PR's head, once per head; a refusal goes back to the porters of the components it names, bounded (two
+  per batch), then a person. The batch merges on review, build and the target's gates on one head; QA follows on
+  each page of the batch, in its page loop, and no page stops at target before that QA passes (`hub-merged` says
+  "QA follows on the page" and names the pages).
+
 * **The hub waits for a fresh PR before asking a person to merge it (#1078).** `mergeable: null` and pending checks
   right after a push (a preview deploy, a CI) are read again, bounded (5 min and 30 min, provisional), comparing the
   head on every read; past the bound, a person with the reason. Every page of check runs and statuses is read, and a

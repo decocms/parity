@@ -563,8 +563,21 @@ of this holds, and otherwise parks the question a person answers, with the reaso
 - **What was judged.** The last verdicts of review (`reviewer`), QA (`qa`, or `deterministic` when it passed),
   the build and every other step of the card's route, `route-check` included, are `ok`, all on one commit. Each
   verdict names its commit: a command's `step-start {sha}`, a judge's `judge-head {sha}`. A missing, inconclusive or
-  older verdict refuses. Porting's batch and the steps on the migration branch have a build and no review or QA, so
-  today they are refused with that reason, and a person merges them.
+  older verdict refuses. The steps on the migration branch have a build and no review or QA, so today they are
+  refused with that reason, and a person merges them.
+- **Porting's batch.** Where the contract lets the hub merge, porting dispatches the `reviewer` on the batch PR's
+  head, once per head, with what the page loop gives a card's reviewer (PR, head, conventions, gates, pages). A
+  refusal sends the components whose landed file (or name) it names back to their porters, pending, with the
+  reviewer's words in their next brief; their landings move the head, and the new head is reviewed. The second
+  refusal of a batch, a refusal that names none of its components, or two reviews with no verdict on one head go to
+  a person at the merge question, with that reason. An approval that carries a blocker (a reviewer that could not
+  read the diff) judged nothing. The batch merges on review + build + the target's gates (the build step runs every
+  gate), all on that head. QA is not in it, and said: QA cannot judge a component before its page exists. The
+  caller names the pages it leaves QA to (`qaFollowsOn`), `hub-merged` carries `qa: "QA follows on the page"` and
+  `pages`, and each of those pages' loops dispatches `qa` on the page (scope `page`, the candidate's URL) before it
+  can stop at target; a refusal, or two attempts with no verdict, park `page <p>: QA after porting`. Only this caller
+  drops QA, and only with pages named: a page loop's card still needs it. With a person merging, no reviewer is
+  dispatched.
 - **The PR now.** It is open, its head is that commit, GitHub says it merges cleanly, and no check is red or still
   running. Zero checks is not green: then the hub's own build on that head is what it stood on, and the event says so.
   A conflict is refused like the rest: the page loop and porting have no path that fixes one. Right after a push

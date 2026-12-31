@@ -146,7 +146,8 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
     source_dir: state.source?.repo ?? null,
     source_file: row?.file,
     prod_url: prodOf(x),
-    cand_url: triage ? candOf(x) : x.preview,
+    // With no PR (QA of a page after porting's merge) the page is the candidate's own.
+    cand_url: triage || (d.agent === "qa" && !x.pr) ? candOf(x) : x.preview,
     selector: row?.selector,
     page: d.page,
     pages: d.page,
