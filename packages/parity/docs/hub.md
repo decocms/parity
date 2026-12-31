@@ -916,7 +916,7 @@ with a migration another hub may conduct, and an option of one command would mis
 
 **A refusal, never a fallback.** With `container`, a missing image setting, a Docker that does not answer or an image
 this machine does not have stops the loop before anything is dispatched, with the reason (`parity loop run --run`
-exits 2). Nothing falls back to `local`.
+exits 2; the hub's page-loop and run-loop routes answer 409). Nothing falls back to `local`.
 
 **What a container gets.** The image is the hub's own build (`docker build -t parity-worker:<tag> -f
 packages/parity/Dockerfile.worker .`): a container whose parity is another version fails its task and says so.

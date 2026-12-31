@@ -18,6 +18,7 @@ import { runPageLoopIn } from "../commands/loop-page.ts";
 import { runRunLoop } from "../hub/run-loop.ts";
 import { runSteps } from "../hub/run-steps.ts";
 import { runStartRefusal, runView } from "../hub/run-start.ts";
+import { workerRefusal } from "../hub/container-worker.ts";
 import { type ApprovalSeal, createApprovalSeal } from "../hub/approval-seal.ts";
 import { HUB_UI_MIME, HUB_UI_URI, OWNER_WRITE_TOOLS, hubTools } from "../hub/tools.ts";
 import { findPage, loadPlan } from "../migrate/plan.ts";
@@ -909,6 +910,11 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const { credential, tools, git, missing } = orgAccounts.forLoop(src.orgId);
     const error = missing();
     if (error) return sendJson(res, 409, { error });
+    // As `parity loop page --run` asks it: after the 202 the reason would reach only this process's stderr.
+    const worker = await workerRefusal();
+    if (worker) return sendJson(res, 409, { error: worker });
+    // Asked again: another request may have started it while Docker answered.
+    if (loops.has(key)) return sendJson(res, 409, { error: `a loop of ${page} already runs in this hub` });
     const stop = new AbortController();
     loops.set(key, stop);
     runPageLoopIn(dir, page, { credential, tools, git, approvals: seal, signal: stop.signal })
@@ -953,6 +959,11 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const { credential, tools, git, missing } = orgAccounts.forLoop(src.orgId);
     const error = missing();
     if (error) return sendJson(res, 409, { error });
+    // Before its first step: the loop would run the machine's own steps and fail at porting or the first page.
+    const worker = await workerRefusal();
+    if (worker) return sendJson(res, 409, { error: worker });
+    // Asked again: another request may have started it while Docker answered.
+    if (runs.has(dir)) return sendJson(res, 409, { error: "the run loop already runs in this hub" });
     const stop = new AbortController();
     runs.set(dir, stop);
     const on = { credential, tools, approvals: seal };

@@ -968,6 +968,15 @@ describe("hub: sign in with Studio", () => {
     ]);
     const gh = { label: "gh", token: "github_pat_EXAMPLE_ONLY" };
     expect(store.of(A.id, "github").addAccount(gh).status).toBe(200);
+    // A worker this machine cannot run is said in the answer, not after a 202 on stderr.
+    vi.stubEnv("PARITY_WORKER", "remote");
+    const refused = await loop("/x");
+    expect([refused.status, (await refused.json()).error]).toEqual([
+      409,
+      expect.stringContaining("local (the default) or container"),
+    ]);
+    expect(vi.mocked(runPageLoopIn)).not.toHaveBeenCalled();
+    vi.stubEnv("PARITY_WORKER", "");
     const first = await loop("/x/");
     expect([first.status, await first.json()]).toEqual([202, { started: "/x" }]);
     for (const again of ["/x", "/x/", "x"]) expect((await loop(again)).status, again).toBe(409);
@@ -1024,6 +1033,14 @@ describe("hub: sign in with Studio", () => {
     writeFileSync(tmux, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
 
     expect((await run("start", "zebra"))[0]).toBe(404);
+    // Before its first step: the machine's own steps would run, and it would fail at porting.
+    vi.stubEnv("PARITY_WORKER", "remote");
+    expect(await run("start")).toEqual([
+      409,
+      { error: expect.stringContaining("local (the default) or container") },
+    ]);
+    expect(vi.mocked(runRunLoop)).not.toHaveBeenCalled();
+    vi.stubEnv("PARITY_WORKER", "");
     expect(await run("start")).toEqual([202, { started: "alpha" }]);
     expect(await run("start")).toEqual([409, { error: "the run loop already runs in this hub" }]);
     expect(vi.mocked(runRunLoop)).toHaveBeenCalledTimes(1);

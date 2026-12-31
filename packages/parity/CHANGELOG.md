@@ -205,6 +205,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the container's paths in one place (`container-brief.ts`). The triager's issues and the card reviewer's review come
   back to the hub's path. A brief that names any other file of the machine, a source with no recorded cut, or more
   than 64 MB is refused before its container starts, with the reason.
+* **The hub's page-loop and run-loop routes refuse a worker this machine cannot run (#1009 review).** They answer
+  409 with the reason, as `parity loop page|run --run` do. Before, the page loop answered 202 and the reason reached
+  only stderr, and the run loop ran its machine steps before failing.
 * **Go-live sources that could hold a run for ever (#997 review).** After a clean sweep, a target with no
   `tests/qa` suite is swept again instead of failing `sweep regress` every round. One changed source file no
   plan component is built from no longer files the same drift card every round: what was carded is not filed
