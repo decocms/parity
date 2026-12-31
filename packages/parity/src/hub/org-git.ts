@@ -10,7 +10,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { devNull, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ChildEnv, toolsEnv } from "../server/org-tools.ts";
@@ -146,13 +146,16 @@ function machineSettings(): Array<[string, string]> {
   return settings;
 }
 
-let kept: string | undefined;
+let kept: { file: string; text: string } | undefined;
 /**
- * `machineSettings()` as a git config file, written once per process. Read by the user alone; written to a name of
- * its own and renamed, because steps (and other hub processes) start children at once and none may read half a file.
+ * `machineSettings()` as a git config file, read once per process and written again whenever it no longer holds just
+ * that: the launched session and the general chat get it as their user file too, and a `git config --global` they
+ * run writes there, which no later call of the hub (another organization's included) may read. Read by the user
+ * alone; written to a name of its own and renamed, because steps (and other hub processes) start children at once
+ * and none may read half a file.
  */
 function keptFile(): string {
-  if (kept && existsSync(kept)) return kept;
+  if (kept && readOr(kept.file) === kept.text) return kept.file;
   const dir = join(homedir(), ".config", "parity");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = join(dir, "git-kept.gitconfig");
@@ -167,9 +170,16 @@ function keptFile(): string {
   const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}`;
   writeFileSync(tmp, text, { mode: 0o600 });
   renameSync(tmp, file);
-  kept = file;
+  kept = { file, text };
   return file;
 }
+const readOr = (f: string) => {
+  try {
+    return readFileSync(f, "utf8");
+  } catch {
+    return null;
+  }
+};
 
 /**
  * The directory `gh` reads its settings and logins from, for these calls: one that holds none. Fixed, under the

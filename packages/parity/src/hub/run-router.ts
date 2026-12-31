@@ -254,6 +254,11 @@ type Step = RunDecision extends infer D
 
 const PHASES_DIR = "skills/migration-orchestrator/phases";
 const CANDIDATE = "run: candidate";
+/**
+ * What every step for want of the organization's GitHub waits on (run-steps.ts parks it): one question for the
+ * whole run, open until a person answers it.
+ */
+export const GITHUB_BLOCKS = "run: github credential";
 
 /** Same bound as the page router: try again once, then a person. */
 const MAX_FAILED = 2;
@@ -422,6 +427,21 @@ export function runRoute(state: RunState): RunDecision {
     });
   const waitFor = (ids: string[], why: string, extra: Record<string, unknown> = {}) =>
     say({ do: "wait", for: "answer", on: ids, reason: why, facts: extra });
+  /**
+   * The verification and the go-live record their ends in shapes of their own, which say nothing of a wait: while
+   * the GitHub credential question is open, the router waits on it before running one, instead of running it into
+   * the same missing credential again. Null = none open.
+   */
+  const github = (extra: Record<string, unknown>): RunDecision | null => {
+    const q = questions.find((x) => x.status === "open" && x.blocks === GITHUB_BLOCKS);
+    return q ? waitFor([q.id], "the organization's GitHub credential cannot be used", extra) : null;
+  };
+  /** When the GitHub credential question was last answered: what failed before it is what it asked about. */
+  const githubAnswered = () =>
+    Math.max(
+      0,
+      ...questions.filter((x) => x.status === "answered" && x.blocks === GITHUB_BLOCKS).map(at),
+    );
   /** Something the run cannot go on without: ask, wait, and go on only after a "retry". */
   const need = (blocks: string, question: string, why: string): RunDecision => {
     const q = asked(blocks);
@@ -662,7 +682,11 @@ export function runRoute(state: RunState): RunDecision {
   ): RunDecision | null {
     const blocks = `run: ${step}`;
     const q = asked(blocks);
-    const since = q?.status === "answered" && answer(q) === "retry" ? at(q) : 0;
+    // A try that ended before the GitHub credential was answered for is what that question was about, not a failure.
+    const since = Math.max(
+      q?.status === "answered" && answer(q) === "retry" ? at(q) : 0,
+      githubAnswered(),
+    );
     let failed = 0;
     for (const d of [...ends].reverse()) {
       if (!d.failed || d.atMs < since) break;
@@ -1106,6 +1130,8 @@ export function runRoute(state: RunState): RunDecision {
     if (!state.confirmed) return contract();
     const g = state.goLive;
     const r = state.round;
+    const blocked = github({ round: r });
+    if (blocked) return blocked;
     // A round opened here, for the sources' cards: the fix loop works its pages, and verifies it before go-live.
     if (g.roundSincePhase && state.roundStart?.round === r)
       return say({
@@ -1146,7 +1172,8 @@ export function runRoute(state: RunState): RunDecision {
         return waitFor([held.id], `the go-live sources of round ${r} hold`, about);
       // A person's "retry" counts from its answer: what ended before it is what they were asked about.
       const since = said === "retry" && held ? at(held) : 0;
-      const tries = src.tries.filter((t) => t.atMs >= since);
+      // Counted from the GitHub credential's answer too; a judgement from before it still stands.
+      const tries = src.tries.filter((t) => t.atMs >= Math.max(since, githubAnswered()));
       const next = src.next && (src.atMs ?? 0) >= since ? src.next : null;
       const holds = (why: string) =>
         park(
@@ -1274,6 +1301,7 @@ export function runRoute(state: RunState): RunDecision {
     const about = { round: state.round, milestone: state.activeMilestone, tries: tries.length };
     const last = tries.at(-1);
     return (
+      github(about) ??
       failedTwice(
         "verification",
         tries.map((t) => ({ ...t, failed: true })),

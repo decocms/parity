@@ -1416,7 +1416,8 @@ scope: the template copy and the transpiler's output carry workflow files, which
 `origin` pushed over ssh uses the user's key and is not checked. A fine-grained token or an App does not say its permissions; the run records that once (`credential-scope`, `unknown`)
 and goes on.
 
-**Not even the machine's files.** These calls, and the clones of a launch, also run with an empty `GH_CONFIG_DIR`
+**Not even the machine's files.** These calls, the clones of a launch, the launched session and the general chat
+also run with an empty `GH_CONFIG_DIR`
 (`~/.config/parity/gh-none`) and with git reading neither the user's nor the system's config file (`GIT_CONFIG_SYSTEM`
 at the null device, `GIT_CONFIG_GLOBAL` at a file of parity's own), so a `gh` login in its config directory, a
 credential helper per address, an `insteadOf` or an `http.extraHeader` saved on the machine does not apply. What is
@@ -1432,14 +1433,22 @@ read of the hub's environment (path, home, locale, proxy, certificates and the c
 **No credential, or one GitHub refuses**, ends the step waiting on one question, `run: github credential`, that says
 what is missing: an admin adds or replaces it, then answers `retry`. A credential removed in the middle of a run, or one
 GitHub answers `401` / `Bad credentials` / `Authentication failed` to, ends there as well, not in retries. This holds
-for the steps of the run (`discovery` to `scaffold`) and for porting; the round's verification and the go-live steps
-still end failed with the reason. Without sign-in nothing is asked: a refusal is a failure, as before.
+for every step of the run (`discovery` to `scaffold`, porting, the round's verification, the go-live sources, the perf
+optimization and the go-live gate) and for the preflight before a write, which asks this question instead of
+`run: preflight`. A try that ran into it before the answer is not counted as a failure, so the step is not handed to a
+person as "failed twice" after the credential is fixed. A failure that is not about the credential (no network, a
+branch that does not exist, a merge conflict, a `404`) is the failure it is, and asks nothing about it. Without sign-in
+nothing is asked: a refusal is a failure, as before.
 
 **The migration launched from the project form and the general chat** are not dispatches. They are Claude sessions
 that run `git` and `gh` themselves, so with sign-in they need the organization's GitHub credential as well as its
 Claude key (`409` without it, saying what is missing). The clones of the launch use it too. The session also gets the
-organization's CMS and Nuvemshop credentials when it has exactly one of each; otherwise those are taken out. They run
-as the hub's user with no policy in front, so this hides the machine's logins from them and does not lock them away.
+organization's CMS and Nuvemshop credentials when it has exactly one of each; otherwise those are taken out. Like the
+hub's own calls, they read neither of git's config files nor `gh`'s directory (above): the user file they get is
+`git-kept.gitconfig`, so a `git config --global` they run writes there, and the hub writes that file again before its
+next call reads it. They run as the hub's user with no policy in front, so this hides the machine's logins from them
+and does not lock them away: a session can still open `~/.config/gh` or `~/.gitconfig` by path. Without sign-in they
+run with the hub's environment, as before.
 
 **Not covered.** The general chat is one conversation for the whole hub, whichever organization sends the message.
 The hub's calls that belong to no organization keep the machine's environment: the operator's settings and the

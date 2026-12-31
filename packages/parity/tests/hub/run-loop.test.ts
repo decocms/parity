@@ -654,6 +654,28 @@ describe("phases of steps", () => {
     expect(template).not.toHaveBeenCalled();
   });
 
+  it("a preflight that parked the GitHub credential's question waits on it, and asks nothing of its own", async () => {
+    s = site({}, ["/"]);
+    const page = vi.fn(async () => ({}) as never);
+    const what: string[] = [];
+    const preflight = vi.fn(async (_: AbortSignal, w: string) => {
+      what.push(w);
+      if (!readQuestions(s.dir).some((q) => q.status === "open"))
+        parkQuestion(s.dir, {
+          ...{ kind: "hard-stop", phase: "run", question: "No GitHub credential." },
+          ...{ options: ["retry"], applied: "blocked", blocks: "run: github credential" },
+        });
+      return "a organização não tem credencial do GitHub";
+    });
+    expect(await run({ page, preflight })).toMatchObject({ end: "waiting", why: "answer" });
+    await run({ page, preflight });
+    expect(page).not.toHaveBeenCalled();
+    expect(what).toEqual(["page /", "page /"]);
+    expect(readQuestions(s.dir)).toMatchObject([
+      { blocks: "run: github credential", status: "open" },
+    ]);
+  });
+
   it("asks a person after two failed discoveries in a row, and waits for the contract without asking anyone", async () => {
     s = site({ phase: "discovery" }, ["/"]);
     const discovery = ends("failed", "failed");

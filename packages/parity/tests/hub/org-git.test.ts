@@ -257,6 +257,33 @@ describe("the machine's own git and gh files, for a signed-in organization's chi
     expect(settings).toContain("credential.https://github.com.helper=!gh auth git-credential");
   });
 
+  it("what a session writes with `git config --global` is gone at the hub's next call", () => {
+    // The launched session and the general chat get this file as their user file too (hub-accounts.ts,
+    // `sessionTools`), and run git with bypassed permissions: what they write there is not the next call's.
+    const call = () =>
+      withGitAccess(
+        () => A,
+        () => gitChildEnv(process.env),
+      );
+    const env = call();
+    const list = (e: NodeJS.ProcessEnv) =>
+      execFileSync(realGit(), ["config", "--global", "--list"], {
+        cwd: tmp.path,
+        env: e,
+        encoding: "utf8",
+      });
+    execFileSync(
+      realGit(),
+      ["config", "--global", "url.https://mirror.example.com/.insteadOf", "https://github.com/"],
+      { cwd: tmp.path, env },
+    );
+    expect(list(env)).toContain("mirror.example.com"); // the write is real
+    const next = call();
+    expect(next.GIT_CONFIG_GLOBAL).toBe(env.GIT_CONFIG_GLOBAL);
+    expect(list(next)).toContain("user.name=Operator");
+    expect(list(next)).not.toContain("mirror.example.com");
+  });
+
   /** Who a commit made in `repo` with `env` is by. */
   const commitAuthor = (env: NodeJS.ProcessEnv) => {
     execFileSync(realGit(), ["commit", "-q", "--allow-empty", "-m", "x"], {

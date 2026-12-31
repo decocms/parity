@@ -730,6 +730,23 @@ describe("the round's verification", () => {
     );
   });
 
+  it("waits on the GitHub credential question instead of running into it, and counts from its answer", () => {
+    const open = [q("q-gh", "run: github credential", 25)];
+    expect(next({ ...allClosed, verification: tried("killed"), questions: open })).toBe(
+      "wait answer [q-gh]",
+    );
+    // The try that ran into it is what the question was about: answered, it runs again, not "failed twice".
+    const answered = [q("q-gh", "run: github credential", 25, "retry")];
+    expect(next({ ...allClosed, verification: tried("killed"), questions: answered })).toBe(
+      "verification #2",
+    );
+    // Another step's question parks nothing here, and the bound holds as before.
+    const other = [q("q-x", "run: candidate", 25)];
+    expect(next({ ...allClosed, verification: tried("killed", "killed"), questions: other })).toBe(
+      "park run: verification",
+    );
+  });
+
   it("sends its pages back: a fallen one by its reading, a carded one by its cards, then opens the round", () => {
     const sent = ended(
       { do: "round", round: 1, pages: ["/", "/b"], reason: "round 0 failed" },
@@ -1111,6 +1128,22 @@ describe("go-live", () => {
       expect(d.question.question).toMatch(/dev server.*Deploy.*parity\.preview.*"retry"/);
     const retried = [q("q-c", "run: go-live candidate", 5, "retry")];
     expect(go({}, { questions: retried })).toBe("go-live-sources #1");
+  });
+
+  it("each of its steps waits on the GitHub credential question, and a try before its answer is no failure", () => {
+    const open = [q("q-gh", "run: github credential", 15)];
+    const answered = [q("q-gh", "run: github credential", 15, "retry")];
+    expect(go({}, { questions: open })).toBe("wait answer [q-gh]");
+    expect(go(sources(advance), { questions: open })).toBe("wait answer [q-gh]");
+    const refused = { ...sources(advance), perf: [perfEnd("flat")], ends: [gate("failed", 12)] };
+    expect(go(refused, { questions: open })).toBe("wait answer [q-gh]");
+    // Two tries of the sources before the answer, one of the gate: tried again, not held for a person.
+    expect(go(tried(2), { questions: answered })).toBe("go-live-sources #1");
+    const gates = { ...refused, ends: [gate("failed", 11), gate("failed", 12)] };
+    expect(go(gates, { questions: answered })).toBe("go-live #3");
+    // Without it, the same records are the two failures they are.
+    expect(go(tried(2))).toBe("park run: go-live r2");
+    expect(go(gates)).toBe("park run: go-live");
   });
 
   it("runs the sources, then the one perf optimization, then the gate, and done only on its done", () => {

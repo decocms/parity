@@ -33,7 +33,7 @@ import { type PortingOutcome, runPortingIn } from "./porting.ts";
 import { verifyRound } from "./round-hunt.ts";
 import { verifyKey } from "./round-verify.ts";
 import type { RunLoopDeps } from "./run-loop.ts";
-import { STEP_ENDS, type StepId } from "./run-router.ts";
+import { GITHUB_BLOCKS, type RunStep, STEP_ENDS, type StepId } from "./run-router.ts";
 import { runScaffold } from "./scaffold.ts";
 import { runTargetRepo, targetPreflight } from "./target-repo.ts";
 import { runTemplateBootstrap } from "./template-bootstrap.ts";
@@ -49,17 +49,37 @@ export interface RunAccess {
   approvals?: ApprovalVerifier;
 }
 
+/**
+ * The events a step ends a try with. The verification and the go-live write their own shapes (their `-start` is no
+ * end); the router reads a wait for those from the open question itself (`run-router.ts`, `github`).
+ */
+const ENDS: Record<Exclude<RunStep, "porting">, readonly string[]> = {
+  ...(Object.fromEntries(Object.entries(STEP_ENDS).map(([k, v]) => [k, [v.event]])) as Record<
+    StepId,
+    string[]
+  >),
+  verification: ["verify-round-end"],
+  "go-live-sources": ["golive-sources-end", "golive-sources-error"],
+  "perf-optimization": ["perf-opt-end"],
+  "go-live": ["golive-end"],
+};
+
 export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" | "preflight"> {
   /**
-   * A step of `STEP_ENDS` in the organization's GitHub scope. With no credential to use, before it starts or (for a
-   * step whose end is what `gh` and git said, `refusals`) once GitHub refused the one it had, it ends waiting on one question that names what is missing: a retry cannot
-   * mend either, and two failures in a row would only ask the same thing later and less clearly.
+   * A step in the organization's GitHub scope. With no credential to use, before it starts or (for a step whose end
+   * is what `gh` and git said, `refusals`) once GitHub refused the one it had, it ends waiting on one question that
+   * names what is missing: a retry cannot mend either, and two failures in a row would only ask the same thing later
+   * and less clearly.
    */
-  const guarded = (step: StepId, f: () => Promise<unknown>, o: { refusals?: boolean } = {}) =>
+  const guarded = (
+    step: Exclude<RunStep, "porting">,
+    f: () => Promise<unknown>,
+    o: { refusals?: boolean } = {},
+  ) =>
     withGitAccess(a.git, async () => {
       const missing = gitAccessError();
       if (missing) return waitForGitHub(dir, step, missing);
-      const ends = () => readEvents(dir).filter((e) => e.type === STEP_ENDS[step].event);
+      const ends = () => readEvents(dir).filter((e) => ENDS[step].includes(e.type));
       const before = ends().length;
       await f();
       // This try's own end only: an older refusal was already asked about, and answered.
@@ -141,23 +161,27 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
           ),
         ),
       verification: (signal) =>
-        withGitAccess(a.git, async () => {
-          // Its start is the run's record of a try: one with no end of its own was killed, never a pass.
-          const s = readJson<{ round?: unknown; activeMilestone?: unknown }>(
-            join(dir, "migration.json"),
-          );
-          const m = typeof s?.activeMilestone === "string" ? s.activeMilestone : null;
-          const key = verifyKey(Number(s?.round) || 0, m);
-          emitEvent(dir, "verify-round-start", { key });
-          try {
-            await verifyRound(
-              { dir, credential: a.credential, tools: a.tools, approvals: a.approvals, signal },
-              { parity: parityProcess(dir, a.credential) },
+        guarded(
+          "verification",
+          async () => {
+            // Its start is the run's record of a try: one with no end of its own was killed, never a pass.
+            const s = readJson<{ round?: unknown; activeMilestone?: unknown }>(
+              join(dir, "migration.json"),
             );
-          } catch (e) {
-            emitEvent(dir, "verify-round-end", { key, reason: (e as Error).message });
-          }
-        }),
+            const m = typeof s?.activeMilestone === "string" ? s.activeMilestone : null;
+            const key = verifyKey(Number(s?.round) || 0, m);
+            emitEvent(dir, "verify-round-start", { key });
+            try {
+              await verifyRound(
+                { dir, credential: a.credential, tools: a.tools, approvals: a.approvals, signal },
+                { parity: parityProcess(dir, a.credential) },
+              );
+            } catch (e) {
+              emitEvent(dir, "verify-round-end", { key, reason: (e as Error).message });
+            }
+          },
+          { refusals: true },
+        ),
       workflows: (signal) =>
         withEnv("workflows", (env) =>
           runWorkflows(
@@ -176,68 +200,86 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
       // The go-live, in the order the router asks for it. Each writes its own end; what throws is written as one
       // here, so the router counts it instead of deciding the same try again on the same record.
       "go-live-sources": (signal) =>
-        withGitAccess(a.git, async () => {
-          const s = readJson<{ round?: unknown }>(join(dir, "migration.json"));
-          const key = `g${Number(s?.round) || 0}`;
-          emitEvent(dir, "golive-sources-start", { key });
-          try {
-            await runGoLiveSources({ dir, signal }, { parity: parityProcess(dir, a.credential) });
-          } catch (e) {
-            emitEvent(dir, "golive-sources-error", { key, reason: (e as Error).message });
-          }
-        }),
+        guarded(
+          "go-live-sources",
+          async () => {
+            const s = readJson<{ round?: unknown }>(join(dir, "migration.json"));
+            const key = `g${Number(s?.round) || 0}`;
+            emitEvent(dir, "golive-sources-start", { key });
+            try {
+              await runGoLiveSources({ dir, signal }, { parity: parityProcess(dir, a.credential) });
+            } catch (e) {
+              emitEvent(dir, "golive-sources-error", { key, reason: (e as Error).message });
+            }
+          },
+          { refusals: true },
+        ),
       "perf-optimization": (signal) =>
-        withGitAccess(a.git, async () => {
-          const held = (e: unknown) =>
-            emitEvent(dir, "perf-opt-end", {
-              ...{ status: "inconclusive", reason: (e as Error).message },
-              ...{ kept: false, branch: PERF_BRANCH },
-            });
-          const target = dirname(dir);
-          const repo = readJson<{ target?: { repo?: string } }>(join(dir, "migration.json"))?.target
-            ?.repo;
-          // The page loop's worker and GitHub: perf-optimizer is dispatched as a page's writer is.
-          let worker: Worker | undefined;
-          try {
-            worker = await bindWorker({
-              ...{ dir, repoDir: target },
-              ...{ credential: a.credential, tools: a.tools, approvals: a.approvals },
-            });
-            await runPerfOptimization(
-              { dir, signal },
-              {
-                ...{ parity: parityProcess(dir, a.credential), worker },
-                ...{ github: github(dir, target, repo), env: gitChildEnv(process.env) },
-              },
-            );
-          } catch (e) {
-            held(e);
-          } finally {
-            await worker?.close().catch(() => {});
-          }
-        }),
+        guarded(
+          "perf-optimization",
+          async () => {
+            const held = (e: unknown) =>
+              emitEvent(dir, "perf-opt-end", {
+                ...{ status: "inconclusive", reason: (e as Error).message },
+                ...{ kept: false, branch: PERF_BRANCH },
+              });
+            const target = dirname(dir);
+            const repo = readJson<{ target?: { repo?: string } }>(join(dir, "migration.json"))
+              ?.target?.repo;
+            // The page loop's worker and GitHub: perf-optimizer is dispatched as a page's writer is.
+            let worker: Worker | undefined;
+            try {
+              worker = await bindWorker({
+                ...{ dir, repoDir: target },
+                ...{ credential: a.credential, tools: a.tools, approvals: a.approvals },
+              });
+              await runPerfOptimization(
+                { dir, signal },
+                {
+                  ...{ parity: parityProcess(dir, a.credential), worker },
+                  ...{ github: github(dir, target, repo), env: gitChildEnv(process.env) },
+                },
+              );
+            } catch (e) {
+              held(e);
+            } finally {
+              await worker?.close().catch(() => {});
+            }
+          },
+          { refusals: true },
+        ),
       "go-live": (signal) =>
-        withGitAccess(a.git, async () => {
-          try {
-            await runGoLive(
-              { dir, signal },
-              { parity: parityProcess(dir, a.credential), env: gitChildEnv(process.env) },
-            );
-          } catch (e) {
-            emitEvent(dir, "golive-end", {
-              ...{ status: "failed", reason: (e as Error).message },
-              ...{ failing: [], unknown: [], questions: [] },
-            });
-          }
-        }),
+        guarded(
+          "go-live",
+          async () => {
+            try {
+              await runGoLive(
+                { dir, signal },
+                { parity: parityProcess(dir, a.credential), env: gitChildEnv(process.env) },
+              );
+            } catch (e) {
+              emitEvent(dir, "golive-end", {
+                ...{ status: "failed", reason: (e as Error).message },
+                ...{ failing: [], unknown: [], questions: [] },
+              });
+            }
+          },
+          { refusals: true },
+        ),
     },
-    preflight: (signal) =>
+    // No credential, or one GitHub refused, waits on the steps' one question and not on the preflight's own.
+    preflight: (signal, what) =>
       withGitAccess(a.git, async () => {
+        let why: string | null;
         try {
-          return await targetPreflight({ dir, signal }, { env: gitChildEnv(process.env) });
+          why = await targetPreflight({ dir, signal }, { env: gitChildEnv(process.env) });
         } catch (e) {
-          return (e as Error).message;
+          why = (e as Error).message;
         }
+        const missing = gitAccessError();
+        if (why && inGitScope() && (missing || REFUSED.test(why)))
+          waitForGitHub(dir, what, missing ?? `GitHub refused it: ${clip(why)}`);
+        return why;
       }),
   };
 }
@@ -277,15 +319,14 @@ async function recorded(dir: string, f: () => Promise<PortingOutcome>): Promise<
   emitEvent(dir, "porting-end", { id, end: out.end, why: out.why, reason: out.reason });
 }
 
-/** What every step for want of GitHub waits on: one question, open until a person answers it. */
-const GITHUB_BLOCKS = "run: github credential";
 const clip = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 300);
 
 /**
  * Parks the question (or finds the one still open) and, for a step of `STEP_ENDS`, ends it waiting on it. Its id.
- * The reason comes from the credential store or from what `gh`/git printed, neither of which holds the token.
+ * `step`: a run step, or `page <path>` from the preflight. The reason comes from the credential store or from what
+ * `gh`/git printed, neither of which holds the token.
  */
-function waitForGitHub(dir: string, step: StepId | "porting", why: string): string {
+function waitForGitHub(dir: string, step: string, why: string): string {
   const open = readQuestions(dir).find((q) => q.status === "open" && q.blocks === GITHUB_BLOCKS);
   const parked = open
     ? null
@@ -299,8 +340,8 @@ function waitForGitHub(dir: string, step: StepId | "porting", why: string): stri
         question: `The organization's GitHub credential cannot be used, so ${step} cannot reach the repository: ${clip(why)}. An admin of the organization adds or replaces it in Configurações › Credenciais › GitHub; then answer "retry". The run never uses the machine's own GitHub login instead.`,
       });
   const id = open?.id ?? (parked?.ok ? parked.value.id : undefined);
-  if (step !== "porting")
-    emitEvent(dir, STEP_ENDS[step].event, {
+  if (step in STEP_ENDS)
+    emitEvent(dir, STEP_ENDS[step as StepId].event, {
       status: "waiting",
       reason: `no usable GitHub credential: ${clip(why)}`,
       ...(id ? { question: id } : {}),
@@ -308,8 +349,13 @@ function waitForGitHub(dir: string, step: StepId | "porting", why: string): stri
   return id ?? "";
 }
 
-/** What a step's end said when it failed on GitHub refusing its token, or null. */
+/**
+ * What a step's end said when it failed on GitHub refusing its token, or null. The verification's and the go-live
+ * sources' error lines have no status, and an optimization that could not run ends `inconclusive`.
+ */
 function refusedBy(end: Record<string, unknown> | undefined): string | null {
   const reason = typeof end?.reason === "string" ? end.reason : "";
-  return end?.status === "failed" && REFUSED.test(reason) ? clip(reason) : null;
+  const failed =
+    end?.status === undefined || end.status === "failed" || end.status === "inconclusive";
+  return end && failed && REFUSED.test(reason) ? clip(reason) : null;
 }

@@ -36,7 +36,7 @@ import {
   tripAccount,
 } from "../agent-runtime/token-pool.mjs";
 import { credentialsOf } from "../hub/agent-grants.ts";
-import type { GitAccess, OrgGit } from "../hub/org-git.ts";
+import { type GitAccess, type OrgGit, isolated } from "../hub/org-git.ts";
 import { type CredentialBox, CredentialLocked, credentialBox } from "./credential-box.ts";
 import { type ChildEnv, TOOLS, TOOL_KINDS, type ToolKind, readTool, toolsEnv } from "./org-tools.ts";
 
@@ -843,11 +843,14 @@ export function createOrgAccounts(o: { dir?: string; key?: string; keyFile?: str
      * A Claude session the hub starts for an organization outside a page loop (the project form's launch, the
      * general chat). It runs `git` and `gh` itself, so GitHub is required; the CMS and the catalog's store are
      * handed over when the organization has exactly one, and otherwise taken out, never left to the machine's.
+     * With the files of the machine's logins out of reach as for the hub's own calls (`isolated`): a `gh` login in
+     * its config directory, or a credential helper or `insteadOf` in git's user file, would otherwise still apply.
      */
     sessionTools(org: string | undefined): OrgTools {
       const want: Partial<Record<ToolKind, true>> = { github: true };
       for (const k of ["vtex-cms", "nuvemshop"] as const) if (org && "env" in store(org, k).credential()) want[k] = true;
-      return this.toolsFor(org, want);
+      const t = this.toolsFor(org, want);
+      return "error" in t ? t : { ...t, env: isolated(t.env) };
     },
     /**
      * What a page loop of this organization's migration runs on: the Claude credential, and the tools of each agent

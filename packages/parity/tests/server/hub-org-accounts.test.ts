@@ -14,6 +14,7 @@ import { type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { forgetMachineSettings } from "../../src/hub/org-git.ts";
 import { unpublishedRead } from "../../src/hub/unpublished.ts";
 import { CredentialLocked, credentialBox } from "../../src/server/credential-box.ts";
 import { SUBSCRIPTION_REFUSED, createOrgAccounts } from "../../src/server/hub-accounts.ts";
@@ -684,6 +685,44 @@ describe("hub: an organization's Claude credentials", () => {
       error: expect.stringContaining("bloqueadas"),
     });
     expect(sent).toEqual([]);
+  });
+
+  it("the launched session and the general chat read none of the machine's git and gh files", async () => {
+    await start();
+    const a = await as(A, "admin");
+    await addTool(a, "github", "main");
+    const home = join(tmp.path, "home");
+    mkdirSync(join(home, "gh"), { recursive: true });
+    writeFileSync(join(home, "gh", "hosts.yml"), "github.com:\n  oauth_token: the-operators\n");
+    writeFileSync(
+      join(home, ".gitconfig"),
+      '[user]\n\tname = Operator\n[url "https://mirror.example.com/"]\n\tinsteadOf = https://github.com/\n',
+    );
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("GH_CONFIG_DIR", join(home, "gh"));
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    forgetMachineSettings();
+    try {
+      const t = store().sessionTools(A.id) as { env: Record<string, string | undefined> };
+      expect(t.env.GH_TOKEN).toBe(TOOL_BODY.github.token);
+      expect(t.env.GH_CONFIG_DIR?.startsWith(home)).toBe(true);
+      expect(t.env.GH_CONFIG_DIR).not.toBe(join(home, "gh"));
+      expect(readdirSync(t.env.GH_CONFIG_DIR as string)).toEqual([]);
+      // As the session runs: the hub's environment, then what the hub hands it (general-chat.ts, launch.ts).
+      const env = Object.fromEntries(
+        Object.entries({ ...process.env, ...t.env }).filter(([, v]) => v !== undefined),
+      );
+      const settings = execFileSync("git", ["config", "--list"], {
+        cwd: tmp.path,
+        env,
+        encoding: "utf8",
+      });
+      expect(settings).toContain("user.name=Operator"); // the author is kept: the file was read
+      expect(settings).not.toContain("mirror.example.com");
+    } finally {
+      vi.unstubAllEnvs();
+      forgetMachineSettings();
+    }
   });
 
   it("git in that child uses the organization's token, and never the machine's helper or SSH", async () => {

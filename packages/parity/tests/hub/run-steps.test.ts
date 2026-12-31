@@ -280,3 +280,133 @@ describe("a step without a usable GitHub credential, for a signed-in organizatio
     ]);
   });
 });
+
+describe("the verification and the go-live without a usable GitHub credential", () => {
+  const LATE = ["verification", "go-live-sources", "perf-optimization", "go-live"] as const;
+  type Late = (typeof LATE)[number];
+  const SECRET = "github_pat_RECOGNIZABLE_OF_THE_ORG";
+  const githubQuestions = (dir: string) =>
+    readQuestions(dir).filter((q) => q.blocks === "run: github credential");
+  /** Every late step throws `message` (the verification's `verifyRound` included). */
+  const fail = (message: string) => {
+    thrown.message = message;
+    verify.impl = thrown.throws;
+  };
+  const step = (dir: string, n: Late, git?: () => { token: string } | { error: string }) =>
+    (runSteps(dir, { git }).steps[n] as (s: AbortSignal) => Promise<unknown>)(
+      new AbortController().signal,
+    );
+  const fresh = () => {
+    const t = makeTmpDir();
+    cleanup = t.cleanup;
+    writeFileSync(join(t.path, "migration.json"), JSON.stringify({ round: 1 }));
+    return t.path;
+  };
+
+  it("none at all: none of them starts, and each waits on the one question the other steps park", async () => {
+    expect(LATE).toHaveLength(4);
+    const throws = thrown.throws;
+    try {
+      for (const n of LATE) {
+        const dir = fresh();
+        let ran = false;
+        verify.impl = async () => {
+          ran = true;
+        };
+        thrown.throws = async () => {
+          ran = true;
+          throw new Error("ran");
+        };
+        await step(dir, n, () => ({ error: "a organização não tem credencial do GitHub" }));
+        await step(dir, n, () => ({ error: "a organização não tem credencial do GitHub" }));
+        expect(ran, n).toBe(false);
+        // No try on record: nothing for the router to count as a failure.
+        expect(
+          readEvents(dir).filter((e) => !e.type.startsWith("question-")),
+          n,
+        ).toEqual([]);
+        const qs = githubQuestions(dir);
+        expect(qs, n).toHaveLength(1);
+        expect(qs[0], n).toMatchObject({ status: "open", kind: "hard-stop", step: n });
+        expect(qs[0]?.question, n).toContain("não tem credencial do GitHub");
+        cleanup();
+      }
+    } finally {
+      thrown.throws = throws;
+    }
+  });
+
+  it("refused in the middle: the try is recorded as it was, and the question is asked once", async () => {
+    for (const n of LATE) {
+      const dir = fresh();
+      fail("gh: Bad credentials (HTTP 401)");
+      await step(dir, n, () => ({ token: SECRET }));
+      await step(dir, n, () => ({ token: SECRET }));
+      const qs = githubQuestions(dir);
+      expect(qs, n).toHaveLength(1);
+      expect(qs[0]?.question, n).toContain("Bad credentials");
+      const written = readFileSync(join(dir, "events.jsonl"), "utf8") + JSON.stringify(qs);
+      expect(written, n).not.toContain(SECRET);
+      cleanup();
+    }
+  });
+
+  // The false-positive fixture: a failure on the way to GitHub that is not about the credential.
+  it.each([
+    "fatal: unable to access 'https://github.com/acme/shop.git/': Could not resolve host: github.com",
+    "fatal: couldn't find remote ref refs/heads/parity/perf",
+    "CONFLICT (content): Merge conflict in src/sections/Header.tsx",
+    "gh: Not Found (HTTP 404)",
+  ])("%s: the failure it is, and nothing asked about the credential", async (message) => {
+    for (const n of LATE) {
+      const dir = fresh();
+      fail(message);
+      await step(dir, n, () => ({ token: SECRET }));
+      expect(readQuestions(dir), n).toEqual([]);
+      expect(JSON.stringify(readEvents(dir)), n).toContain(message.slice(0, 30));
+      cleanup();
+    }
+  });
+
+  it("sign-in off: a refusal is a failure as before, and nothing is asked", async () => {
+    for (const n of LATE) {
+      const dir = fresh();
+      fail("gh: Bad credentials (HTTP 401)");
+      await step(dir, n);
+      expect(readQuestions(dir), n).toEqual([]);
+      cleanup();
+    }
+  });
+});
+
+describe("the preflight before a write, without a usable GitHub credential", () => {
+  it("parks the steps' one question, naming what it guards, instead of a preflight question of its own", async () => {
+    const t = makeTmpDir();
+    cleanup = t.cleanup;
+    const { preflight } = runSteps(t.path, {
+      git: () => ({ error: "a organização não tem credencial do GitHub" }),
+    });
+    const signal = new AbortController().signal;
+    expect(await preflight(signal, "template")).toContain("não tem credencial");
+    expect(await preflight(signal, "page /b")).toContain("não tem credencial");
+    const qs = readQuestions(t.path);
+    expect(qs).toHaveLength(1);
+    expect(qs[0]).toMatchObject({ blocks: "run: github credential", status: "open" });
+    expect(qs[0]?.question).toContain("so template cannot reach");
+    // A step of the run's table ends waiting on it, as when the step itself finds no credential.
+    expect(readEvents(t.path).filter((e) => e.type === "template-end")).toMatchObject([
+      { status: "waiting", question: qs[0]?.id },
+    ]);
+  });
+
+  it("a refusal that is not about the credential is its own, signed in or not, and asks nothing here", async () => {
+    const t = makeTmpDir();
+    cleanup = t.cleanup;
+    // No migration.json: the preflight refuses for a reason that has nothing to do with GitHub.
+    for (const git of [undefined, () => ({ token: "github_pat_RECOGNIZABLE_OF_THE_ORG" })]) {
+      const { preflight } = runSteps(t.path, { git });
+      expect(await preflight(new AbortController().signal, "template")).toContain("cannot read");
+    }
+    expect(readQuestions(t.path)).toEqual([]);
+  });
+});
