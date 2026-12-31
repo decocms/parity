@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { codeIn } from "../../src/hub/branch-tree.ts";
 import { readEvents } from "../../src/hub/data.ts";
 import type { Run } from "../../src/hub/target-repo.ts";
 import { BOOTSTRAP_BRANCH, runTemplateBootstrap } from "../../src/hub/template-bootstrap.ts";
@@ -162,6 +163,15 @@ describe("template-bootstrap", () => {
     expect(entry).toContain("@include components.apply();");
     expect(entry.indexOf("--fs-color-primary-bkg: #c00")).toBeGreaterThan(entry.indexOf("@use"));
     expect(state().conventions).toEqual({ packageManager: "yarn" });
+  });
+
+  it("parity's own settings and git's files are not code; anything else is", () => {
+    const empty = ["README.md", ".gitignore", ".parity", ".parityignore", ".parityrc.json"];
+    expect(codeIn(empty.join("\n"))).toEqual([]);
+    expect(codeIn([...empty, "package.json", ".parityrc.ts"].join("\n"))).toEqual([
+      "package.json",
+      ".parityrc.ts",
+    ]);
   });
 
   it("adopts a branch that already has code as it is, and says so", async () => {
