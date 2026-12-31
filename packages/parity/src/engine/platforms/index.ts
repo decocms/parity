@@ -3,7 +3,8 @@
  * page (#916). One module per platform; generic code asks this registry instead of naming one.
  */
 import type { Platform } from "../../learned/platform.ts";
-import { vtexLogin } from "./vtex.ts";
+import { decoAssetHosts, decoSections } from "./deco.ts";
+import { vtexAssetHosts, vtexLogin } from "./vtex.ts";
 
 /** The signals that a login is served by the platform, not by the storefront's own code. */
 export interface LoginAdapter {
@@ -31,3 +32,43 @@ export interface LoginAdapter {
  * evidence picks the adapter: the one whose signals the page shows.
  */
 export const LOGIN_ADAPTERS: readonly LoginAdapter[] = [vtexLogin];
+
+/** The signals that a response or a DOM node is one CMS section, and which. */
+export interface SectionAdapter {
+  platform: Platform;
+  /** A response header whose value names the section the response rendered. */
+  header: string;
+  /** A CSS selector for a rendered section's root. */
+  marker: string;
+  /** Path pieces of a lazy section render; the URL's last segment then names the section. */
+  lazyRoutes: readonly string[];
+}
+
+/** Every section adapter, on every site, for the same reason as the login ones. */
+export const SECTION_ADAPTERS: readonly SectionAdapter[] = [decoSections];
+
+/** The lazy section routes of every adapter, in order (also printed in a finding's details). */
+export const LAZY_SECTION_ROUTES: readonly string[] = SECTION_ADAPTERS.flatMap((a) => a.lazyRoutes);
+
+/** A URL that is a lazy section render: `/<route>` followed by a word boundary. */
+export const LAZY_SECTION_URL = new RegExp(
+  `/(${LAZY_SECTION_ROUTES.map((r) => r.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\b`,
+);
+
+/**
+ * The section a response names in its headers, or null. `??`, not truthiness: an empty header
+ * value was recorded as "" before the adapters, and still is.
+ */
+export function sectionHeaderOf(headers: Record<string, string>): string | null {
+  for (const a of SECTION_ADAPTERS) {
+    const v = headers[a.header];
+    if (v != null) return v;
+  }
+  return null;
+}
+
+/**
+ * Hosts that belong to a platform's own infra (CDN, image proxy, edge cache): an asset there is
+ * the storefront's, not a third party's, whichever platform the site runs on.
+ */
+export const FIRST_PARTY_ASSET_HOSTS: readonly string[] = [...vtexAssetHosts, ...decoAssetHosts];

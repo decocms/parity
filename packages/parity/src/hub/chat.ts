@@ -28,7 +28,7 @@ import { basename, dirname, join, sep } from "node:path";
 import type { MigrationEvent } from "../events.ts";
 import type { InboxItem } from "../task/inbox.ts";
 import { pairRuns } from "../timeline/compute.ts";
-import { type Step, type StepGap, readWholeSteps } from "../steps/ledger.ts";
+import { type Step, readWholeSteps, stepsFile } from "../steps/ledger.ts";
 import { redactSecrets, secretName } from "./redact.ts";
 
 export interface ChatItem {
@@ -190,21 +190,88 @@ function stepItems(s: Step): ChatItem[] {
   return [];
 }
 
-/** The ledger's steps before `end`, last first, as `linesBack` gives a transcript's lines. */
-function* stepsBack(steps: Step[], gaps: StepGap[], end: number): Generator<{ at: number; items: ChatItem[] }> {
-  for (let i = steps.length - 1; i >= 0; i--) {
-    const s = steps[i] as Step;
-    if (s.seq >= end) continue;
-    const lost = gaps
-      .filter((g) => g.afterSeq < s.seq && g.afterSeq >= (steps[i - 1]?.seq ?? 0))
-      .reduce((n, g) => n + g.count, 0);
-    yield {
-      at: i === 0 ? 0 : s.seq,
-      items: [
-        ...(lost ? [{ id: `gap:${s.seq}`, ts: s.ts, kind: "meta" as const, text: `[${lost} step(s) lost here]` }] : []),
-        ...stepItems(s),
-      ],
-    };
+/**
+ * The ledger's steps that start before byte `end`, last first, as `linesBack` gives a transcript's lines: a
+ * long run's ledger is tens of MB, and a poll reads one page of it, not all of it.
+ *
+ * What was lost between two steps is known once the older one is read, so it closes the older one's entry
+ * (drawn between the two either way). Read backwards, a line is a step when it is this dispatch's and
+ * numbered below the step after it; the forward reader also rejects one numbered below an earlier step,
+ * which only a second writer would produce.
+ */
+function* stepsBack(path: string, end: number, dispatchId: string): Generator<{ at: number; items: ChatItem[] }> {
+  // A page that is not the newest starts where the one after it stopped. That page never read past its oldest
+  // step, so what was lost right before it is told here.
+  let newer: Step | null = end < statSync(path).size ? stepAt(path, end) : null;
+  if (newer?.dispatchId !== dispatchId || !Number.isInteger(newer.seq)) newer = null;
+  let corrupt = 0;
+  const gap = (s: Step, lost: number): ChatItem[] =>
+    lost > 0 ? [{ id: `gap:${s.seq}`, ts: s.ts, kind: "meta", text: `[${lost} step(s) lost here]` }] : [];
+  for (const { at, text } of linesBack(path, end)) {
+    if (!text) continue;
+    let step: Step | null = null;
+    try {
+      step = JSON.parse(text) as Step;
+    } catch {
+      /* counted below */
+    }
+    if (step?.dispatchId !== dispatchId || !Number.isInteger(step.seq) || step.seq < 1 || (newer && step.seq >= newer.seq)) {
+      // Lines after the last step are a write in progress, not a loss between two steps.
+      if (newer) corrupt++;
+      continue;
+    }
+    const before = newer ? gap(newer, Math.max(corrupt, newer.seq - step.seq - 1)) : [];
+    const own = step.type === "steps-lost" ? [{ id: `lost:${step.seq}`, ts: step.ts, kind: "meta" as const, text: `[${Number(step.count) || 1} step(s) lost here]` }] : [];
+    yield { at, items: [...own, ...stepItems(step), ...before] };
+    newer = step;
+    corrupt = 0;
+  }
+  // Nothing is older than the first step, whatever bytes come before it.
+  if (newer) yield { at: 0, items: gap(newer, Math.max(corrupt, newer.seq - 1)) };
+}
+
+/** The step whose line starts at byte `at`. */
+function stepAt(path: string, at: number): Step | null {
+  const fd = openSync(path, "r");
+  try {
+    const parts: Buffer[] = [];
+    for (let from = at; ; from += CHUNK) {
+      const buf = Buffer.alloc(CHUNK);
+      const got = buf.subarray(0, readSync(fd, buf, 0, CHUNK, from));
+      const nl = got.indexOf(10);
+      parts.push(nl < 0 ? got : got.subarray(0, nl));
+      if (nl >= 0 || got.length < CHUNK) break;
+    }
+    return JSON.parse(Buffer.concat(parts).toString("utf8")) as Step;
+  } catch {
+    return null;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The models the session started on: the `init` step, near the top of the ledger, which a page from the
+ *  end does not reach. Whole lines of the first chunk only. */
+function headModels(path: string): string[] {
+  const fd = openSync(path, "r");
+  try {
+    const buf = Buffer.alloc(Math.min(CHUNK, statSync(path).size));
+    readSync(fd, buf, 0, buf.length, 0);
+    const text = buf.toString("utf8");
+    return text
+      .slice(0, text.lastIndexOf("\n") + 1)
+      .split("\n")
+      .flatMap((l) => {
+        if (!l.includes('"session"')) return [];
+        try {
+          const s = JSON.parse(l) as Step;
+          return s.type === "session" && str(s.model) ? [s.model as string] : [];
+        } catch {
+          return [];
+        }
+      });
+  } finally {
+    closeSync(fd);
   }
 }
 
@@ -392,10 +459,8 @@ export class BadCursor extends Error {}
  * another file, between the two pages.
  */
 export function sessionChat(events: MigrationEvent[], key: string, inbox: InboxItem[] = [], before?: string, dir?: string): SessionChat {
-  const ledger = dir && dispatched(events, key) ? readWholeSteps(dir, key) : null;
-  const { path, reason } = ledger
-    ? { path: join(dir as string, "steps", `${key}.jsonl`), reason: ledger.status === "unreadable" ? "unreadable" : "no-transcript" }
-    : chatPath(events, key);
+  const ledger = dir && dispatched(events, key) ? stepsFile(dir, key) : null;
+  const { path, reason } = ledger ? { path: ledger, reason: "no-transcript" } : chatPath(events, key);
   const mine = ownerItems(events, inbox, key);
   const none = (why: string): SessionChat => ({
     path: null,
@@ -405,19 +470,21 @@ export function sessionChat(events: MigrationEvent[], key: string, inbox: InboxI
     older: null,
     models: [],
   });
-  if (!path || !existsSync(path) || (ledger && ledger.status !== "ok")) return none(reason ?? "no-transcript");
+  if (!path || !existsSync(path)) return none(reason ?? "no-transcript");
   const name = basename(path, ".jsonl");
   const cursor = before === undefined ? null : /^(\d+):([^:]+):(.*)$/.exec(before);
   let at: number;
   const lines: ChatItem[][] = [];
+  const started: string[] = [];
   try {
-    const size = ledger ? ledger.lastSeq + 1 : statSync(path).size;
+    const size = statSync(path).size;
     const end = cursor ? Number(cursor[1]) : size;
     if (before !== undefined && (cursor?.[2] !== name || end > size))
       throw new BadCursor("`before` is not a cursor of this conversation");
     at = end;
     let n = 0;
-    for (const l of ledger ? stepsBack(ledger.steps, ledger.gaps, end) : linesBack(path, end)) {
+    if (ledger) started.push(...headModels(path));
+    for (const l of ledger ? stepsBack(path, end, key) : linesBack(path, end)) {
       at = l.at;
       const got = "items" in l ? l.items : parseLine(l.text, l.at);
       if (got.length) lines.push(got);
@@ -440,6 +507,6 @@ export function sessionChat(events: MigrationEvent[], key: string, inbox: InboxI
     items,
     truncated: at > 0,
     older: at > 0 ? `${at}:${name}:${from}` : null,
-    models: [...new Set([...(ledger?.steps ?? []).map((s) => (s.type === "session" ? str(s.model) : undefined)), ...items.map((i) => i.model)].filter((x): x is string => !!x))],
+    models: [...new Set([...started, ...items.map((i) => i.model)].filter((x): x is string => !!x))],
   };
 }

@@ -234,9 +234,11 @@ Server logs and pid files go under `.parity/jobs/`, never into `.parity/worktree
 4. **Do not invent content** — take it from the source file first, the capture
    second. Content that lives in the source's CMS files (decofiles, block JSON)
    moves with the schema; mark anything genuinely missing as `// TODO: fill from CMS`.
-   Moving a CMS page is `parity deco port-page <block> --into <target>` (via the runner), never a
-   script of your own; act on its report: each `ids: [null]`, `date` matcher, un-unwrappable wrapper
-   and conflict is a decision to record, not to skip.
+   On a deco target, moving a CMS page is `parity deco port-page <block> --into <target>` (via the
+   runner), never a script of your own; act on its report: each `ids: [null]`, `date` matcher,
+   un-unwrappable wrapper and conflict is a decision to record, not to skip. On a FastStore v4 target
+   the content step writes the Content Platform (`vtex-cms`, cms-writer): port the section and its
+   schema, never its content.
 5. **color-contrast decisions are not yours** — if a contrast ratio is unclear,
    add a `// TODO: verify color-contrast with Design` comment and move on.
 6. **Add a stable selector to each section's root element** —

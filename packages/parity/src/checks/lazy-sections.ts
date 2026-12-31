@@ -1,3 +1,4 @@
+import { LAZY_SECTION_ROUTES, LAZY_SECTION_URL } from "../engine/platforms/index.ts";
 import type { CheckResult, Issue, NetworkEntry } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { unitCounts } from "./lib/counts.ts";
@@ -6,7 +7,6 @@ import { pairCaptures } from "./lib/pairing.ts";
 import { STACK_CAUSES } from "./lib/stack-causes.ts";
 import { TOLERANCES } from "./tolerances.ts";
 
-const LAZY_URL_PATTERN = /\/(deco\/render|_loader)\b/;
 /**
  * Issue #178 (#4): known admin/infra route names that carry ZERO
  * section-identifying information when used as a bare last-path-segment
@@ -88,7 +88,7 @@ export function lazySectionPresence(ctx: CheckContext): CheckResult {
           details: [
             `Faltando lazy em cand: ${onlyProd.join(", ")}`,
             "",
-            "Heurística: cand não disparou nenhuma request lazy (deco/render ou _loader),",
+            `Heurística: cand não disparou nenhuma request lazy (${LAZY_SECTION_ROUTES.join(" ou ")}),`,
             "e seu SSR HTML contém o marker explícito ou um número de <section> igual/maior",
             "ao prod.",
             // The neutral `parity:async-rendering` meta also gets here, from a site that is not deco.
@@ -250,7 +250,7 @@ export function extractSectionIds(entries: NetworkEntry[]): Set<string> {
   const out = new Set<string>();
   for (const e of entries) {
     if (e.decoSection) out.add(normalizeSectionId(e.decoSection));
-    if (LAZY_URL_PATTERN.test(e.url)) {
+    if (LAZY_SECTION_URL.test(e.url)) {
       // Use last path segment as a stable id when header is absent
       try {
         const u = new URL(e.url);

@@ -30,8 +30,8 @@ const LABEL = /\bFresh\b|\bTanStack\b|VTEX session/;
 
 /**
  * What may name a stack, one reason per entry; `text` is matched against the string itself, so a new
- * sentence in an allowed file still fails. "(e)" entries are platform signals (selectors, hosts,
- * headers, routes) that slice (e) of #916 moves behind an adapter; "(c)" are agent prompts.
+ * sentence in an allowed file still fails. Platform signals (selectors, hosts, headers, routes) live in
+ * `engine/platforms/`, one module per platform (#916 e); generic code reads them from there.
  */
 const ALLOWED: Array<[file: string, text: RegExp, why: string]> = [
   ["checks/lib/stack-causes.ts", /./, "printed only on proof of the stack, else only matched"],
@@ -40,11 +40,10 @@ const ALLOWED: Array<[file: string, text: RegExp, why: string]> = [
   ["checks/cart-interactions-flow.ts", /Probe VTEX/, "the probe runs on a detected VTEX store"],
   ["checks/lib/step-names.ts", /^Probe VTEX/, "the probe runs on a detected VTEX store"],
   ["checks/lazy-sections.ts", /deco v8|O v8 não tem/, "printed when the page proves deco v8"],
-  ["checks/lazy-sections.ts", /deco\/render ou _loader/, "(e) lazy section routes"],
   [
     "checks/network-summary.ts",
     /deco-section-gone|^Deco section/,
-    "(e) x-deco-section header; the text is part of the card's identity",
+    "issue id and summary of a finding: contracts an accepted finding matches on, not a signal",
   ],
   ["checks/html-structural.ts", /^html-structural:deco-missing/, "issue id: a contract"],
   [
@@ -52,23 +51,14 @@ const ALLOWED: Array<[file: string, text: RegExp, why: string]> = [
     /deco markers|VTEX edge defaults/,
     "why a threshold has its value; not a finding",
   ],
-  ["diff/cache-probe.ts", /^x-deco-/, "(e) cache headers"],
-  ["diff/cache.ts", /^vtex(assets|img)$/, "(e) first-party asset hosts"],
   ["engine/carousel-stabilizer.ts", /most common in Deco sites/, "a comment inside a page script"],
-  ["engine/collect.ts", /^x-deco-section$/, "(e) section header"],
-  ["engine/flows/account-area.ts", /vtexid\/pub\/logout/, "(e) logout selector"],
-  ["engine/flows/cart-helpers.ts", /^\.vtex-/, "(e) cart selectors"],
   [
     "engine/flows/cart-interactions.ts",
     /^vtex(-fs)?$|VTEX/,
     "the seller-code probe, gated on a detected VTEX store",
   ],
-  ["engine/flows/checkout.ts", /^#cart-to-orderform$|^\.vtex-/, "(e) checkout selectors"],
-  ["engine/flows/shared.ts", /^\.vtex-/, "(e) product selectors"],
-  ["engine/flows/simple.ts", /^\[data-deco=/, "(e) product card selector"],
-  ["engine/flows/spa-navigation.ts", /data-deco-section|^x-deco-section$/, "(e) section markers"],
+  ["engine/platforms/deco.ts", /./, "deco's adapter: where its signals belong"],
   ["engine/platforms/vtex.ts", /./, "VTEX's adapter: where its signals belong"],
-  ["engine/selectors.ts", /^\[data-deco=|^\.vtex-/, "(e) default selectors"],
   ["engine/variant.ts", /./, "the detector itself: it names the stack it found on the page"],
   ["qa/profiles.ts", /^(fresh-to-tanstack|io-to-faststore)$/, "profile ids: a contract"],
   [
@@ -80,8 +70,8 @@ const ALLOWED: Array<[file: string, text: RegExp, why: string]> = [
   ["report/html-template.ts", /deco site family/, "a comment about the palette"],
   [
     "commands/cache-gap.ts",
-    /^\.deco$|\/deco\/(meta|invoke)/,
-    "(e) deco's own routes; v8 is named only when --cand-major says so",
+    /^\(deco v8 uses server functions\)$/,
+    "printed only when --cand-major says the candidate is deco v8",
   ],
   ["cli.ts", /^Fresh sessions to open/, "the English word"],
   ["cli.ts", /^Are @tanstack/, "help of `deps`, a command for that stack"],

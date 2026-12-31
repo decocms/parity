@@ -6,6 +6,7 @@ import {
 } from "../../checks/lib/serverfn-flood.ts";
 import type { PageCapture, StepCapture } from "../../types/schema.ts";
 import { capturePage } from "../collect.ts";
+import { decoSelectors } from "../platforms/deco.ts";
 import { applySortStep, openFiltersStep } from "./plp-controls.ts";
 import type { FlowContext, FlowResult } from "./shared.ts";
 import {
@@ -410,7 +411,7 @@ const PRODUCT_CARD_HEURISTIC_SELECTORS: string[] = [
   // Most specific first — these almost never false-positive
   "[data-product-card]",
   "[data-testid='product-card']",
-  "[data-deco='view-product']",
+  decoSelectors.productCard,
   "[data-product-id]",
   "article[itemtype*='Product' i]",
   // VTEX Intelligent Search

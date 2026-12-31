@@ -132,4 +132,26 @@ describe("sessionsView", () => {
     const roleOf = (k: string) => v.groups.flatMap((g) => g.entries).find((e) => e.key === k)?.role;
     expect(["a", "b", "c", "d", "e"].map(roleOf)).toEqual(["reviewer", "reviewer", "qa", "hunter", "other"]);
   });
+
+  it("two agents of one type running together each keep their own events when the events name the dispatch", () => {
+    const v = sessionsView(
+      [
+        ev(20, "agent-start", { agent: "parity:fixer", id: "d-1", task: "menu", source: "dispatch" }),
+        ev(19, "agent-start", { agent: "parity:fixer", id: "d-2", task: "footer", source: "dispatch" }),
+        ev(15, "status", { by: "fixer", kind: "component", name: "Menu", dispatchId: "d-1" }),
+        ev(14, "approval-resolved", { id: "q-1", agent: "parity:fixer", dispatchId: "d-2" }),
+        // An older line, from before events named their dispatch: the window rule, shared by both.
+        ev(13, "feedback", { agent: "parity:fixer" }),
+        ev(12, "phase-change", { phase: "fix" }),
+      ],
+      NOW,
+    );
+    const entries = v.groups.flatMap((g) => g.entries);
+    expect(entries).toHaveLength(3);
+    const types = (k: string) => entries.find((e) => e.key === k)?.timeline.map((e) => e.type);
+    expect(types("d-1")).toEqual(["agent-start", "status", "feedback"]);
+    expect(types("d-2")).toEqual(["agent-start", "approval-resolved", "feedback"]);
+    // A dispatched agent's command writes no `agent`: it is not the orchestrator speaking.
+    expect(types("orchestrator")).toEqual(["phase-change"]);
+  });
 });

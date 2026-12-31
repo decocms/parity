@@ -43,7 +43,7 @@ const RUN_TIMEOUT_MS = 40 * 60_000;
 
 /** Every process group started here, so none outlives this one, whichever way it ends. */
 const live = new Set<ChildProcess>();
-function killGroup(c: ChildProcess): void {
+export function killGroup(c: ChildProcess): void {
   live.delete(c);
   try {
     if (c.pid) process.kill(-c.pid, "SIGKILL");
@@ -52,7 +52,7 @@ function killGroup(c: ChildProcess): void {
   }
 }
 
-interface Started {
+export interface Started {
   child: ChildProcess;
   output: () => string;
   /** Resolves with the exit code; null when it was killed or could not start. */
@@ -61,7 +61,7 @@ interface Started {
   drained: () => Promise<unknown>;
 }
 
-function start(cmd: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): Started {
+export function start(cmd: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): Started {
   // Its own group: `npm run start` is a shell that starts node that may start workerd.
   const child = spawn(cmd, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   live.add(child);
@@ -88,7 +88,7 @@ function start(cmd: string, args: string[], cwd: string, env: NodeJS.ProcessEnv)
   };
 }
 
-async function runToEnd(
+export async function runToEnd(
   s: Started,
   timeoutMs: number,
 ): Promise<{ code: number | null; out: string }> {
@@ -145,7 +145,7 @@ export function candidateEnv(home: string, extra: Record<string, string>): NodeJ
   };
 }
 
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
   const s = createServer();
   await new Promise<void>((ok, no) => s.once("error", no).listen(0, () => ok()));
   const { port } = s.address() as AddressInfo;
@@ -606,7 +606,7 @@ function onlyRun(out: string): Run | null {
   }
 }
 
-async function waitReady(server: Started, url: string): Promise<"up" | "exited" | "silent"> {
+export async function waitReady(server: Started, url: string): Promise<"up" | "exited" | "silent"> {
   let exited = false;
   void server.exit.then(() => {
     exited = true;

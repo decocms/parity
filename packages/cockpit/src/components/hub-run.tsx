@@ -5,12 +5,12 @@
  *   aparece pausado e continua de onde parou quando alguém inicia de novo;
  * - o servidor diz por que não pode iniciar (contrato, outro laço, uma sessão do plugin conduzindo) e a tela
  *   repete a razão dele;
- * - só administradores com login iniciam e pausam; sem login, o laço roda como `parity loop run --run`.
+ * - com login, só administradores iniciam e pausam; sem login, quem tem o token de admin (#907).
  */
 import { useEffect, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { type RunRead, inHost, loadRun, runAction } from "../lib/hub.ts";
-import { signedIn } from "../lib/session.ts";
+import { adminSeed, signedIn } from "../lib/session.ts";
 import type { Tone } from "../lib/strings.ts";
 import { ReadFailed, Section, Skeleton, StatusChip } from "./hub-parts.tsx";
 import { ClientNote } from "./hub-waiting.tsx";
@@ -27,6 +27,7 @@ const LABEL: Record<RunRead["state"], [string, Tone]> = {
 
 export function RunSection() {
   const [v, setV] = useState<RunRead | null | undefined>(undefined);
+  const [admin, setAdmin] = useState(() => adminSeed());
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const reload = () => void loadRun().then(setV);
@@ -45,7 +46,7 @@ export function RunSection() {
   const live = v.state === "running" || v.state === "limit";
   async function act(action: "start" | "pause") {
     setBusy(true);
-    const r = await runAction(action);
+    const r = await runAction(action, admin);
     setBusy(false);
     setMsg(r.error ?? null);
     reload();
@@ -64,14 +65,11 @@ export function RunSection() {
       )}
       {v.plugin && <p className="mt-2 text-sm text-tone-warn">{v.plugin}.</p>}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {signedIn() ? (
-          live ? (
-            <Button variant="outline" size="sm" disabled={busy || !v.inHub} onClick={() => void act("pause")}>{busy ? "Pausando…" : "Pausar"}</Button>
-          ) : (
-            <Button variant="brand" size="sm" disabled={busy || !!v.refusal || v.state === "done"} onClick={() => void act("start")}>{busy ? "Iniciando…" : v.state === "idle" ? "Iniciar" : "Continuar"}</Button>
-          )
+        {!signedIn() && <input type="password" value={admin} onChange={(e) => setAdmin(e.target.value)} autoComplete="off" placeholder="Token de admin" aria-label="Token de admin" className="rounded-md border border-border bg-background px-2 py-1.5 text-sm" />}
+        {live ? (
+          <Button variant="outline" size="sm" disabled={busy || !v.inHub || !admin} onClick={() => void act("pause")}>{busy ? "Pausando…" : "Pausar"}</Button>
         ) : (
-          <p className="text-xs text-muted-foreground">Sem login no hub, a execução roda como <code>parity loop run --run</code> na máquina da migração.</p>
+          <Button variant="brand" size="sm" disabled={busy || !!v.refusal || v.state === "done" || !admin} onClick={() => void act("start")}>{busy ? "Iniciando…" : v.state === "idle" ? "Iniciar" : "Continuar"}</Button>
         )}
         {live && !v.inHub && <p className="text-xs text-muted-foreground">Roda fora deste hub ({v.by}): pause lá.</p>}
         {!live && v.refusal && v.state !== "done" && <p className="text-xs text-muted-foreground">Não inicia: {v.refusal}.</p>}

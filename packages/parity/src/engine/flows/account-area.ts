@@ -10,6 +10,7 @@
 
 import type { PageCapture, StepCapture } from "../../types/schema.ts";
 import { capturePage } from "../collect.ts";
+import { vtexSelectors } from "../platforms/vtex.ts";
 import { classifyPath } from "../sitemap-discover.ts";
 import type { FlowContext, FlowResult } from "./shared.ts";
 import { firstVisibleLocator, screenshotPath, selFor } from "./shared.ts";
@@ -38,7 +39,7 @@ const LOGOUT_SELECTORS = [
   "button:has-text('Logout')",
   "a:has-text('Log out')",
   "a[href*='logout' i]",
-  "a[href*='/api/vtexid/pub/logout' i]",
+  vtexSelectors.logout,
 ];
 
 function bouncedToLogin(finalUrl: string): boolean {

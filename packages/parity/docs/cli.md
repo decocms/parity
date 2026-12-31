@@ -131,6 +131,11 @@ mounted under parity — same commands, same flags. Full reference lives there.
 
 ### Events the UI reads
 
+Any event a command writes while a hub dispatch runs it also carries `dispatchId` (the hub gives the agent
+`PARITY_DISPATCH_ID`), as do the hub's own `approval-resolved` and `approval-refused` for that dispatch: the Sessions
+screen puts such an event under that dispatch alone. An event without it (older logs, the plugin's hooks) is
+attributed by agent name inside the run's window, which two concurrent agents of one type share.
+
 - `status {kind: "component"|"page", name, from, to, by}` — a plan row moved (`parity plan set-status` / `set-page-status`, the cockpit, the MCP tools). `from` is `null` when the call created the row; no event when `from === to`. `by` is `$PARITY_AGENT` if set, else `cli`, `cockpit`, `mcp`, `reconcile` or `run-loop`.
 - `agent-start {agent, id, task, page, component?, page?, round?, card?, …}` — `component`/`page` come only from the dispatch prompt's first line, `target: component=<name> page=<path>`; absent when the line is. `round` is `state.round` at dispatch; `card` is the id on a `card: <id>` line within the prompt's first four lines (absent, never guessed). `worktree` (optional, additive) is the path on a `worktree: <path>` line in those same four lines, else the dispatcher's cwd when it is inside `.parity/worktrees/<name>`: the hub uses it to show the unpublished work of exactly that worktree. `agent-stop` carries the same `round`/`card`; a background agent's stop (which only knows `agentId`) takes them, its `id` and a `durationMs` from the matching start.
 - `task-status {task, status, …}` — see `parity task`; still used when a comment also became a task.

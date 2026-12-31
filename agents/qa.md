@@ -76,7 +76,8 @@ rejecting.
      gh pr view <pr> --repo <repo> --json headRefOid,statusCheckRollup
      ```
      `cand_url` must be that commit's preview deploy, and the preview deploy
-     status (the deco control plane's deployment/commit status) must be green.
+     status (the target host's deployment/commit status: the deco control plane's for a
+     deco target) must be green.
      Target repos have GitHub Actions disabled, so the rollup carries no workflow
      checks: an empty rollup is expected, not "pending", and you never wait on a
      CI workflow that will not run. A missing, pending or failed preview deploy →

@@ -50,7 +50,7 @@ const SENT: Record<string, string> = {
   "playbook: source wake": "ea6feef8d3d97a8e",
   "playbook: source figma": "29ea78e515acc188",
   "playbook: source live-only": "f65cda1ca3bfd923",
-  "playbook: target faststore-v4": "db57132b3f09a8ba",
+  "playbook: target faststore-v4": "f0148992e5405a61",
   "playbook: target faststore-deco-file": "13a0112fd78d4035",
   "playbook: target tanstack-deco": "ece668bfd7e388b0",
 };

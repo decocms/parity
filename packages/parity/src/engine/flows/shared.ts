@@ -22,6 +22,7 @@ import {
   promptForSelector,
 } from "../interactive-selector-prompt.ts";
 import { openMenu } from "../menu-links.ts";
+import { vtexSelectors } from "../platforms/vtex.ts";
 import { selectorsFor } from "../selectors.ts";
 import type { SelectorKey } from "../selectors.ts";
 
@@ -948,7 +949,7 @@ export async function extractProductTitle(page: Page): Promise<string | null> {
     "[data-product-name]",
     "[data-fs-product-title]",
     "[itemprop='name']",
-    ".vtex-store-components-3-x-productNameContainer",
+    vtexSelectors.productTitle,
     "h1",
   ];
   for (const sel of visibleSelectors) {

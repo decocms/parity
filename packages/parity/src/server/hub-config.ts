@@ -75,8 +75,10 @@ export function resolveSources(opts: { dirs: string[]; config?: string }): Array
   const out: Array<LocalSource | RemoteSource> = [];
   const file = opts.config ?? (opts.dirs.length === 0 && existsSync(DEFAULT_CONFIG) ? DEFAULT_CONFIG : undefined);
   if (file) out.push(...loadHubConfig(file));
-  // Nothing asked for: the current directory's `.parity`, as before.
-  out.push(...sourcesFromDirs(opts.dirs.length || out.length ? opts.dirs : [".parity"]));
+  // Nothing asked for: the current directory's `.parity` when there is one. A first hub has neither, and
+  // starts empty: its first migration comes from the form. An empty `--config` is that same answer.
+  const here = !opts.dirs.length && !out.length && !opts.config && existsSync(".parity") ? [".parity"] : opts.dirs;
+  out.push(...sourcesFromDirs(here));
   // Mixing sources must not leave a lone "default" among others.
   if (out.length > 1) return out.map((s) => (s.id === "default" ? { ...s, id: "main" } : s));
   return out;
