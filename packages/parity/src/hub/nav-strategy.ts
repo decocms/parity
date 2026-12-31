@@ -137,7 +137,8 @@ export async function runNavStrategy(
   const prodUrl: string | undefined = state.source?.prodUrl;
   // The plan step may have recorded every mode; whether the links were looked at is in this step's own end.
   // Per route, since a plan that grew has routes whose links nobody looked at. An end from before `checked` was
-  // kept names none: it costs one more look, which writes it.
+  // kept names none: with the source's navigation kept and a production URL, it costs one more look, which writes
+  // it; otherwise it counts as looked, and a route added since is looked at only when its mode is not recorded.
   const covered = readEvents(dir)
     .filter((e) => e.type === "nav-strategy-end" && Array.isArray(e.checked))
     .at(-1)?.checked as string[] | undefined;

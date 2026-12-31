@@ -120,7 +120,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   SPA routes, and a catch-all that answers 200, become cards on the pages that show them.
   A second visit keeps the findings of the cards still open and never puts a file on two of them, and a second,
   different question for the owner is parked instead of failing the phase. A route added to the plan with its mode
-  already recorded still has its links looked at.
+  already recorded still has its links looked at, once an end lists the routes it looked at (`checked`); an end
+  from before that list costs one more look only with `navigation: "as-source"` and a recorded production URL.
 * **Workflows and previews in the hub (#966 e).** `runWorkflows` removes the deploy workflows a target must not
   have and gives the worker its own identity (`name`, `DECO_SITE_NAME`; nothing else in `wrangler.jsonc`
   moves), in one commit on the migration branch, then hosts the site through `deployer` as `target.hosting` says. The create runs
@@ -219,6 +220,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **The hub's page-loop and run-loop routes refuse a worker this machine cannot run (#1009 review).** They answer
   409 with the reason, as `parity loop page|run --run` do. Before, the page loop answered 202 and the reason reached
   only stderr, and the run loop ran its machine steps before failing.
+* **`server-html:sections-unsettled` no longer names a section both servers sent whole (#1010 review).** A late
+  link that several sections hold counted against each of them, so a header sent in full was listed next to the tile
+  section that repeats its links. It now counts against the sections whose own content is late too.
 * **A credential without the `workflow` scope is refused before the first write (#1003 review).** The template copy
   and the transpiler's output carry workflow files, which GitHub refuses at the push: the preflight of each step that
   writes now refuses a classic token whose scopes lack `workflow`. A fine-grained token or an App does not say its
