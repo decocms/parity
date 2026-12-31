@@ -14,8 +14,12 @@
  *   - On what was judged: review, QA (or the deterministic check) and the build passed, all on one commit, and the
  *     PR's head is that commit when GitHub is read, right before the merge, which is pinned to it (the API's `sha`).
  *     A missing, inconclusive or older verdict is no pass.
- *   - CI: red or pending refuses. None at all is not green either: then the hub's own build (and gate) on that head
- *     are what it stood on, and the event says so.
+ *   - CI: red refuses. None at all is not green either: then the hub's own build (and gate) on that head are what it
+ *     stood on, and the event says so.
+ *   - Right after a push GitHub has not worked out mergeability yet (`mergeable: null`) and the checks a push starts
+ *     (a preview deploy, a CI) are pending. Both are the normal state of a fresh PR, not a reason for a person: the
+ *     hub reads again, bounded (`WAIT`), and every read compares the head again, so a push in between is a refusal,
+ *     never a merge of what nobody judged. Past the bound, a person, with the reason.
  *   - Anything it cannot read is a refusal with its reason in one sentence, never a merge.
  */
 import { emitEvent } from "../events.ts";
@@ -53,6 +57,22 @@ export interface Merger {
   /** Merges only if the head is still `sha`; throws otherwise, or on any refusal. */
   merge(repo: string, pr: number, sha: string): Promise<void>;
 }
+
+/** Injected so a test does not wait half an hour. */
+export interface Clock {
+  now(): number;
+  sleep(ms: number): Promise<void>;
+}
+const realClock: Clock = {
+  now: () => Date.now(),
+  sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+};
+
+/**
+ * How long a fresh PR is given. Provisional (#1078): mergeability is usually known in seconds, so 5 min of `null` is
+ * GitHub stuck; a preview deploy plus a CI is minutes, so 30 min of pending is a check that will not finish.
+ */
+export const WAIT = { unknownMs: 5 * 60_000, pendingMs: 30 * 60_000, everyMs: 30_000 };
 
 export type MergeResult =
   /** The contract leaves it to a person: the caller asks, as before. */
@@ -147,6 +167,7 @@ export async function hubMerge(
     what: string;
   },
   merger: Merger | undefined,
+  clock: Clock = realClock,
 ): Promise<MergeResult> {
   const scope = mergeScope(o.state, readEvents(o.dir));
   if ("off" in scope) return { status: "off", reason: scope.off };
@@ -162,33 +183,51 @@ export async function hubMerge(
   if ("refused" in judged) return refuse(judged.refused);
   if (!merger) return refuse("this process has no way to read GitHub");
 
+  const start = clock.now();
   let pr: PrFacts;
-  try {
-    pr = await merger.read(scope.repo, o.pr);
-  } catch (e) {
-    return refuse(`PR ${o.pr} could not be read from GitHub: ${(e as Error).message}`);
+  for (;;) {
+    try {
+      pr = await merger.read(scope.repo, o.pr);
+    } catch (e) {
+      return refuse(`PR ${o.pr} could not be read from GitHub: ${(e as Error).message}`);
+    }
+    // GitHub's names ignore case; anything else is another repository.
+    if (pr.repo.toLowerCase() !== scope.repo.toLowerCase())
+      return refuse(`PR ${o.pr} merges into ${pr.repo}, not ${scope.repo}`);
+    if (pr.base !== scope.base)
+      return refuse(`PR ${o.pr} merges into ${pr.base}, not ${scope.base}`);
+    if (!scope.migrationOnly && pr.base === pr.defaultBranch)
+      return refuse(
+        `${pr.base} is the default branch of ${pr.repo}, a repository the migration did not create`,
+      );
+    if (pr.state !== "open") return refuse(`PR ${o.pr} is ${pr.state}`);
+    // On every read: a push while the hub waited moves the head off what was judged.
+    if (pr.head !== judged.sha)
+      return refuse(
+        `PR ${o.pr}'s head is ${pr.head.slice(0, 8)}, not ${judged.sha.slice(0, 8)}, the commit that was judged`,
+      );
+    if (pr.mergeable === false) return refuse(`PR ${o.pr} conflicts with ${pr.base}`);
+    const red = pr.checks.filter((c) => c.state === "red").map((c) => c.name);
+    if (red.length) return refuse(`checks failed on ${judged.sha.slice(0, 8)}: ${red.join(", ")}`);
+    const pending = pr.checks.filter((c) => c.state === "pending").map((c) => c.name);
+    const waiting =
+      pr.mergeable !== true
+        ? {
+            ms: WAIT.unknownMs,
+            why: `GitHub has not said whether PR ${o.pr} merges cleanly`,
+          }
+        : pending.length
+          ? {
+              ms: WAIT.pendingMs,
+              why: `checks still run on ${judged.sha.slice(0, 8)}: ${pending.join(", ")}`,
+            }
+          : null;
+    if (!waiting) break;
+    const waited = clock.now() - start;
+    if (waited >= waiting.ms)
+      return refuse(`${waiting.why}, after ${Math.round(waited / 60_000)} min of reading again`);
+    await clock.sleep(Math.min(WAIT.everyMs, waiting.ms - waited));
   }
-  // GitHub's names ignore case; anything else is another repository.
-  if (pr.repo.toLowerCase() !== scope.repo.toLowerCase())
-    return refuse(`PR ${o.pr} merges into ${pr.repo}, not ${scope.repo}`);
-  if (pr.base !== scope.base) return refuse(`PR ${o.pr} merges into ${pr.base}, not ${scope.base}`);
-  if (!scope.migrationOnly && pr.base === pr.defaultBranch)
-    return refuse(
-      `${pr.base} is the default branch of ${pr.repo}, a repository the migration did not create`,
-    );
-  if (pr.state !== "open") return refuse(`PR ${o.pr} is ${pr.state}`);
-  if (pr.head !== judged.sha)
-    return refuse(
-      `PR ${o.pr}'s head is ${pr.head.slice(0, 8)}, not ${judged.sha.slice(0, 8)}, the commit that was judged`,
-    );
-  if (pr.mergeable === false) return refuse(`PR ${o.pr} conflicts with ${pr.base}`);
-  if (pr.mergeable !== true)
-    return refuse(`GitHub has not said whether PR ${o.pr} merges cleanly yet`);
-  const red = pr.checks.filter((c) => c.state === "red").map((c) => c.name);
-  if (red.length) return refuse(`checks failed on ${judged.sha.slice(0, 8)}: ${red.join(", ")}`);
-  const pending = pr.checks.filter((c) => c.state === "pending").map((c) => c.name);
-  if (pending.length)
-    return refuse(`checks still run on ${judged.sha.slice(0, 8)}: ${pending.join(", ")}`);
 
   try {
     await merger.merge(scope.repo, o.pr, judged.sha);
@@ -209,6 +248,26 @@ export async function hubMerge(
 /** The real one, over `gh api`. `call` runs `gh <args>` and returns its stdout, or throws. */
 export function ghMerger(call: (args: string[]) => Promise<string>): Merger {
   const json = async (path: string) => JSON.parse(await call(["api", path]));
+  /**
+   * Every page of a list GitHub pages (100 at most per page). A check on page two is a check like any other: reading
+   * only the first would merge past a red one. What `total_count` says was not read is a throw, never a pass.
+   */
+  const all = async (path: string, key: string): Promise<Json[]> => {
+    const items: Json[] = [];
+    let total = 0;
+    for (let page = 1; page <= 10; page++) {
+      const r = await json(`${path}?per_page=100&page=${page}`);
+      const got = r?.[key];
+      if (!Array.isArray(got) || typeof r.total_count !== "number")
+        throw new Error(`${path.split("/").at(-1)} of the head could not be read`);
+      items.push(...got);
+      total = r.total_count;
+      if (items.length >= total || got.length === 0) break;
+    }
+    if (total > items.length)
+      throw new Error(`GitHub lists ${total} ${key} and ${items.length} were read`);
+    return items;
+  };
   return {
     read: async (repo, n) => {
       const p = await json(`repos/${repo}/pulls/${n}`);
@@ -221,11 +280,8 @@ export function ghMerger(call: (args: string[]) => Promise<string>): Merger {
       )
         throw new Error("GitHub did not name the PR's head, base and repository");
       const sha = p.head.sha as string;
-      const runs = (await json(`repos/${repo}/commits/${sha}/check-runs?per_page=100`))
-        ?.check_runs as Json[];
-      const status = (await json(`repos/${repo}/commits/${sha}/status`))?.statuses as Json[];
-      if (!Array.isArray(runs) || !Array.isArray(status))
-        throw new Error(`the checks of ${sha.slice(0, 8)} could not be read`);
+      const runs = await all(`repos/${repo}/commits/${sha}/check-runs`, "check_runs");
+      const status = await all(`repos/${repo}/commits/${sha}/status`, "statuses");
       const checks: PrFacts["checks"] = [
         ...runs.map((r) => ({
           name: String(r.name),

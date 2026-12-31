@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The hub waits for a fresh PR before asking a person to merge it (#1078).** `mergeable: null` and pending checks
+  right after a push (a preview deploy, a CI) are read again, bounded (5 min and 30 min, provisional), comparing the
+  head on every read; past the bound, a person with the reason. Every page of check runs and statuses is read, and a
+  `total_count` larger than what was read refuses the merge instead of passing on the first 100.
+
 * **A VTEX IO page and its FastStore port are compared by structure (#1067, #482).** `server-html-parity` splits each
   page by its own platform's section roots (VTEX IO's app CSS handles, FastStore's `data-fs-*` and `data-section`,
   deco's manifest key as before) and, across two platforms, lines the sections up by name, heading, landmark, content

@@ -567,7 +567,12 @@ of this holds, and otherwise parks the question a person answers, with the reaso
   today they are refused with that reason, and a person merges them.
 - **The PR now.** It is open, its head is that commit, GitHub says it merges cleanly, and no check is red or still
   running. Zero checks is not green: then the hub's own build on that head is what it stood on, and the event says so.
-  A conflict is refused like the rest: the page loop and porting have no path that fixes one.
+  A conflict is refused like the rest: the page loop and porting have no path that fixes one. Right after a push
+  GitHub has not worked out mergeability yet and the checks the push started (a preview deploy, a CI) are pending:
+  the hub reads the PR again every 30 s, up to 5 min while mergeability is unknown and 30 min while a check is
+  pending (provisional bounds, `WAIT`), then refuses with that reason and the time waited. Every read compares the
+  head again, so a push meanwhile is a refusal. Check runs and commit statuses are read page by page; when GitHub
+  counts more than were read (`total_count`), the read fails and the merge is refused.
 - **The merge** is `PUT /repos/<repo>/pulls/<n>/merge` with `sha` = that commit (squash): GitHub refuses it if the
   head moved meanwhile. Anything it could not read or GitHub refused is a refusal.
 
