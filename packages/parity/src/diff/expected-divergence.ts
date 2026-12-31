@@ -16,6 +16,7 @@ import { MODULES, moduleOfCheck } from "../checks/modules.ts";
 import type { MigrationPlan } from "../migrate/plan.ts";
 import type { CheckResult, ExpectedDivergence, Issue } from "../types/schema.ts";
 import { namesComponent } from "./decision-match.ts";
+import type { ProductMatch } from "./product-identity.ts";
 
 /**
  * The migration plan's per-component decisions as acceptance rules (#541). A component the plan
@@ -179,4 +180,148 @@ export function withoutAccepted(checks: CheckResult[]): CheckResult[] {
 export function formatAcceptedSeverities(by?: Record<Issue["severity"], number>): string {
   if (!by) return "";
   return ` (${by.critical} critical, ${by.high} high, ${by.medium} medium, ${by.low} low)`;
+}
+
+/**
+ * What a product page says about the product it shows, not about how the page is built (#1067, #482). When the two
+ * sides show different products (`productMatch`), a finding of one of these kinds is not a defect: it is made
+ * `inconclusive` (kept, outside the score) and listed as not compared. The one list: a check that files a product's
+ * values as a difference is declared here, not taught to look away by itself.
+ *
+ * Deliberately left out, so they stay defects whatever the product: anything `critical`, a part or section one side
+ * lacks (`server-html:part-missing`, `section-missing`, `pdp-gallery:*:lost-*`, `missing-cta`, a Product JSON-LD or a
+ * field of it that vanished), and everything about sizes, styles, order and behaviour. `server-html-parity` reads
+ * the same answer and compares by structure itself (`structureOf`), so it is not listed.
+ */
+export const PRODUCT_VALUES: ReadonlyArray<{ what: string; is: (i: Issue) => boolean }> = [
+  {
+    what: "Product JSON-LD values (name, sku, price, image, description)",
+    is: (i) => i.id.startsWith("seo:jsonld-product-changed:"),
+  },
+  {
+    what: "breadcrumb depth (the product's category)",
+    is: (i) => i.id.startsWith("seo:jsonld-breadcrumb-count:"),
+  },
+  {
+    // Only when every differing key is the product's text and cand has a value: a title cand lost is still a defect.
+    what: "title, description and share tags",
+    is: (i) => i.id.startsWith("meta-seo:") && metaIsProductText(i.details),
+  },
+  {
+    // A region whose pixels differ with no box or style behind it, or a different image: that is the content.
+    what: "images and text pixels",
+    is: (i) =>
+      i.id.startsWith("visual:heatmap:") && /^\[(image-source|unattributed)\]/.test(i.summary),
+  },
+  {
+    what: "element counts (variants, thumbnails, reviews come from the catalog)",
+    is: (i) => i.id.startsWith("html-structural:counts:"),
+  },
+];
+
+const PRODUCT_META = /^(title|description|canonical|og:(title|description|image|url)|twitter:\S+)$/;
+
+/** `meta-seo-parity` lists each key as `• key\n  prod: …\n  cand: …`, with `—` for no value. */
+function metaIsProductText(details: string | undefined): boolean {
+  const keys = [...(details ?? "").matchAll(/^• (\S+)\n {2}prod: (.*)\n {2}cand: (.*)$/gm)];
+  return (
+    keys.length > 0 &&
+    keys.every(([, k, prod, cand]) => PRODUCT_META.test(k ?? "") && prod !== "—" && cand !== "—")
+  );
+}
+
+/** A page whose two sides show different products, and what of it was not compared. Stored in `report.products`. */
+export interface ProductsOnPage {
+  page: string;
+  by: "declared" | "id" | "name";
+  prod?: string;
+  cand?: string;
+  /** Kinds of findings set aside as the product's values (`PRODUCT_VALUES[].what`), and their ids. */
+  notCompared: { what: string; id: string }[];
+  /** False when nothing comparable was left: no structure lined up and no live finding. The page is inconclusive. */
+  comparable: boolean;
+}
+
+const pathOfKey = (key: string | undefined) => (key ?? "").split("::")[0] ?? "";
+
+/**
+ * Sets the product's values aside on every page whose sides show different products (`PRODUCT_VALUES`), in place,
+ * before the score: `inconclusive`, with why in the details. A check left resting only on those drops from `fail` to
+ * `warn`, and a unit it judged only by them moves from compared to inconclusive. Returns one entry per such page;
+ * one where nothing comparable was left (no structure lined up, no live finding) is `comparable: false`, which the
+ * page's score reads as no verdict (`page-score.ts`), so it never reads as a clean page.
+ */
+export function applyProductDivergence(
+  checks: CheckResult[],
+  matches: ReadonlyMap<string, ProductMatch>,
+): ProductsOnPage[] {
+  const differ = new Map(
+    [...matches].flatMap(([path, m]) => (m.answer === "different" ? [[path, m] as const] : [])),
+  );
+  if (differ.size === 0) return [];
+  const pages = new Map<string, ProductsOnPage>();
+  for (const [path, m] of differ)
+    pages.set(path, {
+      page: path,
+      by: m.by,
+      ...(m.prod ? { prod: m.prod } : {}),
+      ...(m.cand ? { cand: m.cand } : {}),
+      notCompared: [],
+      comparable: false,
+    });
+  for (const check of checks) {
+    const before = new Set(check.issues.filter((i) => !i.inconclusive).map((i) => i.page ?? i.id));
+    let touched = false;
+    for (const issue of check.issues) {
+      const page = pages.get(pathOfKey(issue.page));
+      if (!page || issue.inconclusive || issue.severity === "critical") continue;
+      const kind = PRODUCT_VALUES.find((k) => k.is(issue));
+      if (!kind) continue;
+      issue.inconclusive = true;
+      issue.details = `Not compared: the two sides show different products (${describeDiffer(page)}), so ${kind.what} differ by nature.${issue.details ? `\n\n${issue.details}` : ""}`;
+      page.notCompared.push({ what: kind.what, id: issue.id });
+      touched = true;
+    }
+    if (!touched) continue;
+    const live = check.issues.filter((i) => !i.inconclusive);
+    if (check.status === "fail" && live.length === 0) check.status = "warn";
+    const after = new Set(live.map((i) => i.page ?? i.id));
+    const gone = [...before].filter((k) => !after.has(k)).length;
+    if (gone && check.compared !== undefined) {
+      check.compared = Math.max(0, check.compared - gone);
+      check.inconclusive = (check.inconclusive ?? 0) + gone;
+      if (check.passed !== undefined) check.passed = Math.min(check.passed, check.compared);
+    }
+  }
+  // Comparable: the structure was lined up on this page (`server-html-parity`'s `structure`), or a finding about
+  // it still stands. Neither, and the run judged nothing of the page that the products do not explain.
+  const structured = new Set(
+    checks.flatMap((c) =>
+      (
+        (c.data?.pages as Array<{
+          page?: string;
+          structure?: { compared?: boolean; unaligned?: boolean };
+        }>) ?? []
+      )
+        .filter((p) => p.structure && p.structure.compared !== false && !p.structure.unaligned)
+        .map((p) => pathOfKey(p.page)),
+    ),
+  );
+  const live = new Set(
+    checks.flatMap((c) =>
+      c.status === "skipped"
+        ? []
+        : c.issues.filter((i) => !i.inconclusive).map((i) => pathOfKey(i.page)),
+    ),
+  );
+  const out = [...pages.values()];
+  for (const p of out) p.comparable = structured.has(p.page) || live.has(p.page);
+  return out;
+}
+
+/** `name: prod "a", cand "b"` or `declared with --different-product`. */
+export function describeDiffer(p: Pick<ProductsOnPage, "by" | "prod" | "cand">): string {
+  return p.by === "declared"
+    ? "declared with --different-product"
+    : `by ${p.by}: prod ${JSON.stringify(p.prod)}, cand ${JSON.stringify(p.cand)}`;
 }

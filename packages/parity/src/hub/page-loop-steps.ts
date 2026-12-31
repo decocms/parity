@@ -1,11 +1,13 @@
 /** How a page loop carries out one step: the agent's ceiling and prompt, or the command and what its exit code means. */
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { describeDiffer } from "../diff/expected-divergence.ts";
 import { groupFindings } from "../diff/hotspot-findings.ts";
 import type { MigrationEvent } from "../events.ts";
 import { skillPart } from "../llm/skill.ts";
 import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
 import { normPath } from "../migrate/coverage.ts";
+import { pageScoresOfRecord, productsOn } from "../migrate/page-score.ts";
 import type { MigrationPlan } from "../migrate/plan.ts";
 import { key } from "../migrate/plan.ts";
 import { CONTEXT_FILE } from "../storage/capture-store.ts";
@@ -196,6 +198,7 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
     "",
     "## Task brief",
     `Why now: ${d.reason}. Attempt ${d.attempt}.`,
+    ...productsLine(dir, d.page),
     ...Object.entries(facts).flatMap(([k, v]) =>
       v === undefined || v === null ? [] : [`${k}: ${v}`],
     ),
@@ -242,6 +245,22 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
     ...(d.agent === "fixer" ? ["", fixerSelfCheck(d, x, row)] : []),
     ...(x.pr && !triage ? [`The branch already has PR ${x.pr}: do not open another one.`] : []),
   ].join("\n");
+}
+
+/**
+ * One line when the page's latest measurement shows a different product on each side (#1067): the agent ports and
+ * fixes the page's structure, and would otherwise copy one product's name, price or images onto the other.
+ */
+export function productsLine(dir: string, page: string): string[] {
+  const output = defaultOutput(dir);
+  const read = pageScoresOfRecord(dir, output, [page]).get(page);
+  const report = read && discoverRuns(dir, output).find((r) => r.id === read.runId)?.reportPath;
+  const p = report ? productsOn(readJson(report) ?? {}, page) : undefined;
+  return p
+    ? [
+        `products: prod and cand show different products on this page (${describeDiffer(p)}); judge and port its structure, not its texts, images or prices${p.comparable ? "" : " (nothing comparable was measured)"}`,
+      ]
+    : [];
 }
 
 /**
