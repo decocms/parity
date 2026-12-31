@@ -15,6 +15,7 @@ import {
   foundLine,
   latest,
   launchNoteQuery,
+  matchStoreRows,
   missing,
   newRepoName,
   otherStore,
@@ -169,6 +170,32 @@ describe("the store field", () => {
     const line = foundLine({ platform: "vtex-io", commerce: "vtex", vtexAccount: "acme", login: "platform", checkout: "platform", sitemap: { present: true, sampled: 1234 } });
     expect(line).toBe("VTEX IO · e-commerce VTEX · conta acme · login e checkout na plataforma");
     expect(foundLine({ platform: "unknown", commerce: "unknown", login: "unknown", checkout: "platform", sitemap: { present: false } })).toBe("Plataforma não reconhecida · login não deu para ver · checkout na plataforma · sem sitemap");
+  });
+});
+
+describe("the organization's own list of stores, in the store field", () => {
+  const rows = [
+    { name: "Store B", host: "store-b.example.com", platform: "shopify" },
+    { name: "Acme Calçados", host: "www.acme.example.com", platform: "vtex" },
+    { name: "Bacme", host: "bacme.example.com" },
+    { name: "Third", host: "third.example.com", platform: "vtex" },
+  ];
+  it("shows the list before anything is typed, up to the limit", () => {
+    expect(matchStoreRows(rows, "")).toHaveLength(4);
+    expect(matchStoreRows(rows, "  ", 2).map((r) => r.name)).toEqual(["Store B", "Acme Calçados"]);
+  });
+  it("narrows as the person types: what starts with it first, accents and case aside", () => {
+    expect(matchStoreRows(rows, "acme").map((r) => r.name)).toEqual(["Acme Calçados", "Bacme"]);
+    expect(matchStoreRows(rows, "CALCADOS").map((r) => r.name)).toEqual(["Acme Calçados"]);
+    expect(matchStoreRows(rows, "vtex").map((r) => r.name)).toEqual(["Acme Calçados", "Third"]);
+    // An address typed or pasted matches the host it names.
+    expect(matchStoreRows(rows, "https://www.acme.example.com/p").map((r) => r.name)).toEqual(["Acme Calçados"]);
+    expect(matchStoreRows(rows, "acme.example.com").map((r) => r.name)).toEqual(["Acme Calçados", "Bacme"]);
+    expect(matchStoreRows(rows, "nothing-like-it")).toEqual([]);
+  });
+  it("no list, no suggestions: an empty list matches nothing", () => {
+    expect(matchStoreRows([], "")).toEqual([]);
+    expect(matchStoreRows([], "acme")).toEqual([]);
   });
 });
 

@@ -71,9 +71,11 @@ export class McpHttpClient {
   private nextId = 1;
   private session?: string;
   private ready?: Promise<void>;
+  /** `o`: the hub's store source passes its own guarded fetch and a shorter timeout (store-source.ts). */
   constructor(
     private url: string,
     private token?: string,
+    private o: { fetch?: typeof fetch; timeoutMs?: number } = {},
   ) {}
 
   private headers(): Record<string, string> {
@@ -88,11 +90,11 @@ export class McpHttpClient {
   private async post(body: object, expect: number | null): Promise<RpcResponse | null> {
     // A hosted server that accepts and never answers would hang a render, an audit or the hub's
     // design pane forever. The signal also bounds reading the body.
-    const ms = Number(process.env.PARITY_FIGMA_TIMEOUT_MS) || 60_000;
+    const ms = this.o.timeoutMs ?? (Number(process.env.PARITY_FIGMA_TIMEOUT_MS) || 60_000);
     let text: string;
     let res: Response;
     try {
-      res = await fetch(this.url, {
+      res = await (this.o.fetch ?? fetch)(this.url, {
         method: "POST",
         headers: this.headers(),
         body: JSON.stringify(body),

@@ -169,6 +169,27 @@ export function toUrl(q: string): string | null {
   }
 }
 
+const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
+
+/**
+ * The organization's own stores that match what the field holds: all of them (up to `limit`) while it is empty, then
+ * those whose name, host or platform contains it, the ones that start with it first. Typing narrows, never reorders
+ * by anything the person cannot see.
+ */
+export function matchStoreRows<R extends { name: string; host: string; platform?: string }>(rows: R[], q: string, limit = 8): R[] {
+  const t = fold(q.trim()).replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  if (!t) return rows.slice(0, limit);
+  const starts: R[] = [];
+  const contains: R[] = [];
+  for (const r of rows) {
+    const name = fold(r.name);
+    const host = fold(r.host);
+    if (name.startsWith(t) || host.startsWith(t) || host.replace(/^www\./, "").startsWith(t)) starts.push(r);
+    else if (name.includes(t) || host.includes(t) || fold(r.platform ?? "").includes(t)) contains.push(r);
+  }
+  return [...starts, ...contains].slice(0, limit);
+}
+
 /** `https://www.acme.com.br/` → `acme`. */
 export function brandOf(url: string): string {
   try {

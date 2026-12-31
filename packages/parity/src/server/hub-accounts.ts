@@ -869,5 +869,7 @@ export function createOrgAccounts(o: { dir?: string; key?: string; keyFile?: str
       };
     },
     problem: () => box?.problem() ?? null,
+    /** The same box, for the other secrets an organization trusts the hub with (store-source.ts). Null = nothing persisted. */
+    box,
   };
 }

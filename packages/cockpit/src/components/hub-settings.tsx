@@ -13,6 +13,7 @@ import { StatusChip } from "./hub-parts.tsx";
 import { MachineChips } from "./hub-machine.tsx";
 import { AccountsTab, MachinesTab, OrgAccounts, useAccounts } from "./hub-accounts.tsx";
 import { ORG_CLAUDE, ORG_TOOLS } from "../lib/accounts.ts";
+import { StoreSourceSettings } from "./hub-store-source.tsx";
 
 // The admin token lives for the tab only, as in the chat: whoever holds it can change how the hub is reached.
 const KEY = "parity-admin";
@@ -223,6 +224,8 @@ export function SettingsPage() {
               <TabsContent value="credenciais" className="grid min-w-0 gap-8">
                 <p className="text-meta">Guardadas para as migrações desta organização. Os agentes ainda não as usam: até lá, seguem com os logins da máquina do hub.</p>
                 {ORG_TOOLS.map((t) => <OrgAccounts key={t.base} admin={admin} text={t} />)}
+                {/* An admin's session or token only: members see the list as suggestions in the form, never how it is reached. */}
+                {admin && <StoreSourceSettings admin={admin} />}
               </TabsContent>
             )}
             <TabsContent value="maquinas" className="min-w-0"><MachinesTab s={accounts} /></TabsContent>
@@ -238,6 +241,8 @@ export function SettingsPage() {
               </ul>
               {!mayOperate() && <p className="text-meta">Só quem opera este hub muda as configurações dele.</p>}
               <ChatMentions admin={admin} canWrite={view.canWrite && Boolean(admin)} />
+              {/* Without sign-in the hub is the one organization: its list lives with the hub's own settings. */}
+              {!signedIn() && admin && <StoreSourceSettings admin={admin} />}
               <p className="text-meta">Precedência: flag, depois variável de ambiente, depois o arquivo. O que veio por flag ou ambiente não muda aqui.</p>
             </TabsContent>
           </Tabs>

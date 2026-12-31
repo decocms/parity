@@ -12,13 +12,15 @@
  *   não tem token a digitar (`asksAdminToken`);
  * - o destino recomendado vem marcado (`detected`), e a escolha da pessoa nunca é trocada por uma leitura.
  */
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import {
   type Capabilities,
   type Detection,
   type DesignUploaded,
   type SiteEntry,
+  type StoreRow,
+  type StoreRows,
   type TargetInfo,
   intakeCapabilities,
   intakeDetect,
@@ -27,6 +29,7 @@ import {
   intakeSites,
   intakeTargets,
   loadCapacity,
+  loadStoreRows,
   uploadDesign,
 } from "../lib/hub.ts";
 import { fitChip } from "../lib/machine.ts";
@@ -51,6 +54,7 @@ import {
   foundLine,
   latest,
   launchNoteQuery,
+  matchStoreRows,
   missing,
   needsCode,
   newRepoName,
@@ -114,26 +118,39 @@ function RadioCard({ name, checked, onChange, title, line, badge, id, children }
   );
 }
 
-/** The store: one field, suggestions under it, and the detection's one line. */
+/** A suggestion of either kind: a store from the organization's own list, or a site directory's entry. */
+type Suggestion = { from: "list"; row: StoreRow } | { from: "directory"; entry: SiteEntry };
+
+/**
+ * The store: one field, suggestions under it, and the detection's one line. The organization's own list of stores,
+ * when an admin configured one, is read once and shown above the others, before anything is typed; a list that
+ * failed costs the form nothing but one quiet line.
+ */
 function StoreBlock({ f, set, det, onPick, onType, onDetect }: { f: Form; set: (p: Partial<Form>) => void; det: Det; onPick: (url: string, brand?: string) => void; onType: (q: string) => void; onDetect: () => void }) {
   const [q, setQ] = useState("");
   const [entries, setEntries] = useState<SiteEntry[]>([]);
+  const [own, setOwn] = useState<StoreRows>({ configured: false });
   const [active, setActive] = useState(-1);
   const [open, setOpen] = useState(false);
   const list = useId();
   const search = useRef(latest());
+  useEffect(() => void loadStoreRows().then(setOwn), []);
   useEffect(() => {
     const t = search.current.next();
     if (q.trim().length < 2 || toUrl(q)) return setEntries([]);
     const h = setTimeout(() => void intakeSites(q).then((r) => search.current.isCurrent(t) && setEntries("entries" in r ? r.entries.filter((e) => e.host) : [])), 250);
     return () => clearTimeout(h);
   }, [q]);
-  const shown = open ? entries : [];
-  const pick = (e: SiteEntry) => {
-    const url = `https://${e.host}`;
-    setQ(e.host ?? "");
+  const fromList = own.configured ? matchStoreRows(own.rows, q) : [];
+  const listed = new Set(fromList.map((r) => r.host));
+  const shown: Suggestion[] = open
+    ? [...fromList.map((row) => ({ from: "list" as const, row })), ...entries.filter((e) => !listed.has(e.host ?? "")).map((entry) => ({ from: "directory" as const, entry }))]
+    : [];
+  const pick = (s: Suggestion) => {
+    const [url, host, brand] = s.from === "list" ? [s.row.url, s.row.host, s.row.name] : [`https://${s.entry.host}`, s.entry.host ?? "", s.entry.brand ?? s.entry.site];
+    setQ(host);
     setOpen(false);
-    onPick(url, e.brand ?? e.site);
+    onPick(url, brand);
   };
   function key(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === "ArrowDown" && shown.length) {
@@ -145,7 +162,8 @@ function StoreBlock({ f, set, det, onPick, onType, onDetect }: { f: Form; set: (
     } else if (e.key === "Escape") setOpen(false);
     else if (e.key === "Enter") {
       e.preventDefault();
-      const chosen = shown[active] ?? (!toUrl(q) ? shown[0] : undefined);
+      // An empty field opens the list but Enter there picks nothing: the person has not chosen yet.
+      const chosen = shown[active] ?? (q.trim() && !toUrl(q) ? shown[0] : undefined);
       if (chosen) return pick(chosen);
       const url = toUrl(q);
       if (url) {
@@ -188,33 +206,52 @@ function StoreBlock({ f, set, det, onPick, onType, onDetect }: { f: Form; set: (
             onPick(url);
           }}
           onKeyDown={key}
+          onFocus={() => setOpen(true)}
           onBlur={() => setTimeout(() => setOpen(false), 150)}
           className="h-12 w-full rounded-xl border border-input bg-background px-4 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
         />
         {shown.length > 0 && (
           <ul id={list} role="listbox" aria-label={T.suggestions} className="absolute inset-x-0 top-full z-20 mt-1 overflow-hidden rounded-xl border border-border bg-popover shadow-lg">
-            {shown.map((e, i) => (
-              <li
-                key={`${e.host}-${i}`}
-                id={`${list}-${i}`}
-                role="option"
-                aria-selected={i === active}
-                onMouseDown={(ev) => {
-                  ev.preventDefault();
-                  pick(e);
-                }}
-                className={`flex min-h-11 cursor-pointer items-center gap-2 px-4 py-2 text-sm ${i === active ? "bg-accent" : "hover:bg-accent/60"}`}
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate">{e.host}</span>
-                  {e.title && <span className="block truncate text-xs text-muted-foreground">{e.title}</span>}
-                </span>
-                <span className="shrink-0 text-xs text-muted-foreground">{e.provider === "fleet" ? T.fromFleet(e.site) : T.fromGuess}</span>
-              </li>
+            {shown.map((s, i) => (
+              <Fragment key={s.from === "list" ? s.row.url : `${s.entry.host}-${i}`}>
+                {/* The two groups are labelled only when the list has something to show: otherwise it is today's list. */}
+                {fromList.length > 0 && (i === 0 || (s.from === "directory" && shown[i - 1]?.from === "list")) && (
+                  <li role="presentation" className="px-4 pt-2 pb-1 text-xs font-medium text-muted-foreground">{s.from === "list" ? T.fromList : T.fromOthers}</li>
+                )}
+                <li
+                  id={`${list}-${i}`}
+                  role="option"
+                  aria-selected={i === active}
+                  onMouseDown={(ev) => {
+                    ev.preventDefault();
+                    pick(s);
+                  }}
+                  className={`flex min-h-11 cursor-pointer items-center gap-2 px-4 py-2 text-sm ${i === active ? "bg-accent" : "hover:bg-accent/60"}`}
+                >
+                  {s.from === "list" ? (
+                    <>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate">{s.row.name}</span>
+                        <span className="block truncate text-xs text-muted-foreground">{s.row.host}</span>
+                      </span>
+                      <span className="shrink-0 text-xs text-muted-foreground">{[s.row.platform, s.row.status].filter(Boolean).join(" · ")}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate">{s.entry.host}</span>
+                        {s.entry.title && <span className="block truncate text-xs text-muted-foreground">{s.entry.title}</span>}
+                      </span>
+                      <span className="shrink-0 text-xs text-muted-foreground">{s.entry.provider === "fleet" ? T.fromFleet(s.entry.site) : T.fromGuess}</span>
+                    </>
+                  )}
+                </li>
+              </Fragment>
             ))}
           </ul>
         )}
       </div>
+      {own.configured && own.error && <p className="text-xs text-muted-foreground" data-testid="list-failed">{T.listFailed}</p>}
       <div id="f-store-status" aria-live="polite" className="min-h-5 text-sm">
         {det.s === "busy" && <p className="flex items-center gap-2 text-muted-foreground"><span className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />{T.reading}</p>}
         {d && (

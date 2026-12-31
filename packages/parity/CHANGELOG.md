@@ -21,6 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The new-migration form suggests stores from a list the organization keeps elsewhere (#1068).** An admin of the
+  organization points the hub at it in Configurações (an HTTPS address that answers JSON, or one tool of an MCP server,
+  with a credential and, when the list names its fields its own way, a field map), tests it ("Encontrou 42 lojas")
+  and can turn it off. The form shows those stores above the other suggestions before anything is typed and narrows
+  them as the person types. The hub reads the list itself with a timeout, a size limit and a row cap, keeps the
+  answer for five minutes, and never sends the credential to the browser. Another organization sees neither the
+  stores nor that a list exists, and a hub with no list behaves as before. New routes: `GET /api/store-source/rows`,
+  `GET|PUT|DELETE /api/store-source`, `POST /api/store-source/test`.
+
 * **One decision for each app of a VTEX IO store, and sections from a left-out app out of the score (#1067).**
   The inventory now lists, per app, the pages it shows on, the evidence (the block that names it, the script or
   public endpoint its pages load) and the hosts it loads from; a third-party script with no block is an app of its
