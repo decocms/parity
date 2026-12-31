@@ -112,6 +112,15 @@ describe("a finding inside a region where production varies by itself (#908)", (
     expect(check.issues[0]?.inconclusive).toBeUndefined();
   });
 
+  it("keeps a wrong size inside the region a defect, unless production changes its size there too", () => {
+    const wrong = () => [finding("size", { x: 20, y: 120, width: 600, height: 400 })];
+    expect(applyProdVariance([visualCheck(wrong())], varies())[0]?.setAside).toEqual([]);
+    const as = (type: string) =>
+      new Map<string, VaryingPage>([[KEY, { state: "varies", regions: [{ ...BANNER, type }] }]]);
+    expect(applyProdVariance([visualCheck(wrong())], as("image-source"))[0]?.setAside).toEqual([]);
+    expect(applyProdVariance([visualCheck(wrong())], as("size"))[0]?.setAside).toHaveLength(1);
+  });
+
   it("sets nothing aside on an unsteady page, and says so", () => {
     const check = visualCheck([
       finding("image-source", { x: 20, y: 120, width: 600, height: 400 }),

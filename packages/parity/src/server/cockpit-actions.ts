@@ -55,7 +55,6 @@ function readState(planDir: string): Record<string, any> | null {
 const gh = (repo: unknown) =>
   typeof repo === "string" && /^[\w.-]+\/[\w.-]+$/.test(repo) ? `https://github.com/${repo}` : null;
 
-/** The "migrating X to Y" header, links, and where the migration stands. */
 /**
  * Production's own variation on a page (#908), as the pages screen shows it: the state over its viewports and the
  * regions that vary. `unchecked` with no measurement, never `steady`.
@@ -68,6 +67,7 @@ function pageVaries(v: ProdVaries | null, path: string) {
   };
 }
 
+/** The "migrating X to Y" header, links, and where the migration stands. */
 export function migrationOverview(planDir: string) {
   const state = readState(planDir);
   const plan = loadPlan(planDir);

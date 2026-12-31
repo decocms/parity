@@ -37,8 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   per page and viewport, the regions that differ (an A/B test, a rotating banner, a shelf by recommendation), when it
   was seen and which variant the recording kept, or `steady`, `unsteady` (regions over a third of the page, or two
   heights) or `unchecked`. A recording kept from before is measured once. The porter, the fixer and QA get it in their
-  brief: the recorded variant is the reference, a difference inside a varying region is not a defect, a missing region
-  still is. A `parity run --golden` agrees: a pixel finding wholly inside such a region is inconclusive, outside the
+  brief: the recorded variant is the reference, another image or text inside a varying region is not a defect, a wrong
+  size and a missing region
+  still are. A `parity run --golden` agrees: a pixel finding wholly inside such a region is inconclusive, outside the
   score, and counted in `report.prodVaries`; a missing element, anything critical and a finding that crosses the
   region's edge still count. The run's summary, the HTML report and the pages screen say how many regions of a page
   vary, and "not checked" never reads as "does not vary".

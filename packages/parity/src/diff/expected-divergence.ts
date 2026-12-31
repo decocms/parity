@@ -321,7 +321,8 @@ export function describeDiffer(p: Pick<ProductsOnPage, "by" | "prod" | "cand">):
 /** One page × viewport of the golden's own variation (`migrate/prod-varies.ts`), as the gate reads it. */
 export interface VaryingPage {
   state: "steady" | "varies" | "unsteady" | "unchecked";
-  regions: ReadonlyArray<{ x: number; y: number; width: number; height: number }>;
+  /** `type`: how production differed from itself there (the visual pass's finding type). */
+  regions: ReadonlyArray<{ x: number; y: number; width: number; height: number; type?: string }>;
   reason?: string;
 }
 
@@ -337,6 +338,9 @@ export interface ProdVariesOnPage {
   reason?: string;
 }
 
+/** Another image or other text in the same box: what a rotating banner or a recommended shelf changes. */
+const CONTENT_FINDINGS = new Set(["image-source", "unattributed"]);
+
 /**
  * Production's own variation (#908): a pixel finding that lies WHOLLY inside a region where the golden's two loads
  * of production already differed is not the candidate's defect. It is made `inconclusive` (kept, outside the score,
@@ -344,7 +348,9 @@ export interface ProdVariesOnPage {
  *
  * Only `visual:heatmap:` findings: they are the ones with a box, in the coordinates of the golden's screenshot that
  * `varies` was measured on. What stays a defect whatever the region: a `missing` element (a region production has
- * and the candidate lacks is still missing, varying or not), anything `critical`, a finding only partly inside a
+ * and the candidate lacks is still missing, varying or not), a size, a style or a spacing that production itself did
+ * not change there (a banner that rotates explains another image, never another height), anything `critical`, a
+ * finding only partly inside a
  * region, and every finding of a page that is `unsteady` (no bounded region can say where it varies) or `unchecked`.
  *
  * Every page the run compared visually gets an entry, `unchecked` when `varies` has none for it: a page nobody
@@ -387,6 +393,7 @@ export function applyProdVariance(
     const h = f.hotspot;
     const inside = v.regions.find(
       (g) =>
+        (CONTENT_FINDINGS.has(f.type) || f.type === g.type) &&
         h.x >= g.x - pad &&
         h.y >= g.y - pad &&
         h.x + h.width <= g.x + g.width + pad &&

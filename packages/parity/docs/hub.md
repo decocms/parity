@@ -626,7 +626,9 @@ What reads it:
 - the porter's, the fixer's and QA's brief get `production_varies:` (one line per page: each viewport's answer, the
   regions, when it was seen, the reference variant), and the part `production-varies` (or `production-unsteady`) of
   `skills/dispatch/SKILL.md` when a region varies;
-- a `parity run --golden` sets aside a pixel finding that lies wholly inside a region that varies
+- a `parity run --golden` sets aside another image or other text (or the same kind of difference production showed
+  there) that lies wholly
+  inside a region that varies
   (`applyProdVariance`, `src/diff/expected-divergence.ts`): inconclusive, outside the score, counted in
   `report.prodVaries`. A `missing` element, anything critical, a finding only partly inside, and every finding of an
   unsteady or unchecked page still count;

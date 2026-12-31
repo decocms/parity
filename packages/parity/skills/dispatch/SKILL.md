@@ -65,7 +65,8 @@ It is all here: there is no command to run for it. Every issue in `issues_of_thi
 
 `production_varies` above says where two loads of production in the recording already differed from each other: an A/B test, a rotating banner, a shelf by recommendation, stock, a countdown.
 - The variant the recording kept is the reference. Port and judge against the recording, not against what production shows when you open it.
-- A difference that lies inside one of those regions is not a defect of the candidate. Do not chase it, and do not refuse a change for it. The gate does not count it either.
+- Another image or other text inside one of those regions is not a defect of the candidate. Do not chase it, and do not refuse a change for it. The gate does not count it either.
+- A different size, spacing or style inside a region is still a defect, unless the region is marked with that same kind: then production does it too.
 - A region production has and the candidate lacks is still a defect, varying or not. So is a difference that only starts inside a region and goes beyond it.
 
 <!-- part: production-unsteady -->
