@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   recording left none; and an agent it had running cost nothing in `budget.maxUsd`. Each is fixed at its root, and a
   laptop that slept no longer has its own page or running agent taken for a dead one's. See docs/hub.md, "A hub
   killed".
+* **A target that only holds parity's own settings is empty (#908).** `.parityignore` and `.parityrc.json` read as code:
+  the hub refused to copy the source into such a repository, or adopted it and never copied the template.
 * **A round's verification runs the login and the checkout its readiness judges (#908).** The closing run measured
   `purchase-journey,plp,pdp,search` only, while readiness judged `login` and `checkout` from it: a round over the
   whole site (or a milestone that names them) read both "never ran" every round, and could only end unknown and park,
