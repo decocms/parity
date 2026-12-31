@@ -438,7 +438,7 @@ async function rehearse(dir: string) {
 }
 
 describe("the setup of a new repository for a live-only VTEX IO store into faststore-deco-file (#908)", () => {
-  it("goes from the form's submit to the first porting slice with nothing asked, Actions off before the first push", async () => {
+  it("goes from the form's submit to the first porting slice asking nothing the form answered, Actions off before the first push", async () => {
     const prompts = scout();
     const { dir, targetDir, intake } = await submit();
     // The intake the form sends for this preset: a new repository, authorised by name; the hub merges.
