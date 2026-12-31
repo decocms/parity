@@ -29,6 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the whole list (the cap of 15 cut it in silence), leaves out and names a page that does not load instead of
   failing, and does not answer a new list from the cache of another.
 
+* **The hub records production once, after the plan and before porting (#1078).** A `golden` step records every page
+  of the plan in scope into `.parity/golden/` (production against itself: there is no candidate yet), and its end
+  says when. A recording that exists is kept. `state.golden.pages` names the pages it holds; a page it lacks is
+  measured on live production instead of failing `--golden`. A recording past 512 MB is left out of a container's
+  brief instead of refusing the task. Production recorded against itself is never read as the candidate.
+
 * **A hub starts with no migration (#1065).** `parity hub` on a machine without one stopped with "no such directory";
   now it starts empty and says where the first migration is created.
   A launch that fails removes the folder it made, so the same store can be launched again.

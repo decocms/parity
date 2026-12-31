@@ -321,9 +321,20 @@ describe("the setup steps after discovery", () => {
 
   it("plans in reconcile, then sets the target repository up, and forks on the migration's kind", () => {
     expect(next({ phase: "reconcile", steps: { plan: [end(5, "failed")] } })).toBe("plan #2");
-    expect(next({ phase: "reconcile", steps: { plan: [end(5, "done")] } })).toBe(
+    const planned = { plan: [end(5, "done")] };
+    // Production is recorded once, between the plan and everything built on it (#1078).
+    expect(next({ phase: "reconcile", steps: planned })).toBe("golden #1");
+    expect(next({ phase: "reconcile", steps: { ...planned, golden: [end(6, "failed")] } })).toBe(
+      "golden #2",
+    );
+    const never = { ...planned, golden: [end(6, "failed"), end(7, "failed")] };
+    expect(next({ phase: "reconcile", steps: never })).toBe("park run: golden");
+    expect(next({ phase: "reconcile", steps: { ...planned, golden: [end(6, "done")] } })).toBe(
       "step phase → repo-setup",
     );
+    // A run past the plan has none and goes on without: its steps read live production, as they did.
+    for (const phase of ["repo-setup", "template-bootstrap", "porting", "fix"])
+      expect(next({ phase, steps: planned }), phase).not.toContain("golden");
     const ready = { "target-repo": [end(5, "done")] };
     expect(next({ phase: "repo-setup", steps: ready })).toBe("step phase → template-bootstrap");
     expect(next({ phase: "repo-setup", steps: ready, kind: "framework-upgrade" })).toBe(
@@ -1457,7 +1468,10 @@ describe("the inventory (#1066)", () => {
     expect(line(d)).toBe("park run: inventory");
     if (d.do === "park") expect(d.question.question).toContain("failed at 8");
     // A record from before this order: planned with no inventory. Never waited for, never planned again.
-    const old = { plan: [end(4, "done")], "target-repo": [end(6, "done")], ...none };
+    const old = {
+      ...{ plan: [end(4, "done")], "target-repo": [end(6, "done")], golden: [end(7, "done")] },
+      ...none,
+    };
     const running: RunState["running"] = ["inventory"];
     expect(next({ ...at, steps: old, running })).toBe("step phase → repo-setup");
     expect(next({ phase: "template-bootstrap", steps: old, running })).toBe("template #1");

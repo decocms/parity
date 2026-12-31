@@ -20,6 +20,7 @@ import { runFrameworkUpgrade } from "./framework-upgrade.ts";
 import { PERF_BRANCH, runPerfOptimization } from "./go-live-perf.ts";
 import { runGoLiveSources } from "./go-live-sources.ts";
 import { runGoLive } from "./go-live.ts";
+import { runGolden } from "./golden-step.ts";
 import { runInventory } from "./inventory-step.ts";
 import { runNavStrategy } from "./nav-strategy.ts";
 import {
@@ -138,6 +139,17 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
         guarded("plan", () =>
           runPlan({ dir, signal }, { parity: parityProcess(dir, a.credential) }),
         ),
+      // Production only, as the inventory: no GitHub and no model.
+      golden: async (signal) => {
+        try {
+          await runGolden({ dir, signal }, { parity: parityProcess(dir, a.credential) });
+        } catch (e) {
+          emitEvent(dir, STEP_ENDS.golden.event, {
+            status: "failed",
+            reason: (e as Error).message,
+          });
+        }
+      },
       "client-notes": (signal) =>
         guarded("client-notes", () =>
           runClientNotes({ dir, signal }, { parity: parityProcess(dir, a.credential) }),

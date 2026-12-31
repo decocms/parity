@@ -219,6 +219,7 @@ describe("taking over a run the plugin started", () => {
         steps: {
           discovery,
           plan: async () => emitEvent(s.dir, "plan-end", { status: "planned" }),
+          golden: async () => emitEvent(s.dir, "golden-end", { status: "recorded" }),
           "target-repo": async () => {
             const q = parkQuestion(s.dir, {
               ...{
@@ -238,7 +239,7 @@ describe("taking over a run the plugin started", () => {
           },
         },
       });
-      expect(out.decisions).toEqual(["plan #1", "phase repo-setup", "target-repo #1"]);
+      expect(out.decisions).toEqual(["plan #1", "golden #1", "phase repo-setup", "target-repo #1"]);
       expect(out).toMatchObject({ end: "waiting", why: "answer" });
       expect(discovery).not.toHaveBeenCalled();
       expect(state(s.dir).autonomy.confirmedAt).toBe(AUTONOMY.confirmedAt);

@@ -9,6 +9,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { type Server, createServer } from "node:http";
@@ -716,6 +717,20 @@ describe("what a brief names reaches the container", () => {
     expect(readFileSync(join(at, "context.json"), "utf8")).toBe("{}");
     expect(statSync(join(at, "files", "home.png")).size).toBe(65 << 20);
   }, 120_000);
+
+  it("sends the brief without a recording past the cap, so its agent reads production itself", () => {
+    const m = migration();
+    const shot = join(r.dir, "golden", "files", "home.png");
+    mkdirSync(dirname(shot), { recursive: true });
+    writeFileSync(shot, "");
+    // A hole: the size is what is read, and no disk is used.
+    truncateSync(shot, 513 << 20);
+    const out = shipBrief(briefOf("fixer", m), "fixer", r.dir);
+    if ("refused" in out) throw new Error(out.refused);
+    expect(out.golden).toBe(false);
+    expect(out.prompt).not.toMatch(/^golden_dir:/m);
+    expect(out.prompt).toMatch(/^prod_url: https/m);
+  });
 
   it("refuses a path that climbs out of `.parity/`, by its name or by a link, from the brief or a file it names", async () => {
     const m = migration();

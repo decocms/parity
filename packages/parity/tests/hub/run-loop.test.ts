@@ -532,6 +532,7 @@ describe("phases of steps", () => {
     const discovery = ends("discovered");
     // The plan and the target repository, each writing only its end, as `runPlan` and `runTargetRepo` do last.
     const plan = vi.fn(async () => emitEvent(s.dir, "plan-end", { status: "planned" }));
+    const golden = vi.fn(async () => emitEvent(s.dir, "golden-end", { status: "recorded" }));
     const target = vi.fn(async () => emitEvent(s.dir, "target-repo-end", { status: "ready" }));
     const template = vi.fn(async () => emitEvent(s.dir, "template-end", { status: "adopted" }));
     const conventions = vi.fn(async () =>
@@ -549,6 +550,7 @@ describe("phases of steps", () => {
       steps: {
         discovery,
         plan,
+        golden,
         "target-repo": target,
         template,
         conventions,
@@ -562,6 +564,7 @@ describe("phases of steps", () => {
       "discovery #1",
       "phase reconcile",
       "plan #1",
+      "golden #1",
       "phase repo-setup",
       "target-repo #1",
       "phase template-bootstrap",
@@ -575,8 +578,8 @@ describe("phases of steps", () => {
       "porting #1",
     ]);
     same(more.decisions);
-    const steps = [discovery, plan, target, template, conventions, workflows, transpile];
-    expect(steps.map((f) => f.mock.calls.length)).toEqual([1, 1, 1, 1, 1, 1, 1]);
+    const steps = [discovery, plan, golden, target, template, conventions, workflows, transpile];
+    expect(steps.map((f) => f.mock.calls.length)).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
     expect(state().phase).toBe("porting");
   });
 
@@ -921,6 +924,7 @@ describe("the whole run", () => {
     const steps = {
       discovery: end("discovery-end", "discovered"),
       plan: end("plan-end", "planned"),
+      golden: end("golden-end", "recorded"),
       "target-repo": end("target-repo-end", "ready"),
       template: end("template-end", "bootstrapped"),
       conventions: end("conventions-end", "recorded"),
@@ -963,7 +967,8 @@ describe("the whole run", () => {
     }
     expect(decisions.length).toBeGreaterThanOrEqual(40);
     expect(decisions).toEqual([
-      ...["discovery #1", "phase reconcile", "plan #1", "phase repo-setup", "target-repo #1"],
+      ...["discovery #1", "phase reconcile", "plan #1", "golden #1", "phase repo-setup"],
+      ...["target-repo #1"],
       ...["phase template-bootstrap", "template #1", "conventions #1", "phase workflows"],
       ...["workflows #1", "phase transpile", "transpile #1"],
       ...["phase porting", "porting #1", "phase build-green", "porting #1"],
@@ -1085,13 +1090,14 @@ describe("the inventory beside the setup (#1066)", () => {
         },
         "target-repo": step("target-repo", "target-repo-end", "ready", release),
         plan: step("plan", "plan-end", "planned"),
+        golden: step("golden", "golden-end", "recorded"),
         template: step("template", "template-end", "failed"),
       },
     });
-    expect(order.slice(0, 4)).toEqual(["target-repo", "inventory", "plan", "template"]);
+    expect(order.slice(0, 4)).toEqual(["target-repo", "inventory", "plan", "golden"]);
     expect(out.decisions.slice(0, 6)).toEqual([
-      ...["inventory #1", "target-repo #1", "plan #1", "phase repo-setup"],
-      ...["phase template-bootstrap", "template #1"],
+      ...["inventory #1", "target-repo #1", "plan #1", "golden #1"],
+      ...["phase repo-setup", "phase template-bootstrap"],
     ]);
   });
 

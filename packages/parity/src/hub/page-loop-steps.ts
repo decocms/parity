@@ -9,7 +9,7 @@ import type { MigrationPlan } from "../migrate/plan.ts";
 import { key } from "../migrate/plan.ts";
 import { CONTEXT_FILE } from "../storage/capture-store.ts";
 import { discoverRuns } from "../storage/fs.ts";
-import { defaultOutput } from "./data.ts";
+import { defaultOutput, readJson } from "./data.ts";
 import type { Json, StepOutcome } from "./page-loop-record.ts";
 import type { Decision, RouterCard } from "./router.ts";
 import { idOf } from "./router.ts";
@@ -129,7 +129,7 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
     pages: d.page,
     routes_file: join(dir, "routes.json"),
     // Only a recording that is there: an agent told to pass `--golden` gets a gate that cannot judge (exit 2).
-    golden_dir: goldenDir(dir),
+    golden_dir: goldenDir(dir, [d.page]),
     ...(triage
       ? {
           stage: state.stage ?? "pages",
@@ -261,7 +261,7 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
             "--only",
             d.page,
             // Production's height and controls: without them, a fix that brings a page back to them reads as a regression.
-            ...golden(dir),
+            ...golden(dir, d.page),
             "--json",
           ],
         ],
@@ -309,7 +309,7 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
             ...["run", "--cand", cand, "--pages", d.page, "--flows", "none", "--vitals-pages", "0"],
             ...["--llm", "none"],
             // The one recording of production, when there is one: production is not hit in a fix loop.
-            ...(golden(dir).length ? golden(dir) : ["--prod", prod]),
+            ...(golden(dir, d.page).length ? golden(dir, d.page) : ["--prod", prod]),
           ],
         ],
       };
@@ -349,12 +349,17 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
 }
 /**
  * The one prod recording, when it holds one: the one place that decides, for the hub's steps and for every
- * prompt that names `golden_dir`. A folder without its context is what `--golden` refuses (`bad_golden`).
+ * prompt that names `golden_dir`. A folder without its context is what `--golden` refuses (`bad_golden`), and so is
+ * one without a page of `pages`: a page added since it was taken is measured on live production.
  */
-export const goldenDir = (dir: string): string | undefined =>
-  existsSync(join(dir, "golden", CONTEXT_FILE)) ? join(dir, "golden") : undefined;
-const golden = (dir: string) => {
-  const at = goldenDir(dir);
+export const goldenDir = (dir: string, pages: string[] = []): string | undefined => {
+  if (!existsSync(join(dir, "golden", CONTEXT_FILE))) return undefined;
+  const held = readJson<Json>(join(dir, "migration.json"))?.golden?.pages;
+  const has = Array.isArray(held) && new Set(held.map(normPath));
+  return has && pages.some((p) => !has.has(normPath(p))) ? undefined : join(dir, "golden");
+};
+const golden = (dir: string, page: string) => {
+  const at = goldenDir(dir, [page]);
   return at ? ["--golden", at] : [];
 };
 const repo = (state: Json) =>

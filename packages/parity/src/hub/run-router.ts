@@ -48,6 +48,8 @@ export const STEP_ENDS = {
   discovery: { event: "discovery-end", done: ["discovered"] },
   /** `runPlan` (`plan-step.ts`): capture of the routes in scope, merged into the plan. */
   plan: { event: "plan-end", done: ["planned"] },
+  /** `runGolden` (`golden-step.ts`): production recorded once, before anything is ported; a recording there is kept. */
+  golden: { event: "golden-end", done: ["recorded", "kept"] },
   /** `runTargetRepo` (`target-repo.ts`): adopt or create the repository, its branch, Actions off. */
   "target-repo": { event: "target-repo-end", done: ["ready"] },
   /** `runTemplateBootstrap` (`template-bootstrap.ts`): the template and the starter theme, or why none. */
@@ -350,10 +352,12 @@ const BY_STEPS: Record<
 > = {
   discovery: { steps: ["discovery"], next: () => "reconcile" },
   // The plan is cut from the inventory (`steps` waits for it there). While that is still read, the target repository,
-  // which needs only the contract, is set up.
+  // which needs only the contract, is set up. Production is recorded once the plan names its pages.
   reconcile: {
     steps: (s) =>
-      s.steps.inventory?.at(-1)?.status === "done" ? ["plan"] : ["target-repo", "plan"],
+      s.steps.inventory?.at(-1)?.status === "done"
+        ? ["plan", "golden"]
+        : ["target-repo", "plan", "golden"],
     next: () => "repo-setup",
   },
   // The notes are read and handed to the owner as questions; turning one into a plan change stays theirs.

@@ -302,6 +302,9 @@ describe("what the hub's gate compares with", () => {
     expect(argv()).not.toContain("--golden");
     writeFileSync(join(dir, "golden", "context.json"), "{}");
     expect(argv()?.join(" ")).toContain(`--golden ${join(dir, "golden")}`);
+    // A page added since it was taken is not in it, and `--golden` would refuse the gate.
+    writeFileSync(join(dir, "migration.json"), JSON.stringify({ golden: { pages: ["/other"] } }));
+    expect(argv()).not.toContain("--golden");
   });
 
   it("names golden_dir to an agent only when there is a recording, so its gate can judge", () => {

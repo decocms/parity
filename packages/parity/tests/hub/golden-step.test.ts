@@ -1,0 +1,112 @@
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readEvents, readJson } from "../../src/hub/data.ts";
+import { runGolden } from "../../src/hub/golden-step.ts";
+import { candidateOf, goldenDir } from "../../src/hub/page-loop-steps.ts";
+import { saveCheckContext, saveFetchLog } from "../../src/storage/capture-store.ts";
+import { makeContext } from "../helpers/make-context.ts";
+import { makePageCapture } from "../helpers/make-page-capture.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+const PROD = "https://shop.example.com";
+let tmp: ReturnType<typeof makeTmpDir>;
+let dir: string;
+const put = (name: string, v: unknown) => writeFileSync(join(dir, name), JSON.stringify(v));
+beforeEach(() => {
+  tmp = makeTmpDir();
+  dir = join(tmp.path, ".parity");
+  mkdirSync(dir);
+  put("migration.json", {
+    autonomy: { mode: "autonomous", confirmedAt: "2026-12-30T10:00:00.000Z" },
+    source: { prodUrl: PROD },
+  });
+  put("migration-plan.json", {
+    ...{ url: PROD, timestamp: "t", source: {}, target: {}, components: [] },
+    pages: [
+      ...[
+        { path: "/", kind: "home" },
+        { path: "/p/shoe", kind: "pdp" },
+      ],
+      ...[
+        { path: "/old", kind: "other", status: "skipped" },
+        { path: "/blog", kind: "other" },
+      ],
+    ],
+  });
+  put("routes.json", { allow: ["/", "/p/**", "/old"], deny: [] });
+});
+afterEach(() => tmp.cleanup());
+
+/** `parity run --record`, by the real writer: each page at mobile with the status given (0 = it did not load). */
+function recorder(status: Record<string, number>, o: { fetches?: boolean; exit?: number } = {}) {
+  const calls: string[][] = [];
+  const parity = async (args: string[]) => {
+    calls.push(args);
+    const to = args[args.indexOf("--record") + 1] as string;
+    const prodPages = Object.entries(status).map(([path, s]) =>
+      makePageCapture({ url: `${PROD}${path}`, pass: "visual", pairKey: path, status: s }),
+    );
+    if (prodPages.length) {
+      const ctx = makeContext({ prodPages, viewports: ["mobile"] });
+      saveCheckContext(to, ctx, { prodUrl: PROD, candUrl: PROD });
+      if (o.fetches !== false) saveFetchLog(to, { formatVersion: 1, entries: [] });
+    }
+    return { exit: o.exit ?? 0, out: "", err: "browser crashed" };
+  };
+  return { calls, parity };
+}
+const last = () => readEvents(dir).at(-1);
+const state = () => readJson<Record<string, never>>(join(dir, "migration.json")) ?? {};
+
+describe("production recorded once (#1078)", () => {
+  it("records the plan's pages in scope against production itself, and says when and what it lacks", async () => {
+    // Exit 1 is a verdict about production against itself: nothing here reads it.
+    const r = recorder({ "/": 200, "/p/shoe": 503 }, { exit: 1 });
+    const out = await runGolden({ dir }, r);
+    expect(out).toMatchObject({ status: "recorded", pages: 1, missing: ["/p/shoe"] });
+    expect(last()).toMatchObject({ type: "golden-end", recordedAt: expect.stringMatching(/^2\d/) });
+    const argv = r.calls[0]?.join(" ");
+    expect(argv).toContain(`run --prod ${PROD} --cand ${PROD} --pages /,/p/shoe `);
+    expect(argv).toContain("--flows purchase-journey,plp,pdp,search --vitals-pages 1 --llm none");
+    // The page it lacks is read on live production, and production never becomes the candidate.
+    expect(goldenDir(dir, ["/"])).toBe(join(dir, "golden"));
+    expect(goldenDir(dir, ["/", "/p/shoe"])).toBeUndefined();
+    expect(candidateOf(state())).toBeUndefined();
+    // The run's own report (a 100 of production against itself) and the scratch are gone.
+    expect(readdirSync(join(dir, "migrate"))).toEqual([]);
+  });
+
+  it("keeps the recording there is, and says when it was taken", async () => {
+    mkdirSync(join(dir, "golden"));
+    put("golden/context.json", { recordedAt: "2026-12-01T00:00:00.000Z" });
+    const r = recorder({ "/": 200 });
+    expect(await runGolden({ dir }, r)).toMatchObject({
+      status: "kept",
+      recordedAt: "2026-12-01T00:00:00.000Z",
+    });
+    expect(r.calls).toEqual([]);
+  });
+
+  it("installs nothing that no gate could read: no page held, cut short, or not written", async () => {
+    const cases = [
+      [recorder({ "/": 0, "/p/shoe": 500 }), "answered for none of the 2"],
+      [recorder({ "/": 200 }, { fetches: false }), "left no recording"],
+      [recorder({}, { exit: 2 }), "left no recording (exit 2): browser crashed"],
+    ] as const;
+    for (const [r, reason] of cases) {
+      expect(await runGolden({ dir }, r)).toMatchObject({
+        status: "failed",
+        reason: expect.stringContaining(reason),
+      });
+      expect(existsSync(join(dir, "golden"))).toBe(false);
+    }
+  });
+
+  it("does not start without a confirmed contract", async () => {
+    put("migration.json", { source: { prodUrl: PROD } });
+    const r = recorder({ "/": 200 });
+    expect(await runGolden({ dir }, r)).toMatchObject({ status: "failed" });
+    expect(r.calls).toEqual([]);
+  });
+});

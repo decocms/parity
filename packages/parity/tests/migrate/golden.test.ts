@@ -56,6 +56,28 @@ describe("parity golden replace — one current recording", () => {
     expect(state.queue).toEqual([]); // the rest of the state is untouched
   });
 
+  it("points at the pages it holds production of, and never at production as the candidate", () => {
+    const { root, parity } = setup();
+    const at = (pairKey: string, viewport: string, status = 200) => ({
+      ...{ url: `https://prod.example${pairKey}`, pass: "visual", pairKey, viewport, status },
+    });
+    const from = recording(root, "scratch1", "2026-01-01T00:00:00Z");
+    writeFileSync(
+      join(from, "context.json"),
+      JSON.stringify({
+        ...{ recordedAt: "2026-01-01T00:00:00Z", viewports: ["mobile", "desktop"] },
+        ...{ prodUrl: "https://prod.example", candUrl: "https://prod.example" },
+        prodPages: [
+          ...[at("/", "mobile"), at("/", "desktop"), at("/half", "mobile")],
+          ...[at("/down", "mobile"), at("/down", "desktop", 503)],
+        ],
+      }),
+    );
+    const { pointer } = replaceGolden(parity, from);
+    expect(pointer.pages).toEqual(["/"]);
+    expect(pointer).not.toHaveProperty("candUrl");
+  });
+
   it("a second recording REPLACES the first: old files gone, one golden-replaced event, no golden-* dirs", () => {
     const { root, parity } = setup();
     replaceGolden(parity, recording(root, "scratch1", "2026-01-01T00:00:00Z"));

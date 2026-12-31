@@ -448,7 +448,24 @@ into `.parity/migrate/` and merges its plan into `.parity/migration-plan.json`:
 - a capture with no page in scope is `failed`, and nothing is written;
 - killed, it is called again: the capture resumes its cached phases and the merge reads both plans again.
 
-Each run ends with a `plan-end {status, reason?, pages?, carried?, keptUncaptured?}` event.
+Each run ends with a `plan-end {status, reason?, pages?, carried?, keptUncaptured?, uncovered?}` event.
+
+### Production, recorded once (#1078)
+
+After the plan and before porting, `runGolden` (`src/hub/golden-step.ts`, still in `reconcile`) records production
+of every page of the plan in scope, with the closing run's flows, into `.parity/golden/`: what the page gate, the
+page's measurement, the prompts (`golden_dir`) and the round's verification compare with, so a fix loop does not
+hit production again. There is no candidate yet, so it is `parity run --record` of production against itself, on a
+report folder that is dropped; it takes twice the captures.
+
+- `recorded` says when it was taken (`recordedAt`) and names the pages it does not hold (`missing`). A page the
+  recording does not hold (`state.golden.pages`), or one added to the plan later, is measured on live production.
+- `kept`: there was a recording already. A store that changed since gets a new one with `parity run --record` and
+  `parity golden replace`.
+- `failed` (nothing recorded, no page answered) installs nothing; two in a row park `run: golden`.
+
+A run already past the plan is not sent back for one. Event: `golden-end {status, reason, recordedAt?, pages?,
+missing?}`.
 
 ### The target repository, and the branch mode
 
@@ -1256,7 +1273,8 @@ packages/parity/Dockerfile.worker .`): a container whose parity is another versi
   reviewer's `review_path`. Some briefs are **refused before a container starts**, and the task fails with the reason:
   one that names any other file of this machine or climbs out of those folders (`..`, a link), one that names the
   source when no cut is recorded, and one whose files are over 64 MB (a porter whose capture is a large run). The
-  golden recording goes in whole as a tar of its own, up to 512 MB.
+  golden recording goes in whole as a tar of its own, up to 512 MB; past that the brief goes without it, and the
+  agent reads production itself.
 - Every agent also gets the migration's `gate-baseline.json`, which no brief names: a fixer gates each commit
   against it, and without it stops unpushed (`needs: gate-baseline`). A baseline it accepts in there
   (`--update-baseline`) is not given back.
