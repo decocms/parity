@@ -29,7 +29,13 @@ import {
   saveWip,
   targetBranch,
 } from "./dispatch-git.ts";
-import { type DispatchInput, type DispatchResult, INHERITED, dispatch } from "./dispatch.ts";
+import {
+  type DispatchInput,
+  type DispatchResult,
+  INHERITED,
+  UNSHARED_INSTALL,
+  dispatch,
+} from "./dispatch.ts";
 
 /** A name for a file or a branch. Two keys may read the same once they are one; the hash keeps them apart. */
 export const slugOf = (key: string) =>
@@ -184,9 +190,19 @@ export function runProcess(
  * then follow `HOME`. This hides them, it does not lock them: the same OS user can still open an absolute path.
  *
  * ponytail: one package cache per migration, so a build can poison what a later one installs, but not the
- * user's own cache. A cache per task is the way out, at the price of a full download each time.
+ * user's own cache. A cache per task is the way out, at the price of a full download each time. What the build
+ * changes in its own `node_modules` does not reach that cache (`UNSHARED_INSTALL`).
+ *
+ * Two yarn 1 installs on one cache, both downloading, fail each other ("Integrity check failed", ENOENT in the
+ * cache): its `--mutex` is read from `~/.yarnrc` and no variable, and waits for ever on a lock whose directory
+ * does not exist. One killed while it holds the lock is waited out (~10 s), not for ever.
  */
 export function commandEnv(home: string, cache: string): NodeJS.ProcessEnv {
+  mkdirSync(cache, { recursive: true });
+  writeFileSync(
+    join(home, ".yarnrc"),
+    `--mutex ${JSON.stringify(`file:${join(cache, "yarn.mutex")}`)}\n`,
+  );
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
       ([k]) => INHERITED.test(k) && !/^(SSH_AUTH_SOCK|CLAUDE_CONFIG_DIR|XDG_\w+)$/.test(k),
@@ -202,6 +218,7 @@ export function commandEnv(home: string, cache: string): NodeJS.ProcessEnv {
     YARN_CACHE_FOLDER: join(cache, "yarn"),
     YARN_GLOBAL_FOLDER: join(cache, "yarn-berry"),
     COREPACK_HOME: join(cache, "corepack"),
+    ...UNSHARED_INSTALL,
   };
 }
 

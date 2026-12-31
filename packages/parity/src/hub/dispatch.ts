@@ -179,6 +179,20 @@ export function loadAgent(name: string, agentsDir?: string): AgentFile {
 /** What a process needs to run at all. Everything else in the hub's environment stays in the hub. */
 export const INHERITED =
   /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_\w+|TZ|TERM|SSH_AUTH_SOCK|XDG_\w+|CLAUDE_CONFIG_DIR|PLAYWRIGHT_BROWSERS_PATH|NODE_EXTRA_CA_CERTS|SSL_CERT_(FILE|DIR)|(HTTPS?|NO|https?|no)_(PROXY|proxy))$/;
+/**
+ * Every tree gets its own copy of the files it installs (#844). bun on Linux and pnpm hardlink them from their
+ * cache, so an in-place edit under `node_modules` (an agent's patch, a build that rewrites a dependency) changes
+ * the same file in every other worktree and in the cache, and bun hands the edited file to every later install
+ * (measured with bun 1.4 and pnpm 9/10 on ext4). A clone (bun's default on macOS, pnpm's on APFS, btrfs, XFS)
+ * is shared only until it is written, so it keeps both the isolation and the disk; on ext4 this costs one full
+ * copy per tree, which npm and yarn 1 already make. bun reads its backend from no bunfig key and no variable of
+ * its own, hence `BUN_OPTIONS`. pnpm 9-10 read only the `npm_config_` name (npm warns that it does not know it).
+ */
+export const UNSHARED_INSTALL: Record<string, string> = {
+  ...(process.platform === "darwin" ? {} : { BUN_OPTIONS: "--backend=copyfile" }),
+  npm_config_package_import_method: "clone-or-copy",
+  pnpm_config_package_import_method: "clone-or-copy",
+};
 /** The process's own Claude credential, used only when the hub leased none. */
 const CREDENTIAL = /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_OAUTH_TOKEN)$/;
 
@@ -201,6 +215,7 @@ function agentEnv(
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
     // The agent, its runner, and no deeper.
     CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1",
+    ...UNSHARED_INSTALL,
     ...input.env,
     // `gh` would read the machine's login from its own directory: this one has none.
     ...(tools ? { ...tools, GH_CONFIG_DIR: join(scratch, "gh") } : {}),

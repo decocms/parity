@@ -239,7 +239,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **`qa` no longer refuses a PR for what the page already had.** The hub now gives it the base's address (`base_url`),
   and `parity heatmap --base` answers `identical` when base and candidate are the same picture but both have a size
   production does not. A fix of a page's title was refused because the page was already taller than production.
-
+* **An install in one hub worktree no longer writes into every other worktree and the package cache (#844).** bun
+  on Linux and pnpm hardlinked `node_modules` from their cache, so an agent's or a build's in-place edit there changed
+  the same file in each sibling worktree, and bun gave the edited file to every later install (measured). The hub's
+  agents and builds now install with `BUN_OPTIONS=--backend=copyfile` (not on macOS, whose clone is private) and
+  pnpm's `clone-or-copy`: a clone (APFS, btrfs, XFS) still costs no disk, ext4 pays one copy per worktree as npm and
+  yarn 1 already did; the warm cache keeps most of the time saved. Two yarn 1 builds of one migration no longer fail
+  each other on the shared cache: the build's home holds a `.yarnrc` with `--mutex`.
 * **The page loop no longer refuses a fix for a visual difference the base branch already had.** The `deterministic`
   step passes `--base` to `parity heatmap` for `logic`, `perf` and `sensitive` cards, so a fix of a response header is not sent
   back for the footer's colour. A `style` card is still held to production itself.
