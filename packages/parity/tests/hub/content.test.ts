@@ -904,6 +904,38 @@ describe("a live-only VTEX IO store into decofiles (faststore-deco-file)", () =>
     expect(git(r.remote, "rev-parse", "trunk")).toBe(head);
   });
 
+  it("keeps what an earlier slice's run recorded about its pages, and says this run's again (#908)", async () => {
+    live();
+    const said = (page: string | null, what: string) => ({ page, at: "x", what });
+    put(join(r.dir, "content-open.json"), {
+      items: [
+        said(
+          "/women",
+          "nothing written for reviews-carousel (thirdco.reviews@2.x): none of its props maps",
+        ),
+        // Read against an older index: porting may have registered it since.
+        said(
+          "/women",
+          "section site/sections/ProductGallery.tsx is not registered in .deco/index.ts: port it",
+        ),
+        // This run's page and the layout are said again, from this capture.
+        said("/", "stale"),
+        said(null, "stale layout"),
+      ],
+    });
+    expect(await run2(cms())).toMatchObject({ status: "written", written: ["/"] });
+    const items = json("content-open.json").items as Array<{ page: string | null; what: string }>;
+    expect(items.length).toBeGreaterThanOrEqual(3);
+    expect(items[0]).toEqual(
+      said(
+        "/women",
+        "nothing written for reviews-carousel (thirdco.reviews@2.x): none of its props maps",
+      ),
+    );
+    expect(items.filter((i) => i.page === "/women")).toHaveLength(1);
+    expect(items.some((i) => /^stale/.test(i.what))).toBe(false);
+  });
+
   it("false positive: a live site that is not VTEX IO is unsourced, and nothing is pushed", async () => {
     live("shopify");
     const head = git(r.remote, "rev-parse", "trunk");

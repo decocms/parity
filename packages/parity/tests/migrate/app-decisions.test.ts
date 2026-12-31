@@ -5,6 +5,7 @@ import { describeApps } from "../../src/commands/store-inventory.ts";
 import {
   appBrief,
   appLeaveOutRules,
+  appsByHandles,
   appsOfComponent,
   appsView,
   appsViewOf,
@@ -261,6 +262,23 @@ describe("deciding", () => {
     expect(line).toContain("https://cdn.reviews-vendor.example/widget.js?store=acme-123");
     // A native section with no app of a third party in it: nothing to add.
     expect(appsOfComponent(view, inv, ["nothing-here"])).toEqual([]);
+  });
+
+  it("a row the DOM named is joined to its app by the CSS handles of its markup (#908)", () => {
+    const view = appsView(dir);
+    // Named `reviews` by the capture's heuristic, never `reviews-widget`: only the classes IO rendered say whose it is.
+    const html = `<section class="reviews-vendor-widget-2-x-container vtex-flex-layout-0-x-flexRow"><h3>Reviews</h3></section>`;
+    expect(appsByHandles(view, html).map((a) => a.id)).toEqual(["reviews-vendor.widget@2.x"]);
+    // False positives: a native app's handle adds nothing, nor does an app's name in the text, nor another major.
+    expect(
+      appsByHandles(
+        view,
+        `<div class="vtex-flex-layout-0-x-flexRow">reviews-vendor-widget-2-x-</div>`,
+      ),
+    ).toEqual([]);
+    expect(appsByHandles(view, `<div class="reviews-vendor-widget-3-x-container"></div>`)).toEqual(
+      [],
+    );
   });
 });
 

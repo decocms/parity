@@ -434,6 +434,23 @@ export function appsOfComponent(
     .sort((a, b) => Number(a.nested) - Number(b.nested));
 }
 
+/**
+ * The apps whose CSS handles a row's captured markup carries: IO prefixes every class an app renders with
+ * `<vendor>-<app>-<major>-x-` (`thirdco-reviews-2-x-container`). A row captured from a live VTEX IO store is named by
+ * the DOM (`reviews`), never by its block (`reviews-carousel#home`), so no name joins it to the inventory; its
+ * markup still says which app drew it. Native apps are left out, as in `appsOfComponent`.
+ */
+export function appsByHandles(view: AppsView, html: string): AppRow[] {
+  const classes = new Set(
+    [...html.matchAll(/class\s*=\s*["']([^"']*)["']/gi)].flatMap((m) => (m[1] ?? "").split(/\s+/)),
+  );
+  return view.apps.filter((a) => {
+    const id = /^([\w-]+)\.([\w-]+)@(\d+)\.x$/.exec(a.id);
+    const prefix = id && `${id[1]}-${id[2]}-${id[3]}-x-`;
+    return a.kind !== "native" && !!prefix && [...classes].some((c) => c.startsWith(prefix));
+  });
+}
+
 /** The porter's line for a component that comes from an app: which, its decision, and what that means. */
 export function appBrief(a: AppRow, nested = false): string {
   const said = `${nested ? "it contains " : ""}${a.id} (${a.kind}), decision ${a.decision ?? "undecided"}${a.by === "suggested" ? " (suggested by the hub, not confirmed by the owner)" : ""}`;

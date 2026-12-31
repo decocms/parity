@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A VTEX IO store seen only from outside: the header, the footer and every row reach the content (#908).** The
+  content step wrote no header and no footer decofile for a real store: Store Framework serialises them in the slots
+  around the page (`$before_header.full`, `$after_footer`), which the capture drops, and the step read them as rows of
+  the page. It now reads them there, and a link a desktop and a mobile menu both hold is written once. A row that gives
+  no section and said nothing (a third party's widget with no text of its own) is now an item of `content-open.json`
+  naming it, not a block that vanished; and that file keeps what an earlier slice's run recorded about its pages, where
+  each slice's run used to rewrite it with its own pages only. A porter is now told the app a component comes from, and
+  its decision, also when the DOM named the row (`reviews`) and not its block: the CSS handles of its captured markup
+  (`<vendor>-<app>-<major>-x-…`) name the app.
 * **QA lists every defect in one pass, and the fixer reads the whole of each.** On a real run one card was refused
   four times, each for one new defect, with a build, a review and a QA between them. QA now goes through every
   viewport and every page a shared change reaches before it answers; a verdict that names a defect goes to the fixer
