@@ -86,6 +86,17 @@ export function summaryArgs(dir: string, refs: string[]): string[] | null {
 
 // ---- agents ---------------------------------------------------------------------------------------
 
+/** A card names a component as the plan does, or by the name it has on the live page. */
+const rowOf = (plan: MigrationPlan, name: string | undefined) => {
+  const k = name && key(name);
+  if (!k) return undefined;
+  // The plan's own name first: one row's live name can be another row's name.
+  return (
+    plan.components.find((c) => key(c.name) === k) ??
+    plan.components.find((c) => c.liveName && key(c.liveName) === k)
+  );
+};
+
 /** The rows the cards are about; a card that names no component may touch any section of its page. */
 function rowsOf(page: string, x: StepContext) {
   const named = x.cards.map((c) => c.component);
@@ -124,7 +135,7 @@ export const signalsOf = (d: Extract<Decision, { do: "dispatch" }>, x: StepConte
 export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepContext): string {
   const { state, dir } = x;
   const component = x.cards.find((c) => c.component)?.component;
-  const row = x.plan.components.find((c) => component && key(c.name) === key(component));
+  const row = rowOf(x.plan, component);
   const triage = d.agent === "triager" || d.agent === "card-reviewer";
   const issues = issuesFile(dir, d.page, d.round);
   const before = cameBack(d, x);
@@ -281,10 +292,7 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
     case "deterministic": {
       if (!x.preview || !prod)
         return { person: x.preview ? "no production URL is recorded" : noPreview };
-      const selectors = x.cards.map(
-        (c) =>
-          x.plan.components.find((p) => c.component && key(p.name) === key(c.component))?.selector,
-      );
+      const selectors = x.cards.map((c) => rowOf(x.plan, c.component)?.selector);
       // The whole page would also differ by what other cards are about.
       if (!selectors.length || selectors.some((s) => !s))
         return { inconclusive: "a card has no component selector in the plan" };

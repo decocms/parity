@@ -228,6 +228,30 @@ describe("what the deterministic step holds a card to", () => {
     expect(argv(["logic"], {})).not.toContain("--base");
   });
 
+  it("a card that names a component as the live page does is judged on that component", () => {
+    const step = (component: string) =>
+      planStep(
+        { do: "run", step: "deterministic", page: "/", round: 0 } as never,
+        {
+          ...{ dir: "/x/.parity", state: {}, preview: "http://pr.localhost:1", rows: [] },
+          plan: {
+            url: "https://example.com",
+            components: [
+              { name: "Hero", liveName: "Shelf", selector: ".hero" },
+              { name: "Shelf", selector: ".shelf" },
+              { name: "Seal", liveName: "main-seal", selector: ".seal" },
+            ],
+          },
+          cards: [{ component, kind: "style" }],
+        } as never,
+      );
+    expect(JSON.stringify(step("main-seal"))).toContain(".seal");
+    // The plan's own name wins over another row's live one.
+    expect(JSON.stringify(step("Shelf"))).toContain(".shelf");
+    // A check's name is no component: nothing to compare, said as such.
+    expect(step("navigation")).toHaveProperty("inconclusive");
+  });
+
   it("a card about how the section looks, or of no known kind, answers to production itself", () => {
     for (const kinds of [["style"], ["logic", "style"], ["content"], ["cls-fallback"], [undefined]])
       expect(argv(kinds, main)).not.toContain("--base");
