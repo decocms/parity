@@ -22,6 +22,11 @@ export interface ReadinessItem {
   evidence?: string;
   /** Where the cockpit sends the reader: `card:<id>`, `page:<path>`, `run:<id>`, `components`, `questions`. */
   link?: string;
+  /**
+   * A stable name for `detail` where the sentence names a command or a file. The cockpit says it in plain words
+   * by this code and keeps `detail` one click away; the CLI prints `detail`. Absent = show `detail` as it is.
+   */
+  code?: string;
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: report.json is read raw so an older CLI's report never throws here
@@ -106,7 +111,7 @@ export function flowReading(full: Runs, id: string, label: string, flow: string,
         evidence: ran.run.path,
         link: `run:${ran.run.id}`,
       };
-    return { id, label, status: "unknown", detail: never };
+    return { id, label, status: "unknown", detail: never, code: `${id}-never` };
   }
   const ok = hit.v.status === "ok";
   return { id, label, status: ok ? "pass" : "fail", detail: `${step} ${ok ? "ok" : "falhou"} na candidata (run ${hit.run.id})${hit.v.note && !ok ? `: ${hit.v.note}` : ""}`, evidence: hit.run.path, link: `run:${hit.run.id}` };
@@ -120,7 +125,7 @@ export function journeyReading(full: Runs): ReadinessItem {
   });
   const bad = hit?.v.find((x: RawRun) => x.status !== "ok");
   return !hit
-    ? { id: "purchase-journey", label: "Jornada de compra funciona na candidata", status: "unknown", detail: "a jornada de compra nunca rodou na candidata (parity run, fluxo purchase-journey)" }
+    ? { id: "purchase-journey", label: "Jornada de compra funciona na candidata", status: "unknown", detail: "a jornada de compra nunca rodou na candidata (parity run, fluxo purchase-journey)", code: "purchase-journey-never" }
     : { id: "purchase-journey", label: "Jornada de compra funciona na candidata", status: bad ? "fail" : "pass", detail: bad ? `passo ${bad.name} falhou (run ${hit.run.id})` : `${hit.v.length} passos ok (run ${hit.run.id})`, evidence: hit.run.path, link: `run:${hit.run.id}` };
 }
 
@@ -229,6 +234,7 @@ export function coverageItem(
         : standalone
           ? "nada comparado: o qa.json não lista páginas (parity qa init --pages)"
           : "nada comparado: o plano não tem páginas (parity plan)",
+      ...(pages || standalone ? {} : { code: "plan-no-pages" }),
     });
   // Zero reports read is its own reading: "N pages never compared" would blame the pages for runs
   // the walk did not find. Still `fail`: nothing compared never opens the gate.
@@ -279,7 +285,7 @@ export function componentsReading(plan: MigrationPlan | null, pages: string[] | 
 
 /** Site index complete and every legacy candidate decided in the plan. */
 export function siteIndexReading(plan: MigrationPlan | null, idx: SiteIndex | null, label: string): ReadinessItem {
-  if (!idx) return { id: "site-index", label, status: "unknown", detail: "o crawl do site nunca rodou (parity site-index)", link: "components" };
+  if (!idx) return { id: "site-index", label, status: "unknown", detail: "o crawl do site nunca rodou (parity site-index)", link: "components", code: "site-index-never" };
   if (!idx.complete) {
     return { id: "site-index", label, status: "fail", detail: `crawl incompleto: ${Object.keys(idx.pages).length} de ${idx.queue.length} páginas lidas`, link: "components" };
   }

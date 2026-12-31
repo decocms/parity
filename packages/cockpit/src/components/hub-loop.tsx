@@ -8,7 +8,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { type LoopCard, type LoopRound, type LoopView, fromLabel, routeNodes, sourceState, sourceStatusText } from "../lib/loop.ts";
 import { LOOP_STEPS, NOT_RECORDED, PHASES, SOURCES, SOURCE_ORDER, type SourceId } from "../lib/loop-copy.ts";
-import { phaseWord } from "../lib/strings.ts";
+import { S, phaseWord, stageWord } from "../lib/strings.ts";
 
 const W = 1220;
 const CX = 640;
@@ -282,7 +282,7 @@ function LoopSvg(p: {
         <path d={`M ${CX - 5} ${CY - R - 8} L ${CX + 5} ${CY - R} L ${CX - 5} ${CY - R + 8}`} fill="none" strokeWidth={3.5} strokeLinecap="round" strokeLinejoin="round" className="stroke-(--loop-ok)/80" />
         <text x={CX} y={CY - 16} textAnchor="middle" className="fill-foreground text-[32px] font-bold">rodada {sel}</text>
         <text x={CX} y={CY + 12} textAnchor="middle" className={`text-[15px] ${isCur ? "fill-brand" : "fill-muted-foreground"}`}>{curText}</text>
-        <text x={CX} y={CY + 34} textAnchor="middle" className="fill-muted-foreground text-[13px]">{isCur && loop.stage ? loop.stage : "estágio não registrado"} · de {total}</text>
+        <text x={CX} y={CY + 34} textAnchor="middle" className="fill-muted-foreground text-[13px]">{S.where.centre(isCur ? loop.stage : undefined, sel, total)}</text>
       </svg>
     </div>
   );
@@ -323,7 +323,7 @@ function RoundDetail({ loop, round, isCur, stepNow, wide, on }: { loop: LoopView
     <div className="grid gap-4 border-t border-border pt-4 md:grid-cols-[15rem_1fr] md:gap-6">
       <div>
         <div className="flex items-center gap-2 text-lg font-bold">Rodada {round.round} <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${isCur ? "border-brand bg-brand text-brand-foreground" : "border-border font-normal text-muted-foreground"}`}>{isCur ? "agora" : round.state === "done" ? "concluída" : "adiante"}</span></div>
-        <div className="mt-1 text-xs text-muted-foreground">{round.score !== undefined ? `score ${round.score}` : "score não registrado"}{isCur && loop.stage ? ` · estágio ${loop.stage}` : ""}</div>
+        <div className="mt-1 text-xs text-muted-foreground">{round.score !== undefined ? `score ${round.score}` : "score não registrado"}{isCur && loop.stage ? ` · estágio ${stageWord(loop.stage)}` : ""}</div>
         <div className="mt-0.5 text-xs text-muted-foreground">{round.closed !== undefined || round.prs !== undefined ? `${round.closed ?? "?"} cards fechados · ${round.prs ?? "?"} PRs` : cards.length ? `${doing} em andamento · ${cards.filter((c) => c.status === "done").length} merged` : `cards ${NOT_RECORDED}`}</div>
         <div className="mt-2 text-xs text-muted-foreground">Os achados da verificação viram cards na triagem da rodada seguinte.</div>
       </div>

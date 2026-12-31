@@ -12,7 +12,7 @@ import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { Empty, Section, SplitBar, Tip, useFresh } from "./hub-parts.tsx";
 import { ToolsPanel } from "./hub-tools.tsx";
 import { S, eventWord } from "../lib/strings.ts";
-import { eventLine } from "../lib/activity.ts";
+import { eventLine, shownLine } from "../lib/activity.ts";
 import { type Bucket, componentSeries } from "../lib/component-series.ts";
 
 // ── data ────────────────────────────────────────────────────────────────────────────────────────
@@ -389,7 +389,7 @@ export function ActivityTable({ events }: { events: HubEvent[] }) {
                     {/* A phone has no room for the agent's column: its name goes under the line. */}
                     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:flex-nowrap">
                       <Badge variant="outline" className="shrink-0 text-xs" title={e.type}>{eventWord(e.type)}</Badge>
-                      <span className="min-w-0 break-words sm:truncate" title={what(e)}>{what(e)}</span>
+                      {shownLine(e.type, what(e)) && <span className="min-w-0 break-words sm:truncate" title={what(e)}>{what(e)}</span>}
                     </div>
                     {str(e.agent ?? e.by) && <span className="mt-0.5 block text-xs text-muted-foreground sm:hidden">{agentName(str(e.agent ?? e.by))}</span>}
                   </td>

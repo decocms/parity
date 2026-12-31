@@ -650,7 +650,7 @@ export function valueWords(i: Pick<ContractItem, "item" | "value" | "from">): st
   if (i.item === "max-usd")
     return typeof v === "number" ? `até US$ ${v}, a preço de tabela` : "sem teto";
   if (v === null || v === undefined)
-    return i.from === "unset" ? "o padrão da execução" : "sem limite";
+    return i.from === "unset" ? "não definido" : "sem limite";
   if (i.item === "target" && typeof v === "string") return TARGET_WORD[v] ?? null;
   if (i.item === "merge") return mergeWords(v);
   if (
@@ -673,8 +673,9 @@ export function valueWords(i: Pick<ContractItem, "item" | "value" | "from">): st
           .filter(Boolean)
           .join(", ")
       : "nenhum";
-  const map = VALUE_WORD[i.item];
-  if (map && (typeof v === "string" || typeof v === "boolean")) return map[String(v)] ?? null;
+  // A value with no word (a repository slug as the source) is shown as written, never as "see the raw value".
+  const word = (typeof v === "string" || typeof v === "boolean") && VALUE_WORD[i.item]?.[String(v)];
+  if (word) return word;
   if (typeof v === "boolean") return v ? "sim" : "não";
   if (typeof v === "number") return String(v);
   if (typeof v === "string") return v;

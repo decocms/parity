@@ -44,7 +44,7 @@ describe("defaults", () => {
     const dir = dirWith({ "migration.json": { siteProfile: "content" } });
     expect(off(dir)).toEqual([...COMMERCE].sort());
     const r = resolveCapabilities(dir);
-    expect(r.state === "none" && r.capabilities.catalog).toEqual({ enabled: false, source: "default", reason: "siteProfile: content" });
+    expect(r.state === "none" && r.capabilities.catalog).toEqual({ enabled: false, source: "default", reason: "siteProfile: content", reasonCode: "content-site" });
   });
   it("FALSE POSITIVE guard: a store, or a migration with nothing recorded, starts with everything", () => {
     expect(off(dirWith())).toEqual([]);

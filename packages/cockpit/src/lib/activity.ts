@@ -1,6 +1,6 @@
 /** The activity log as rows: what an event says, which are new to the reader, and the day each belongs to. Pure. */
 import type { HubEvent } from "./hub.ts";
-import { S, phaseWord, statusWord, stopWord } from "./strings.ts";
+import { S, eventWord, phaseWord, statusWord, stopWord } from "./strings.ts";
 
 /** Bookkeeping that would bury the signal; ticked on, it all shows. */
 const NOISE = new Set(["work", "measure", "build", "test", "check", "setup", "agent-backgrounded", "run", "parity", "plan-mutation", "section", "context-restart", "span", "span-start", "span-stop"]);
@@ -59,6 +59,12 @@ export function eventLine(e: HubEvent): string {
     default: return fieldsLine(e, [...FIELDS, "page"], 90);
   }
 }
+
+/**
+ * The line a row shows next to the event's badge, or nothing when it would only say the badge again (an event with
+ * no field to tell, whose line is its raw name). Search still reads `eventLine`, so the name stays findable.
+ */
+export const shownLine = (type: string, line: string): string => (line === type || line === eventWord(type) ? "" : line);
 
 /** Events to rows: a start is paired with its stop (one row, with the result), repeats within a day fold into ×n. */
 export function activityRows(events: HubEvent[], noise: boolean): Row[] {

@@ -173,6 +173,8 @@ export interface ReadinessItem {
   detail: string;
   evidence?: string;
   link?: string;
+  /** Stable name of `detail` when it names a command or a file (`readiness-parts.ts`); the screen words it by this. */
+  code?: string;
 }
 /** An item the capability registry or the QA profile (or `--site content`) turned off. Never in `items`, never a pass. */
 export interface ExcludedItem {
@@ -1171,6 +1173,8 @@ export interface CapabilityRow {
   enabled: boolean;
   source: "file" | "default";
   reason?: string;
+  /** A default's reason as a code (`scope/capabilities.ts`); absent for a decision someone wrote. */
+  reasonCode?: string;
 }
 export type CapabilitiesView =
   | { state: "invalid"; file: string; reason: string }
