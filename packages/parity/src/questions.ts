@@ -11,12 +11,13 @@
  * The Stop hook then counts the line as malformed or, worse, parses an
  * open question it can never match to an answer. Every writer goes through zod here.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
 import { emitEvent } from "./events.ts";
 import { withWriteLock } from "./hub/dir-lock.ts";
+import { appendLines } from "./util/append-line.ts";
 
 /** Where the answer came from: so a review can tell a CLI answer from a click. */
 const ANSWER_VIA = ["cli", "cockpit", "hub", "chat"] as const;
@@ -123,14 +124,17 @@ export function readQuestionLines(dir: string): { questions: Question[]; torn: n
   const byId = new Map<string, Question>();
   let torn = 0;
   const text = existsSync(file(dir)) ? readFileSync(file(dir), "utf8") : "";
-  for (const line of text.split("\n")) {
+  const lines = text.split("\n");
+  for (const [i, line] of lines.entries()) {
     if (!line.trim()) continue;
     try {
       const q = JSON.parse(line) as Question;
       if (typeof q?.id === "string" && q.id) byId.set(q.id, { ...byId.get(q.id), ...q });
       else torn++;
     } catch {
-      torn++;
+      // Not the last line with no newline after it: that is a writer killed mid-line, whose parker never returned,
+      // so nobody was shown it and the run asks it again (the next append cuts it off, `appendLines`).
+      if (i < lines.length - 1) torn++;
     }
   }
   return { questions: [...byId.values()], torn };
@@ -155,7 +159,7 @@ const zodError = (e: z.ZodError) =>
 
 function append(dir: string, line: object): void {
   mkdirSync(dir, { recursive: true });
-  appendFileSync(file(dir), `${JSON.stringify(line)}\n`);
+  appendLines(file(dir), `${JSON.stringify(line)}\n`);
 }
 
 export interface ParkInput {

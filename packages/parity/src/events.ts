@@ -8,10 +8,11 @@
  * it just appends. This is deliberately the same shape `parity plan set-status`
  * has: a thin, deterministic write, not a prose convention.
  */
-import { appendFileSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEmit } from "./halts.ts";
 import { notifyEvent } from "./notify.ts";
+import { appendLines } from "./util/append-line.ts";
 
 /** A recorded migration event. `type` groups it; the rest is free-form data. */
 export interface MigrationEvent {
@@ -46,7 +47,7 @@ export function emitEvent(dir: string, type: string, data: Record<string, unknow
       ...(dispatchId ? { dispatchId } : {}),
       ...data,
     };
-    appendFileSync(file, `${JSON.stringify(event)}\n`);
+    appendLines(file, `${JSON.stringify(event)}\n`);
     written = true;
     afterEmit(dir, type, data);
     notifyEvent(dir, type, data);

@@ -16,12 +16,14 @@ import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { emitEvent, emitStatusChange } from "../events.ts";
+import { recoverGolden } from "../migrate/golden.ts";
 import { findPage, loadPlan, savePlan } from "../migrate/plan.ts";
 import { type ParkInput, parkQuestion, readQuestionLines, readQuestions } from "../questions.ts";
 import { openSteps } from "../steps/ledger.ts";
 import { readJson } from "./data.ts";
-import { claimLock, newRec, releaseLock, withWriteLock } from "./dir-lock.ts";
+import { alive, claimLock, newRec, releaseLock, withWriteLock } from "./dir-lock.ts";
 import { recordFeedbackSignals } from "./feedback-signals.ts";
+import { endMarked, hubMark } from "./hub-mark.ts";
 import { patchState } from "./page-loop-record.ts";
 import type { PageLoopOutcome } from "./page-loop.ts";
 import { ensureBranchPreview, localPreviewOff, stopPreviews } from "./preview-run.ts";
@@ -143,11 +145,15 @@ export async function runRunLoop(
   // Held for as long as this process lives, with no time limit: a run lasts days, and the hub runs it on
   // one machine, where a dead process is told by its pid. Each page has its own heartbeat lease besides.
   const lock = runLease(dir);
-  const rec = { ...newRec(), by };
+  const rec = { ...newRec(), by, mark: hubMark() };
+  // Read before the claim replaces it: a holder found dead is a hub killed under its run, and what it left running
+  // carries its mark.
+  const before = readJson<{ pid?: number; pst?: string; mark?: string; by?: string }>(lock);
   if (!claimLock(lock, Number.POSITIVE_INFINITY, rec))
     return {
       end: "paused",
-      reason: `${leaseHolder(dir) ?? "another run loop"} runs this migration`,
+      // With its pid: the one thing a person can find it by, and stop it with, on this machine.
+      reason: `${leaseHolder(dir) ?? "another run loop"}${before?.pid ? ` (pid ${before.pid})` : ""} runs this migration`,
       questions: openIds(),
       decisions,
       runId,
@@ -162,6 +168,18 @@ export async function runRunLoop(
       ...{ questions: openIds(), decisions, runId },
     };
   }
+  // Its agents and commands first: a fixer of the dead hub still running would push beside the one this run starts.
+  if (before?.mark && before.mark !== rec.mark && !alive(Number(before.pid), before.pst)) {
+    const got = await endMarked(before.mark);
+    if (got.status === "unknown" || got.ended.length)
+      emitEvent(dir, "orphans-ended", {
+        ...{ id: runId, of: before.by ?? `pid ${before.pid}` },
+        ...(got.status === "ok" ? { pids: got.ended } : { status: "unknown", reason: got.reason }),
+      });
+  }
+  // A recording of production being swapped in when the holder died: finished, or the old one put back, before
+  // anything measures without one and records production again.
+  recoverGolden(dir);
   // A preview on record now was left by a holder that died: only the lease's holder serves them, and it found
   // the lease free. Closed by pid and directory (`preview-run.ts`); the branch's comes back when a step needs it.
   await stopPreviews(dir).catch(() => []);

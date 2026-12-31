@@ -281,6 +281,8 @@ export const S = {
     "route-check": "conferência do PR",
     claim: "página reservada",
     "claim-released": "página liberada",
+    "claim-wait": "página ocupada, esperando liberar",
+    "orphans-ended": "processos que sobraram do hub anterior encerrados",
     "feedback-recorded": "problema do parity anotado",
     "stale-process": "processo esquecido",
     "queue-sync-failed": "fila não sincronizou",

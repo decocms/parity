@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A hub killed in the middle of a run is taken over at once, and the run goes on (#908).** A killed hub's page lease
+  kept the next one waiting 90 s, saying nothing; its agents and `parity` children went on running beside the new
+  ones; a line of `questions.jsonl` cut by the kill stopped the next start, and one of `events.jsonl` swallowed the
+  next event; a kill while the plan was written left half a plan; one between the two renames of production's
+  recording left none; and an agent it had running cost nothing in `budget.maxUsd`. Each is fixed at its root, and a
+  laptop that slept no longer has its own page or running agent taken for a dead one's. See docs/hub.md, "A hub
+  killed".
 * **A target that only holds parity's own settings is empty (#908).** `.parityignore` and `.parityrc.json` read as code:
   the hub refused to copy the source into such a repository, or adopted it and never copied the template.
 * **A round's verification runs the login and the checkout its readiness judges (#908).** The closing run measured

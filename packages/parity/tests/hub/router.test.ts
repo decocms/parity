@@ -985,6 +985,15 @@ describe("what must hold", () => {
     }
   });
 
+  it("never takes its own running agent for a ghost, however long the laptop slept; a dead loop's it does", () => {
+    const fixer = (own?: boolean) =>
+      run("f-1", "fixer", 0, undefined, { cards: ["C"], ...(own ? { own } : {}) });
+    const slept = min(0) + 10 * 3600_000;
+    const s = (own?: boolean) => ({ now: slept, cards: [card("C")], runs: [fixer(own)] });
+    expect(line(go(s(true)))).toMatch(/^wait /);
+    expect(line(go(s()))).toBe("dispatch fixer [C] r0 #2");
+  });
+
   it("waits for another worker's live lease, not for its own or an expired one", () => {
     const p = plan();
     claimRow(p, "/", "worker-2", min(59));
