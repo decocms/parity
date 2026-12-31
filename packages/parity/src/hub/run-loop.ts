@@ -379,6 +379,9 @@ export async function runRunLoop(
         else if (d.do === "run") {
           const step = deps.steps[d.step];
           if (!step) throw new Error(`this run loop was started with no way to run ${d.step}`);
+          // Several steps write only their end: without a start on the log, the hub cannot say which setup steps run
+          // side by side nor for how long (the cockpit's live list of the setup).
+          emitEvent(dir, "run-step-start", { id: runId, step: d.step, attempt: d.attempt });
           if (BACKGROUND.has(d.step)) {
             const id = d.step;
             running.set(

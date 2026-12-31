@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The first screen of a migration says what happens now and what to do (#1075).** One sentence with the store's
+  name and one button, from a pure function over what the hub already serves: *Tudo pronto para começar* with the
+  contract in words and **Começar** (confirm, then start: the form's one click); the setup steps as a live list with
+  their state and time, side by side; the page, card, agents and workers while it runs; the open question with its
+  options as buttons, right there; why and since when it stopped, with the button that solves it (Retomar, Conectar
+  conta, Aumentar orçamento); the result and the go-live PR. "Nada precisa de você" only for a run that runs with no
+  open question; what was not read is said as unknown. Then the store's % and a table of page kinds (routes, %
+  migrated, score, next step) from the inventory, then cost and time; everything else in a closed *Detalhes*, the
+  contract in words with the raw values one more click away. The header names the store and the move ("VTEX IO →
+  FastStore v4") with Pausar / Retomar, and the machine is one chip, only when it limits the run. Replaces the
+  desktop dashboard, the phone's overview, the verdict strip and the *Contrato da execução* / *Execução* sections;
+  the MCP App draws the same screen. The run loop writes `run-step-start {id, step, attempt}` before each step;
+  `/api/hub`'s `state` carries `stack` and `platform` (additive); a start refused for want of an account answers
+  `fix: "accounts"`. See `docs/hub.md`.
+
 * **Start a migration from one screen (#1065).** The hub's six-step wizard is one page: the store (detected as soon
   as it is picked, pasted or entered), the destination, a preset (*igual ao atual*, *igual, só que mais rápido*,
   *redesign pelo Figma*) over the existing options, where the code goes (a new repository, or a branch of an existing

@@ -1002,7 +1002,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       return sendJson(res, 202, { pausing: mig.id });
     }
     const started = await startRunLoop(src);
-    return started.ok ? sendJson(res, 202, { started: mig.id }) : sendJson(res, 409, { error: started.error });
+    // `fix`: what is missing is an account the person connects in the settings, as the launch's answer says it.
+    return started.ok ? sendJson(res, 202, { started: mig.id }) : sendJson(res, 409, { error: started.error, ...(started.accounts ? { fix: "accounts" } : {}) });
   }
 
   /**

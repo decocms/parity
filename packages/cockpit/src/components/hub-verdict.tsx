@@ -1,86 +1,9 @@
-/**
- * The verdict strip: the three questions the owner opens the hub to ask, answered before anything
- * else on the page. "Está rodando?", "O que me bloqueia?", "Quando termina?". The tiles below it are
- * the detail behind these answers, not a second copy of them.
- */
 import { useState } from "react";
 import { Button } from "@ui/components/button.tsx";
-import { type HubOverview, type MilestonesReport, type Question, inHost } from "../lib/hub.ts";
+import type { HubOverview } from "../lib/hub.ts";
 import { S } from "../lib/strings.ts";
-import { buildVerdict } from "../lib/verdict.ts";
-import { BudgetDialog } from "./hub-golive.tsx";
 import { LoopPanel } from "./hub-loop.tsx";
-import { Section, StatusDot } from "./hub-parts.tsx";
-
-const hhmm = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "—");
-
-const Cell = ({ n, title, children, className = "" }: { n: string; title: string; children: React.ReactNode; className?: string }) => (
-  <div className={`min-w-0 p-4 sm:p-5 ${className}`} role="group" aria-label={title}>
-    <div className="font-mono text-xs uppercase tracking-widest text-muted-foreground">{n}</div>
-    {children}
-  </div>
-);
-const Head = ({ children }: { children: React.ReactNode }) => <div className="mt-1.5 text-2xl font-semibold leading-tight tracking-tight sm:text-3xl">{children}</div>;
-
-/** `ms`: the screen's one milestones poll (`useMilestones`), shared with the milestones panel; `undefined` while reading. */
-export function VerdictStrip({ hub, questions, ms, onRefresh }: { hub: HubOverview; questions: Question[]; ms: MilestonesReport | null | undefined; onRefresh: () => void }) {
-  const [dialog, setDialog] = useState(false);
-  const open = questions.filter((q) => q.status === "open").length;
-  const v = buildVerdict(hub, open, ms);
-  const { run } = v;
-  const total = run.total;
-  const used = hub.state?.budget?.used ?? run.round ?? 0;
-  const hasBudget = v.blockers.some((b) => b.kind === "budget");
-  const req = hub.budgetRequest;
-  const reqNote = req && (req.status === "applied" ? `pedido de ${req.fixRounds} rounds aplicado` : `pedido de ${req.fixRounds} rounds enviado, esperando o run aplicar`);
-  const ring = run.tone === "bad" || run.tone === "warn" ? "border-warning/50" : "border-border";
-  return (
-    <section aria-label={S.verdict.aria} className={`grid grid-cols-1 divide-y divide-border overflow-hidden rounded-xl border bg-card lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,1fr)] lg:divide-x lg:divide-y-0 ${ring}`}>
-      <Cell n={S.verdict.running} title={S.verdict.running}>
-        <Head>
-          <span className="flex items-center gap-2.5">
-            <StatusDot status={run.status} active={hub.agents.length > 0} size="size-3" />
-            {run.label}{run.since && run.status !== "running" ? ` ${S.verdict.since(run.since)}` : ""}
-          </span>
-        </Head>
-        <p className="mt-2 text-sm text-muted-foreground">
-          {run.status === "running" && run.since && run.sinceKind === "phase" ? `${S.verdict.inStep(run.since)} ` : ""}
-          {run.status === "running" && run.since && run.sinceKind === "event" ? S.verdict.lastEventAgo(run.since, hhmm(run.lastEventAt)) : S.verdict.lastEvent(hhmm(run.lastEventAt))}{" "}
-          {run.phase && <>{S.verdict.phaseRound} <b className="text-foreground">{run.phase}</b></>}
-          {typeof run.round === "number" && <>, <b className="text-foreground">{S.verdict.roundOf(run.round, total)}</b></>}.
-        </p>
-      </Cell>
-
-      <Cell n={S.verdict.blocks} title={S.verdict.blocks}>
-        <Head>{v.blockTitle}</Head>
-        <p className="mt-2 text-sm text-muted-foreground">{v.blockSub}</p>
-        {reqNote && <p className="mt-1 text-xs text-muted-foreground">{reqNote}</p>}
-        {inHost() && typeof total === "number" && <p className="mt-1 text-xs text-muted-foreground">{S.ownerOnly.budget}</p>}
-        {(open > 0 || typeof total === "number") && (
-          <div className="mt-3 flex flex-wrap gap-2">
-            {open > 0 && <Button variant="brand" data-tap onClick={() => document.getElementById("waiting-on-you")?.scrollIntoView({ behavior: "smooth", block: "center" })}>{S.verdict.answer}</Button>}
-            {/* Always reachable: the owner decides to extend before the budget runs out, not after. Loud only once the budget is spent: the last round still running is not a reason to ask for more. */}
-            {typeof total === "number" && !inHost() && <Button variant={hasBudget && open === 0 ? "brand" : "outline"} data-tap onClick={() => setDialog(true)}>{S.verdict.raiseBudget}</Button>}
-          </div>
-        )}
-      </Cell>
-
-      <Cell n={S.verdict.eta} title={S.verdict.eta}>
-        <Head>{v.eta.text}</Head>
-        <p className="mt-2 text-sm text-muted-foreground">{v.eta.qualifier}{v.eta.batches ? <> {v.eta.batches}.</> : null}</p>
-        {v.score && (
-          <p className="mt-2 text-sm text-muted-foreground">
-            {S.verdict.score} <b className="font-mono text-foreground">{v.score.value}</b>
-            {v.score.delta !== null && <> ({S.verdict.scoreDelta(v.score.delta)})</>}
-            {v.score.runId && <span className="ml-1 font-mono text-xs">{S.verdict.scoreRun(v.score.runId, v.score.declared === true)}</span>}
-            {v.score.reported && <span className="block text-xs">{S.verdict.scoreReported(v.score.reported)}</span>}
-          </p>
-        )}
-      </Cell>
-      {dialog && typeof total === "number" && <BudgetDialog used={used} total={total} onClose={() => setDialog(false)} onDone={onRefresh} />}
-    </section>
-  );
-}
+import { Section } from "./hub-parts.tsx";
 
 /**
  * "Onde o run está". Once setup is over the 400px loop drawing says little more than "round 10,

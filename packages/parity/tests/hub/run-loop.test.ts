@@ -1063,6 +1063,13 @@ describe("the inventory beside the setup (#1066)", () => {
     // The loop ended with its end on record, so the next one reads it as done.
     expect(out.end).toBe("waiting");
     expect(inventoryEnds()).toHaveLength(1);
+    // Each step's start is on the log, before its end: what the first screen times the setup by (#1075).
+    const log = readJsonl(join(s.dir, "events.jsonl"));
+    const starts = log.filter((e) => e.type === "run-step-start");
+    expect(starts.map((e) => e.step)).toEqual(["inventory", "target-repo", "template", "conventions", "workflows"]);
+    for (const e of starts) expect(e).toMatchObject({ id: out.runId, attempt: 1 });
+    const at = (pred: (e: Record<string, unknown>) => boolean) => log.findIndex(pred);
+    expect(at((e) => e.type === "run-step-start" && e.step === "template")).toBeLessThan(at((e) => e.type === "template-end"));
   });
 
   it("triage waits for it: no page is worked before its end", async () => {
