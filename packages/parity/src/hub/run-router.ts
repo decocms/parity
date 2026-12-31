@@ -79,6 +79,11 @@ export const STEP_ENDS = {
    * verified; or why no catalog moves. Accepted differences are `loaded`, said with their count in its reason.
    */
   catalog: { event: "catalog-end", done: ["loaded", "skipped"] },
+  /**
+   * `runInventory` (`inventory-step.ts`): every route and section of production. `partial` (a bound stopped it) goes
+   * on and says what it left; `skipped` is a design with no production site.
+   */
+  inventory: { event: "inventory-end", done: ["complete", "partial", "skipped"] },
 } as const satisfies Record<string, { event: string; done: readonly string[] }>;
 export type StepId = keyof typeof STEP_ENDS;
 /**
@@ -134,6 +139,11 @@ export interface RunState {
   loops: PageLoopRun[];
   /** Each step's ends, oldest first. A step killed before its end left none. */
   steps: Partial<Record<StepId, StepRun[]>>;
+  /**
+   * Steps this run loop started in the background and whose end it has not seen (`BACKGROUND` in `run-loop.ts`).
+   * Only the live loop knows: a loop that was killed left none running, and the router starts them again.
+   */
+  running?: RunStep[];
   /**
    * Each porting, from its `porting-start` / `porting-end`, oldest first; no `end` = it was killed. `questions`:
    * the ones open when it ended, which it may be waiting on although another part of the run parked them.
@@ -261,7 +271,7 @@ export type RunDecision = {
   | {
       do: "wait";
       /** `contract`: the owner confirms the run contract in the hub; nothing in the run can do it. */
-      for: "answer" | "page" | "lease" | "limit" | "contract";
+      for: "answer" | "page" | "lease" | "limit" | "contract" | "step";
       on: string[];
       /** `limit`: epoch ms when the limit is tried again; the record it comes from is in `facts`. */
       until?: number;
@@ -406,6 +416,13 @@ const BY_PORTING: Record<string, (s: RunState) => string> = {
       ? "framework-upgrade"
       : "content",
 };
+/** The phases that read the inventory: triage and porting do not start before it went through. */
+const NEEDS_INVENTORY: ReadonlySet<string> = new Set([
+  "porting",
+  "migrate-script",
+  "build-green",
+  ...LOOP_PHASES,
+]);
 /** Where a step's own question waits when its end names none (a discovery from before it recorded the id). */
 const PARKS: Partial<Record<StepId, string>> = { discovery: "discovery: source" };
 
@@ -592,6 +609,8 @@ export function runRoute(state: RunState): RunDecision {
     ...Object.fromEntries(LOOP_PHASES.map((p) => [p, () => pages()])),
     "go-live": () => goLive(),
   };
+  const inv = inventory();
+  if (inv) return inv;
   const coded = BY_CODE[phase];
   if (coded) return coded();
   const hand = BY_HAND[phase];
@@ -683,6 +702,47 @@ export function runRoute(state: RunState): RunDecision {
       failedTwice(step, ended, about) ??
       say({ do: "run", step, attempt: ends.length + 1, reason: why, facts: about })
     );
+  }
+
+  // ---- the inventory ---------------------------------------------------------------------------
+  /**
+   * The inventory (#1066) is the run's first step once the contract is confirmed, and it runs beside the setup
+   * phases: the run loop starts it and does not wait (`BACKGROUND`), so repo-setup and the template go on meanwhile.
+   * Triage and porting need it: there the router waits for it, and two failures in a row park the question there,
+   * with the last reason, before any page is triaged. Elsewhere a failure does not hold the setup up. Null = go on.
+   */
+  function inventory(): RunDecision | null {
+    if (!state.confirmed || phase === "done") return null;
+    const needs = NEEDS_INVENTORY.has(phase);
+    const ends = state.steps.inventory ?? [];
+    const last = ends.at(-1);
+    if (last?.status === "done") return null;
+    const about = { inventory: last ? { at: last.atMs, status: last.status } : null };
+    if (state.running?.includes("inventory"))
+      return needs
+        ? say({
+            do: "wait",
+            for: "step",
+            on: ["inventory"],
+            reason: `${phase} needs the inventory, which is running`,
+            facts: about,
+          })
+        : null;
+    const twice = failedTwice(
+      "inventory",
+      ends.map((d) => ({ ...d, failed: true })),
+      about,
+    );
+    if (twice) return needs ? twice : null;
+    return say({
+      do: "run",
+      step: "inventory",
+      attempt: ends.length + 1,
+      reason: last
+        ? `the last inventory failed: ${last.reason ?? ""}`
+        : "the inventory did not run yet: it is the run's first step",
+      facts: about,
+    });
   }
 
   // ---- shared by the phases that run code --------------------------------------------------------

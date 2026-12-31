@@ -13,6 +13,7 @@ import { Viewport as ViewportSchema } from "../types/schema.ts";
 import { runWithConcurrency } from "../util/concurrency.ts";
 import { isLocalhost } from "../util/localhost.ts";
 import { type LiveArgs, type SideRead, liveSide, parseScroll, unreadable } from "./probe.ts";
+import { type StoreInventoryFlags, storeInventoryCommand } from "./store-inventory.ts";
 
 /**
  * `parity inventory --kind plp|pdp`: what a listing or product page is made of, per side and
@@ -23,9 +24,12 @@ import { type LiveArgs, type SideRead, liveSide, parseScroll, unreadable } from 
  * Exit: 0 read and nothing differs, 1 something differs, 2 could not read or compare (a side did not
  * answer, or a side holds nothing to inventory: zero cards is never "clean"). A finding wins over an
  * inconclusive read. One side only reads and exits 0, unless that side is empty.
+ *
+ * With no `--kind` it is the store's inventory instead (`store-inventory.ts`): one verb, because both
+ * answer "what is this made of", one page or the whole store.
  */
 
-export interface InventoryFlags {
+export interface InventoryFlags extends Omit<StoreInventoryFlags, "prod" | "json"> {
   kind?: string;
   cand?: string;
   prod?: string;
@@ -130,6 +134,7 @@ export async function inventoryCommand(
   deps: InventoryDeps = { live: liveSide, launch: () => launchBrowser({ headless: true }) },
 ): Promise<number> {
   const kind = flags.kind;
+  if (kind === undefined) return storeInventoryCommand(flags);
   if (kind !== "plp" && kind !== "pdp") return fail("--kind must be plp or pdp", flags.json);
   if (!flags.cand && !flags.prod) return fail("pass --cand and/or --prod", flags.json);
   if (!flags.page)

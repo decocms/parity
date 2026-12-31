@@ -371,6 +371,29 @@ plugin, the dispatch guard (`hooks/delegation-guard.mjs`) denies every dispatch 
 Stop hook lets the session stop, while the run loop's lease names a live process. A plugin session in its first turn or
 outside tmux has no mark, and agents it already dispatched go on: end it before the hub starts.
 
+### The inventory, first and beside the setup (#1066)
+
+Once the contract is confirmed, the run's first step is `runInventory` (`src/hub/inventory-step.ts`): `parity
+inventory` of production (`intake.json` `site.prodUrl`, else `source.prodUrl` or the plan's URL), in the route
+scope, written to `.parity/inventory.json`. The run loop starts it and does **not** wait for it: discovery,
+repo-setup and the template bootstrap (they need only the contract) run while it reads. Triage and porting need
+it (`porting`, `migrate-script`, `build-green` and the fix loop's phases): there the router waits for it
+(`wait step [inventory]`). A loop that ends waits for it first, so its end is on record.
+
+- `complete` and `partial` go on; a partial one says which bound stopped it and how many requests it left, in its
+  end and in `inventory.json`. A migration from a design with no production is `skipped`, said.
+- `failed` (nothing read, no URL) is tried once more; a second failure parks `run: inventory` with the last
+  reason when the run reaches triage or porting, never earlier: the setup does not need it. A failed try keeps the
+  last good `inventory.json`.
+- Each try ends with `inventory-end {status, reason, routes?, templates?, sections?, attention?, left?}`
+  (`inventory-start {prod}` before it reads), and the router's decisions about it are in the step ledger like
+  any step's. It makes no model call.
+
+`GET /m/<id>/api/inventory` (and the `INVENTORY` tool) returns `{inventory, progress}`: the inventory as written
+and `parity inventory --progress`'s figures (`docs/cli.md`). `inventory: null` = never run;
+`progress.measured: false` = not measured. A template no plan page stands for is in `progress.uncovered`: the
+plan must cover the inventory.
+
 ### The plan
 
 With the source gate settled, `runPlan` (`src/hub/plan-step.ts`) runs `parity capture` of the routes in scope

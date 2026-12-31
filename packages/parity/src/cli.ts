@@ -3462,11 +3462,18 @@ Exit 0 read and nothing differs, 1 differs, 2 could not read or compare (never a
 program
   .command("inventory")
   .description(
-    "Inventory a listing (--kind plp) or product page (--kind pdp) per side and viewport; with --cand and --prod, list what differs STRUCTURALLY: product card count and the price / installment / badge / swatch share of the cards (cards are found by image + product link + text, never by class name), facet groups, sort options, pagination mode, above-grid banner, breadcrumb, SEO text; PDP: variants, price and installments, buy CTAs, shipping simulation, rating. Prices, product identity and option counts are not judged (--ordered adds card order). Use it INSTEAD of a throwaway browser script. --page takes a comma list: banners are per-category, sample several. A page with zero cards is inconclusive, never clean. Exits 0 read and nothing differs, 1 differs, 2 could not read or compare.",
+    "With no --kind: the STORE's inventory, deterministic and model-free. Routes from every child sitemap, the home's header/footer/body links and one level from each template, and the platform's declared routes, each with where it was found, its status and its redirect; templates (page kind + ordered sections; content and one-viewport-only sections never split one), read from a bounded sample per kind; sections per template (VTEX IO: block id and app@major) and in how many templates each repeats; apps with decision null; and what to look at (landing pages, sitemap pages linked from none read, linked pages missing from the sitemap, redirects, errors, not read: a block page or a challenge is never an empty page). Writes <dir>/inventory.json. --progress: % migrated per template and for the store (each template once) from the inventory and the plan's rows, with each page's parity score when a run measured it; left-out sections shown beside, never counted; nothing measured prints \"not measured\". Exits 0 complete, 1 partial (a bound stopped it), 2 nothing read; --progress 0 measured, 2 not measured. With --kind: inventory a listing (--kind plp) or product page (--kind pdp) per side and viewport; with --cand and --prod, list what differs STRUCTURALLY: product card count and the price / installment / badge / swatch share of the cards (cards are found by image + product link + text, never by class name), facet groups, sort options, pagination mode, above-grid banner, breadcrumb, SEO text; PDP: variants, price and installments, buy CTAs, shipping simulation, rating. Prices, product identity and option counts are not judged (--ordered adds card order). Use it INSTEAD of a throwaway browser script. --page takes a comma list: banners are per-category, sample several. A page with zero cards is inconclusive, never clean. Exits 0 read and nothing differs, 1 differs, 2 could not read or compare.",
   )
-  .requiredOption("--kind <kind>", "plp | pdp")
+  .option("--kind <kind>", "plp | pdp: one page's anatomy (absent: the store's inventory)")
   .option("--cand <url>", "Candidate base URL")
   .option("--prod <url>", "Production base URL")
+  .option("--dir <dir>", "Store inventory: the migration's .parity (inventory.json, routes.json, the plan)", ".parity")
+  .option("--progress", "Store inventory: % migrated per template and for the store, from inventory.json and the plan", false)
+  .option("--max-time <s>", "Store inventory: total time bound in seconds (default 600)")
+  .option("--concurrency <n>", "Store inventory: requests at once, 1-4 (default 2)")
+  .option("--delay <ms>", "Store inventory: pause between one worker's requests (default 500; robots.txt crawl-delay when longer)")
+  .option("--sample <n>", "Store inventory: pages read per page kind (default 5; landing/content pages up to 40)")
+  .option("--max-pages <n>", "Store inventory: pages requested at most (default 200)")
   .option("--page <paths>", "Path(s) (+ query) to read, comma separated")
   .option("--viewports <list>", "mobile,tablet,desktop", "mobile,desktop")
   .option("--scroll <mode>", "none | depth:<viewports> | full (default: the gate's depth)")

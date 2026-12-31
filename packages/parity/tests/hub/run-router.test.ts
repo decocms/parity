@@ -81,7 +81,6 @@ const base = (extra: Partial<RunState> = {}): RunState => ({
   routes: { state: "none" },
   questions: [],
   loops: [],
-  steps: {},
   porting: [],
   kind: null,
   round: 0,
@@ -93,6 +92,8 @@ const base = (extra: Partial<RunState> = {}): RunState => ({
   leaseHeldBy: null,
   goLive: NOT_LIVE,
   ...extra,
+  // The inventory went through before anything here: these tests are about what comes after it (its own are below).
+  steps: { inventory: [{ atMs: min(-60), status: "done", said: "complete" }], ...extra.steps },
 });
 const loop = (
   id: string,
@@ -1381,5 +1382,56 @@ describe("go-live", () => {
     expect(
       go({ ...g, ends: [gate("not-ready", 30), gate("not-ready", 31)] }, { phaseAtMs: min(35) }),
     ).toBe("go-live #1");
+  });
+});
+
+describe("the inventory (#1066)", () => {
+  const end = (
+    at: number,
+    status: "done" | "failed",
+    said = status === "done" ? "complete" : "failed",
+  ) => ({
+    atMs: min(at),
+    status,
+    said,
+    reason: `${said} at ${at}`,
+  });
+  const none = { inventory: [] };
+
+  it("is the run's first step once the contract is confirmed, and never before it", () => {
+    expect(next({ phase: "discovery", steps: none })).toBe("inventory #1");
+    expect(next({ phase: "repo-setup", steps: none })).toBe("inventory #1");
+    expect(next({ phase: "discovery", steps: none, confirmed: false })).toMatch(/^wait contract/);
+  });
+
+  it("runs beside repo-setup and the template: while it runs, their steps are decided", () => {
+    const running: RunState["running"] = ["inventory"];
+    expect(next({ phase: "discovery", steps: none, running })).toBe("discovery #1");
+    expect(next({ phase: "repo-setup", steps: none, running })).toBe("target-repo #1");
+    expect(next({ phase: "template-bootstrap", steps: none, running })).toBe("template #1");
+  });
+
+  it("triage and porting wait for it, and go on once it went through, partial included", () => {
+    const running: RunState["running"] = ["inventory"];
+    for (const phase of ["porting", "triage", "fix"])
+      expect(next({ phase, steps: none, running }), phase).toBe("wait step [inventory]");
+    expect(next({ phase: "porting", steps: { inventory: [end(5, "done")] } })).toBe("porting #1");
+    expect(next({ phase: "porting", steps: { inventory: [end(5, "done", "partial")] } })).toBe(
+      "porting #1",
+    );
+  });
+
+  it("a failure is tried again; twice stops the run before triage with the reason, never during the setup", () => {
+    const once = { inventory: [end(5, "failed")] };
+    expect(next({ phase: "repo-setup", steps: once })).toBe("inventory #2");
+    const twice = { inventory: [end(5, "failed"), end(8, "failed")] };
+    // The setup does not need it: it goes on.
+    expect(next({ phase: "repo-setup", steps: twice })).toBe("target-repo #1");
+    const d = runRoute(base({ phase: "triage", steps: twice }));
+    expect(line(d)).toBe("park run: inventory");
+    if (d.do === "park") expect(d.question.question).toContain("failed at 8");
+    // A person's retry counts from the answer.
+    const retried = [q("q-inv", "run: inventory", 9, "retry")];
+    expect(next({ phase: "triage", steps: twice, questions: retried })).toBe("inventory #3");
   });
 });

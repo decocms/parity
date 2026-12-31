@@ -3,8 +3,8 @@
  * page (#916). One module per platform; generic code asks this registry instead of naming one.
  */
 import type { Platform } from "../../learned/platform.ts";
-import { decoAssetHosts, decoSections } from "./deco.ts";
-import { vtexAssetHosts, vtexLogin } from "./vtex.ts";
+import { decoAssetHosts, decoSections, decoStructure } from "./deco.ts";
+import { vtexAssetHosts, vtexLogin, vtexStructure } from "./vtex.ts";
 
 /** The signals that a login is served by the platform, not by the storefront's own code. */
 export interface LoginAdapter {
@@ -72,3 +72,40 @@ export function sectionHeaderOf(headers: Record<string, string>): string | null 
  * the storefront's, not a third party's, whichever platform the site runs on.
  */
 export const FIRST_PARTY_ASSET_HOSTS: readonly string[] = [...vtexAssetHosts, ...decoAssetHosts];
+
+/** One section of a page, as the platform's own markup names it. */
+export interface PlatformSection {
+  /** Stable across pages of one site: the same section on two product pages has the same id. */
+  id: string;
+  /** The component it renders, without the instance suffix, when the markup says. */
+  component?: string;
+  /** The full id the platform declared for it, app prefix included. */
+  block?: string;
+  /** The app that ships the component, when the platform is made of versioned apps. */
+  app?: { vendor: string; name: string; major: number; origin: "native" | "own" | "third-party" };
+  /** Rendered for one viewport only (a phone-only row): never what makes a template different. */
+  viewport?: "mobile" | "desktop";
+}
+
+/** How a platform's server HTML lists the page's sections, and the routes it declares. */
+export interface StructureAdapter {
+  platform: Platform;
+  /** Top-level sections in render order; null = not this platform's page (or nothing it can read). */
+  sections: (html: string) => PlatformSection[] | null;
+  /** A path on the site that answers with the routes the platform declares, and how to read it. */
+  routes?: { path: string; parse: (body: unknown, base: string) => string[] };
+}
+
+/** Every structure adapter, tried in order on every page: the page's markup picks the one that reads it. */
+export const STRUCTURE_ADAPTERS: readonly StructureAdapter[] = [vtexStructure, decoStructure];
+
+/** The sections the first adapter that recognises the page reads, or null when none does. */
+export function platformSections(
+  html: string,
+): { platform: Platform; sections: PlatformSection[] } | null {
+  for (const a of STRUCTURE_ADAPTERS) {
+    const sections = a.sections(html);
+    if (sections?.length) return { platform: a.platform, sections };
+  }
+  return null;
+}

@@ -49,7 +49,8 @@ export async function fetchSitemap(
   return null;
 }
 
-export function parseSitemap(xml: string): ParsedSitemap {
+/** `max`: URLs kept from one urlset. The inventory counts a whole store's products and passes more. */
+export function parseSitemap(xml: string, max = MAX_URLS): ParsedSitemap {
   const out: ParsedSitemap = { urls: [], lastmod: {}, isIndex: false, childSitemaps: [] };
   try {
     const $ = cheerio.load(xml, { xml: true });
@@ -67,7 +68,7 @@ export function parseSitemap(xml: string): ParsedSitemap {
 
     // urlset
     $("url").each((_, urlEl) => {
-      if (out.urls.length >= MAX_URLS) return;
+      if (out.urls.length >= max) return;
       const $url = $(urlEl);
       const loc = $url.find("loc").first().text().trim();
       if (!loc) return;

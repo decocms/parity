@@ -1,4 +1,6 @@
-import type { SectionAdapter } from "./index.ts";
+import * as cheerio from "cheerio";
+import { parseDecoPages } from "../../diff/sitemap.ts";
+import type { PlatformSection, SectionAdapter, StructureAdapter } from "./index.ts";
 
 /**
  * deco's storefront framework, as a page shows it: how a section announces itself, the routes a
@@ -35,3 +37,24 @@ export const decoSelectors = {
   /** `data-deco="add-to-cart"`: the real CTA, not a sticky-bar copy. */
   buyButton: "[data-deco='add-to-cart']",
 } as const;
+
+/**
+ * A deco page lists its sections as `data-manifest-key` roots. Only the outermost: a section that
+ * nests another renders it, and the inner one is part of it, not a row of the page. The pages
+ * loader is where a deco site declares its CMS pages, many of which no sitemap lists.
+ */
+export const decoStructure: StructureAdapter = {
+  platform: "deco",
+  sections: (html) => {
+    if (!html.includes("data-manifest-key")) return null;
+    const $ = cheerio.load(html);
+    const out: PlatformSection[] = [];
+    $("[data-manifest-key]").each((_, el) => {
+      if ($(el).parents("[data-manifest-key]").length) return;
+      const key = $(el).attr("data-manifest-key")?.trim();
+      if (key) out.push({ id: key, component: key });
+    });
+    return out.length ? out : null;
+  },
+  routes: { path: "/live/invoke/website/loaders/pages.ts", parse: parseDecoPages },
+};

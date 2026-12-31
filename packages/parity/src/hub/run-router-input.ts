@@ -48,7 +48,10 @@ export function leaseHolder(dir: string, self?: string): string | null {
 const ENDS = new Set(["stop", "waiting", "paused", "stuck", "failed"]);
 
 /** Throws when migration.json cannot be read: an unreadable state is not an empty one. */
-export function loadRunInput(dirIn: string, o: { now: number; self?: string }): RunState {
+export function loadRunInput(
+  dirIn: string,
+  o: { now: number; self?: string; running?: RunState["running"] },
+): RunState {
   const dir = resolve(dirIn);
   // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
   const state = readJson<Record<string, any>>(join(dir, "migration.json"));
@@ -158,6 +161,7 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
     questions: readQuestions(dir),
     loops,
     steps,
+    running: o.running ?? [],
     porting,
     kind: typeof state.kind === "string" && state.kind ? state.kind : null,
     round,

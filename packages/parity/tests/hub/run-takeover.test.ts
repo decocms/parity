@@ -82,6 +82,8 @@ const never = (name: string) =>
 function pluginSite(over: object, pages = ["/"]) {
   const s = site({ autonomy: AUTONOMY, budget: BUDGET, ...over }, pages);
   cleanup = s.cleanup;
+  // These are about what the plugin left; the inventory a taken-over run starts with is `run-loop.test.ts`'s.
+  emitEvent(s.dir, "inventory-end", { status: "complete", reason: "the fixture's" });
   return s;
 }
 const loop = (
@@ -169,6 +171,7 @@ describe("taking over a run the plugin started", () => {
     async () => {
       const p = store({ autonomy: AUTONOMY, budget: BUDGET });
       cleanup = p.cleanup;
+      emitEvent(p.dir, "inventory-end", { status: "complete", reason: "the fixture's" });
       // `phases/porting.md`: each porter that finished is `done` through `parity plan set-status`; Hero was left
       // `partial` (its registration missing); Card's porter started and its session died.
       p.plan(

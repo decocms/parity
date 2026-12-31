@@ -21,6 +21,13 @@ const src = join(import.meta.dirname, "../../src");
 /** Everything a check, a report or a generic flow can print. `cli.ts` is scanned for labels only. */
 const DIRS = ["audit", "checks", "diff", "engine", "qa", "report"];
 const COMMANDS = ["benchmark", "cache-gap", "css-trace", "journey"].map((c) => `commands/${c}.ts`);
+/** The store inventory reads every platform's pages: its generic half names none (#1066). */
+const INVENTORY = [
+  "migrate/inventory.ts",
+  "migrate/inventory-crawl.ts",
+  "commands/store-inventory.ts",
+  "hub/inventory-step.ts",
+];
 
 const STACK =
   /tanstack|preact|tailwind|cloudflare|faststore|shopify|vtex|\bdeco\b|registerSections|neverDefer|LoadingFallback|useDevice|orderForm|setAsyncRenderingConfig|src\/setup\.ts|app\.css/i;
@@ -103,6 +110,7 @@ describe("a generic check or report names no stack (#916)", () => {
         .map((f) => `${d}/${f.replaceAll("\\", "/")}`),
     ),
     ...COMMANDS,
+    ...INVENTORY,
     "cli.ts",
   ];
 

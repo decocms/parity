@@ -18,6 +18,7 @@ import { unpublishedRead } from "./unpublished.ts";
 import { routesScopeView } from "../commands/routes.ts";
 import { readPrices, summarizeUsage } from "../llm/usage.ts";
 import { loadCoverage } from "../migrate/coverage.ts";
+import { inventoryView } from "./inventory-step.ts";
 import { checklistView } from "../qa/checklist.ts";
 import { readTasks } from "../task/inbox.ts";
 import { agentsReport } from "../timeline/agents.ts";
@@ -224,6 +225,13 @@ export function hubTools(
         const c = sessionCall(events, str(a, "key"), str(a, "call"), dir);
         return c ? json(c) : fail(`no call "${str(a, "call")}" in this session's transcript`);
       },
+    },
+    {
+      name: "INVENTORY",
+      description:
+        "The store's inventory (`parity inventory`) and its progress: routes by template, each template's sections, what to look at (landing pages, unlinked sitemap pages, unlisted links, redirects, errors, not read) and the apps; then % migrated per template and for the store (each template once) from the plan's rows, with each page's parity score when a run measured it. `inventory: null` = never run; `progress.measured: false` = not measured, never 0% or 100%. Left-out sections are listed beside, never counted.",
+      inputSchema: NONE,
+      handler: () => json(inventoryView(dir, ctx.output)),
     },
     {
       name: "COVERAGE",
