@@ -262,12 +262,35 @@ describe("the local worker", () => {
     mkdirSync(home);
     const cache = join(r.path, "no", "cache", "yet");
     expect(commandEnv(home, cache)).toMatchObject({ YARN_CACHE_FOLDER: join(cache, "yarn") });
+    const lock = `"file:${join(cache, "yarn.mutex")}"`;
     expect(readFileSync(join(home, ".yarnrc"), "utf8")).toBe(
-      `--mutex "file:${join(cache, "yarn.mutex")}"\n`,
+      `--install.mutex ${lock}\n--add.mutex ${lock}\n`,
     );
     // yarn waits for ever on a mutex whose directory is missing.
     expect(existsSync(cache)).toBe(true);
   });
+
+  const yarn1 = /^1\./.test(spawnSync("yarn", ["--version"], { encoding: "utf8" }).stdout ?? "");
+  it.skipIf(!yarn1)(
+    "a yarn 1 script that calls yarn does not wait for its own parent",
+    () => {
+      const [home, cwd] = [join(r.path, "home"), join(r.path, "app")];
+      mkdirSync(home);
+      mkdirSync(cwd);
+      const scripts = { build: "yarn inner", inner: "echo went-through" };
+      writeFileSync(join(cwd, "package.json"), JSON.stringify({ name: "app", scripts }));
+      const env = commandEnv(home, join(r.path, "cache"));
+      const out = spawnSync("yarn", ["run", "build"], {
+        cwd,
+        env,
+        encoding: "utf8",
+        timeout: 15_000,
+      });
+      expect(out.status).toBe(0);
+      expect(out.stdout).toContain("went-through");
+    },
+    20_000,
+  );
 
   it("refuses a writer on every branch dispatch would not push", async () => {
     writeFileSync(join(r.dir, "migration.json"), JSON.stringify({ target: { branch: "release" } }));
