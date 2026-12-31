@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **hub:** a card for a change of the source carries the change itself (`.parity/qa/drift/*.patch`). An agent in a container gets the source at the migration's cut, without history, and could not run the card's `git diff` (#907, #1071).
 * **A joined worker runs a command that writes, and its commits come back (#1071).** A command task reached a joined
   worker with the code bundle itself as its remote, which has no default branch: a task that writes failed before it
   started, whatever the command. It now gets a repository it can push to, as an agent does, and the hub lands its

@@ -18,6 +18,7 @@
  * are), `deco-reconcile`'s manifest (a changed file is mapped to the plan component built from it), and a
  * Figma source's `parity design changes`.
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { noiseWarning } from "../engine/benchmark.ts";
@@ -440,6 +441,16 @@ export async function readDrift(
       unfiled.push({ what: name, reason: "the component is on no plan page" });
       continue;
     }
+    const kept = keepPatch(
+      join(
+        dir,
+        "qa",
+        "drift",
+        `${head.slice(0, 7)}-${nameKey(name).replace(/[^\w-]/g, "_")}.patch`,
+      ),
+      ...[String(out.source), `${out.base}..${head}`],
+      files.filter((f) => paths.includes(f.path)).flatMap((f) => [f.oldPath ?? f.path, f.path]),
+    );
     issues.push({
       ...{
         id: `drift:${head.slice(0, 7)}:${nameKey(name)}`,
@@ -448,7 +459,7 @@ export async function readDrift(
       },
       ...{ page: page.path, check: name },
       summary: `The source changed ${name} after the migration cut: port the change`,
-      details: `Changed since ${out.base}: ${paths.join(", ")}`,
+      details: `Changed since ${out.base}: ${paths.join(", ")}${kept ? `. The change itself: ${kept}` : ""}`,
       verify: `git -C ${out.source} diff ${out.base}..${head} -- ${paths.join(" ")}`,
     });
   }
@@ -482,6 +493,30 @@ export async function readDrift(
     ...{ cards: filed.cards, cardPages: filed.cardPages, unfiled, cardedTo: head },
     ...(q.ok ? { question: q.value.id } : {}),
   });
+}
+
+/**
+ * The change as a file under `.parity/`, which goes with the brief that names it. A container gets the source at the
+ * migration's cut and without history (`container-brief.ts`), so the card's `git diff` cannot run there and its
+ * agent would port from the old files. Null when git cannot say it: the card still carries the command.
+ */
+function keepPatch(to: string, repo: string, range: string, paths: string[]): string | null {
+  try {
+    const patch = execFileSync(
+      "git",
+      ["-C", repo, "diff", "--no-ext-diff", range, "--", ...paths],
+      {
+        maxBuffer: 64 << 20,
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    );
+    if (!patch.length) return null;
+    mkdirSync(dirname(to), { recursive: true });
+    writeFileSync(to, patch);
+    return to;
+  } catch {
+    return null;
+  }
 }
 
 /** Through the triager's path: `parity qa file` behind the proof gate, then the queue (`addCards`). */
