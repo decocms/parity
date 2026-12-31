@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 * **No push while GitHub Actions are on.** When the hub cannot switch the target repository's Actions off, the run now
   stops before the first push and asks; it used to ask and go on, spending the organization's minutes.
+* **Go-live for a migration that lands on the default branch.** It failed with "there is no PR to open"; it now opens
+  none and asks for the hand-over. The question about GitHub Actions accepts leaving them off.
 
 ### Added
 
