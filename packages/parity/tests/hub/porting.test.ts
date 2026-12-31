@@ -2,6 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Merger } from "../../src/hub/auto-merge.ts";
 import { gateScript, lastPorting, portingGitHub, readGates } from "../../src/hub/porting.ts";
 import { setGhRunner } from "../../src/hub/pr-state.ts";
 import { answerQuestion, readQuestions } from "../../src/questions.ts";
@@ -57,30 +58,127 @@ describe("a page from zero", () => {
     expect(git(s.remote, "branch", "--list", "parity/*").split("\n")).toHaveLength(1);
   });
 
-  it("asks for the batch's merge with why the hub did not make it: nothing reviewed or QA'd it (#1078)", async () => {
-    s.put("migration.json", {
-      ...JSON.parse(readFileSync(join(s.dir, "migration.json"), "utf8")),
-      autonomy: {
-        ...{ mode: "autonomous", confirmedAt: "2026-01-01T00:00:00.000Z" },
-        contract: { merge: { by: "hub", repo: "acme/store", base: "trunk", migrationOnly: true } },
+  describe("the hub merges the batch where the contract lets it, after the reviewer (#1078)", () => {
+    const hub = () =>
+      s.put("migration.json", {
+        ...JSON.parse(readFileSync(join(s.dir, "migration.json"), "utf8")),
+        autonomy: {
+          ...{ mode: "autonomous", confirmedAt: "2026-01-01T00:00:00.000Z" },
+          contract: {
+            merge: { by: "hub", repo: "acme/store", base: "trunk", migrationOnly: true },
+          },
+        },
+      });
+    const APPROVE = 'PARITY_RESULT: {"approved": true, "blockers": []}';
+    const REFUSE = (file: string) =>
+      `PARITY_RESULT: {"approved": false, "blockers": [{"rule": "no-inline-style", "file": "${file}:3", "what": "use a class"}]}`;
+    /** A porter, and a reviewer that answers in turn from `reviews`. */
+    const agents =
+      (reviews: string[]): Porter =>
+      (o) =>
+        o.prompt.startsWith("target: porting batch")
+          ? (reviews.shift() ?? APPROVE)
+          : // Sent back: what it fixes is a new commit.
+            /What came back/.test(o.prompt)
+            ? commit(o.cwd, { [o.file]: `export const x = "${o.component}"; // fixed\n` })
+            : good(o);
+    let merged: Array<[number, string]>;
+    const merger = (): Merger => ({
+      read: async (_, n) => ({
+        ...{ repo: "acme/store", base: "trunk", head: s.tipOf(s.batch()), state: "open" },
+        ...{ mergeable: true, defaultBranch: "trunk", checks: [] },
+        pr: n,
+      }),
+      merge: async (_, n, sha) => {
+        merged.push([n, sha]);
+        const p = s.prs.find((x) => x.pr === n);
+        if (p) Object.assign(p, { state: "merged", head: sha });
       },
     });
+    const reviewed = () => s.ends("review").map((e) => e.outcome);
+    beforeEach(() => {
+      merged = [];
+      hub();
+    });
+
+    it("reviews the head once and merges on review, build and gates, saying QA follows on the page", async () => {
+      s.only("Hero");
+      expect(await s.run(agents([APPROVE]), { merger: merger() })).toMatchObject({
+        end: "stop",
+        why: "ported",
+      });
+      const head = s.events("port-pr").length && merged[0]?.[1];
+      expect(merged).toEqual([[1, head]]);
+      expect(reviewed()).toEqual(["ok"]);
+      expect(s.events("port-start").find((e) => e.step === "review")?.sha).toBe(head);
+      const e = s.events("hub-merged");
+      expect(e).toHaveLength(1);
+      expect(e[0]).toMatchObject({ qa: "QA follows on the page", pages: ["/"], sha: head });
+      expect((e[0]?.verdicts as Array<{ step: string }>).map((v) => v.step).sort()).toEqual([
+        "build",
+        "gates",
+        "reviewer",
+      ]);
+      expect(open()).toEqual([]);
+      const brief = s.seen.find((x) => x.prompt.startsWith("target: porting batch"))?.prompt;
+      expect(brief).toContain("pr_number: 1");
+      expect(brief).toContain(`head: ${head}`);
+      expect(brief).toContain("no-inline-style");
+    });
+
+    it("sends a refusal back to the porter of the file it names, then reviews the new head", async () => {
+      s.only("Hero", "Card");
+      const file = "src/sections/Hero.tsx";
+      const out = await s.run(agents([REFUSE(file), APPROVE]), { merger: merger() });
+      expect(out).toMatchObject({ end: "stop" });
+      expect(reviewed()).toEqual(["rejected", "ok"]);
+      expect(s.ends("review")[0]?.sent).toEqual(["Hero"]);
+      const heroes = s.seen.filter((x) => x.component === "Hero");
+      expect(heroes).toHaveLength(2);
+      expect(heroes[1]?.prompt).toMatch(
+        /What came back from the last attempts:\n- no-inline-style/,
+      );
+      expect(s.seen.filter((x) => x.component === "Card")).toHaveLength(1);
+      const [first, second] = s.events("port-start").filter((e) => e.step === "review");
+      expect(first?.sha).not.toBe(second?.sha);
+      expect(merged).toHaveLength(1);
+    });
+
+    it("a person after two refusals, or one that names none of its components", async () => {
+      s.only("Hero");
+      const file = "src/sections/Hero.tsx";
+      expect(
+        await s.run(agents([REFUSE(file), REFUSE(file), APPROVE]), { merger: merger() }),
+      ).toMatchObject({ end: "waiting" });
+      expect(reviewed()).toEqual(["rejected", "rejected"]);
+      expect(merged).toEqual([]);
+      const q = open();
+      expect(q.map((x) => x.blocks)).toEqual(["porting: merge PR 1"]);
+      expect(q[0]?.question).toMatch(/the reviewer refused it 2 times, so a person decides/);
+      expect(q[0]?.question).toMatch(
+        /The hub did not merge it: the last review verdict is changes/,
+      );
+    });
+
+    it("a refusal of a file no component landed goes to a person at once", async () => {
+      s.only("Hero");
+      expect(await s.run(agents([REFUSE("src/other.ts")]), { merger: merger() })).toMatchObject({
+        end: "waiting",
+      });
+      expect(reviewed()).toEqual(["rejected"]);
+      expect(s.ends("review")[0]?.sent).toEqual([]);
+      expect(s.seen.filter((x) => x.component === "Hero")).toHaveLength(1);
+      expect(open()[0]?.question).toMatch(/refused it naming no component of the batch/);
+      expect(open()[0]?.question).toMatch(/last review verdict is changes/);
+      expect(merged).toEqual([]);
+    });
+  });
+
+  it("with a person merging, no reviewer is dispatched: the person reviews as they merge", async () => {
     s.only("Hero");
-    const merged: number[] = [];
-    const merger = {
-      read: async () => {
-        throw new Error("not to be read: the verdicts refuse first");
-      },
-      merge: async (_: string, n: number) => {
-        merged.push(n);
-      },
-    };
-    expect(await s.run(good, { merger })).toMatchObject({ end: "waiting" });
-    expect(merged).toEqual([]);
-    const q = open();
-    expect(q.map((x) => x.blocks)).toEqual(["porting: merge PR 1"]);
-    expect(q[0]?.question).toMatch(/The hub did not merge it: there is no review verdict\./);
-    expect(s.events("merge-refused")).toHaveLength(1);
+    await s.run(good);
+    expect(s.ends("review")).toEqual([]);
+    expect(open().map((x) => x.blocks)).toEqual(["porting: merge PR 1"]);
   });
 
   it("gives a porter its files, its measured data and where to put it", async () => {

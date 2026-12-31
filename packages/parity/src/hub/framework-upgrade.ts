@@ -394,7 +394,8 @@ export async function runFrameworkUpgrade(
       const ran = await commit(`chore: run the v7-to-v8 migration\n\n${scriptRef}`);
       if (ran) return fail(ran);
       const head = (await tree.git("rev-parse", "HEAD")).out.trim();
-      const pub = await tree.publish();
+      // Third-party output nobody reviewed: never pushed straight to a default branch (`branch-tree.ts`).
+      const pub = await tree.publish({ by: "the upgrade script" });
       if (pub.status !== "pushed") return pub;
       return { status: "upgraded", scriptRef, commit: head, cards: [], deferred: [] };
     },

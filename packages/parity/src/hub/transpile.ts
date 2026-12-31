@@ -302,7 +302,8 @@ export async function runTranspile(
       );
       if (c.exit !== 0) return failed(`git commit failed: ${said(c)}`);
       const commit = (await tree.git("rev-parse", "HEAD")).out.trim();
-      const pub = await tree.publish();
+      // Third-party output nobody reviewed: never pushed straight to a default branch (`branch-tree.ts`).
+      const pub = await tree.publish({ by: "the transpiler" });
       // In a PR: what the merged rerun reports, since it cannot count it again.
       const left = findings ? { findings } : {};
       if (pub.status === "waiting") return { ...pub, pair, commit, produced, ...left };

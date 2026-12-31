@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { emitEvent } from "../../src/events.ts";
 import {
+  type Clock,
   type Merger,
   type PrFacts,
   type Verdict,
+  WAIT,
   ghMerger,
   hubMerge,
 } from "../../src/hub/auto-merge.ts";
@@ -36,6 +38,26 @@ let dir: string;
 let cleanup: () => void;
 let merged: Array<[string, number, string]>;
 let read: number;
+/** Time moves only when the hub sleeps: a wait of half an hour costs nothing. */
+let now: number;
+let slept: number[];
+const clock: Clock = {
+  now: () => now,
+  sleep: async (ms) => {
+    slept.push(ms);
+    now += ms;
+  },
+};
+/** A PR whose reads come in this order; the last one repeats. */
+const reads = (...seq: PrFacts[]): Merger => ({
+  read: async () => {
+    read++;
+    return seq[Math.min(read, seq.length) - 1] as PrFacts;
+  },
+  merge: async (repo, n, sha) => {
+    merged.push([repo, n, sha]);
+  },
+});
 const merger = (facts: PrFacts | Error = pr()): Merger => ({
   read: async () => {
     read++;
@@ -57,6 +79,7 @@ const ask = (o: { st?: object; verdicts?: Verdict[]; m?: Merger; prRepo?: string
       what: "page /: C-1",
     },
     o.m ?? merger(),
+    clock,
   );
 const refusals = () => readEvents(dir).filter((e) => e.type === "merge-refused");
 
@@ -64,6 +87,8 @@ beforeEach(() => {
   ({ path: dir, cleanup } = makeTmpDir("auto-merge-"));
   merged = [];
   read = 0;
+  now = 0;
+  slept = [];
 });
 afterEach(() => cleanup());
 
@@ -208,9 +233,9 @@ describe("hubMerge", () => {
     it("red or pending checks, a conflict, a mergeability not known yet, a closed PR", async () => {
       const cases: Array<[Partial<PrFacts>, RegExp]> = [
         [{ checks: [{ name: "lint", state: "red" }] }, /checks failed .*lint/],
-        [{ checks: [{ name: "e2e", state: "pending" }] }, /checks still run .*e2e/],
+        [{ checks: [{ name: "e2e", state: "pending" }] }, /checks still run .*e2e, after 30 min/],
         [{ mergeable: false }, /conflicts with parity\/migration/],
-        [{ mergeable: null }, /has not said whether/],
+        [{ mergeable: null }, /has not said whether .*, after 5 min/],
         [{ state: "closed" }, /PR 7 is closed/],
       ];
       expect(cases).toHaveLength(5);
@@ -222,6 +247,18 @@ describe("hubMerge", () => {
       expect(merged).toEqual([]);
     });
 
+    it("a push while it waited: the head is compared on every read", async () => {
+      const m = reads(pr({ mergeable: null }), pr({ head: MOVED }));
+      await refused(await ask({ m }), /head is bbbbbbbb, not aaaaaaaa/);
+      expect(read).toBe(2);
+    });
+
+    it("a check that turns red while it waited", async () => {
+      const pending = { name: "preview", state: "pending" as const };
+      const m = reads(pr({ checks: [pending] }), pr({ checks: [{ ...pending, state: "red" }] }));
+      await refused(await ask({ m }), /checks failed .*preview/);
+    });
+
     it("a merge GitHub refused", async () => {
       const m = {
         ...merger(),
@@ -230,6 +267,104 @@ describe("hubMerge", () => {
         },
       };
       await refused(await ask({ m }), /GitHub refused the merge of PR 7: Head branch was modified/);
+    });
+  });
+
+  describe("a fresh PR is read again, bounded, before a person is asked", () => {
+    it("waits for GitHub to work out mergeability, then merges", async () => {
+      const m = reads(pr({ mergeable: null }), pr({ mergeable: null }), pr());
+      expect(await ask({ m })).toMatchObject({ status: "merged" });
+      expect(read).toBe(3);
+      expect(slept).toEqual([WAIT.everyMs, WAIT.everyMs]);
+      expect(refusals()).toEqual([]);
+    });
+
+    it("waits for a preview deploy and a CI to finish, then merges", async () => {
+      const pending = [
+        { name: "preview", state: "pending" as const },
+        { name: "ci", state: "pending" as const },
+      ];
+      const green = pending.map((c) => ({ ...c, state: "green" as const }));
+      const m = reads(
+        pr({ checks: pending }),
+        pr({ checks: [green[0], pending[1]] as PrFacts["checks"] }),
+        pr({ checks: green }),
+      );
+      expect(await ask({ m })).toMatchObject({ status: "merged" });
+      expect(merged).toEqual([["acme/store", 7, SHA]]);
+    });
+
+    it("gives each wait its own bound: 5 min for an unknown mergeability, 30 for pending checks", async () => {
+      const unknown = await ask({ m: merger(pr({ mergeable: null })) });
+      expect("reason" in unknown && unknown.reason).toMatch(/has not said whether .*after 5 min/);
+      expect(now).toBe(WAIT.unknownMs);
+      const n = read;
+      now = 0;
+      const pending = await ask({ m: merger(pr({ checks: [{ name: "ci", state: "pending" }] })) });
+      expect("reason" in pending && pending.reason).toMatch(/checks still run .*ci, after 30 min/);
+      expect(now).toBe(WAIT.pendingMs);
+      expect(read - n).toBe(WAIT.pendingMs / WAIT.everyMs + 1);
+      expect(merged).toEqual([]);
+      expect(refusals()).toHaveLength(2);
+    });
+  });
+
+  it("merges nothing once the run is stopped while it waits, and refuses nothing", async () => {
+    const stop = new AbortController();
+    const r = await hubMerge(
+      {
+        ...{ dir, state: state(), pr: 7, prRepo: "acme/store", verdicts: passed, what: "x" },
+        signal: stop.signal,
+      },
+      reads(pr({ mergeable: null }), pr()),
+      { ...clock, sleep: async () => stop.abort() },
+    );
+    expect(r).toEqual({ status: "stopped" });
+    expect(merged).toEqual([]);
+    expect(refusals()).toEqual([]);
+  });
+
+  describe("porting's batch: QA follows on the page, said at the caller", () => {
+    const noQa = passed.filter((v) => v.step !== "qa");
+    it("merges without QA only when the caller names the pages QA judges next", async () => {
+      const r = await hubMerge(
+        {
+          dir,
+          state: state(),
+          pr: 7,
+          prRepo: "acme/store",
+          verdicts: noQa,
+          what: "porting batch port-1",
+          qaFollowsOn: ["/"],
+        },
+        merger(),
+        clock,
+      );
+      expect(r.status).toBe("merged");
+      expect(readEvents(dir).find((e) => e.type === "hub-merged")).toMatchObject({
+        qa: "QA follows on the page",
+        pages: ["/"],
+      });
+    });
+
+    it("never a general relaxation: no pages named, or none at all, is a refusal for want of QA", async () => {
+      for (const qaFollowsOn of [undefined, []]) {
+        const r = await hubMerge(
+          {
+            dir,
+            state: state(),
+            pr: 7,
+            prRepo: "acme/store",
+            verdicts: noQa,
+            what: "x",
+            qaFollowsOn,
+          },
+          merger(),
+          clock,
+        );
+        expect("reason" in r && r.reason).toMatch(/there is no QA verdict/);
+      }
+      expect(merged).toEqual([]);
     });
   });
 
@@ -270,13 +405,15 @@ describe("ghMerger", () => {
           repo: { full_name: "acme/store", default_branch: "main" },
         },
       },
-      [`repos/acme/store/commits/${SHA}/check-runs?per_page=100`]: {
+      [`repos/acme/store/commits/${SHA}/check-runs?per_page=100&page=1`]: {
+        total_count: 2,
         check_runs: [
           { name: "build", status: "completed", conclusion: "success" },
           { name: "e2e", status: "in_progress", conclusion: null },
         ],
       },
-      [`repos/acme/store/commits/${SHA}/status`]: {
+      [`repos/acme/store/commits/${SHA}/status?per_page=100&page=1`]: {
+        total_count: 1,
         statuses: [{ context: "deploy", state: "failure" }],
       },
     };
@@ -304,6 +441,52 @@ describe("ghMerger", () => {
       ...["api", "-X", "PUT", "repos/acme/store/pulls/7/merge"],
       ...["-f", `sha=${SHA}`, "-f", "merge_method=squash"],
     ]);
+  });
+
+  const pull = {
+    ...{ state: "open", merged: false, mergeable: true, head: { sha: SHA } },
+    base: { ref: "parity/migration", repo: { full_name: "acme/store", default_branch: "main" } },
+  };
+  const runs = (n: number, from = 0) =>
+    Array.from({ length: n }, (_, i) => ({
+      name: `check-${from + i}`,
+      status: "completed",
+      conclusion: from + i === 130 ? "failure" : "success",
+    }));
+
+  it("reads every page of check runs: a red check on page two is not missed", async () => {
+    const replies: Record<string, unknown> = {
+      "repos/acme/store/pulls/7": pull,
+      [`repos/acme/store/commits/${SHA}/check-runs?per_page=100&page=1`]: {
+        ...{ total_count: 150, check_runs: runs(100) },
+      },
+      [`repos/acme/store/commits/${SHA}/check-runs?per_page=100&page=2`]: {
+        ...{ total_count: 150, check_runs: runs(50, 100) },
+      },
+      [`repos/acme/store/commits/${SHA}/status?per_page=100&page=1`]: {
+        ...{ total_count: 0, statuses: [] },
+      },
+    };
+    const m = ghMerger(async (args) => JSON.stringify(replies[args.at(-1) as string] ?? {}));
+    const facts = await m.read("acme/store", 7);
+    expect(facts.checks).toHaveLength(150);
+    expect(facts.checks.filter((c) => c.state === "red")).toEqual([
+      { name: "check-130", state: "red" },
+    ]);
+  });
+
+  it("throws when GitHub counts more checks than it gave", async () => {
+    const replies: Record<string, unknown> = {
+      "repos/acme/store/pulls/7": pull,
+      [`repos/acme/store/commits/${SHA}/check-runs?per_page=100&page=1`]: {
+        ...{ total_count: 150, check_runs: runs(100) },
+      },
+      [`repos/acme/store/commits/${SHA}/check-runs?per_page=100&page=2`]: {
+        ...{ total_count: 150, check_runs: [] },
+      },
+    };
+    const m = ghMerger(async (args) => JSON.stringify(replies[args.at(-1) as string] ?? {}));
+    await expect(m.read("acme/store", 7)).rejects.toThrow(/150 check_runs and 100 were read/);
   });
 
   it("throws when GitHub does not name the default branch: it is never taken for another", async () => {

@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type CapacityInputs, decideCapacity } from "../../src/commands/capacity.ts";
-import { loadRouterInput } from "../../src/hub/router-input.ts";
+import { loadRouterInput, qaOwed } from "../../src/hub/router-input.ts";
 import {
   type Decision,
   type RouterCard,
@@ -1314,5 +1314,68 @@ describe("loadRouterInput", () => {
       milestones: [{ id: "m", name: "M", pages: ["/"], flows: [], target: "97" }],
     });
     expect(load().state.target).toBeNull();
+  });
+});
+
+describe("QA follows on the page after porting's merge (#1078)", () => {
+  const at = { reading: { score: 95, runId: "r", atMs: min(5) } };
+  const owed = { qaOwedSince: min(2) };
+  const pageQa = (id: string, t: number, outcome?: RouterRun["outcome"]) =>
+    run(id, "qa", t, outcome);
+
+  it("a page at target is not done before QA judged it", () => {
+    expect(line(route(base(owed), measured(at)))).toBe("dispatch qa [] r0 #1");
+    expect(route(base(owed), measured(at)).reason).toMatch(/QA follows on the page/);
+  });
+
+  it("a QA that passed after the merge lets it stop; one from before the merge does not count", () => {
+    expect(line(route(base({ ...owed, runs: [pageQa("q1", 6, "ok")] }), measured(at)))).toBe(
+      "stop target",
+    );
+    expect(line(route(base({ ...owed, runs: [pageQa("q0", 1, "ok")] }), measured(at)))).toBe(
+      "dispatch qa [] r0 #1",
+    );
+    // A card's QA is about its PR, not the page.
+    const cardQa = run("q2", "qa", 6, "ok", { cards: ["C-1"] });
+    expect(line(route(base({ ...owed, runs: [cardQa] }), measured(at)))).toBe(
+      "dispatch qa [] r0 #1",
+    );
+  });
+
+  it("waits for a QA in flight; a refusal or two without a verdict are a person's", () => {
+    expect(line(route(base({ ...owed, runs: [pageQa("q1", 58)] }), measured(at)))).toBe(
+      "wait agents [q1]",
+    );
+    expect(line(route(base({ ...owed, runs: [pageQa("q1", 6, "changes")] }), measured(at)))).toBe(
+      "park page /: QA after porting",
+    );
+    const silent = [pageQa("q1", 6, "inconclusive"), pageQa("q2", 8, "lost")];
+    expect(line(route(base({ ...owed, runs: silent }), measured(at)))).toBe(
+      "park page /: QA after porting",
+    );
+  });
+
+  it("nothing owed: a page at target stops as before", () => {
+    expect(line(route(base(), measured(at)))).toBe("stop target");
+    expect(line(route(base({ qaOwedSince: null }), measured(at)))).toBe("stop target");
+  });
+});
+
+describe("qaOwed", () => {
+  const ev = (ts: string, extra: object) =>
+    ({ type: "hub-merged", ts, seq: 1, ...extra }) as unknown as Parameters<
+      typeof qaOwed
+    >[0][number];
+  it("reads the last porting merge that left QA to this page, and nothing else", () => {
+    const events = [
+      ev("2026-02-01T10:00:00Z", { qa: "QA follows on the page", pages: ["/", "/p"] }),
+      ev("2026-02-01T11:00:00Z", { qa: "QA follows on the page", pages: ["/p/"] }),
+      // A page loop's merge stood on QA: it owes nothing.
+      ev("2026-02-01T12:00:00Z", { what: "page /: C-1" }),
+    ];
+    expect(events).toHaveLength(3);
+    expect(qaOwed(events, "/")).toBe(Date.parse("2026-02-01T10:00:00Z"));
+    expect(qaOwed(events, "/p")).toBe(Date.parse("2026-02-01T11:00:00Z"));
+    expect(qaOwed(events, "/c")).toBeNull();
   });
 });
