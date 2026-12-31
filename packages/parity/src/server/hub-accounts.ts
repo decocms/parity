@@ -143,6 +143,8 @@ export type OrgTools = { env: ChildEnv; secrets: Record<string, string> } | { er
 /** What an organization may do with its own: add, check, remove. Machines, leases and sign-ins are the operator's. */
 export type OrgAccounts = Pick<Accounts, "dir" | "view" | "addAccount" | "removeAccount" | "probe">;
 
+/** Read by the hub and by `parity loop page`, which is another process on the same store. */
+export const SUBSCRIPTION_ORG_ENV = "PARITY_HUB_SUBSCRIPTION_ORG";
 export const SUBSCRIPTION_REFUSED =
   "uma organização usa o Claude com uma API key: login com assinatura (Pro, Max, Team) fica desligado aqui enquanto a Anthropic não aprovar esse uso por escrito";
 
@@ -191,6 +193,8 @@ export const readClaudeCodeCredential: LocalCredentialReader = () => {
 
 const TOKEN_HINT = "token: uma linha, sem espaços, ao menos 16 caracteres (o de `claude setup-token`)";
 const API_PREFIX = "sk-ant-api";
+/** What `claude setup-token` prints: a person's subscription. */
+const isSubscription = (token: string) => /^\s*sk-ant-oat/.test(token);
 
 /** What the last probe of an account saw. `h5`/`d7` null = the response carried no such window: "sem dados", never 0%. */
 interface Live {
@@ -226,7 +230,7 @@ export function readRateLimit(h: { get(name: string): string | null }): Pick<Liv
   return { status: g("status"), claim: g("representative-claim"), h5: win("5h"), d7: win("7d") };
 }
 
-export function createAccounts(o: { dir?: string; localCredentialFile?: string; now?: () => number; readLocalCredential?: LocalCredentialReader; probeFetch?: typeof fetch; org?: { id: string; box: CredentialBox; kind?: ToolKind } }): Accounts {
+export function createAccounts(o: { dir?: string; localCredentialFile?: string; now?: () => number; readLocalCredential?: LocalCredentialReader; probeFetch?: typeof fetch; org?: { id: string; box: CredentialBox; kind?: ToolKind; subscription?: boolean } }): Accounts {
   const dir = o.dir;
   const now = o.now ?? Date.now;
   const kind = o.org?.kind;
@@ -383,7 +387,7 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
     // An organization's is a name and a key: the pool's routing fields mean nothing to it.
     const b = o.org ? { label: body.label, token: body.token } : body;
     const tool = kind ? readTool(kind, body) : null;
-    if (o.org && !tool && (source !== "apiKey" || /^\s*sk-ant-oat/.test(String(b.token)))) return err(403, SUBSCRIPTION_REFUSED);
+    if (o.org && !tool && !o.org.subscription && (source !== "apiKey" || isSubscription(String(b.token)))) return err(403, SUBSCRIPTION_REFUSED);
     if (!validLabel(b.label)) return err(400, "label: letras, números, ponto, hífen ou sublinhado (até 40), sem espaços");
     const label = b.label as string;
     if (tool && "error" in tool) return err(400, tool.error);
@@ -466,6 +470,8 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
     addAccount(body) {
       const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
       if (kind) return add(b, "token");
+      // The operator's own organization pastes either in one field: what it is decides, not what the request calls it.
+      if (o.org?.subscription) return add(b, isSubscription(String(b.token)) ? "token" : "apiKey");
       const source = b.source === undefined ? (o.org ? "apiKey" : "token") : b.source;
       if (o.org && source !== "apiKey") return err(403, SUBSCRIPTION_REFUSED);
       if (source !== "token" && source !== "apiKey") return err(400, "source: token ou apiKey (login e importação têm rotas próprias)");
@@ -650,16 +656,22 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       // Throttled: a second press inside the window answers with what the first saw.
       if (prev && t - Date.parse(prev.at) < PROBE_EVERY_MS) return ok({ label, cached: true });
       let live: Live;
-      if (o.org) {
+      let token: string;
+      try {
+        token = readToken(label);
+      } catch (e) {
+        if (e instanceof CredentialLocked) return err(503, e.message);
+        throw e;
+      }
+      // A subscription has no key to list models with: it is asked as the operator's pool is, below.
+      if (o.org && (kind || !isSubscription(token))) {
         let status: number;
         try {
-          const token = readToken(label);
           // `error`: a redirect must not carry the key anywhere else. The body is never read, as below.
           const check = kind ? TOOLS[kind].check(JSON.parse(token)) : { url: KEY_CHECK_URL, headers: { "x-api-key": token, "anthropic-version": "2023-06-01" } };
           const r = await (o.probeFetch ?? fetch)(check.url, { headers: check.headers, redirect: "error", signal: AbortSignal.timeout(15_000) });
           status = r.status;
-        } catch (e) {
-          if (e instanceof CredentialLocked) return err(503, e.message);
+        } catch {
           return err(502, `não deu para falar com ${who} agora: tente de novo em instantes`);
         }
         // Anything else (a 403, a 429, an outage) says nothing about the key: it is neither accepted nor refused.
@@ -673,8 +685,9 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       try {
         const r = await (o.probeFetch ?? fetch)(PROBE_URL, {
           method: "POST",
+          redirect: "error", // a redirect must not carry the token anywhere else
           headers: {
-            authorization: `Bearer ${readToken(label)}`,
+            authorization: `Bearer ${token}`,
             "anthropic-version": "2023-06-01",
             "anthropic-beta": "oauth-2025-04-20",
             "content-type": "application/json",
@@ -777,6 +790,11 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
         }
         try {
           const token = readToken(label);
+          // Asked again at each use: one saved while the hub allowed it serves nothing once it no longer does.
+          if (!kind && isSubscription(token) && !o.org.subscription) {
+            why.push(`"${label}": é uma assinatura, e este hub só aceita API key para esta organização`);
+            continue;
+          }
           noteLease("hub", label, now());
           audit("credential", { label });
           return { label, env: kind ? TOOLS[kind].env(JSON.parse(token)) : orgEnv(token) };
@@ -787,7 +805,7 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       }
       const missing = kind
         ? `falta uma credencial válida para ${who}${name === undefined ? "" : ` com o nome "${name}"`} nesta organização: um admin dela adiciona uma em Configurações › Credenciais`
-        : "falta uma API key válida do Claude para esta organização: um admin dela adiciona uma em Configurações › Contas do Claude";
+        : `falta uma API key ${o.org.subscription ? "ou assinatura " : ""}válida do Claude para esta organização: um admin dela adiciona uma em Configurações › Contas do Claude`;
       return { error: why.length ? `${missing} (${why.join("; ")})` : missing };
     },
 
@@ -824,11 +842,19 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
 }
 
 /** Every organization's own credentials. The org always comes from the caller's session or the migration's owner, never from a request's body. */
-export function createOrgAccounts(o: { dir?: string; key?: string; keyFile?: string; now?: () => number; probeFetch?: typeof fetch }) {
+export function createOrgAccounts(o: {
+  dir?: string;
+  key?: string;
+  keyFile?: string;
+  now?: () => number;
+  probeFetch?: typeof fetch;
+  /** The one organization that is the hub's operator, whose subscription may work for it. Any other needs an API key. */
+  subscriptionOrg?: string;
+}) {
   const root = o.dir ? join(o.dir, ".orgs") : undefined;
   const box = root ? credentialBox({ dir: root, key: o.key, keyFile: o.keyFile }) : null;
   const store = (org: string, kind?: ToolKind) =>
-    createAccounts(root && box ? { dir: join(root, sha(org), kind ? `.${kind}` : ""), org: { id: org, box, kind }, now: o.now, probeFetch: o.probeFetch } : {});
+    createAccounts(root && box ? { dir: join(root, sha(org), kind ? `.${kind}` : ""), org: { id: org, box, kind, subscription: !kind && Boolean(o.subscriptionOrg) && org === o.subscriptionOrg }, now: o.now, probeFetch: o.probeFetch } : {});
   return {
     of: store as (org: string, kind?: ToolKind) => OrgAccounts,
     /** THE way to a credential for work on an organization's migration: that org's, or why there is none. Never another's, never the operator's. */
