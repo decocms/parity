@@ -72,6 +72,13 @@ jobs:
         working-directory: packages/parity
         run: bunx vitest run --changed origin/${{ github.base_ref }}
 
+      # These read the tree from disk, so `--changed` sees no import that ties them to a changed file and
+      # skips them: a pull request went in green and turned the branch red.
+      - name: Test (scans of the tree)
+        if: github.event_name == 'pull_request'
+        working-directory: packages/parity
+        run: bunx vitest run tests/plugin tests/checks/stack-neutral.test.ts tests/llm/skills.test.ts tests/ignore/config-keys.test.ts
+
       - name: Test (all)
         if: github.event_name != 'pull_request'
         run: bun run test
