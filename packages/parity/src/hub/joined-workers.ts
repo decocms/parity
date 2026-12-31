@@ -22,10 +22,11 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { performance } from "node:perf_hooks";
 import { DEFAULT_WINDOW_MS } from "../agent-runtime/token-pool.mjs";
 import { emitEvent } from "../events.ts";
 import { CLAIM_RENEW_MS, CLAIM_TTL_MS } from "../migrate/plan.ts";
-import { TASK, openSpan } from "../timeline/spans.ts";
+import { TASK, openSpan, spanLine } from "../timeline/spans.ts";
 import {
   TASK_MAX_MS,
   type TaskPayload,
@@ -36,7 +37,7 @@ import {
 import { git, pushableTo, targetBranch } from "./dispatch-git.ts";
 import { loadAgent } from "./dispatch.ts";
 import { type Relay, startRelay } from "./model-relay.ts";
-import { COMMITS_CAP, GIVEN_CAP, type TaskOutput, takeBack } from "./worker-task.ts";
+import { COMMITS_CAP, GIVEN_CAP, type TaskOutput, piecesOf, takeBack } from "./worker-task.ts";
 import {
   type LocalWorkerOptions,
   type TaskResult,
@@ -132,6 +133,9 @@ interface Offer {
   beat: () => void;
 }
 
+/** Why a task waits for a joined worker: every one is busy, or the free ones lack a browser, the role or the account. */
+export type HeldBy = "busy" | "no-browser" | "no-role" | "no-account";
+
 export type PollAnswer =
   | { offer: { lease: string; task: string; leaseMs: number; body: Buffer } }
   | { leave: true }
@@ -169,6 +173,11 @@ export interface JoinBoard {
   rest(worker: string, resetAt?: string): void;
   /** Whether a live worker of `dir` could take a task that needs this. */
   canServe(dir: string, needs: Offer["needs"]): boolean;
+  /**
+   * What would hold a task that needs this in the queue right now, or undefined when a free worker could take it (it
+   * waits only for that worker's next poll). Read as the task is offered: the reason may change while it waits.
+   */
+  heldBy(dir: string, needs: Offer["needs"]): HeldBy | undefined;
   enqueue(o: Omit<Offer, "settle" | "lease"> & { lease: string }): Promise<TaskResult | "fallback">;
   /** Ends a lease the loop gave up on (its signal), as `aborted`. */
   drop(lease: string, why: string): void;
@@ -472,6 +481,18 @@ export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
       return [...workers.values()].some((w) => w.dir === d && fits(w, needs));
     },
 
+    heldBy(dir, needs) {
+      const d = resolve(dir);
+      const free = [...workers.values()].filter(
+        (w) => w.dir === d && !w.leaving && w.held.size < w.caps.parallel,
+      );
+      if (free.some((w) => fits(w, needs))) return undefined;
+      if (!free.length) return "busy";
+      const role = free.filter((w) => !w.caps.roles.length || w.caps.roles.includes(needs.role));
+      if (!role.length) return "no-role";
+      return needs.browser && !role.some((w) => w.caps.browser) ? "no-browser" : "no-account";
+    },
+
     enqueue(o) {
       return new Promise((done) => {
         let settled = false;
@@ -662,6 +683,17 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
     payload.input.ttlMs = TASK_MAX_MS;
     let close: ((result: string) => void) | undefined;
     let r: TaskResult | "fallback" = { status: "failed", reason: "it ended without a result" };
+    // Its wait in the queue, from the offer to a worker taking it (or to its end when none did), with what held it.
+    const held = board.heldBy(dir, needs);
+    const offered = performance.now();
+    let waited = false;
+    const wait = (result: string, about = taskAbout(t, {})) => {
+      if (waited) return;
+      waited = true;
+      spanLine(dir, "wait:worker", performance.now() - offered, { ...about, name: held, result });
+    };
+    /** When it was taken, on both clocks: the window its worker's own pieces are placed in. */
+    let taken: { mono: number; wall: number; about: ReturnType<typeof taskAbout> } | undefined;
     const hubBeat = setInterval(() => lease.beat(), o.beatMs ?? CLAIM_RENEW_MS);
     const onAbort = () => board.drop(id, "the loop stopped it");
     lease.signal.addEventListener("abort", onAbort, { once: true });
@@ -677,11 +709,11 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
           clearInterval(hubBeat);
           lease.beat();
           const { memoryGB, cpus } = w.caps;
-          close = openSpan(
-            dir,
-            TASK,
-            taskAbout(t, { worker: labelOf(w), workerKind: "joined", memoryGB, cpus }),
-          );
+          const about = taskAbout(t, { worker: labelOf(w), workerKind: "joined", memoryGB, cpus });
+          wait("ok", about);
+          close = openSpan(dir, TASK, about);
+          // After its start is written: what is placed from here falls inside the task's span.
+          taken = { mono: performance.now(), wall: Date.now(), about };
           emitEvent(dir, "worker-task-start", {
             id: t.id,
             worker: labelOf(w),
@@ -711,7 +743,14 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
           );
           if (forged)
             result = { status: "failed", reason: forged.replace("its container", "the worker") };
-          emitEvent(dir, "worker-task", { id: t.id, ...by, ...account, status: result.status });
+          const spans = forged ? undefined : keepPieces(out?.files?.["events.jsonl"]);
+          emitEvent(dir, "worker-task", {
+            id: t.id,
+            ...by,
+            ...account,
+            status: result.status,
+            ...spans,
+          });
           return result;
         },
       });
@@ -729,7 +768,39 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
           usd: Math.round(s.usd * 1e4) / 1e4,
           maxUsd: payload.limits?.maxUsd,
         });
+      wait(r === "fallback" ? "fallback" : r.status);
       close?.(r === "fallback" ? "fallback" : spanResult(r));
+    }
+
+    /**
+     * Its worker's own checkout, install and command spans (`piecesOf`), into the run's record under this task and
+     * worker. That machine's clock is not believed: they are laid end to end from the moment the hub handed the task
+     * over, each cut to what is left of the time the hub itself saw go by, so none is longer than the task, none falls
+     * outside its span, and a worker that claims more than it had loses the excess. What was not kept is counted.
+     */
+    function keepPieces(text: unknown): { spans: number; spansRefused?: number } | undefined {
+      if (!taken) return undefined;
+      const { pieces, refused } = piecesOf(typeof text === "string" ? text : "", t.id);
+      // The monotonic clock bounds it; the wall clock too, which the task's span is closed on next.
+      const room = Math.min(performance.now() - taken.mono, Date.now() - taken.wall);
+      let at = 0;
+      let kept = 0;
+      let cut = 0;
+      for (const p of pieces) {
+        const ms = Math.max(0, Math.min(p.ms, room - at));
+        if (ms < p.ms) cut++;
+        if (ms === 0 && p.ms > 0) continue;
+        at += ms;
+        spanLine(
+          dir,
+          p.kind,
+          ms,
+          { ...taken.about, result: p.result, cache: p.cache },
+          taken.wall + at,
+        );
+        kept++;
+      }
+      return { spans: kept, ...(refused + cut ? { spansRefused: refused + cut } : {}) };
     }
   }
 

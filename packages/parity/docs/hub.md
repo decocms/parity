@@ -1939,7 +1939,8 @@ joins again on its next call.
 **What it records.** `worker-joined` and `worker-left` (with why), `worker-task-start` and `worker-task` per task, and
 the task's span with `worker: joined-<id>`, `workerKind: joined` and the size it said, so `parity cost` and
 `parity time` compare workers. The agent's own lines that come back carry `worker` and `workerKind` too, and so does its
-usage line.
+usage line. So do its wait in the queue and its own checkout, install and command spans ("Adding a container", "Its
+times in the record").
 
 **On the worker.** One task at a time by default; `--parallel <n>` (up to 16), and before each new task `parity
 capacity` must give room. Each task runs in a folder of its own under `--root` (a new temp folder by default), removed
@@ -1989,9 +1990,17 @@ docker run -d --name worker-1 --memory 2g --read-only --cap-drop ALL --security-
   network of its own; CI runs it after the image's smoke test. `PARITY_JOIN_MEASURE=1` adds the same six tasks of 3 s
   on one, two and three containers. One run on a shared 12-core machine: wall 20.1 s, 10.8 s and 7.5 s, against 18, 9
   and 6 s of work, each task holding its worker 0.3 to 0.4 s beyond its command (the bundle in, the checkout, the
-  commits back). What the hub does not record yet: a task's wait in the queue for a worker (the test takes it from
-  its side), and the checkout and command spans of a joined worker, which its answer carries and the hub does not keep
-  (`takeBack` keeps only an agent's own lines).
+  commits back). The measure reads each task's wait in the queue from the record (`wait:worker`), not from its own
+  clock: on the same machine, an average of 8.0 s, 3.2 s and 1.6 s on one, two and three containers.
+- *Its times in the record.* The hub writes each task's wait for a worker, from the offer to its start (`wait:worker`,
+  with what held it when it knows: every worker `busy`, or the free ones with `no-browser`, `no-role`, `no-account`;
+  read as the task is offered). It keeps the checkout, install and command spans the worker's answer carries, under the
+  task and the worker, believing only what it can check: a known kind, a duration that is a number and not negative, at
+  most 16, never a name or a result in the worker's own words. That machine's clock orders nothing: the spans are laid
+  end to end from the moment the task was taken, each cut to what is left of the time the hub saw, so none falls
+  outside the task's span; what it did not keep is counted on `worker-task` (`spans`, `spansRefused`). `parity cost`
+  and the "Custo e tempo" panel say the wait apart from the work, per worker; a log written before reads "not
+  recorded", never zero.
 
 **Not in this slice, and where each attaches.** Reviews dispatched by the files they touch, so ones that do not overlap
 run in parallel: a field of `WorkerTask` the loops set, read by the board's `fits`. Choosing a worker that already has

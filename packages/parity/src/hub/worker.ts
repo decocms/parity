@@ -101,7 +101,7 @@ export interface WorkerInfo {
  * What a task's spans say about it. `name` is what the task is for the `--by step` grouping: the step it was given,
  * else `agent` or `command`.
  */
-export function taskAbout(t: WorkerTask, w: WorkerInfo): SpanAbout {
+export function taskAbout(t: WorkerTask, w: Partial<WorkerInfo>): SpanAbout {
   const job = t.job;
   const agent = "argv" in job ? undefined : job;
   return {

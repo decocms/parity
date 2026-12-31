@@ -461,13 +461,15 @@ export type { AppRow, AppsView };
 export const loadInventory = () => get<{ inventory: Inventory | null; progress: InventoryProgress; apps?: AppsView }>("/api/inventory");
 
 /**
- * `GET /api/cost` (#1072), only the fields the first screen reads. A hub without the route answers nothing, and the
- * panel is not drawn. `totalUsd` null = some part is unknown: `knownUsd` is then a floor, never the total.
+ * `GET /api/cost?by=worker` (#1072), only the fields the first screen reads. A hub without the route answers nothing, and
+ * the panel is not drawn. `totalUsd` null = some part is unknown: `knownUsd` is then a floor, never the total.
+ * `workerWait` absent = no joined worker here (or an older hub); null = not recorded, never zero.
  */
+type CostPart = { machine: { seconds: number; price: string }; workerWait?: { seconds: number } | null };
 export type CostRead =
   | { noData: true; reason: string }
-  | { noData: false; total: { model: { calls: number; unpriced: number }; machine: { seconds: number; price: string }; totalUsd: number | null; knownUsd: number } };
-export const loadCost = () => get<CostRead>("/api/cost");
+  | { noData: false; total: CostPart & { model: { calls: number; unpriced: number }; totalUsd: number | null; knownUsd: number }; rows?: Array<CostPart & { key: string }> };
+export const loadCost = () => get<CostRead>("/api/cost?by=worker");
 
 export type Estimate =
   | { status: "none"; reason: string; timedRuns: number }
