@@ -98,8 +98,9 @@ export function targetFile(
   );
   const rel = /(?:^|\/)sections\/(.+)$/.exec(from)?.[1]?.replace(/\.[jt]sx?$/, ".tsx");
   if (id === "faststore-v4") return `src/components/sections/${name}/${name}.tsx`;
-  if (id === "faststore-deco-file")
-    return `src/components/sections/${rel ?? `${name}/${name}.tsx`}`;
+  // Flat, as the template keeps its own (`Hero.tsx`): the block key `site/sections/<Name>.tsx` a decofile names is
+  // then the file's own path, and a page written before its section was ported still finds it.
+  if (id === "faststore-deco-file") return `src/components/sections/${rel ?? `${name}.tsx`}`;
   if (id !== "tanstack-deco") return null;
   const sections =
     (candidateMajor(targetDir) ?? 8) >= 8 ? "src/sections" : "src/components/sections";
