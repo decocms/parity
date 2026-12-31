@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   statSync,
@@ -14,11 +15,13 @@ import { type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join, relative } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { agentKitRoot } from "../../src/agent-kit.ts";
 import { shipBrief } from "../../src/hub/container-brief.ts";
 import {
   MAX_LINE,
   bindWorker,
   containerWorker,
+  grantLimits,
   ownerOf,
   removeOrphans,
   workerRefusal,
@@ -298,6 +301,20 @@ describe("the container worker", () => {
     expect(up.hits).toEqual([{ url: "/v1/messages?beta=true", key: CLAUDE.ANTHROPIC_API_KEY }]);
     const said = JSON.parse(readFileSync(join(r.path, "relay.json"), "utf8"));
     expect(said.status).toBe(200);
+    // A model the fixer's task may not call never left the hub, and the log names it beside what was spent.
+    expect(said.refused.status).toBe(403);
+    expect(said.refused.body).toContain("claude-opus-5-5");
+    const metered = readFileSync(join(r.dir, "events.jsonl"), "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l))
+      .filter((e) => e.type === "model-relay-usage");
+    expect(metered).toEqual([
+      expect.objectContaining({
+        ...{ id: task().id, agent: "fixer", calls: 1, refused: ["claude-opus-5-5"] },
+        maxUsd: 4,
+      }),
+    ]);
     const name = /--name (\S+)/.exec(calls())?.[1] as string;
     expect(calls()).toMatch(
       new RegExp(
@@ -547,6 +564,27 @@ describe("the container worker", () => {
  * A brief is built with the hub's paths, and a container has none of the hub's disk (#1009's review). Each agent a
  * loop dispatches gets its real brief, through the real entry, and checks inside that every path it names is there.
  */
+describe("what an agent's relay grant may do (#1025 review)", () => {
+  it("is the agent's model, its runner's and Claude Code's own, with a ceiling over the dispatch's", () => {
+    const agents = readdirSync(join(agentKitRoot(), "agents"))
+      .filter((f) => f.endsWith(".md"))
+      .map((f) => f.slice(0, -3));
+    // Every agent a task can run: a list that came out empty would check nothing.
+    expect(agents.length).toBeGreaterThanOrEqual(15);
+    for (const agent of agents) {
+      const g = grantLimits({ agent, maxBudgetUsd: 5 });
+      expect(g.maxUsd, agent).toBe(12);
+      expect(g.models, agent).toContain("haiku");
+      expect(
+        g.models.every((m) => /^(haiku|sonnet|opus|fable|claude-[\w-]+)$/.test(m)),
+        agent,
+      ).toBe(true);
+    }
+    // The fixer's runner and Claude Code's background calls are both Haiku: one entry.
+    expect(grantLimits({ agent: "fixer", maxBudgetUsd: 1 }).models).toEqual(["sonnet", "haiku"]);
+  });
+});
+
 describe("what a brief names reaches the container", () => {
   const PLAN = {
     url: "https://shop.example.com",

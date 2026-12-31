@@ -60,7 +60,8 @@ process.exit(
         const res = await fetch(`${env.ANTHROPIC_BASE_URL}/v1/messages?beta=true`, {
           method: "POST",
           headers: { authorization: `Bearer ${env.ANTHROPIC_AUTH_TOKEN}` },
-          body: "{}",
+          // The fixer's own model: the relay passes no other (#1025's review).
+          body: JSON.stringify({ model: "claude-sonnet-5-5", max_tokens: 1 }),
         }).catch((e) => ({ status: String(e.cause?.code ?? e.message) }));
         const report = {
           ...files,
