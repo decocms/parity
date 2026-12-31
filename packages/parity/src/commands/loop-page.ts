@@ -18,7 +18,12 @@ import { ghCall } from "../hub/pr-state.ts";
 import { loadRouterInput } from "../hub/router-input.ts";
 import { route } from "../hub/router.ts";
 import { KEY_ENV } from "../server/credential-box.ts";
-import { type OrgCredential, type OrgTools, createOrgAccounts } from "../server/hub-accounts.ts";
+import {
+  type OrgCredential,
+  type OrgTools,
+  SUBSCRIPTION_ORG_ENV,
+  createOrgAccounts,
+} from "../server/hub-accounts.ts";
 import { DEFAULT_CONFIG, signedInOwner } from "../server/hub-config.ts";
 
 /**
@@ -37,6 +42,7 @@ export function orgAccess(dir: string, config = DEFAULT_CONFIG) {
     dir: join(state, "claude-accounts"),
     key,
     keyFile: join(state, "hub-credentials.key"),
+    subscriptionOrg: process.env[SUBSCRIPTION_ORG_ENV]?.trim(),
   });
   return orgs.forLoop(owner.orgId);
 }

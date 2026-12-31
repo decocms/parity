@@ -1,6 +1,7 @@
 import { networkInterfaces } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import chalk from "chalk";
+import { SUBSCRIPTION_ORG_ENV } from "../server/hub-accounts.ts";
 import { isLoopback, startHub } from "../server/hub.ts";
 import { DEFAULT_CONFIG, resolveSources } from "../server/hub-config.ts";
 import { DEFAULT_SETTINGS_FILE, type SettingKey, createSettings } from "../server/hub-settings.ts";
@@ -32,6 +33,7 @@ export interface HubCommandOptions {
   studioUrl?: string;
   admins?: string;
   compareUrl?: string;
+  subscriptionOrg?: string;
 }
 
 export async function hubCommand(opts: HubCommandOptions): Promise<number> {
@@ -53,6 +55,12 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
   // Half a configuration must not start an open hub that looks protected.
   if (!org && (opts.signInOrg !== undefined || process.env.PARITY_HUB_SIGN_IN_ORG !== undefined || studioUrl || admins.length || compareUrl !== undefined)) {
     console.error(chalk.red("  ✖ sign-in with Studio needs the organization id: --sign-in-org (or PARITY_HUB_SIGN_IN_ORG)"));
+    return 2;
+  }
+  // One, and one people sign in to: a wrong id would leave the operator refused with no reason, and a list is everybody.
+  const subscriptionOrg = (opts.subscriptionOrg ?? process.env[SUBSCRIPTION_ORG_ENV])?.trim();
+  if (subscriptionOrg && !orgs.includes(subscriptionOrg)) {
+    console.error(chalk.red(`  ✖ --subscription-org (or ${SUBSCRIPTION_ORG_ENV}) must be one of the organizations of --sign-in-org`));
     return 2;
   }
   // What the process is GIVEN wins over hub-settings.json, and the settings page says which it was.
@@ -102,6 +110,7 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
       token,
       signIn: org ? { org, studioUrl, admins, stateFile: join(dirname(DEFAULT_SETTINGS_FILE), "hub-sign-in.json") } : undefined,
       compareUrl,
+      subscriptionOrg,
       access: opts.trustAccess && team && aud ? { team, aud } : undefined,
       adminToken,
       localAdmin: true,

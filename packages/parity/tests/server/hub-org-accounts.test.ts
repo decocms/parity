@@ -445,6 +445,40 @@ describe("hub: an organization's Claude credentials", () => {
     expect(await labels(boss)).toEqual([]);
   });
 
+  it("the operator's own organization may add a subscription; every other is refused, and so is it once the hub says no", async () => {
+    await start({ subscriptionOrg: A.id });
+    const a = await as(A, "admin");
+    const b = await as(B, "admin");
+    const view = async (x: Browser) =>
+      (await (await x.go("/api/org-accounts")).json()).subscription;
+    expect([await view(a), await view(b)]).toEqual([true, undefined]);
+    // The form sends one field: the token says what it is.
+    const r = await add(a, "mine", POOL, { source: "apiKey" });
+    expect([r.status, (await r.json()).accounts[0].source]).toEqual([200, "token"]);
+    expect((await add(a, "key", KEY_A, { source: "apiKey" })).status).toBe(200);
+    const no = await add(b, "mine", POOL, { source: "apiKey" });
+    expect([no.status, (await no.json()).error]).toEqual([403, SUBSCRIPTION_REFUSED]);
+    expect((await a.write("/api/org-accounts/accounts/key", "DELETE")).status).toBe(200);
+
+    const given = (subscriptionOrg?: string) =>
+      createOrgAccounts({
+        dir: join(tmp.path, "accounts"),
+        keyFile: join(tmp.path, "credentials.key"),
+        subscriptionOrg,
+      });
+    expect(given(A.id).credentialFor(A.id)).toMatchObject({
+      label: "mine",
+      env: { CLAUDE_CODE_OAUTH_TOKEN: POOL, ANTHROPIC_API_KEY: undefined },
+    });
+    for (const other of [undefined, "", B.id])
+      expect(given(other).credentialFor(A.id)).toEqual({
+        error: expect.stringContaining("só aceita API key"),
+      });
+    // Checked with its own header, never as an API key: that would answer 401 and take a good one out.
+    expect((await a.write("/api/org-accounts/probe/mine", "POST")).status).toBe(200);
+    expect(asked.at(-1)).toMatchObject({ method: "POST", key: undefined });
+  });
+
   it("a refused key says so and is not handed out; an unclear answer decides nothing", async () => {
     await start();
     const a = await as(A, "admin");

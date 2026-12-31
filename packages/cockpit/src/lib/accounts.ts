@@ -61,6 +61,14 @@ export const ORG_CLAUDE: OrgCredentialText = {
   fields: [],
   note: "Só API key: login com assinatura fica desligado para organizações enquanto a Anthropic não aprovar esse uso por escrito.",
 };
+/** The same for the operator's own organization, where the server also takes a subscription. */
+export const OWN_CLAUDE: OrgCredentialText = {
+  ...ORG_CLAUDE,
+  unit: "credencial",
+  placeholder: "sk-ant-oat01-… ou sk-ant-api03-…",
+  hint: "Assinatura: rode `claude setup-token` em qualquer computador e cole o token. Ou cole uma API key, cobrada por uso.",
+  note: "Assinatura só nesta organização, a de quem opera o hub. As outras usam API key.",
+};
 /** One per tool the hub accepts a credential for (`TOOL_KINDS` on the server; a test compares the two). */
 export const ORG_TOOLS: OrgCredentialText[] = [
   {
