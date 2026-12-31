@@ -861,7 +861,7 @@ The screen shows the last five: when, which command, the pages, who asked, then 
 findings, or **não julgou** (a verdict that is missing or inconclusive, a probe cut short by its request ceiling or by
 a deploy mid-probe), **falhou** (no report), **parada**. A start the hub never ended (a restart) reads as stopped.
 While one runs it says **Medindo…** and offers **Parar**. **relatório** opens the run's report, rendered from
-`report.json` on first open, served under a CSP that lets its scripts reach nothing (`GET
+`report.json` on first open, served sandboxed, with its images inside it, so its scripts reach neither the hub nor the network (`GET
 /api/measure-now/report/<id>/report.html`; the file is found from the reading's own end event, never from the path).
 The control is in the web app only; the MCP app has no admin to send.
 
