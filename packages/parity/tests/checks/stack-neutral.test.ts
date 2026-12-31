@@ -67,7 +67,7 @@ const ALLOWED: Array<[file: string, text: RegExp, why: string]> = [
   ["engine/flows/shared.ts", /^\.vtex-/, "(e) product selectors"],
   ["engine/flows/simple.ts", /^\[data-deco=/, "(e) product card selector"],
   ["engine/flows/spa-navigation.ts", /data-deco-section|^x-deco-section$/, "(e) section markers"],
-  ["engine/login/mode.ts", /^x-vtex$/, "(e) platform login header"],
+  ["engine/platforms/vtex.ts", /./, "VTEX's adapter: where its signals belong"],
   ["engine/selectors.ts", /^\[data-deco=|^\.vtex-/, "(e) default selectors"],
   ["engine/variant.ts", /./, "the detector itself: it names the stack it found on the page"],
   ["qa/profiles.ts", /^(fresh-to-tanstack|io-to-faststore)$/, "profile ids: a contract"],
