@@ -273,6 +273,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A page loop card no longer stops while each refusal is about a new defect.** The router escalated a card at a
+  gate's second refusal even when the first finding was fixed and the second was another one. A PR was stopped by two
+  different, real security findings. Now `reviewer`, `security` and `qa` can return a blocker as
+  `{rule, file, what}` (or with an `id`), and `review-verdict` carries the `keys` of what was found. A second refusal
+  whose keys are all new gives the fixer another round, up to 4 refusals by one gate. The same finding twice still
+  escalates, however it is worded, and so does any refusal in plain text, as before. No model compares texts.
+* **A writer that finishes and reports `ok: false` (a fixer whose gate failed in its worktree) has its work pushed
+  as a `wip` commit to its branch**, as an unfinished dispatch already did. Before, it stayed in the checkout. A
+  container worker deleted it with the clone, and on any other machine the next round started without it. The
+  `agent-stop` event records the commit (`wip.sha`, `wip.pushed`).
 * **`parity gate` no longer blocks a change for an uncaught error the site already threw on another page.** A race in
   shared code lands on one page in the baseline and on another in the next capture, so a correct change could not
   pass. The cell now says where the baseline has it. A new exception and a section crash still block.

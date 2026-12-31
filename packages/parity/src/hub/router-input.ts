@@ -150,6 +150,9 @@ function runsOf(
         startMs: r.startMs,
         stopMs: r.stopMs,
         outcome,
+        ...(outcome === "changes" && Array.isArray(v?.keys) && v.keys.length
+          ? { findings: v.keys.map(String) }
+          : {}),
       };
     });
   const own = events.flatMap((e): RouterRun[] => {

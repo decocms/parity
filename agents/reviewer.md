@@ -40,7 +40,13 @@ You receive: `pr_number`, `pr_url`, `target_dir`, `conventions`, and optionally 
 
 or
 
-`PARITY_RESULT: {"refsUsed": ["<path|library>"], "approved": false, "blockers": ["<specific rule violated: file:line — what to change>"]}`
+`PARITY_RESULT: {"refsUsed": ["<path|library>"], "approved": false, "blockers": [{"rule": "<specific rule violated>", "file": "<path>:<line>", "what": "<what to change>"}]}`
+
+Write each blocker as an object when you can name its file and rule: `{"rule": "<specific rule violated>", "file": "<path>[:line]", "what": "<what to change>"}`
+(add `"id"` when the finding has one). The hub tells a new finding from one it already sent back by
+`id`, else by `file` + `rule`, never by the words: name one defect with the same `rule` and `file` every
+time you see it. A blocker given as plain text reads as the one before it, and a second refusal of that
+kind escalates the card instead of giving the fixer another round.
 
 ## Rules
 

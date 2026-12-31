@@ -360,6 +360,35 @@ describe("unfinished work", () => {
     expect(out.wip).toMatchObject({ pushed: false, sha: git(r.work, "rev-parse", "HEAD") });
     expect(out.wip?.problem).toMatch(/git push/);
   });
+  it("of an agent that finished and said it failed is pushed too, as a wip commit on its branch", async () => {
+    // A fixer whose gate failed in its worktree: its checkpoint commit is what the next round starts from.
+    const sdk = fakeSdk(async function* () {
+      yield INIT;
+      writeFileSync(join(r.work, "b.txt"), "b");
+      git(r.work, "add", "b.txt");
+      git(r.work, "commit", "-q", "-m", "wip(fixer): 7");
+      yield success({
+        result: 'PARITY_RESULT: {"ok": false, "gates": "fail", "signal": "gate red"}',
+      });
+    });
+    const out = await dispatch(r.input(), sdk.deps);
+    expect(out).toMatchObject({ status: "done", ok: false, wip: { pushed: true } });
+    expect(git(r.remote, "rev-parse", "fix/7-menu")).toBe(out.wip?.sha);
+    expect(git(r.remote, "log", "--format=%s", "fix/7-menu")).toBe("wip(fixer): 7\nfirst");
+    expect(r.events("agent-stop")[0]).toMatchObject({ ok: false, wip: { pushed: true } });
+  });
+  it("of an agent that said it succeeded, or said nothing, is the agent's own to push", async () => {
+    for (const result of ['PARITY_RESULT: {"ok": true}', "no verdict"]) {
+      const sdk = fakeSdk(async function* () {
+        yield INIT;
+        writeFileSync(join(r.work, "b.txt"), result);
+        yield success({ result });
+      });
+      const out = await dispatch(r.input(), sdk.deps);
+      expect(out.wip).toBeUndefined();
+    }
+    expect(remoteHas("fix/7-menu")).toBe(false);
+  });
   it("keeps nothing when nothing was changed", async () => {
     const out = await dispatch(r.input(), leaving({}));
     expect(out.wip).toEqual({ sha: null, pushed: false, left: [] });

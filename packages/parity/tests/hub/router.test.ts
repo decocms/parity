@@ -757,6 +757,72 @@ describe("what must hold", () => {
     expect(line(go({ cards, runs }))).toBe("park card C");
   });
 
+  describe("a gate that refuses again", () => {
+    const cards = [card("C", { pr: "9" })];
+    /** One round per refusal: the fixer writes, the build passes, the reviewer refuses with these findings. */
+    const rounds = (...said: Array<string[] | undefined>) =>
+      said.flatMap((findings, i) => [
+        run(`f${i}`, "fixer", i * 10 + 1, "ok", { cards: ["C"] }),
+        run(`b${i}`, "build", i * 10 + 3, "ok", { cards: ["C"] }),
+        run(`r${i}`, "reviewer", i * 10 + 5, "changes", {
+          cards: ["C"],
+          ...(findings ? { findings } : {}),
+        }),
+      ]);
+    const csrf = "src/server/account.ts|csrf";
+
+    it("escalates a second refusal for the same finding, however it was reworded", () => {
+      // The keys are what the parser made of `{file, rule}` or `{id}`: the words around them are not compared.
+      const same: Array<[string[], string[]]> = [
+        [[csrf], [csrf]],
+        [["id:SEC-1"], ["id:SEC-1"]],
+        [[csrf, "src/a.ts|xss"], [csrf]],
+        [[csrf], ["src/b.ts|cache", csrf]],
+      ];
+      expect(same).toHaveLength(4);
+      for (const [a, b] of same) {
+        expect(line(go({ cards, runs: rounds(a) }))).toBe("dispatch fixer [C] r0 #1");
+        const d = go({ cards, runs: rounds(a, b) });
+        expect(line(d)).toBe("park card C");
+        expect(d.do === "park" && d.question.question).toContain(
+          "reviewer asked for changes 2 times",
+        );
+      }
+    });
+
+    it("reads a refusal in free text, now or before, as the same finding", () => {
+      const free: Array<Array<string[] | undefined>> = [
+        [undefined, undefined],
+        [[csrf], undefined],
+        [undefined, [csrf]],
+        [[csrf], []],
+      ];
+      expect(free).toHaveLength(4);
+      for (const said of free)
+        expect(line(go({ cards, runs: rounds(...said) }))).toBe("park card C");
+    });
+
+    it("gives the fixer another round when every finding is new", () => {
+      const d = go({ cards, runs: rounds([csrf], ["src/server/order.ts|idor"]) });
+      expect(line(d)).toBe("dispatch fixer [C] r0 #1");
+      expect(d.facts).toMatchObject({ step: "reviewer", cycles: 2 });
+      // A third with new findings too, but one that brings back the first is a repeat.
+      expect(line(go({ cards, runs: rounds([csrf], ["x|a"], ["y|b"]) }))).toBe(
+        "dispatch fixer [C] r0 #1",
+      );
+      expect(line(go({ cards, runs: rounds([csrf], ["x|a"], [csrf]) }))).toBe("park card C");
+    });
+
+    it("ends at four refusals by one gate, each with new findings", () => {
+      const runs = rounds(["a|1"], ["b|2"], ["c|3"], ["d|4"]);
+      expect(line(go({ cards, runs: runs.slice(0, -3) }))).toBe("dispatch fixer [C] r0 #1");
+      const d = go({ cards, runs });
+      expect(line(d)).toBe("park card C");
+      expect(d.do === "park" && d.question.question).toContain("4 times, each for a new finding");
+      expect(d.facts).toMatchObject({ step: "reviewer", cycles: 4, cap: 4 });
+    });
+  });
+
   it("a retry of one card of a PR starts the count again for the runs its cards share", () => {
     const both = { cards: ["a", "b"] };
     const cards = [card("a", { pr: "7" }), card("b", { pr: "7" })];
@@ -1139,6 +1205,7 @@ describe("loadRouterInput", () => {
         id: "r1",
         card: "C-1",
         verdict: "changes",
+        keys: ["src/a.ts|csrf"],
       },
       { ts: iso(6), type: "budget-usage", used: 400 },
     ]);
@@ -1160,6 +1227,9 @@ describe("loadRouterInput", () => {
       ["reviewer", "changes"],
       ["file-findings", "ok"],
     ]);
+    // What the refusal named, for telling the next refusal's findings from these.
+    expect(state.runs[1]?.findings).toEqual(["src/a.ts|csrf"]);
+    expect(state.runs[0]?.findings).toBeUndefined();
     expect(results).toMatchObject({ reading: null, tokensUsed: 400 });
     expect(line(route(state, results))).toBe("dispatch fixer [C-1] r1 #1");
   });

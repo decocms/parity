@@ -256,7 +256,13 @@ inside `findings` and `blockers`; nothing goes around the line.
 
 or
 
-`PARITY_RESULT: {"refsUsed": ["<path|library>"], "approved": false, "verdict": "differs", "diffPixels": 1234, "findings": ["<type> — <element>: <what and by how much>"], "blockers": ["<file:line — what to change>"]}`
+`PARITY_RESULT: {"refsUsed": ["<path|library>"], "approved": false, "verdict": "differs", "diffPixels": 1234, "findings": ["<type> — <element>: <what and by how much>"], "blockers": [{"rule": "<type>", "file": "<path>:<line>", "what": "<what to change>"}]}`
+
+Write each blocker as an object when you can name its file and rule: `{"rule": "<type>", "file": "<path>[:line]", "what": "<what to change>"}`
+(add `"id"` when the finding has one). The hub tells a new finding from one it already sent back by
+`id`, else by `file` + `rule`, never by the words: name one defect with the same `rule` and `file` every
+time you see it. A blocker given as plain text reads as the one before it, and a second refusal of that
+kind escalates the card instead of giving the fixer another round.
 
 **On approval, add a `verification` object** (omit it on `differs`/`inconclusive`). It is the
 record the `hunter` reads to test only what you did not (`${CLAUDE_PLUGIN_ROOT}/agents/hunter.md`, "Verification
