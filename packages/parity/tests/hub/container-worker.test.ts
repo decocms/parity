@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   statSync,
@@ -14,10 +15,13 @@ import { type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join, relative } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { agentKitRoot } from "../../src/agent-kit.ts";
+import { shipBrief } from "../../src/hub/container-brief.ts";
 import {
   MAX_LINE,
   bindWorker,
   containerWorker,
+  grantLimits,
   ownerOf,
   removeOrphans,
   workerRefusal,
@@ -297,6 +301,20 @@ describe("the container worker", () => {
     expect(up.hits).toEqual([{ url: "/v1/messages?beta=true", key: CLAUDE.ANTHROPIC_API_KEY }]);
     const said = JSON.parse(readFileSync(join(r.path, "relay.json"), "utf8"));
     expect(said.status).toBe(200);
+    // A model the fixer's task may not call never left the hub, and the log names it beside what was spent.
+    expect(said.refused.status).toBe(403);
+    expect(said.refused.body).toContain("claude-opus-5-5");
+    const metered = readFileSync(join(r.dir, "events.jsonl"), "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l))
+      .filter((e) => e.type === "model-relay-usage");
+    expect(metered).toEqual([
+      expect.objectContaining({
+        ...{ id: task().id, agent: "fixer", calls: 1, refused: ["claude-opus-5-5"] },
+        maxUsd: 4,
+      }),
+    ]);
     const name = /--name (\S+)/.exec(calls())?.[1] as string;
     expect(calls()).toMatch(
       new RegExp(
@@ -546,6 +564,27 @@ describe("the container worker", () => {
  * A brief is built with the hub's paths, and a container has none of the hub's disk (#1009's review). Each agent a
  * loop dispatches gets its real brief, through the real entry, and checks inside that every path it names is there.
  */
+describe("what an agent's relay grant may do (#1025 review)", () => {
+  it("is the agent's model, its runner's and Claude Code's own, with a ceiling over the dispatch's", () => {
+    const agents = readdirSync(join(agentKitRoot(), "agents"))
+      .filter((f) => f.endsWith(".md"))
+      .map((f) => f.slice(0, -3));
+    // Every agent a task can run: a list that came out empty would check nothing.
+    expect(agents.length).toBeGreaterThanOrEqual(15);
+    for (const agent of agents) {
+      const g = grantLimits({ agent, maxBudgetUsd: 5 });
+      expect(g.maxUsd, agent).toBe(12);
+      expect(g.models, agent).toContain("haiku");
+      expect(
+        g.models.every((m) => /^(haiku|sonnet|opus|fable|claude-[\w-]+)$/.test(m)),
+        agent,
+      ).toBe(true);
+    }
+    // The fixer's runner and Claude Code's background calls are both Haiku: one entry.
+    expect(grantLimits({ agent: "fixer", maxBudgetUsd: 1 }).models).toEqual(["sonnet", "haiku"]);
+  });
+});
+
 describe("what a brief names reaches the container", () => {
   const PLAN = {
     url: "https://shop.example.com",
@@ -696,6 +735,41 @@ describe("what a brief names reaches the container", () => {
     writeFileSync(findings, JSON.stringify({ "F-1": { evidence: `${r.dir}/../.env` } }));
     await refused("");
     expect(calls()).not.toMatch(/^run /m);
+  }, 60_000);
+
+  it("never walks a root named with a last slash or a `..` back to it: it holds every worktree (#1030 review)", () => {
+    const m = migration();
+    const output = dirname(dirname(dirname(m.shot)));
+    const secrets = [join(r.dir, "worktrees", "other", ".env"), join(output, "other", ".env")];
+    for (const f of secrets) {
+      mkdirSync(dirname(f), { recursive: true });
+      writeFileSync(f, "SECRET=nope\n");
+    }
+    const findings = join(r.dir, "qa", "r1-x", "findings.json");
+    const brief = briefOf("fixer", m);
+    const shipped = (extra: string) => {
+      const out = shipBrief(`${brief}${extra}`, "fixer", r.dir);
+      if ("refused" in out) throw new Error(out.refused);
+      return Object.keys(out.files);
+    };
+    const base = shipped("");
+    // What the brief names on its own: the floor, so "no `.env`" below is not a walk over nothing.
+    expect(base.length).toBeGreaterThanOrEqual(3);
+    const lines = [r.dir, `${r.dir}/`, `${r.dir}/qa/../`, `${r.dir}/qa/..`, output, `${output}/`];
+    for (const line of lines) {
+      // In the brief, and in a file it names (a container writes some of those).
+      expect(shipped(`\nread: ${line}`), line).toEqual(base);
+      writeFileSync(findings, JSON.stringify({ "F-1": { evidence: m.shot, also: line } }));
+      expect(shipped(""), line).toEqual(base);
+      writeFileSync(findings, JSON.stringify({ "F-1": { evidence: m.shot } }));
+    }
+    // A folder named with its slash still goes in, at a path that is there in the container.
+    const folder = shipBrief(`${brief}\nread: ${r.dir}/qa/r1-x/`, "fixer", r.dir);
+    if ("refused" in folder) throw new Error(folder.refused);
+    expect(Object.keys(folder.files)).toContain(".parity/qa/r1-x/findings.json");
+    expect(folder.prompt).toMatch(/^read: \/parity-task\/\.parity\/qa\/r1-x$/m);
+    // And climbing out is still refused.
+    expect(shipBrief(`${brief}\nread: ${r.dir}/../.env`, "fixer", r.dir)).toHaveProperty("refused");
   }, 60_000);
 
   it("ships a path whose `..` stays inside `.parity/`, as the path it resolves to", async () => {

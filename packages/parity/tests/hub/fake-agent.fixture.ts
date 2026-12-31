@@ -61,17 +61,24 @@ export const fakeAgent =
       // A model call as Claude Code makes it, on what it was handed.
       const own = i.credential?.();
       const env = own && "env" in own ? own.env : {};
-      const res = await fetch(`${env.ANTHROPIC_BASE_URL}/v1/messages?beta=true`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${env.ANTHROPIC_AUTH_TOKEN}`,
-          "content-type": "application/json",
-        },
-        body: "{}",
-      });
+      // Its own model, then one its task may not call.
+      const call = (model: string) =>
+        fetch(`${env.ANTHROPIC_BASE_URL}/v1/messages?beta=true`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${env.ANTHROPIC_AUTH_TOKEN}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ model, max_tokens: 100 }),
+        });
+      const res = await call("claude-sonnet-5-5");
+      const other = await call("claude-opus-5-5");
       writeFileSync(
         join(state, "relay.json"),
-        JSON.stringify({ status: res.status, body: await res.text() }),
+        JSON.stringify({
+          ...{ status: res.status, body: await res.text() },
+          refused: { status: other.status, body: await other.text() },
+        }),
       );
       return end("done");
     }

@@ -1,15 +1,23 @@
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from "node:http";
 import { type AddressInfo, connect } from "node:net";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
+  type GrantLimits,
   MAX_GRANT_MS,
+  MAX_OPEN_CALLS,
+  MAX_OUTPUT_TOKENS,
   type Relay,
   inSubnet,
+  modelAllowed,
   startRelay,
   subnetAt,
+  usageCost,
 } from "../../src/hub/model-relay.ts";
 
 const KEY = `sk-ant-api03-${"k".repeat(40)}`;
+/** A fixer's grant: its model, its runner's, Claude Code's own. */
+const LIMITS: GrantLimits = { models: ["sonnet", "haiku"], maxUsd: 12 };
+const CALL = '{"model":"claude-sonnet-5-5","max_tokens":1000,"stream":false}';
 
 interface Hit {
   method?: string;
@@ -56,7 +64,7 @@ async function rig(answer: (req: IncomingMessage, res: ServerResponse) => void =
     upstream: up.url,
   });
   open.push(up.server, relay);
-  return { up, relay, ...relay.issue(60_000) };
+  return { up, relay, ...relay.issue(60_000, LIMITS) };
 }
 
 function ok(_: IncomingMessage, res: ServerResponse) {
@@ -79,8 +87,36 @@ const post = (url: string, token: string, init: RequestInit = {}) =>
       "anthropic-beta": "a-beta,another-beta",
       ...(init.headers as Record<string, string>),
     },
-    body: init.body ?? '{"stream":false}',
+    body: init.body ?? CALL,
   });
+
+/** The meter charges a call once its answer has gone out: a beat after the client read its end. */
+const settle = () => new Promise((done) => setTimeout(done, 20));
+
+/** One request as its bytes, over a socket: the status line the relay answers. */
+async function raw(url: string, method: string, target: string, token: string): Promise<number> {
+  const { hostname, port } = new URL(url);
+  const socket = connect(Number(port), hostname);
+  await new Promise((done) => socket.once("connect", done));
+  socket.write(
+    `${method} ${target} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer ${token}\r\ncontent-type: application/json\r\ncontent-length: ${CALL.length}\r\nconnection: close\r\n\r\n${CALL}`,
+  );
+  let head = "";
+  for await (const c of socket) {
+    head += c;
+    if (head.includes("\r\n")) break;
+  }
+  socket.destroy();
+  return Number(/^HTTP\/1\.1 (\d{3})/.exec(head)?.[1]);
+}
+
+/** An answer as the API streams it: `message_start` with the input side, `message_delta` with the output so far. */
+const sse = (usage: { input: number; output: number }, model = "claude-sonnet-5-5") => [
+  `event: message_start\ndata: ${JSON.stringify({ type: "message_start", message: { model, usage: { input_tokens: usage.input, output_tokens: 1 } } })}\n\n`,
+  `event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}\n\n`,
+  `event: message_delta\ndata: ${JSON.stringify({ type: "message_delta", usage: { output_tokens: usage.output } })}\n\n`,
+  'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+];
 
 describe("the model relay", () => {
   it("forwards a model call with its own key, and none of the credentials the client sent", async () => {
@@ -98,7 +134,7 @@ describe("the model relay", () => {
     expect(up.hits).toHaveLength(1);
     const [hit] = up.hits as [Hit];
     expect(hit).toMatchObject({ method: "POST", url: "/v1/messages?beta=true" });
-    expect(hit.body).toBe('{"stream":false}');
+    expect(hit.body).toBe(CALL);
     expect(hit.headers["x-api-key"]).toBe(KEY);
     for (const h of ["authorization", "cookie", "proxy-authorization"])
       expect(hit.headers[h], h).toBeUndefined();
@@ -128,7 +164,7 @@ describe("the model relay", () => {
   it("refuses a wrong, a revoked, an expired and another task's token, and nothing reaches the API", async () => {
     const { up, relay, revoke } = await rig();
     const other = await rig();
-    const late = relay.issue(1);
+    const late = relay.issue(1, LIMITS);
     await new Promise((done) => setTimeout(done, 10));
     const tries: Array<[string, string]> = [
       ["wrong", "not-a-token"],
@@ -136,7 +172,7 @@ describe("the model relay", () => {
       ["another task's", other.token],
       ["expired", late.token],
     ];
-    const valid = relay.issue(60_000);
+    const valid = relay.issue(60_000, LIMITS);
     valid.revoke();
     tries.push(["revoked", valid.token]);
     expect(tries).toHaveLength(5);
@@ -153,7 +189,7 @@ describe("the model relay", () => {
   it("lives no longer than its cap, whatever its task asked for", async () => {
     const { up, relay } = await rig();
     const t0 = Date.now();
-    const { token } = relay.issue(Number.POSITIVE_INFINITY);
+    const { token } = relay.issue(Number.POSITIVE_INFINITY, LIMITS);
     vi.spyOn(Date, "now").mockReturnValue(t0 + MAX_GRANT_MS + 1);
     expect((await post(relay.url, token)).status).toBe(401);
     expect(up.hits).toEqual([]);
@@ -166,12 +202,10 @@ describe("the model relay", () => {
       ["GET", "/v1/models"],
       ["POST", "/v1/files"],
       ["POST", "/v1/messages/batches"],
-      ["POST", "/v1/messages/../complete"],
       ["POST", "/api/oauth/claude_cli/create_api_key"],
-      ["POST", "//example.com/v1/messages"],
       ["DELETE", "/v1/messages"],
     ];
-    expect(tries).toHaveLength(8);
+    expect(tries).toHaveLength(6);
     for (const [method, path] of tries) {
       const res = await fetch(`${relay.url}${path}`, {
         method,
@@ -186,6 +220,21 @@ describe("the model relay", () => {
       headers: { authorization: `Bearer ${token}` },
     });
     expect(hello.status).toBe(200);
+    expect(up.hits).toEqual([]);
+  });
+
+  it("normalises a raw request line itself: a dot segment, an encoded one or a host never reach another route", async () => {
+    const { up, relay, token } = await rig();
+    // As the client sent them: `fetch` would resolve the dot segments before they left, and test nothing here.
+    const lines = [
+      "/v1/messages/../files",
+      "/v1/messages/%2e%2e/files",
+      "/v1/messages%2F..%2Ffiles",
+      "/v1/messages/../complete",
+      "//example.com/v1/messages",
+    ];
+    expect(lines).toHaveLength(5);
+    for (const line of lines) expect(await raw(relay.url, "POST", line, token), line).toBe(404);
     expect(up.hits).toEqual([]);
   });
 
@@ -221,7 +270,7 @@ describe("the model relay", () => {
       upstream: "http://127.0.0.1:9",
     });
     open.push(dead);
-    const res = await post(dead.url, dead.issue(60_000).token);
+    const res = await post(dead.url, dead.issue(60_000, LIMITS).token);
     expect(res.status).toBe(502);
     expect(await res.text()).not.toMatch(new RegExp(`${KEY}|127\\.0\\.0\\.1:9`));
   });
@@ -242,7 +291,10 @@ describe("the model relay", () => {
       });
     });
     const stop = new AbortController();
-    const res = await post(relay.url, token, { signal: stop.signal, body: '{"stream":true}' });
+    const res = await post(relay.url, token, {
+      signal: stop.signal,
+      body: CALL.replace("false", "true"),
+    });
     expect(res.headers.get("content-type")).toBe("text/event-stream");
     const reader = res.body?.getReader();
     const first = await reader?.read();
@@ -262,19 +314,228 @@ describe("the model relay", () => {
       upstream: up.url,
     });
     open.push(up.server, relay);
-    await expect(post(relay.url, relay.issue(60_000).token)).rejects.toThrow();
+    await expect(post(relay.url, relay.issue(60_000, LIMITS).token)).rejects.toThrow();
     expect(up.hits).toEqual([]);
   });
 });
 
+describe("what a grant may spend (#1025 review)", () => {
+  // The test setup mocks the provider; these two are its own, as the dispatch reads them.
+  let LIMIT_TEXT: RegExp;
+  let DEAD_TEXT: RegExp;
+  beforeAll(async () => {
+    ({ LIMIT_TEXT, DEAD_TEXT } = await vi.importActual<
+      typeof import("../../src/llm/providers/claude-agent-sdk.ts")
+    >("../../src/llm/providers/claude-agent-sdk.ts"));
+  });
+  it("refuses a model the task's agent may not call, names it, and nothing reaches the API", async () => {
+    const { up, relay, token, spent } = await rig();
+    for (const model of ["claude-opus-5-5", "claude-fable-5-2", ""]) {
+      const res = await post(relay.url, token, {
+        body: JSON.stringify({ model, max_tokens: 10 }),
+      });
+      expect(res.status, model).toBe(403);
+      expect(res.headers.get("x-should-retry")).toBe("false");
+      const said = await res.text();
+      expect(said).toContain(model || "(none)");
+      // The dispatch must read it as a failure, never as the account's usage limit or a dead login.
+      expect(said).not.toMatch(LIMIT_TEXT);
+      expect(said).not.toMatch(DEAD_TEXT);
+    }
+    expect(up.hits).toEqual([]);
+    expect(spent().refused).toEqual(["claude-opus-5-5", "claude-fable-5-2", "(none)"]);
+    // What it may call passes: its own family, at any version and date.
+    for (const model of ["claude-sonnet-5-5", "claude-haiku-5-5-20261101"])
+      expect((await post(relay.url, token, { body: JSON.stringify({ model }) })).status).toBe(200);
+  });
+
+  it("tells a family alias from an id", () => {
+    expect(modelAllowed("claude-sonnet-5-6", ["sonnet"])).toBe(true);
+    expect(modelAllowed("claude-sonnet-5-5-20261101", ["claude-sonnet-5-5"])).toBe(true);
+    expect(modelAllowed("claude-sonnet-5-6", ["claude-sonnet-5-5"])).toBe(false);
+    expect(modelAllowed("claude-opus-5-5", ["sonnet", "haiku"])).toBe(false);
+    expect(modelAllowed("sonnet", ["sonnet"])).toBe(false);
+    expect(modelAllowed("x-claude-sonnet-5", ["sonnet"])).toBe(false);
+  });
+
+  it("clamps max_tokens, and a thinking budget with it", async () => {
+    const { up, relay, token } = await rig();
+    const body = {
+      model: "claude-sonnet-5-5",
+      max_tokens: 10 ** 6,
+      thinking: { budget_tokens: 10 ** 6 },
+    };
+    expect((await post(relay.url, token, { body: JSON.stringify(body) })).status).toBe(200);
+    const sent = JSON.parse((up.hits[0] as Hit).body);
+    expect(sent.max_tokens).toBe(MAX_OUTPUT_TOKENS);
+    expect(sent.thinking.budget_tokens).toBeLessThan(MAX_OUTPUT_TOKENS);
+    // Under the cap the request goes as it came, byte for byte.
+    await post(relay.url, token);
+    expect((up.hits[1] as Hit).body).toBe(CALL);
+  });
+
+  it("meters a JSON answer and a streamed one, and ends the grant once its budget is spent", async () => {
+    let stream = false;
+    const { up, relay, token, spent } = await rig((_, res) => {
+      if (stream) {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        for (const e of sse({ input: 100_000, output: 100_000 })) res.write(e);
+        return void res.end();
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          model: "claude-sonnet-5-5",
+          usage: { input_tokens: 1_000_000, output_tokens: 0 },
+        }),
+      );
+    });
+    // $2 a million in, $10 a million out (prices.ts).
+    expect((await post(relay.url, token)).status).toBe(200);
+    await settle();
+    expect(spent()).toMatchObject({ calls: 1, bounded: 0 });
+    expect(spent().usd).toBeCloseTo(2, 6);
+    stream = true;
+    const res = await post(relay.url, token, { body: CALL.replace("false", "true") });
+    expect(await res.text()).toContain("message_stop");
+    await settle();
+    expect(spent().usd).toBeCloseTo(2 + 0.2 + 1, 6);
+    expect(spent().models["claude-sonnet-5-5"]).toEqual({
+      ...{ input: 1_100_000, output: 100_000, cacheRead: 0, cacheWrite: 0 },
+    });
+    // 12 is the grant's: past it, every call is refused before it leaves.
+    stream = false;
+    for (let i = 0; i < 5; i++) await (await post(relay.url, token)).text();
+    await settle();
+    expect(spent().usd).toBeGreaterThanOrEqual(LIMITS.maxUsd);
+    const hits = up.hits.length;
+    const over = await post(relay.url, token);
+    expect(over.status).toBe(403);
+    const said = await over.text();
+    expect(said).toMatch(/ended this task's grant/);
+    expect(said).not.toMatch(LIMIT_TEXT);
+    expect(said).not.toMatch(DEAD_TEXT);
+    expect(up.hits).toHaveLength(hits);
+    expect(spent().spentOut).toBe(true);
+  });
+
+  it("passes a stream it cannot read through as it came, and charges it its bound", async () => {
+    const chunks = ['event: message_start\ndata: {not json, "message_start"\n\n', "data: tail\n\n"];
+    let next: () => void = () => {};
+    const { relay, token, spent } = await rig((_, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(chunks[0]);
+      next = () => res.end(chunks[1]);
+    });
+    const body = CALL.replace("false", "true");
+    const res = await post(relay.url, token, { body });
+    const reader = res.body?.getReader() as ReadableStreamDefaultReader<Uint8Array>;
+    // The first chunk arrives before the API sent the second: nothing waits on the meter.
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe(chunks[0]);
+    next();
+    let rest = "";
+    for (let r = await reader.read(); !r.done; r = await reader.read())
+      rest += new TextDecoder().decode(r.value);
+    expect(rest).toBe(chunks[1]);
+    await settle();
+    // Every byte of the request in, all of max_tokens out: never zero.
+    expect(spent()).toMatchObject({ calls: 1, bounded: 1 });
+    expect(spent().usd).toBeCloseTo((body.length * 2 + 1000 * 10) / 1e6, 9);
+  });
+
+  it("charges a stream cut before its message_delta all of max_tokens out", async () => {
+    const { relay, token, spent } = await rig((_, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(
+        (sse({ input: 10, output: 5 })[0] as string) + (sse({ input: 0, output: 0 })[1] as string),
+      );
+    });
+    await (await post(relay.url, token, { body: CALL.replace("false", "true") })).text();
+    await settle();
+    expect(spent().models["claude-sonnet-5-5"]).toMatchObject({ input: 10, output: 1000 });
+  });
+
+  it("holds how many calls a grant has open, as each is charged only when it ends", async () => {
+    const held: ServerResponse[] = [];
+    const { up, relay, token, spent } = await rig((_, res) => void held.push(res));
+    const calls = Array.from({ length: MAX_OPEN_CALLS }, () => post(relay.url, token));
+    await vi.waitFor(() => expect(held).toHaveLength(MAX_OPEN_CALLS));
+    const over = await post(relay.url, token);
+    expect(over.status).toBe(429);
+    expect(over.headers.get("x-should-retry")).toBe("true");
+    expect(up.hits).toHaveLength(MAX_OPEN_CALLS);
+    // Another task's grant is not held by this one's.
+    const other = post(relay.url, relay.issue(60_000, LIMITS).token);
+    await vi.waitFor(() => expect(held).toHaveLength(MAX_OPEN_CALLS + 1));
+    for (const res of held.splice(0)) ok({} as IncomingMessage, res);
+    await Promise.all([...calls, other]);
+    await settle();
+    expect(spent().calls).toBe(MAX_OPEN_CALLS);
+    const again = post(relay.url, token);
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    ok({} as IncomingMessage, held[0] as ServerResponse);
+    expect((await again).status).toBe(200);
+  });
+
+  it("charges a call its client left before the answer began, and not one the API never took", async () => {
+    const { up, relay, token, spent } = await rig(() => {});
+    const stop = new AbortController();
+    const call = post(relay.url, token, { signal: stop.signal }).catch(() => null);
+    await vi.waitFor(() => expect(up.hits).toHaveLength(1));
+    stop.abort();
+    await call;
+    await vi.waitFor(() => expect(spent()).toMatchObject({ calls: 1, bounded: 1 }));
+    expect(spent().usd).toBeGreaterThan(0);
+    up.server.closeAllConnections();
+    await new Promise((done) => up.server.close(done));
+    expect((await post(relay.url, token)).status).toBe(502);
+    expect(spent().calls).toBe(1);
+  });
+
+  it("prices a model with no price at the dearest rate, never at zero", () => {
+    const unknown = usageCost("claude-sonnet-9", { input_tokens: 1e6, output_tokens: 1e6 });
+    expect(unknown.priced).toBe(false);
+    expect(unknown.usd).toBe(8 + 40);
+    const known = usageCost("claude-sonnet-5-5-20261101", { input_tokens: 1e6 });
+    expect(known).toEqual({ usd: 2, priced: true });
+    // A cache write with no split is all 1-hour, the higher rate.
+    expect(usageCost("claude-sonnet-5-5", { cache_creation_input_tokens: 1e6 }).usd).toBe(4);
+  });
+});
+
 describe("the hub's side of the relay", () => {
+  it("reads no more of an upstream error than it passes on", async () => {
+    let wrote = 0;
+    let closed: () => void = () => {};
+    const gone = new Promise<void>((done) => {
+      closed = done;
+    });
+    const { relay, token } = await rig((_, res) => {
+      res.writeHead(500, { "content-type": "text/plain" });
+      // Never ends: a relay that reads it whole never answers.
+      const pump = () => {
+        while (res.write("x".repeat(64 << 10))) wrote += 64 << 10;
+      };
+      res.on("drain", pump);
+      res.once("close", closed);
+      pump();
+    });
+    const res = await post(relay.url, token);
+    expect(res.status).toBe(500);
+    expect((await res.text()).length).toBe(64 << 10);
+    await expect(
+      Promise.race([gone.then(() => "closed"), new Promise((d) => setTimeout(d, 5000, "open"))]),
+    ).resolves.toBe("closed");
+    expect(wrote).toBeLessThan(64 << 20);
+  });
+
   it("cuts a long error only after the key is out of it", async () => {
     const at = (64 << 10) - 10;
     const { relay, token } = await rig((_, res) => {
       res.writeHead(400, { "content-type": "text/plain" });
       res.end(`${"x".repeat(at)}${KEY}`);
     });
-    const body = await (await post(relay.url, token, { body: "{}" })).text();
+    const body = await (await post(relay.url, token)).text();
     expect(body.length).toBeGreaterThan(at - 1);
     expect(body).not.toContain("sk-ant");
   });
@@ -285,8 +546,8 @@ describe("the hub's side of the relay", () => {
       ...{ host: "127.0.0.1", allow: () => true, apiKey: KEY, upstream: `${up.url}/anthropic/` },
     });
     open.push(up.server, relay);
-    const { token } = relay.issue(60_000);
-    expect((await post(relay.url, token, { body: "{}" })).status).toBe(200);
+    const { token } = relay.issue(60_000, LIMITS);
+    expect((await post(relay.url, token)).status).toBe(200);
     expect(up.hits.map((h) => h.url)).toEqual(["/anthropic/v1/messages?beta=true"]);
   });
 
@@ -301,7 +562,7 @@ describe("the hub's side of the relay", () => {
     await new Promise((done) => setTimeout(done, 100));
     socket.destroy();
     await new Promise((done) => setTimeout(done, 100));
-    expect((await post(relay.url, token, { body: "{}" })).status).toBe(200);
+    expect((await post(relay.url, token)).status).toBe(200);
   });
 });
 

@@ -106,7 +106,9 @@ export function shipBrief(
       const r = roots.find((x) => x.hub === root) as (typeof roots)[number];
       // A container writes files the hub sends on: `<.parity>/../.env` in one would be read here and shipped. A `..`
       // that stays inside is the path it resolves to, and the container is given that one: it is what is shipped.
-      const path = join(r.hub, rest);
+      // `resolve`, not `join`: `join` keeps a last slash, and `<.parity>/` (or `<.parity>/qa/../`) is then not the
+      // root the walk below refuses, so every worktree's files went in. A folder named with its slash still ships.
+      const path = resolve(r.hub, `.${rest}`);
       if (!under(r.hub, path)) {
         outside ||= `${root}${rest}`;
         return `${HERE}/${r.at}${rest}`;

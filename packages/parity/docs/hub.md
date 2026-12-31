@@ -1027,8 +1027,28 @@ container without capabilities gives neither. So the key does not go into the co
   Claude Code's gateway documentation allows a subscription through a gateway only when the client holds the login
   and the gateway passes its `Authorization` on, which would put the login in the container. A relay that added the
   login's headers itself would be posing as Claude Code.
-- Usage: the relay reports none. The figures the budgets read are the dispatch's own, from inside the container, as
-  before: the relay cannot tell what they would be worth as a check.
+- **What a token may spend (#1025's review).** The scrub is off in a container, so the token is in every process
+  the agent starts: its shell, an install script, a gate. The dispatch's `maxBudgetUsd` is kept by a process that
+  shell sits next to, so the relay holds each grant to its task by itself:
+  - **Models.** A `POST /v1/messages` passes only for the agent's `model:`, its runner's (when it has the `Agent`
+    tool), and `haiku`, which Claude Code calls for its own background work (session titles, among others). An
+    alias (`sonnet`) stands for its family, since Claude Code resolves it to an id; an id passes at any date. Any
+    other model is a 403 that names it, and nothing reaches the API. An agent with no `model:` is refused a container.
+    `count_tokens` costs nothing and is not checked.
+  - **`max_tokens`** is clamped to 64,000, and a thinking budget under it. A request over 64 MB is a 413, and a 17th model call open at once a 429 that says to try again.
+  - **Spend.** The relay reads `usage` from a JSON answer, and from `message_start` and `message_delta` in a stream,
+    on the side: each chunk goes on before it is read, and a chunk it cannot read never holds the answer. It prices
+    by `src/llm/prices.ts`, over and never under: a model with no price, or a prompt past its table's rates, at the
+    dearest rate there; a cache write with no split as 1-hour. A call whose usage it could not read (a stream cut, a
+    body it could not parse) is charged its bound: every byte of the request as an input token and all of
+    `max_tokens` out; a stream cut before its `message_delta`, all of `max_tokens` out. The grant's ceiling is
+    `2 × maxBudgetUsd + $2`: the dispatch checks its own budget after each call, so in a normal run it stops first.
+    Past the ceiling every call is a 403 (`x-should-retry: false`) whose text says the grant ended, which the dispatch
+    reports as a failure, not as the account's usage limit.
+  - **What it metered** goes to one `model-relay-usage` event when the task ends (`id` is the dispatch's, with
+    `agent`, `calls`, `usd`, `maxUsd`, tokens by model, `bounded`, `unpriced`, `refused`, `spentOut`). The budgets
+    still read the dispatch's own usage line, so nothing is counted twice; a relay figure well over that line's, for
+    the same `id`, is spend that went past the dispatch.
 
 **What a container gets.** The image is the hub's own build (`docker build -t parity-worker:<tag> -f
 packages/parity/Dockerfile.worker .`): a container whose parity is another version fails its task and says so.

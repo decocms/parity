@@ -23,13 +23,22 @@ import { mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { emitEvent } from "../events.ts";
 import { CLAIM_RENEW_MS } from "../migrate/plan.ts";
 import { getPackageVersion } from "../util/version.ts";
 import { GOLDEN_AT, type Shipment, shipBrief } from "./container-brief.ts";
 import { readJson } from "./data.ts";
 import { alive, claimLock, newRec, releaseLock, startOf } from "./dir-lock.ts";
 import { git, remoteDefault, targetBranch } from "./dispatch-git.ts";
-import { ANTHROPIC_API, type Relay, inSubnet, startRelay, subnetAt } from "./model-relay.ts";
+import { loadAgent } from "./dispatch.ts";
+import {
+  ANTHROPIC_API,
+  type GrantLimits,
+  type Relay,
+  inSubnet,
+  startRelay,
+  subnetAt,
+} from "./model-relay.ts";
 import { NoGitAccess, gitChildEnv } from "./org-git.ts";
 import { LINE, type TaskInput, type TaskOutput, takeBack } from "./worker-task.ts";
 import {
@@ -237,6 +246,36 @@ async function createNetwork(
 }
 
 /**
+ * What an agent's relay grant may do (#1025's review): the token is in every process of its container, so the
+ * relay, not only the dispatch inside, holds the task to its models and its money.
+ *
+ * Models: the agent's `model:`, its runner's when it has the `Agent` tool (the dispatch's only subagent), and
+ * `haiku`, which Claude Code itself calls for its background work, session titles among it, on the first-party
+ * API (code.claude.com/docs/en/env-vars, `ANTHROPIC_DEFAULT_HAIKU_MODEL`). An alias stands for its family, as
+ * Claude Code resolves it to an id the hub cannot know in advance. An agent with no `model:` runs on Claude Code's
+ * default, which the hub cannot name either: refused, not let through on any model.
+ *
+ * Spend: twice the dispatch's own `maxBudgetUsd`, and $2 over. Claude Code checks its budget after each call, so it
+ * overshoots by the last one (or a few, with its runner's in parallel), and the relay charges an unread call its
+ * bound and an unknown price the dearest. The dispatch's limit ends a normal run first; this one ends the rest.
+ */
+export function grantLimits(job: { agent: string; maxBudgetUsd: number }): GrantLimits {
+  const def = loadAgent(job.agent);
+  const runner = def.tools.includes("Agent") ? loadAgent("runner") : null;
+  const own = [def, ...(runner ? [runner] : [])].map((a, i) => {
+    if (!a.model)
+      throw new Error(
+        `the agent ${i ? "runner" : job.agent} names no model, so its relay cannot tell which models its task may call`,
+      );
+    return a.model.replace(/\[.*\]$/, "");
+  });
+  return {
+    models: [...new Set([...own, "haiku"])],
+    maxUsd: 2 * job.maxBudgetUsd + 2,
+  };
+}
+
+/**
  * The relay of one network: it listens on the network's gateway, which is this machine's address on it, and takes a
  * connection only from inside its subnet. The hub never listens on every address.
  */
@@ -272,7 +311,8 @@ export async function relayPreflight(image: string, docker = "docker"): Promise<
   let relay: Relay | undefined;
   try {
     relay = await relayOn(net, { apiKey: "probe", upstream: "http://127.0.0.1:9" });
-    const { token } = relay.issue(60_000);
+    // A probe's grant: it calls `/api/hello`, which spends nothing; no model passes.
+    const { token } = relay.issue(60_000, { models: [], maxUsd: 0 });
     const probe = `fetch(process.argv[1],{method:"HEAD",headers:{authorization:"Bearer "+process.argv[2]}}).then(r=>{console.log("relay answered "+r.status);process.exit(r.status===200?0:4)},e=>{console.log(String(e.cause?.code||e.message));process.exit(5)})`;
     const r = await run(docker, [
       ...["run", "--rm", "--log-driver", "none", "--network", name],
@@ -353,6 +393,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
     bundle?: Buffer[];
     ship?: Shipment;
     key?: { apiKey: string; upstream: string };
+    limits?: GrantLimits;
   }> {
     const base = targetBranch(dir) ?? (await remoteDefault(repoDir, "origin"));
     if (!base) throw new Error("origin's default branch cannot be read, so there is no base");
@@ -402,6 +443,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
     // Read here, and kept here: the container gets the relay's address and a token (`inContainer`).
     const key = modelKey(o.credential);
     if ("error" in key) throw new Error(key.error);
+    const limits = grantLimits(t.job);
     // Before any credential is read: a brief the container cannot follow is refused, not sent half-blind.
     const ship = shipBrief(t.job.prompt, t.job.agent, dir);
     if ("refused" in ship) throw new Error(`not sent to a container: ${ship.refused}`);
@@ -449,6 +491,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
       ],
       ship,
       key,
+      limits,
     };
   }
 
@@ -458,7 +501,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
     beat: () => void,
     started: () => void,
   ): Promise<TaskResult> {
-    const { input, bundle, ship, key } = await inputOf(t);
+    const { input, bundle, ship, key, limits } = await inputOf(t);
     const name = `parity-worker-${ownerOf(dir)}-${randomBytes(4).toString("hex")}`;
     const labels = [`${OWNER}=${ownerOf(dir)}`, `${PID}=${me.pid}`, `${STARTED}=${me.started}`];
     const ttl = o.maxTaskMs ?? TASK_MAX_MS;
@@ -467,8 +510,21 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
     if ("error" in net) throw new Error(net.error);
     let relay: Relay | undefined;
     let revoke = () => {};
+    let spent: (() => ReturnType<ReturnType<Relay["issue"]>["spent"]>) | undefined;
     const release = async () => {
       revoke();
+      // What the relay metered: a dispatch's own usage line is what the budgets count, and this is not added to it.
+      // Read beside that line (same `id`), a gap between the two is spend that went past the dispatch.
+      const s = spent?.();
+      spent = undefined;
+      if (s && (s.calls || s.refused.length))
+        emitEvent(dir, "model-relay-usage", {
+          id: t.id,
+          agent: "agent" in t.job ? t.job.agent : undefined,
+          ...s,
+          usd: Math.round(s.usd * 1e4) / 1e4,
+          maxUsd: limits?.maxUsd,
+        });
       await relay?.close();
       await run(docker, ["network", "rm", name]);
     };
@@ -476,8 +532,9 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
     try {
       if (key) {
         relay = await relayOn(net, key);
-        const grant = relay.issue(ttl);
+        const grant = relay.issue(ttl, limits as GrantLimits);
         revoke = grant.revoke;
+        spent = grant.spent;
         input.claude = { ANTHROPIC_BASE_URL: relay.url, ANTHROPIC_AUTH_TOKEN: grant.token };
       }
       input.ttlMs = ttl;

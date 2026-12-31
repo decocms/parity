@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The model relay holds each container task to its models and its money (#1025's review).** The relay's token is
+  in every process of an agent's container, so a shell could have called any model with no limit. Now a grant passes
+  only the agent's model, its runner's and Claude Code's background Haiku, clamps `max_tokens` to 64,000, and meters
+  `usage` from JSON and streamed answers without holding a byte back. Past `2 × maxBudgetUsd + $2` it refuses with a
+  clear 403. A model with no price is charged the dearest rate, and an unread answer its bound, never zero. A grant
+  has at most 16 calls open at once, since each is charged when it ends. What a
+  task's relay metered and refused goes to a `model-relay-usage` event, beside (never added to) the dispatch's usage.
+  An upstream error is read only as far as it is passed on. See `docs/hub.md`, "The model relay".
+
 * **The hub records parity's feedback signals itself (#606).** At the end of a page loop and of the run loop it
   reads `events.jsonl` and records, through `parity feedback record`'s code and once per cause, what that log
   proves: a gate that refused every attempt at a card for the same reason, a pass and a refusal on one commit,
