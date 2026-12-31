@@ -30,9 +30,27 @@ export function result(text) {
   return {};
 }
 
+// A blocker as text, and the key that names its finding apart from the words: its `id`, else its file and
+// rule. The line is dropped from the file: a fix above it moves it, and it is still the same finding.
+// A plain string has no key, so it can only be read as the finding it was before (`keys` in `verdictOf`).
+function blocker(x) {
+  if (typeof x === "string") return x ? { text: x } : undefined;
+  if (!x || typeof x !== "object") return undefined;
+  const id = str(x.id)?.trim();
+  const file = str(x.file)
+    ?.trim()
+    .replace(/:\d+(:\d+)?$/, "");
+  const rule = str(x.rule)?.trim().toLowerCase();
+  const text = [str(x.rule), str(x.file), str(x.what)].filter(Boolean).join(" — ") || id;
+  if (!text) return undefined;
+  return { text, key: id ? `id:${id}` : file && rule ? `${file}|${rule}` : undefined };
+}
+
 // A gate's own decision, from its PARITY_RESULT: `approved` (reviewer, security, qa) with the
 // blockers, else the findings, as reasons. No `approved` = no verdict: a gate that died on an API
 // error or answered in counts only (card-reviewer) judged nothing, and nothing is written for it.
+// `keys` only when EVERY reason has one: a refusal that is partly free text may repeat the last one,
+// and the router reads it as a repeat (`router.ts`, MAX_JUDGE_REFUSALS).
 export function verdictOf(text) {
   const lines = String(text ?? "").split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -41,8 +59,15 @@ export function verdictOf(text) {
     try {
       const r = JSON.parse(m[1]);
       if (typeof r.approved !== "boolean") return undefined;
-      const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x).slice(0, 8).map((x) => brief(x, 200)) : []);
-      return { approved: r.approved, reasons: list(r.blockers).length ? list(r.blockers) : list(r.findings), detail: str(r.verdict) ? brief(r.verdict, 40) : undefined };
+      const list = (v) => (Array.isArray(v) ? v.map(blocker).filter(Boolean) : []);
+      const all = list(r.blockers).length ? list(r.blockers) : list(r.findings);
+      const keyed = all.length > 0 && all.every((b) => b.key);
+      return {
+        approved: r.approved,
+        reasons: all.slice(0, 8).map((b) => brief(b.text, 200)),
+        detail: str(r.verdict) ? brief(r.verdict, 40) : undefined,
+        ...(keyed ? { keys: [...new Set(all.map((b) => brief(b.key, 200)))] } : {}),
+      };
     } catch {
       return undefined;
     }

@@ -30,8 +30,15 @@ import type { QueueCard, RouteStep } from "./queue.ts";
 
 /** SKILL.md "Reading a subagent reply": re-dispatch once, then stop guessing. Also bounds a command that could not run. */
 const MAX_ATTEMPTS = 2;
-/** triage-fix.md, gates 3 / 3b / 3c: "max 2 cycles, then it escalates". Read as: one gate judges a card at most twice. */
+/**
+ * triage-fix.md, gates 3 / 3b / 3c: "max 2 cycles, then it escalates". Read as: the second refusal of a
+ * card by one gate escalates it, unless every finding in it is new (`newFindings`). The cycle is meant to
+ * stop a fixer that cannot fix what it was told; a judge that finds a second, real defect once the first
+ * is fixed is the loop working, and one PR was stopped by exactly that.
+ */
 const MAX_GATE_CYCLES = 2;
+/** Refusals by one gate of one card, however new each one's findings: the loop ends whatever a judge says. */
+const MAX_JUDGE_REFUSALS = 4;
 /** triage-fix.md, merge mode: "up to 5 per round". */
 const MAX_CARDS_PER_ROUND = 5;
 /** Issues of the measurement in one sentence, and in one decision's facts. The rest are counted. */
@@ -78,6 +85,11 @@ export interface RouterRun {
   outcome?: "ok" | "changes" | "inconclusive" | "failed" | "lost" | "unreported";
   /** `route-check` only: the steps the policy floor still wants. */
   missing?: string[];
+  /**
+   * A refusal only: the keys of what it found (an id, or a file and rule), when the judge named every one.
+   * Absent = free text, which cannot be told apart from the refusal before it.
+   */
+  findings?: string[];
 }
 
 export interface RouterCard extends QueueCard {
@@ -184,6 +196,21 @@ export function sorted<T>(xs: T[], ...keys: Array<(x: T) => string | number>): T
     }
     return 0;
   });
+}
+
+/**
+ * Is the newest of these refusals (in order) about findings none of the earlier ones named? Only from the keys
+ * the judges gave: a refusal without them, the newest or an earlier one, is read as the same finding again,
+ * which is what the cycle count did before there were keys. No model compares the words: two wordings of one
+ * defect would read as new, and the loop would spend its rounds on it.
+ */
+function newFindings(refusals: RouterRun[]): boolean {
+  const last = refusals.at(-1);
+  if (!last?.findings?.length) return false;
+  const before = refusals.slice(0, -1);
+  if (before.some((r) => !r.findings?.length)) return false;
+  const seen = new Set(before.flatMap((r) => r.findings ?? []));
+  return last.findings.every((f) => !seen.has(f));
 }
 
 /** A card names a path or a page kind; with neither, the pages that show its component own it. */
@@ -604,13 +631,17 @@ export function route(state: RouterState, results: RouterResults): Decision {
         continue;
       }
       if (last?.outcome === "changes") {
-        const no = own.filter((r) => r.step === step && r.outcome === "changes").length;
-        if (no >= MAX_GATE_CYCLES)
-          return giveUp(cards, `${step} asked for changes ${no} times`, {
-            step,
-            cycles: no,
-            verdict: last.id,
-          });
+        const refusals = own.filter((r) => r.step === step && r.outcome === "changes");
+        const no = refusals.length;
+        const fresh = newFindings(refusals);
+        if (no >= MAX_GATE_CYCLES && (!fresh || no >= MAX_JUDGE_REFUSALS))
+          return giveUp(
+            cards,
+            fresh
+              ? `${step} asked for changes ${no} times, each for a new finding: the most one gate may`
+              : `${step} asked for changes ${no} times`,
+            { step, cycles: no, verdict: last.id, ...(fresh ? { cap: MAX_JUDGE_REFUSALS } : {}) },
+          );
         const died = after.filter(
           (r) => WRITERS.has(r.step) && r.startMs >= (last.stopMs ?? NEVER),
         );

@@ -227,7 +227,7 @@ function reapOrphans(parityDir) {
   launchReap(parityDir);
 }
 
-// `review-verdict {card, page, verdict: approve|changes, by, reasons, detail, attempt, id, agentId, round}`:
+// `review-verdict {card, page, verdict: approve|changes, by, reasons, detail, keys, attempt, id, agentId, round}`:
 // emitted once per gate run (PostToolUse and SubagentStop both fire for a foreground agent, so a
 // verdict already on the log for this id/agentId is not written again). `attempt` is the attempt of
 // the producer dispatch it judged: the latest producer start on the same card (page, without one).
@@ -248,6 +248,7 @@ function reviewVerdict(agent, text, ref) {
     by: gate,
     reasons: v.reasons,
     detail: v.detail,
+    keys: v.keys,
     attempt: num(judged?.attempt),
     id: ref.id,
     agentId: ref.agentId,

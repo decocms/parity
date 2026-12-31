@@ -265,7 +265,10 @@ round, each admitted as above; get their numbers by matching the titles `parity 
    the `deterministic` step for a lighter route, 3 / 3b / 3c for the others.
 3. **Review gate (code).** Spawn `reviewer` with the PR number + conventions. If
    `approved: false`, re-spawn the `fixer` with the `blockers` and repeat (max 2
-   review cycles per issue, then the issue escalates: see "When a gate escalates").
+   review cycles per issue, then the issue escalates: see "When a gate escalates"). The one
+   exception, for every gate: a second refusal whose blockers all carry an `id` or a `file` +
+   `rule` that no earlier refusal of that gate named is a new defect, and gets another cycle, up
+   to 4 refusals by one gate. Plain-text blockers always count as a repeat.
 3b. **QA gate (pixels).** Invoke the Task tool with `subagent_type: "qa"`,
    passing `scope`, `name`, `prod_url`, `cand_url` (**the PR's preview deploy**),
    `selector`, `target_dir`, `plan_dir`, `pr` and `repo`. It posts the verdict

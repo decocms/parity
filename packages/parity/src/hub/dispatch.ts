@@ -125,7 +125,7 @@ export interface DispatchResult {
   /** Priced from tokens; null = not measured or no price. A floor when `costPartial`. */
   costUsd: number | null;
   costPartial?: boolean;
-  /** What happened to unfinished work; absent when `done`. */
+  /** What happened to unfinished work; absent when `done`, unless the agent said `ok: false`. */
   wip?: Wip;
   /** Steps the ledger could not write. */
   stepsLost: number;
@@ -426,6 +426,17 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
         repo,
         `wip(${input.agent}): ${out.status} — ${brief(out.reason ?? "no reason given", 60)}\n\nDispatch ${id}, stopped before it finished.`,
       );
+    // It finished and said it failed (a fixer whose gate failed in its worktree): its work is what the next
+    // round starts from, and a person reads it on the branch. Left as a commit in this checkout, a container
+    // worker deletes it with the clone and another machine never sees it. The router counts a failed write as
+    // no write, so nothing judges or merges this push as the fix.
+    else if (parityResult(out.text).ok === false) {
+      const why = parityResult(out.text).signal ?? "no signal given";
+      out.wip = await saveWip(
+        repo,
+        `wip(${input.agent}): reported a failure — ${brief(why, 60)}\n\nDispatch ${id}, ended with ok: false.`,
+      );
+    }
     out = {
       ...out,
       ...spent(dir, input, heard, { id, agent, model, ms: Date.now() - startedAt, out }),
@@ -473,6 +484,7 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
         by: input.agent,
         reasons: verdict.reasons,
         detail: verdict.detail,
+        keys: verdict.keys,
         id,
       });
     if (out.limit === "usage")
