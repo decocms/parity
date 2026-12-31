@@ -52,8 +52,7 @@ jobs:
       - name: Plugin references resolve
         run: bun run check-refs
 
-      # A script and not a vitest file: a pull request runs only the tests its diff touches, and
-      # nothing imports LICENSE.
+      # A script and not a vitest file: `publish` runs it too, before the first package goes out.
       - name: Published packages carry the license
         run: bun run check-license
 

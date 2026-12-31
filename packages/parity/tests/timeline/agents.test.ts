@@ -295,6 +295,12 @@ describe("parity agents", () => {
     expect(a.costPartial).toBe(true); // u2 is not measured: its cost is not in the sum
     tokens("u2", "porter", [1_000_000, 0, 0, 0], "claude-sonnet-5-5");
     expect(row(agentsReport(dir), "porter").costPartial).toBe(false);
+    // A refused dispatch never ran and cost nothing: the sum is whole.
+    ev([
+      { type: "agent-start", ts: iso(500), id: "u3", agent: "parity:porter", task: "t" },
+      { type: "agent-stop", ts: iso(500), id: "u3", agent: "parity:porter", ok: false, signal: "denied" },
+    ]);
+    expect(row(agentsReport(dir), "porter")).toMatchObject({ costPartial: false, denied: 1 });
   });
 
   it("--round and --phase narrow the dispatches, and the verdicts with them", () => {
