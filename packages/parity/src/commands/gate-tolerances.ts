@@ -31,7 +31,7 @@ export const GATE_TOLERANCES = {
     value: 0.1,
     unit: "ratio (0-1) of the baseline element count",
     basis: "assumed",
-    note: "The interactive element count (links, buttons, fields) falling by at least this share is a regression. Only a DROP counts: a page that gains elements (a new section, a hydrated shelf) is not broken.",
+    note: "The interactive element count (links, buttons, fields) falling by at least this share is a regression. Only a DROP counts: a page that gains elements (a new section, a hydrated shelf) is not broken. With a golden the same share is asked against prod's count too: a drop that ends near it is the candidate losing controls prod never had.",
   },
   interactiveDropMin: {
     value: 3,

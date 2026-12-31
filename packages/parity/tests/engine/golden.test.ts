@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type CheckContext, runAllChecks } from "../../src/checks/index.ts";
 import { pairCaptures } from "../../src/checks/lib/pairing.ts";
+import { goldenPages } from "../../src/commands/gate.ts";
 import type { CaptureResult } from "../../src/commands/heatmap.ts";
 import {
   GOLDEN_STALE_AFTER_DAYS,
@@ -629,5 +630,37 @@ describe("goldenPlatform", () => {
     // no recorded platform and an undetectable page: "custom", not a guess
     const old = await recorded(fixture(tmp()));
     expect(goldenPlatform(old)).toBe("custom");
+  });
+});
+
+describe("goldenPages: what `parity gate --golden` reads of prod", () => {
+  /** A PNG header is all it reads. */
+  const png = (w: number, h: number) => {
+    const b = Buffer.from(PNG);
+    b.writeUInt32BE(w, 16);
+    b.writeUInt32BE(h, 20);
+    return b;
+  };
+  async function read(w: number, h: number, html: string) {
+    const f = fixture(tmp(), { prodHtml: html });
+    await recorded(f);
+    const files = join(f.dir, "files");
+    const prods = readdirSync(files).filter((n) => /visual-_root.*prod/.test(n));
+    expect(prods.length).toBeGreaterThan(0);
+    for (const n of prods) writeFileSync(join(files, n), png(w, h));
+    const g = goldenPages(f.dir);
+    if ("error" in g) throw new Error(g.error);
+    return g;
+  }
+  it("takes the height in CSS px at either pixel ratio, and counts prod's controls", async () => {
+    const html = '<a href="/a">A</a><a>no href</a><button>B</button><input type="hidden"><input>';
+    // The visual pass takes a phone's page at ratio 1: 412 px wide, and already in CSS px.
+    const one = await read(412, 6876, html);
+    expect(one.heights["/::mobile"]).toBe(6876);
+    expect(one.interactive["/::mobile"]).toBe(3);
+    const dense = await read(1082, 6300, "<p>nothing to click</p>");
+    expect(dense.heights["/::mobile"]).toBe(2400);
+    // No control in the recorded DOM is no reading: a count of 0 would excuse any drop.
+    expect(dense.interactive).toEqual({});
   });
 });
