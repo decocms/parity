@@ -18,7 +18,7 @@ Each finding above is a measurement: the element, the property that differs, and
 2. **`unattributed`** means the pixels differ but no box-tree delta explains them — check computed styles and the CSS source for the element under that region (`parity section --all --selector <sel>`).
 3. **`image-source`** means both sides serve images from different hosts; recompression alone moves pixels, so that region cannot reach zero until both use the same provider. Say so instead of chasing it.
 4. **Not compared** pages have no verdict. Re-run them (`parity heatmap --prod <url> --cand <url>`) before calling them clean.
-5. **Missing sections** → usually not registered in `registerSections()` in `src/setup.ts`, or the CMS key does not resolve in cand.
+5. **Missing sections** → usually not registered with cand's section registry, or the CMS key does not resolve in cand.
 
 Group findings that share a root cause (the same shift on several pages is one fix), and re-verify each fix with `parity heatmap` on the page it touched.
 

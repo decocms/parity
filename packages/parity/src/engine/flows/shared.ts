@@ -754,7 +754,7 @@ async function resolveMissingSelector(
 
 export async function attemptRecovery(
   page: Page,
-  _ctx: FlowContext,
+  ctx: FlowContext,
   stepName: string,
   intendedAction: string,
   alreadyTried: string[],
@@ -770,6 +770,8 @@ export async function attemptRecovery(
     stepName,
     intendedAction,
     html,
+    url: page.url(),
+    platform: ctx.platform,
     alreadyTried,
     diagnostics,
   });
@@ -849,6 +851,8 @@ export async function attemptStepAction(args: {
     stepName,
     intendedAction,
     html,
+    url: page.url(),
+    platform: ctx.platform,
     alreadyTried: selectors,
   });
   if (!suggestion) {

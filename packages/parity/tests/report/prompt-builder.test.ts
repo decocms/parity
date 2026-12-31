@@ -123,9 +123,13 @@ describe("buildLlmPrompt", () => {
     expect(md).toContain("prod");
   });
 
-  it("includes fixed instruction footer with Fresh→TanStack hints", () => {
+  // The hints used to be sent to every run, whatever its stacks (#916).
+  it("adds the Fresh→TanStack hints only to a run that recorded that pair", () => {
     const md = buildLlmPrompt(makeRun());
-    expect(md).toMatch(/registerSections/);
-    expect(md).toMatch(/useDevice/);
+    expect(md).toMatch(/only fixes tied to specific issues/);
+    expect(md).not.toMatch(/registerSections|useDevice|Fresh|TanStack/);
+    const pair = buildLlmPrompt(makeRun(), { stacks: ["fresh-to-tanstack"] });
+    expect(pair).toMatch(/registerSections/);
+    expect(pair).toMatch(/useDevice/);
   });
 });

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { callTool } from "./client.ts";
 import { compactHtmlForSelectors, computeHtmlFingerprint } from "./html-compact.ts";
-import { skill } from "./skill.ts";
+import { detectedStacks, recordedStacks, skillFor } from "./stacks.ts";
 import { wrapUntrusted } from "./untrusted.ts";
 
 export { compactHtmlForSelectors } from "./html-compact.ts";
@@ -293,9 +293,19 @@ export async function discoverSelectors(
     );
   }
 
+  // The conventions of the platform these pages are on, and of the run's recorded stacks: a list
+  // of every platform's markup told the model to look for classes this site cannot have (#916).
+  const stacks = [
+    ...detectedStacks([
+      { url: urls.home, html: html.home },
+      { url: urls.plp ?? urls.home, html: html.plp },
+      { url: urls.pdp ?? urls.home, html: html.pdp },
+    ]),
+    ...recordedStacks(),
+  ];
   const input = await callTool<Record<string, string> & { low_confidence_keys?: string[] }>({
     feature: "selector-discovery",
-    systemPrompt: skill("selector-discovery"),
+    systemPrompt: skillFor("selector-discovery", stacks),
     userText: sections.join("\n\n"),
     maxTokens: 1500,
     tool: {

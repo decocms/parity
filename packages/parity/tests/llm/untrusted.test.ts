@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -186,6 +186,46 @@ describe("every LLM call site frames page content (#771)", () => {
     const { system, user } = lastCall();
     expect(system).toContain(UNTRUSTED_DATA_RULE);
     expectContained(user);
+  });
+});
+
+describe("a migration between two other stacks hears of no third one (#916)", () => {
+  // Shopify to a store parity has no markers for: what any prompt may name is Shopify, nothing else.
+  let cwd: ReturnType<typeof vi.spyOn> | undefined;
+  const STRANGER =
+    /\bFresh\b|tanstack|preact|\bdeno\b|cloudflare|vtex|faststore|\bdeco\b|nuvemshop|\bWake\b|salesforce|registerSections|useDevice/i;
+  beforeEach(() => {
+    process.env.ANTHROPIC_API_KEY = "sk-test";
+    mockCreate.mockReset();
+    mockCreate.mockResolvedValue({ content: [] });
+    mkdirSync(join(tmp.path, "run", ".parity"), { recursive: true });
+    writeFileSync(
+      join(tmp.path, "run", ".parity", "migration.json"),
+      JSON.stringify({ source: { kind: "shopify" }, target: { platform: "custom-store" } }),
+    );
+    // `recordedStacks()` reads the run state from the working directory, as the CLI does.
+    cwd = vi.spyOn(process, "cwd").mockReturnValue(join(tmp.path, "run"));
+  });
+  afterEach(() => {
+    delete process.env.ANTHROPIC_API_KEY;
+    resetLlmState();
+    // Only this spy: `restoreAllMocks` would also empty the SDK mock the other blocks use.
+    cwd?.mockRestore();
+  });
+
+  it.each(LLM_CALL_SITES)("$name", async ({ run }) => {
+    expect(LLM_CALL_SITES.length).toBeGreaterThanOrEqual(8);
+    await run("a plain page");
+    expect(mockCreate).toHaveBeenCalled();
+    const { system, user } = lastCall();
+    expect(system.length).toBeGreaterThan(200);
+    expect(`${system}\n${user}`).not.toMatch(STRANGER);
+  });
+
+  it("and neither does the prompt `parity prompt` prints", () => {
+    const md = buildLlmPrompt(makeRun({ issues: [makeIssue({ id: "i1" })] }), { stacks: [] });
+    expect(md).toContain("Diagnose");
+    expect(md).not.toMatch(STRANGER);
   });
 });
 

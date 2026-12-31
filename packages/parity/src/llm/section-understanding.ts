@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { callTool, isLlmAvailable } from "./client.ts";
-import { skill } from "./skill.ts";
+import { recordedStacks, skillFor } from "./stacks.ts";
 import { wrapUntrusted } from "./untrusted.ts";
 
 /**
@@ -76,9 +76,10 @@ export async function invokeUnderstandingSummary(
     }
   }
 
+  // The migration pair comes from the run state: a section bundle carries no stack.
   const result = await callTool<{ summary?: string }>({
     feature: "section-understanding",
-    systemPrompt: skill("section-understanding"),
+    systemPrompt: skillFor("section-understanding", recordedStacks()),
     userText: wrapUntrusted("section-bundle", markdown),
     userImages: images,
     maxTokens: 600,

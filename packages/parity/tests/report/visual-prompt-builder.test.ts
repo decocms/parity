@@ -166,8 +166,14 @@ describe("buildVisualPrompt", () => {
 
   it("includes the fix instruction block at the end", () => {
     const md = buildVisualPrompt(makeRun({ visualDiff: makeVisualDiff() }), "/tmp/run");
-    expect(md).toMatch(/registerSections/);
+    expect(md).toMatch(/section registry/);
     expect(md).toMatch(/only change cand/i);
+    // deco's registry is named only to a run that recorded deco (#916).
+    expect(md).not.toMatch(/registerSections/);
+    const deco = buildVisualPrompt(makeRun({ visualDiff: makeVisualDiff() }), "/tmp/run", {
+      stacks: ["deco"],
+    });
+    expect(deco).toMatch(/registerSections/);
   });
 
   it("lists heatmap findings as element · property · px, the way `parity heatmap` reports them", () => {

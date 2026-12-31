@@ -23,31 +23,27 @@ REGRAS CRÍTICAS:
 3. **Se o step é 'shipping-calc-cart' ou 'shipping-calc-pdp':**
    - O alvo é um `<input>` (não button/link) visível com label/placeholder mencionando "CEP", "Frete", "Calcular", "Entrega", "Zip".
    - Prefira inputs cujo container/pai está visível (não escondido em accordion fechado).
-   - **Pattern Deco TanStack**: `<input id="postalCodeInput" name="postalCode" inputMode="numeric" maxLength="8" pattern="\\d{8}">`. Selectors válidos: `input[name='postalCode']`, `#postalCodeInput`, `input[inputMode='numeric'][maxLength='8']`.
 
 4. **Se o step é 'enter-pdp' ou 'navigate-plp' e o alvo é um product card:**
-   - **Pattern Deco TanStack**: `<div data-product-list><div class="card"><a aria-label="view product" href="<product-name>/p">...</a></div></div>`.
-   - Selectors válidos: `[data-product-list] a[aria-label='view product']`, `a[aria-label='view product']`, `[data-product-list] a[href$='/p']`.
+   - O alvo é o link `<a>` do card cujo href leva à página do produto, dentro da grade de produtos da página.
 
 5. **Se o step é 'select-variant' (tamanho/cor obrigatório no PDP):**
-   - **Pattern Deco TanStack**: `<button aria-label="Tamanho P - Disponível">` ou `<button aria-label="Tamanho M - Disponível">`. Sufixo " - Disponível" = em estoque; "Esgotado" / sem sufixo = indisponível.
-   - Selectors válidos: `[aria-label*='Tamanho '][aria-label*='Disponível']`, `button[aria-label*='Tamanho ']:not([disabled])`.
-   - Para cor: `[aria-label*='Cor '][aria-label*='Disponível']`.
+   - O alvo é uma opção de tamanho/cor EM ESTOQUE: não desabilitada, não marcada como esgotada.
 
 6. **Se o step é 'add-to-cart' / 'comprar':**
-   - **Pattern Deco TanStack**: o markup é `<button type="button">comprar</button>` em lowercase (CSS faz uppercase via `text-transform`). Use `button:has-text('comprar')` ou `button[type='button']:has-text('comprar')`.
+   - O texto do markup pode diferir do que aparece na tela (CSS pode mudar a caixa via `text-transform`): use o texto como está no HTML.
    - **NUNCA confunda com "comprar junto"** (botão de cross-sell adjacente) — qualifique pelo texto exato ou pelo `type='submit'`.
 
 7. **Seletores preferidos** (nesta ordem):
    - Text-based Playwright: `button:has-text('Finalizar')`, `a:has-text('Continuar para pagamento')`
-   - data-attributes específicos: `[data-checkout-button]`, `[data-cart-finalize]`, `[data-fs-cart-button]`, `[data-product-list]`
-   - ARIA: `[aria-label*='finalizar' i]`, `[role='button'][aria-label*='checkout' i]`, `[aria-label='Sacola']` (Deco TanStack minicart)
-   - Classes específicas de plataforma: `.vtex-minicart-2-x-checkoutButton`, `.fs-cart__checkout`
+   - data-attributes específicos: `[data-checkout-button]`, `[data-cart-finalize]`
+   - ARIA: `[aria-label*='finalizar' i]`, `[role='button'][aria-label*='checkout' i]`
+   - Classes estáveis específicas da plataforma (as da seção de plataforma abaixo, quando houver)
    - Por último, escopo hierárquico curto: `[role='dialog'] button.cta`, `.minicart-drawer button[type='submit']`
 
 8. **EVITE:**
    - IDs hash-gerados (`#r-abc123`)
-   - Tailwind utility classes encadeadas (`.flex.items-center.bg-blue`) — o HTML compactado já tirou essas, então se você só vê tokens utility a class foi removida e essa não é uma âncora confiável
+   - Classes utilitárias encadeadas (`.flex.items-center.bg-blue`) — o HTML compactado já tirou essas, então se você só vê tokens utility a class foi removida e essa não é uma âncora confiável
    - Seletores genéricos sem qualificador (`a[href*=...]`, `button[type=submit]` sozinho)
    - Seletores que casam o ELEMENTO ERRADO em outra parte do DOM (ex: link de "checkout your reviews" no footer)
    - Seletores muito profundos (>4 níveis hierárquicos)

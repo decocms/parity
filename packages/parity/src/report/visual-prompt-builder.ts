@@ -1,5 +1,6 @@
 import { relative } from "node:path";
 import { skillPart } from "../llm/skill.ts";
+import { type Stack, stackParts } from "../llm/stacks.ts";
 import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
 import type { Run, Severity, VisualDiffPage } from "../types/schema.ts";
 import { notComparedBreakdown } from "./visual-split.ts";
@@ -28,6 +29,8 @@ export interface BuildVisualPromptOptions {
   minSeverity?: Severity;
   /** Include pages that fully passed (no diffs). Default: false. */
   includePassed?: boolean;
+  /** The migration's stacks (`recordedStacks()`): what may be named as a cause. None: no stack is. */
+  stacks?: Stack[];
 }
 
 function relPath(runDir: string, absPath: string | undefined): string {
@@ -104,6 +107,7 @@ export function buildVisualPrompt(
     wrapUntrusted("visual-findings", pages.map((page) => renderPageBlock(page, runDir)).join("\n")),
   );
   sections.push(`\n---\n\n${skillPart("visual-prompt", "request")}\n`);
+  for (const part of stackParts("visual-prompt", opts.stacks ?? [])) sections.push(`${part}\n`);
   return sections.join("\n");
 }
 

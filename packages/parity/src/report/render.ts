@@ -3,6 +3,7 @@ import { formatAcceptedSeverities } from "../diff/expected-divergence.ts";
 import { describeCounts, describeModuleCounts } from "../checks/lib/counts.ts";
 import { moduleOfCheck } from "../checks/modules.ts";
 import { FAIL_SCORE_CAP, explainCompositeScore } from "../engine/verdict.ts";
+import { recordedStacks } from "../llm/stacks.ts";
 import type {
   CheckResult,
   Issue,
@@ -1432,7 +1433,7 @@ function renderVisualDiffPanel(run: Run, runDir: string): string {
     .map((page, idx) => renderVisualDiffPage(page, runDir, idx === 0))
     .join("");
 
-  const md = buildVisualPrompt(run, runDir);
+  const md = buildVisualPrompt(run, runDir, { stacks: recordedStacks() });
   const charCount = md.length;
 
   return `
