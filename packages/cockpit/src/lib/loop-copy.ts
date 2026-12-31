@@ -20,10 +20,10 @@ export const SOURCES: Record<SourceId, SourceCopy> = {
   measure: {
     label: "medição",
     who: "parity-specialist + runner",
-    what: "Roda o parity no candidato contra o golden do round (as mesmas páginas, desktop e mobile, com os flows de listagem, produto, busca e login) e compara com produção em ~45 checks: visual, HTML, SEO, rede, cache e vitals.",
-    gives: "o score do round; cada achado high vira card",
+    what: "Roda o parity no candidato contra o golden da rodada (as mesmas páginas, desktop e mobile, com os flows de listagem, produto, busca e login) e compara com produção em ~45 checks: visual, HTML, SEO, rede, cache e vitals.",
+    gives: "o score da rodada; cada achado high vira card",
     how: "parity run --golden <golden> --flows plp,pdp,search,login",
-    when: "todo round",
+    when: "toda rodada",
   },
   hunt: {
     label: "caça",
@@ -31,7 +31,7 @@ export const SOURCES: Record<SourceId, SourceCopy> = {
     what: "Mede componentes do inventário um a um (heatmap do componente nos dois lados) e depois usa o site como cliente: busca, filtros, carrinho, login. Procura o que nenhuma check mede e não repete card que já existe.",
     gives: "cards novos, cards reabertos e o que parece já corrigido",
     how: "parity plan audit · agente hunter",
-    when: "todo round",
+    when: "toda rodada",
   },
   performance: {
     label: "performance",
@@ -73,7 +73,7 @@ export const PHASES: Array<{ n: (typeof LOOP_STEPS)[number]; who: string; what: 
   {
     n: "triagem",
     who: "triager",
-    what: "Lê o que a verificação do round anterior achou (medição, caça e as outras fontes), junta com as tasks do dono e a fila, tira duplicatas, prioriza e transforma em cards.",
+    what: "Lê o que a verificação da rodada anterior achou (medição, caça e as outras fontes), junta com as tasks do dono e a fila, tira duplicatas, prioriza e transforma em cards.",
   },
   {
     n: "correção",
@@ -83,7 +83,7 @@ export const PHASES: Array<{ n: (typeof LOOP_STEPS)[number]; who: string; what: 
   {
     n: "verificação",
     who: "as fontes de achados",
-    what: "Mede o candidato de vários jeitos. O que cada fonte acha vira card na triagem do round seguinte. Quais fontes rodam depende do estágio.",
+    what: "Mede o candidato de vários jeitos. O que cada fonte acha vira card na triagem da rodada seguinte. Quais fontes rodam depende do estágio.",
   },
 ];
 

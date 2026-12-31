@@ -278,7 +278,7 @@ function QueueHeader({ c, q, status }: { c: CardDetail; q: QueueDetail; status: 
         {q.id && <StatusChip tone="neutral" className="font-mono">{q.id}</StatusChip>}
         {q.kind && <StatusChip tone="neutral">{q.kind}</StatusChip>}
         {q.severity && <StatusChip tone="neutral">{S.board.priority[({ critical: "urgent", high: "high", medium: "medium", low: "low" } as const)[q.severity as "critical"] ?? "medium"]}</StatusChip>}
-        {q.round !== undefined && <StatusChip tone="neutral">round {q.round}</StatusChip>}
+        {q.round !== undefined && <StatusChip tone="neutral">rodada {q.round}</StatusChip>}
         <StatusChip tone={statusTone(status)}>{statusWord(status)}</StatusChip>
         {c.pages.map((p) => <span key={p} className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs">{p}</span>)}
       </div>

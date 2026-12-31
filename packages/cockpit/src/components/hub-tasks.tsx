@@ -89,7 +89,7 @@ export function TasksScreen({ tasks, hub, library, pages, onCreated }: { tasks: 
                   <span className="ml-auto text-xs text-muted-foreground">{ago(t.ts)} ago · {t.via}</span>
                 </div>
                 <p className="mt-1.5 text-sm">{t.text}</p>
-                {t.reason && <p className="mt-0.5 text-xs text-muted-foreground">{t.status}: {t.reason}{t.round ? ` (round ${t.round})` : ""}</p>}
+                {t.reason && <p className="mt-0.5 text-xs text-muted-foreground">{t.status}: {t.reason}{t.round ? ` (rodada ${t.round})` : ""}</p>}
                 {t.selector && <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground" title={t.selector}>{t.side} · {t.viewport} · {t.selector}</p>}
                 {t.screenshot && canShots() && <a href={shotUrl(t.screenshot)} target="_blank" rel="noreferrer"><img src={shotUrl(t.screenshot)} alt="" className="mt-2 max-h-28 rounded-md border border-border" /></a>}
                 <div className="mt-2"><Timeline status={t.status} /></div>
@@ -100,13 +100,13 @@ export function TasksScreen({ tasks, hub, library, pages, onCreated }: { tasks: 
           <p className="px-1 text-sm text-muted-foreground">Nenhuma tarefa sua ainda. Escreva acima, ou use o lado a lado para apontar um elemento.</p>
         )}
       </div>
-      <Section title="O que os agentes estão fazendo" right={cur ? `round ${cur.round}` : undefined}>
+      <Section title="O que os agentes estão fazendo" right={cur ? `rodada ${cur.round}` : undefined}>
         {hub?.agents.length ? (
           <ul className="mb-3 space-y-1 text-sm">
             {hub.agents.map((a) => <li key={a.startedAt + a.agent} className="flex gap-2"><span className="font-mono text-xs text-muted-foreground">{a.agent.replace(/^parity:/, "")}</span><span className="min-w-0 truncate" title={a.task}>{a.task}</span></li>)}
           </ul>
         ) : null}
-        {open.length ? <div className="text-xs"><CardsList cards={open} round={cur?.round ?? 0} /></div> : <p className="py-4 text-center text-sm text-muted-foreground">{hub ? "Nenhum card aberto neste round." : "Lendo o run…"}</p>}
+        {open.length ? <div className="text-xs"><CardsList cards={open} round={cur?.round ?? 0} /></div> : <p className="py-4 text-center text-sm text-muted-foreground">{hub ? "Nenhum card aberto nesta rodada." : "Lendo o run…"}</p>}
       </Section>
     </div>
   );

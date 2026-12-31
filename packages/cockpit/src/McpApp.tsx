@@ -51,7 +51,7 @@ const SCREENS = [
   ["overview", "Overview"],
   ["board", "Board"],
   ["pages", "Pages"],
-  ["rounds", "Rounds"],
+  ["rounds", "Rodadas"],
   ["golive", "Go-live"],
   ["tasks", "Tasks"],
   ["activity", "Activity"],

@@ -27,7 +27,7 @@ export function WhereSection({ hub }: { hub: HubOverview }) {
             {Array.from({ length: total }, (_, i) => {
               const r = loop.rounds[i];
               const cls = r?.state === "done" ? "bg-success" : r?.state === "current" ? "bg-brand" : "bg-border";
-              return <span key={i} className={`h-2 flex-1 rounded-full ${cls}`} title={`Round ${i + 1}`} />;
+              return <span key={i} className={`h-2 flex-1 rounded-full ${cls}`} title={`Rodada ${i + 1}`} />;
             })}
           </div>
           <div className="mt-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">

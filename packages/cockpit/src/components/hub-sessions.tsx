@@ -165,7 +165,7 @@ function Detail({ e, beat, step }: { e: Entry; beat?: number; step?: ReactNode }
             <div className="truncate text-sm text-muted-foreground">{e.task || "—"}</div>
             <div className="text-xs text-muted-foreground">
               {hhmm(e.startedAt)}{e.stoppedAt ? ` → ${hhmm(e.stoppedAt)}` : ""} · {age(e.ageMin)}
-              {e.component ? ` · ${e.component}` : ""}{e.page ? ` · ${e.page}` : ""}{e.round !== undefined ? ` · round ${e.round}` : ""}
+              {e.component ? ` · ${e.component}` : ""}{e.page ? ` · ${e.page}` : ""}{e.round !== undefined ? ` · rodada ${e.round}` : ""}
             </div>
           </div>
         </div>

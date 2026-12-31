@@ -61,7 +61,7 @@ function Card({ m, onPick }: { m: MigrationCard; onPick?: (id: string) => void }
           <div className="mt-2 flex items-end gap-3">
             <div className="text-xs">
               <span className="font-semibold">{m.state?.phase ?? "—"}</span>
-              <span className="text-muted-foreground"> · round {m.state?.round ?? "—"}{b?.fixRounds ? ` · ${b.used ?? 0}/${b.fixRounds}` : ""}</span>
+              <span className="text-muted-foreground"> · rodada {m.state?.round ?? "—"}{b?.fixRounds ? ` · ${b.used ?? 0}/${b.fixRounds}` : ""}</span>
             </div>
             <div className="ml-auto flex items-baseline gap-1.5">
               <span className="font-mono text-xl" title={rec?.runId ? S.verdict.scoreRun(rec.runId, rec.declared === true) : undefined}>{rec ? rec.value : "—"}</span>
