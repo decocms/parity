@@ -154,6 +154,7 @@ function renderQuestions(qs) {
   put("questions", ...open.map(function (q) {
     var d = h("div", "item");
     d.append(h("div", "t", q.id + " · " + (q.kind || "") + " · " + (q.phase || "")), h("div", "", q.question));
+    if (q.untrusted_client_note) { var note = h("pre", "", q.untrusted_client_note); d.append(h("div", "t", "the client wrote:"), note); }
     if (q.applied) d.append(h("div", "t", "run applied: " + q.applied));
     var input = h("input"); input.placeholder = "answer or pick an option";
     var row = h("div", "row"); row.style.marginTop = "6px";

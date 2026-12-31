@@ -108,7 +108,7 @@ export interface RunView {
   /** When the shown state began: the start, or the end, on record. */
   since?: string;
   until?: string;
-  questions: Array<{ id: string; question: string }>;
+  questions: Array<{ id: string; question: string; untrusted_client_note?: string }>;
   /** Who holds the run's lease, when it runs. */
   by?: string;
   /** A plugin session that conducts this migration, said in words. */
@@ -129,7 +129,11 @@ export function runView(dir: string, o: { now?: number; paneAlive?: PaneAlive } 
   const open = () =>
     readQuestions(dir)
       .filter((q) => q.status === "open")
-      .map((q) => ({ id: q.id, question: q.question ?? "" }));
+      .map((q) => ({
+        id: q.id,
+        question: q.question ?? "",
+        untrusted_client_note: q.untrusted_client_note,
+      }));
   const base = { questions: [] as RunView["questions"], plugin, refusal };
   const text = (v: unknown) => (typeof v === "string" ? v : "");
   // The end is written just before the lease is let go: an end on record wins.

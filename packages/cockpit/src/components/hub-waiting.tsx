@@ -5,6 +5,17 @@ import { S } from "../lib/strings.ts";
 import { readOnly } from "../lib/session.ts";
 import { Empty, ReadOnlyNote, Section } from "./hub-parts.tsx";
 
+/** The client's words under a question about them: quoted and named as theirs, on every screen that shows one. */
+export function ClientNote({ q }: { q: { untrusted_client_note?: string } }) {
+  if (!q.untrusted_client_note) return null;
+  return (
+    <figure className="mt-1.5 border-l-2 border-border pl-2 text-sm">
+      <figcaption className="text-xs text-muted-foreground">{S.waiting.clientNote}</figcaption>
+      <blockquote className="max-h-60 overflow-auto whitespace-pre-wrap break-words">{q.untrusted_client_note}</blockquote>
+    </figure>
+  );
+}
+
 /** One open question with its own Responder button: the options open in place, nothing navigates away. */
 export function QuestionCard({ q, onAnswered }: { q: Question; onAnswered: () => void }) {
   const [open, setOpen] = useState(false);
@@ -23,6 +34,7 @@ export function QuestionCard({ q, onAnswered }: { q: Question; onAnswered: () =>
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
           <div className={`text-sm font-medium ${open ? "" : "line-clamp-2"}`}>{q.question}</div>
+          <ClientNote q={q} />
           <div className="text-xs text-muted-foreground">{S.waiting.question(q.id)}</div>
         </div>
         <Button variant="outline" size="sm" data-tap className="shrink-0" aria-expanded={open} onClick={() => setOpen((o) => !o)}>{open ? S.waiting.close : S.waiting.reply}</Button>

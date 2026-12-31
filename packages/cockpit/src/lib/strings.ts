@@ -348,6 +348,7 @@ export const S = {
     reply: "Responder",
     close: "Fechar",
     question: (id: string) => `Pergunta ${id}`,
+    clientNote: "O cliente escreveu:",
     ranWith: "O run seguiu com:",
     ownAnswer: "Ou escreva a sua resposta…",
     send: "Enviar",

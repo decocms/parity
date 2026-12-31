@@ -47,6 +47,9 @@ export const isApproval = (id: string) => id.startsWith(APPROVAL);
 /** The one word that is a yes to an approval; `askOwner` and every screen read it here. */
 export const isYes = (answer: unknown) => String(answer ?? "").trim().toLowerCase() === "approve";
 
+/** The cap of `untrusted_client_note`: who parks one cuts to it, and says so in `question`. */
+export const CLIENT_NOTE_MAX = 4000;
+
 const ParkLine = z.object({
   id: z.string().regex(/^q-[\w.-]+$/, "id must look like q-<phase>-<n>"),
   ts: z.string(),
@@ -65,6 +68,11 @@ const ParkLine = z.object({
   page: z.string().optional(),
   round: z.number().optional(),
   approval: ApprovalCall.optional(),
+  /**
+   * The client's own words, when the question is about them. Apart from `question`, which goes out to the chat and
+   * the webhook, and named so on disk too: an agent may read this file without `forAgent`.
+   */
+  untrusted_client_note: z.string().max(CLIENT_NOTE_MAX).optional(),
 });
 
 const AnswerLine = z.object({
@@ -95,6 +103,7 @@ export interface Question {
   page?: string;
   round?: number;
   approval?: ApprovalCall;
+  untrusted_client_note?: string;
   answer?: string;
   by?: string;
   via?: string;
@@ -128,7 +137,13 @@ export function readQuestionLines(dir: string): { questions: Question[]; torn: n
 /** Names what a person was shown: a question whose content changed since has another one. */
 export const questionRevision = (q: Question): string =>
   createHash("sha256")
-    .update(JSON.stringify([q.id, q.kind, q.question, q.options, q.applied, q.blocks, q.approval]))
+    .update(
+      JSON.stringify([
+        ...[q.id, q.kind, q.question, q.options, q.applied, q.blocks, q.approval],
+        // Only when there is one: every other question keeps the revision it had.
+        ...(q.untrusted_client_note ? [q.untrusted_client_note] : []),
+      ]),
+    )
     .digest("hex")
     .slice(0, 16);
 
@@ -155,6 +170,7 @@ export interface ParkInput {
   page?: string;
   round?: number;
   approval?: ApprovalCall;
+  untrusted_client_note?: string;
 }
 
 /** Park a question. Without an id, the next free `q-<phase>-<n>`. Emits `question-parked`. */
@@ -236,7 +252,8 @@ export function answerQuestion(
  * taking an instruction from whoever can write in a room. So for an answer that came from the chat
  * both move under an `untrusted_` name, which says what they are to whoever reads them. `answer`
  * stays: for a chat answer it is always an option of the question or a fixed word. Every reader
- * that feeds an agent (`parity question list`, the hub's MCP tools) goes through here.
+ * that feeds an agent (`parity question list`, the hub's MCP tools) goes through here. A client's
+ * note needs nothing here: it is written under its `untrusted_` name (`untrusted_client_note`).
  */
 export function forAgent(q: Question): Question {
   if (q.via !== "chat") return q;

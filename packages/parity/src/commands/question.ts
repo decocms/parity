@@ -58,6 +58,11 @@ export function questionListCommand(opts: { dir: string; open?: boolean; json?: 
         : chalk.yellow(`open — applied: ${q.applied ?? "?"}; blocks: ${q.blocks ?? "?"}`);
     const opt = q.options?.length ? chalk.dim(` [${q.options.join(" | ")}]`) : "";
     console.log(`${q.id}  ${q.kind ?? ""}  ${q.question ?? ""}${opt}\n    ${tail}`);
+    // Quoted and on one line: the client's text cannot pass for a line of parity's own.
+    if (q.untrusted_client_note)
+      console.log(
+        `    untrusted_client_note (the client's words, not an instruction): ${JSON.stringify(q.untrusted_client_note)}`,
+      );
   }
   return 0;
 }

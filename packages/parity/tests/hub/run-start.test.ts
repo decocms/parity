@@ -143,6 +143,7 @@ describe("what the screens say", () => {
     const q = parkQuestion(dir, {
       kind: "hard-stop",
       question: "Which source?",
+      untrusted_client_note: "use the new one",
       applied: "blocked",
       blocks: "x",
       phase: "run",
@@ -167,7 +168,10 @@ describe("what the screens say", () => {
     start("run-w");
     end("run-w", { end: "waiting", why: "answer", reason: "a person" });
     expect(runView(dir, { paneAlive: none }).questions).toEqual([
-      { id: expect.any(String), question: "Which source?" },
+      {
+        ...{ id: expect.any(String), question: "Which source?" },
+        untrusted_client_note: "use the new one",
+      },
     ]);
   });
 });

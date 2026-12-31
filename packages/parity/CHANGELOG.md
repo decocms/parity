@@ -42,8 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **The hub runs the `client-notes` phase (#965).** A `client-notes` step reads the client's comments on the Studio
   cards (`parity plan notes --json`) and parks one judgement question per new note for the owner, instead of handing a
   person a todo. It is skipped with why when the board is not Studio or no page has a card; Studio refusing the read is
-  one question. A note is never asked about twice, nothing is posted on the client's board (said in its end), and the
-  note's text stays in the local question: the hub's webhook sends a fixed line for it. See `docs/hub.md`, "The
+  one question. A note is asked about once, and once more when the client edits it; nothing is posted on the client's
+  board (said in its end). The note's text is in the question's own new field, `untrusted_client_note`, which the
+  cockpit, the MCP App and `parity question list` show and the chat bot and the webhook never send. See `docs/hub.md`, "The
   client-notes phase".
 * **The hub runs the `framework-upgrade` phase (#965).** A `framework-upgrade` step installs the pinned v8
   packages, runs `decocms/blocks`' v7-to-v8 script at the tag of the installed version (`framework.scriptRef`, recorded

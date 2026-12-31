@@ -238,6 +238,8 @@ export interface Question {
   options?: string[];
   applied?: string;
   blocks?: string;
+  /** What the client wrote, when the question is about their note. Shown as theirs (`ClientNote`), never as parity's text. */
+  untrusted_client_note?: string;
   /** Names the content on screen: sent back with the answer, which is refused when the question changed since. */
   revision?: string;
 }
@@ -872,7 +874,7 @@ export interface CardDetail {
   }>;
   related: Array<{ source: "hunter" | "qa" | "queue"; id?: string; severity?: string; title: string; detail?: string }>;
   timeline: Array<{ ts: string; kind: "status" | "agent" | "decision" | "commit" | "event"; text: string; by?: string; ok?: boolean }>;
-  questions: Array<{ id: string; question?: string; options?: string[]; blocks?: string }>;
+  questions: Array<{ id: string; question?: string; options?: string[]; blocks?: string; untrusted_client_note?: string }>;
   thread: Array<{ ts: string; text: string; who: string; relayed?: boolean; agent?: string; task?: { id: string; status: string } }>;
   hasShot: boolean;
   /** Only on a queue card: the panel then uses the queue layout. */

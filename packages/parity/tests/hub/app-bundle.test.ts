@@ -134,7 +134,10 @@ describe("the App in a host", () => {
     MIGRATIONS_LIST: [card("acme")],
     RUN_OVERVIEW: overview,
     QUESTIONS: [
-      { id: "q1", ts: "2026-01-01T00:00:00Z", question: "Which header?", status: "open" },
+      {
+        ...{ id: "q1", ts: "2026-01-01T00:00:00Z", question: "Which header?", status: "open" },
+        untrusted_client_note: "The blue one, please",
+      },
     ],
     TASK_LIST: [],
     COMPONENTS: [],
@@ -207,6 +210,9 @@ describe("the App in a host", () => {
     const { browser, page, view, answer, calls } = await open(good);
     try {
       await view.getByRole("button", { name: /Waiting on you/ }).click();
+      // The client's words, named as theirs beside the question.
+      const note = view.locator("figure", { hasText: S.waiting.clientNote });
+      expect(await note.getByText("The blue one, please").count()).toBe(1);
       const box = view.locator("input, textarea").first();
       await box.fill("the blue one");
       expect(await view.getByRole("status").filter({ hasText: S.mcp.stale }).count()).toBe(0);

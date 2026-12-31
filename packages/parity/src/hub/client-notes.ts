@@ -12,28 +12,31 @@
  *     contract covers the agent's own judgement calls, not a third party's request. Code cannot tell a request from
  *     a remark without a model, so every new note parks one `judgement` question, and the owner classifies it. The
  *     plan row is left as it is.
- *   - Once per note: a note whose question exists, answered or not, is never asked again (`CLIENT_NOTE` + its id).
+ *   - Once per text of a note: `CLIENT_NOTE`, the comment's id and a hash of its body. A comment edited in place keeps
+ *     its id, so a text other than the one last asked about is asked once more, and the question says it changed.
  *   - Nothing is posted on the client's board. The end says so (`posted: false`), so nobody reads the client as
  *     acknowledged: their card shows no reply until a person writes one.
- *   - The note is client content. It goes into the local question and nowhere else: not into the end's reason, an
- *     event, a feedback record, nor the webhook the hub notifies (`notify.ts` sends a fixed line for these).
+ *   - The note is client content. It goes into its own field of the local question (`untrusted_client_note`) and
+ *     nowhere else: not into `question`, which the chat bot and the webhook send out, nor the end's reason, an event
+ *     or a feedback record. The screens and commands where a person answers show the field as the client's words.
  */
+import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { STUDIO_LOGIN_HINT } from "../board/studio.ts";
 import { emitEvent } from "../events.ts";
 import { loadPlan } from "../migrate/plan.ts";
-import { type Question, parkQuestion, readQuestions } from "../questions.ts";
+import { CLIENT_NOTE_MAX, type Question, parkQuestion, readQuestions } from "../questions.ts";
 import { contractGate, contractView } from "./contract.ts";
 import { readJson } from "./data.ts";
 import type { Json } from "./page-loop-record.ts";
 import type { PageLoopDeps } from "./page-loop.ts";
 
-/** A note's question `blocks`: the prefix and the Studio comment id. Opaque, so it can be shown anywhere. */
+/** A note's question `blocks`: the prefix, the Studio comment id and a hash of its text. Opaque, so it can be shown anywhere. */
 export const CLIENT_NOTE = "client-notes: note ";
 const ASK_STUDIO = "client-notes: studio";
-/** A comment is a sentence or a paragraph; a wall of text is cut, and the owner reads the rest on the card. */
-const NOTE_CHARS = 1500;
+const keyOf = (id: string, body: string) =>
+  `${CLIENT_NOTE}${id} ${createHash("sha256").update(body).digest("hex").slice(0, 12)}`;
 const NOT_POSTED =
   "nothing was posted on the client's board: the acknowledgement was not posted, and their card shows no reply";
 
@@ -138,18 +141,33 @@ export async function runClientNotes(
   }
 
   const asked: string[] = [];
-  const seen = (id: string) => questions.some((q: Question) => q.blocks === `${CLIENT_NOTE}${id}`);
-  const fresh = notes.filter((n) => !seen(n.commentId));
+  /** The last question about a note: what the owner was shown of it. */
+  const lastOf = (id: string) =>
+    questions.filter((q) => q.blocks?.startsWith(`${CLIENT_NOTE}${id} `)).at(-1);
+  const fresh = notes.filter(
+    (n) => lastOf(n.commentId)?.blocks !== keyOf(n.commentId, n.body.trim()),
+  );
   for (const n of fresh) {
     const body = n.body.trim();
+    const before = lastOf(n.commentId);
+    const about = [
+      before &&
+        `The client changed this note after ${before.id} asked about it: this is the text now.`,
+      body.length > CLIENT_NOTE_MAX &&
+        `The note is cut to its first ${CLIENT_NOTE_MAX} of ${body.length} characters: read the rest on the card.`,
+      body
+        ? "Their words are kept out of this text: the hub and `parity question list` show them with this question."
+        : "The comment has no text: see it on the card.",
+    ].filter(Boolean);
     const q = parkQuestion(dir, {
       kind: "judgement",
       phase: "client-notes",
       page: n.path,
-      question: `The client commented on the card of ${n.path}${n.createdAt ? ` (${n.createdAt})` : ""}:\n\n«${body.length > NOTE_CHARS ? `${body.slice(0, NOTE_CHARS)}…` : body}»\n\nA note is a proposal: the run changed nothing for it. If it asks for a change, the decision is yours (\`parity plan set-reference <component> --url <site>\`, \`parity plan set-status <component> upgrade\` or \`as-is\`). Nothing was posted on the card: reply to the client there yourself. Answer "keep" (measure against production as now), "upgrade" or "as-is" once applied, or "noted" for a remark that asks for nothing.`,
+      question: `The client commented on the card of ${n.path}${n.createdAt ? ` (${n.createdAt})` : ""}. ${about.join(" ")}\n\nA note is a proposal: the run changed nothing for it. If it asks for a change, the decision is yours (\`parity plan set-reference <component> --url <site>\`, \`parity plan set-status <component> upgrade\` or \`as-is\`). Nothing was posted on the card: reply to the client there yourself. Answer "keep" (measure against production as now), "upgrade" or "as-is" once applied, or "noted" for a remark that asks for nothing.`,
       options: ["keep", "upgrade", "as-is", "noted"],
       applied: "kept measuring against prod; nothing posted on the card",
-      blocks: `${CLIENT_NOTE}${n.commentId}`,
+      blocks: keyOf(n.commentId, body),
+      ...(body ? { untrusted_client_note: body.slice(0, CLIENT_NOTE_MAX) } : {}),
     });
     if (!q.ok)
       return failed(`the question for a note on ${n.path} could not be parked: ${q.error}`);

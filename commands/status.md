@@ -32,7 +32,7 @@ not an error).
 Also show **the autonomy block**: `parity state get autonomy --json` (`mode`, `confirmedAt`,
 `decisions`/`onDoubt`); the **open parked questions**
 (`parity question list --json`, last line per id; each with id, question, `applied` default
-and what it `blocks`, and a count of any malformed lines — a line that does not parse is
+and what it `blocks`, its `untrusted_client_note` quoted as the client's words when it has one, and a count of any malformed lines — a line that does not parse is
 a question nobody will see); the **delegated decisions taken** (`state.decisions` entries
 with `delegated: true`, each with its reason and whether it is reversible); and the last
 `stalled` / `run-parked` event if it is newer than the last progress event. Answer a

@@ -13,6 +13,7 @@ import { type RunRead, inHost, loadRun, runAction } from "../lib/hub.ts";
 import { signedIn } from "../lib/session.ts";
 import type { Tone } from "../lib/strings.ts";
 import { ReadFailed, Section, Skeleton, StatusChip } from "./hub-parts.tsx";
+import { ClientNote } from "./hub-waiting.tsx";
 
 const LABEL: Record<RunRead["state"], [string, Tone]> = {
   idle: ["não iniciada", "neutral"],
@@ -58,7 +59,7 @@ export function RunSection() {
       </p>
       {v.questions.length > 0 && (
         <ul className="mt-2 list-disc pl-5 text-sm">
-          {v.questions.map((q) => <li key={q.id}><span className="font-mono text-xs">{q.id}</span> {q.question}</li>)}
+          {v.questions.map((q) => <li key={q.id}><span className="font-mono text-xs">{q.id}</span> {q.question}<ClientNote q={q} /></li>)}
         </ul>
       )}
       {v.plugin && <p className="mt-2 text-sm text-tone-warn">{v.plugin}.</p>}
