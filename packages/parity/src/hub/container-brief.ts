@@ -34,8 +34,13 @@ const WRITES: Record<string, string[]> = {
   triager: ["issues_path"],
   "card-reviewer": ["review_path"],
 };
-/** It travels in one JSON line on stdin, in base64. A capture is a few MB; past this a container is not the place. */
-const MAX_SHIP = 64 << 20;
+/**
+ * It travels in one JSON line, in base64, held in memory on both ends. A capture of a store with 42 templates is 80 MB,
+ * half of it the images of its content: under 64, no page of such a store ever left the hub's own computer.
+ * ponytail: each task carries the whole capture again. A joined worker could keep one copy of it, as it does of the
+ * recording (`golden-copy.ts`), once a capture's paths no longer have to be rewritten per task.
+ */
+const MAX_SHIP = 256 << 20;
 /** A recording's cap: ten pages at three viewports, twice, are some hundred MB. It is held in memory on both ends. */
 const MAX_GOLDEN = 512 << 20;
 /** A file this big is data (a bundle, an image), not a brief: shipped as it is, never read for paths. */
