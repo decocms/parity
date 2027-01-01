@@ -727,6 +727,10 @@ export async function runPorting(
         ...{ batch: b.sha, branch: branchOfPort(d.port, d.component, b), port: d.port },
         component: d.component,
         file: targetFile(deps.repoDir, s.plan.target.name ?? s.state.target?.platform ?? null, row),
+        again: s.runs.some(
+          (r) =>
+            r.step === "land" && r.outcome === "ok" && key(r.component ?? "") === key(d.component),
+        ),
         files: declared && {
           registries: declared.registries,
           generated: declared.generated?.files ?? [],

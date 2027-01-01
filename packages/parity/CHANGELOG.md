@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A fix the reviewer asked for lands when it is in another of the component's files.** The landing wanted the
+  component's own file in every port's commits, so a one-line fix beside it was refused and the porter paid again.
 * **A page is done at 95 when nobody recorded another score.** No form and no contract ever wrote `parity.target`, so a
   run stopped at its first page to ask for it. The contract now shows the number.
 * **A migration whose contract keeps its cards off Studio files them without it.** `parity qa file` always asked for a
