@@ -371,6 +371,15 @@ export function startReindex(planDir: string) {
 /** Where the target repo's own git says it lives — an SSH host alias
  *  (`git@github-work:owner/name.git`) included. */
 export function remoteUrl(dir: string | null): string | null {
-  const r = dir ? remoteRepo(dir) : null;
-  return r ? `https://github.com/${r}` : null;
+  if (!dir) return null;
+  const last = remotes.get(dir);
+  if (last && Date.now() - last.at < REMOTE_TTL_MS) return last.url;
+  const r = remoteRepo(dir);
+  const url = r ? `https://github.com/${r}` : null;
+  // Only what was found: a repository without a remote gets one while the setup runs.
+  if (url) remotes.set(dir, { url, at: Date.now() });
+  return url;
 }
+/** The overview is polled and a clone's remote hardly ever changes: a git process per read is time the hub stands still. */
+const REMOTE_TTL_MS = 60_000;
+const remotes = new Map<string, { url: string; at: number }>();
