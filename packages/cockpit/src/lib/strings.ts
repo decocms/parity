@@ -1012,6 +1012,9 @@ export const S = {
       noInventory: "O inventário da loja ainda não rodou: os apps aparecem depois dele.",
       none: "A estrutura da loja foi lida e não cita nenhum app.",
       undecided: (n: number) => `${n} ${n === 1 ? "app está" : "apps estão"} sem decisão: ${n === 1 ? "ele vira" : "eles viram"} uma única pergunta para você.`,
+      group: (n: number, k: string, d: string, off: number) =>
+        `${n} ${n > 1 ? "apps" : "app"} ${({ own: "da própria loja", native: "da VTEX" } as Record<string, string>)[k] ?? `de terceiro${n > 1 ? "s" : ""}`}: o hub sugere ${d}${off ? ` · ${off} fora disso, na lista abaixo` : ""}`,
+      rest: (n: number, shown: boolean) => `Ver ${n > 1 ? `os ${shown ? "outros " : ""}${n} apps` : `o ${shown ? "outro " : ""}app`} com a sugestão do hub`,
       cols: { app: "App", kind: "De quem é", where: "Onde aparece", decision: "Decisão", why: "Por quê" },
       kind: { native: "da VTEX", "third-party": "de terceiro", own: "da própria loja" } as Record<string, string>,
       decision: { reuse: "reaproveitar", port: "refazer", "leave-out": "deixar de fora" } as Record<string, string>,

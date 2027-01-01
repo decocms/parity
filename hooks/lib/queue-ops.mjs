@@ -295,19 +295,29 @@ export const LOCK_STALE_MS = 10_000 + 4_500 + 60_000;
 const WRITE_LOCK_STALE_MS = 10_000;
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-/** Process start time as `ps` prints it: with the pid it identifies a process, so a reused pid is not mistaken for the holder. "" when ps cannot say. */
+/** Process start time as `ps` prints it, in the C locale (why: startOf in src/hub/dir-lock.ts). "" when ps cannot say. */
 export function startOf(pid) {
   try {
-    const r = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 2000 });
+    const r = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 2000, env: { ...process.env, LC_ALL: "C" } });
     return r.status === 0 ? r.stdout.trim() : "";
   } catch {
     return "";
   }
 }
+const C_LSTART = /^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4}$/;
+const nums = (s) => (s.match(/\d+/g) ?? []).map(Number);
+/** Same as `sameStart` in src/hub/dir-lock.ts: a lock written in another locale is matched on its numbers. */
+export function sameStart(now, pst) {
+  if (now === pst) return true;
+  if (!now || C_LSTART.test(pst)) return false;
+  const left = nums(pst);
+  const want = nums(now);
+  return want.length > 0 && want.every((n) => { const i = left.indexOf(n); if (i < 0) return false; left.splice(i, 1); return true; });
+}
 /** Is `pid` a live process (EPERM = alive), and, given `pst`, the one that started then. Same as `alive` in src/hub/dir-lock.ts. */
 export const alive = (pid, pst) => {
   try { process.kill(pid, 0); } catch (e) { if (e.code !== "EPERM") return false; }
-  return !pst || startOf(pid) === pst;
+  return !pst || sameStart(startOf(pid), pst);
 };
 
 /** A takeover holds `<lock>.break` for microseconds; one older than this is a breaker that died inside it. */

@@ -151,6 +151,55 @@ describe("the store's apps, read from outside", () => {
   });
 });
 
+// What a page's server HTML mentions is not what it loads. Each of these was listed as a "third party to reuse": a
+// monitoring agent's placeholder host and its documentation link, a tag's help page in a comment, the store's own
+// support site on another suffix, a page a script navigates to.
+describe("third-party hosts are what the page loads", () => {
+  const store = "www.acme.com.br";
+  const page = `<html><body>
+<script>
+  // Tag manager: https://developers.search.example/tag-manager/quickstart
+  (function(w,d,s,l,i){var j=d.createElement(s);j.async=true;j.src='https://www.tagmanager.example/gtm.js?id='+i;d.head.appendChild(j);})(window,document,'script','dataLayer','T-1');
+  !function(f,b,e,v){var t=b.createElement(e);t.src=v;b.head.appendChild(t)}(window,document,'script','https://connect.social.example/en_US/events.js');
+  /* see https://code.example/monitor/agent/blob/main/docs/warning-codes.md */
+  function setPageViewName(n,h){return (h||"http://custom.transaction")+"/"+n}
+  console.warn("Monitor warning, see https://code.example/monitor/docs/codes.md");
+  document.querySelector(".help").onclick=function(){window.location="https://pt-br.support.acme.com/app/rsa"};
+  if (x) window.location.href = "https://www.campaign-site.example/";
+  fetch("https://api.reviews.example/v1/score", { method: "POST" });
+  var agent = "https://js-agent.monitor.example/" + version;
+</script>
+<script src="https://cdn.acme.com/own.js"></script>
+<iframe src="https://player.video.example/embed/1"></iframe>
+<img src="https://pixel.ads.example/tr?id=1" />
+</body></html>`;
+  const hosts = thirdPartyHosts(page, store);
+  const names = hosts.map((h) => h.host).sort();
+
+  it("keeps every host a script, a frame, an image or a script's own call loads (a real third party is still found)", () => {
+    expect(hosts.length).toBe(6);
+    expect(names).toEqual([
+      "api.reviews.example",
+      "connect.social.example",
+      "js-agent.monitor.example",
+      "pixel.ads.example",
+      "player.video.example",
+      "www.tagmanager.example",
+    ]);
+  });
+  it("drops comments, messages, placeholder hosts, navigations and the store's own domains (false positives)", () => {
+    for (const no of [
+      "developers.search.example",
+      "code.example",
+      "custom.transaction",
+      "pt-br.support.acme.com",
+      "www.campaign-site.example",
+      "cdn.acme.com",
+    ])
+      expect(names).not.toContain(no);
+  });
+});
+
 describe("deciding", () => {
   let tmp: ReturnType<typeof makeTmpDir>;
   let dir: string;

@@ -11,7 +11,9 @@
  *   2. legacy `paused` / `resumed` — always a usage limit;
  *   3. a silence of more than GAP_MS between two events — `unknown`, except the
  *      part covered by a finished agent run (an agent working for an hour writes
- *      nothing to the orchestrator's log).
+ *      nothing to the orchestrator's log) or by a run-loop step between its
+ *      `run-step-start` and its end (a capture of the routes writes nothing for
+ *      its 30 minutes either).
  */
 import type { MigrationEvent } from "../events.ts";
 import { type Run, pairRuns, roundSpans, stat } from "./compute.ts";
@@ -72,6 +74,24 @@ function subtract(iv: { from: number; to: number }, taken: Array<{ from: number;
   return pieces.filter((p) => p.to > p.from);
 }
 
+/**
+ * A run-loop step from its `run-step-start` to its `<step>-end` (STEP_ENDS in hub/run-router.ts names every end so).
+ * A step with no end closes at the next start or end of a run loop (the loop that ran it is gone) or at the last
+ * event: nothing after a crash is painted as work.
+ */
+function stepSpans(events: MigrationEvent[], end: number): Array<{ from: number; to: number }> {
+  const out: Array<{ from: number; to: number }> = [];
+  events.forEach((e, i) => {
+    const step = e.type === "run-step-start" ? str(e.step) : undefined;
+    if (!step) return;
+    const stop = events
+      .slice(i + 1)
+      .find((x) => x.type === `${step}-end` || x.type === "run-loop-start" || x.type === "run-loop-end");
+    out.push({ from: ms(e), to: stop ? ms(stop) : end });
+  });
+  return out;
+}
+
 function closeAt(events: MigrationEvent[], from: number, end: number): number {
   const next = events.find((e) => ms(e) > from && !QUIET.has(e.type));
   return next ? ms(next) : end;
@@ -127,9 +147,10 @@ export function haltIntervals(events: MigrationEvent[], runs: Run[], t0: number,
         out.push({ ...p, reason: iv.reason });
         taken.push({ ...p, reason: iv.reason });
       }
-  const work = runs
-    .filter((r) => r.stopMs !== undefined)
-    .map((r) => ({ from: r.startMs, to: r.stopMs as number }));
+  const work = [
+    ...runs.filter((r) => r.stopMs !== undefined).map((r) => ({ from: r.startMs, to: r.stopMs as number })),
+    ...stepSpans(events, t1),
+  ];
   for (let i = 1; i < events.length; i++) {
     const a = ms(events[i - 1] as MigrationEvent);
     const b = ms(events[i] as MigrationEvent);
