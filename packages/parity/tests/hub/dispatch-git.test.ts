@@ -1,7 +1,13 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { remoteEnv, repoFacts, saveWip, untrustedEnv } from "../../src/hub/dispatch-git.ts";
+import {
+  git as hubGit,
+  remoteEnv,
+  repoFacts,
+  saveWip,
+  untrustedEnv,
+} from "../../src/hub/dispatch-git.ts";
 import { git, rig } from "./dispatch.rig.ts";
 
 let r: ReturnType<typeof rig>;
@@ -156,4 +162,39 @@ it("pushes no tag, whatever the user's settings say", async () => {
   git(r.work, "tag", "-a", "v9", "-m", "x");
   expect(await save()).toMatchObject({ pushed: true });
   expect(git(r.remote, "tag")).toBe("");
+});
+
+describe("a fetch while another worktree of the clone moves its remote refs", () => {
+  const ref = "refs/remotes/origin/other";
+  /** `uploadpack` runs in the middle of the fetch: the first time it locks the ref, as a push does; then `after`. */
+  const racing = (after: string) => {
+    git(r.work, "push", "-q", "origin", "HEAD:refs/heads/other");
+    git(r.work, "update-ref", "-d", ref);
+    const lock = join(r.work, ".git", `${ref}.lock`);
+    const runs = join(r.path, "runs");
+    const sh = join(r.path, "pack.sh");
+    mkdirSync(join(lock, ".."), { recursive: true });
+    writeFileSync(
+      sh,
+      `#!/bin/sh\necho x >> '${runs}'\nif [ -e '${lock}' ]; then ${after}; else : > '${lock}'; fi\nexec git-upload-pack "$@"\n`.replaceAll(
+        "LOCK",
+        lock,
+      ),
+    );
+    chmodSync(sh, 0o755);
+    git(r.work, "config", "remote.origin.uploadpack", sh);
+    return () => readFileSync(runs, "utf8").trim().split("\n").length;
+  };
+
+  it("is made again, and has the ref", async () => {
+    const runs = racing("rm 'LOCK'");
+    expect(await hubGit(r.work, ["fetch", "-q", "origin"])).toMatchObject({ ok: true });
+    expect(runs()).toBe(2);
+    expect((await hubGit(r.work, ["rev-parse", "--verify", ref])).ok).toBe(true);
+  });
+  it("is made again once, and its failure is told", async () => {
+    const runs = racing(":");
+    expect(await hubGit(r.work, ["fetch", "-q", "origin"])).toMatchObject({ ok: false });
+    expect(runs()).toBe(2);
+  });
 });

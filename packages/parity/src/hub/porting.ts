@@ -614,7 +614,15 @@ export async function runPorting(
       ...(o.generate ? [printFiles(o.generate.files, nonce)] : []),
     ].join("\n");
     const r = await lend({
-      ...{ id, isolation: "port-check", branch: o.branch, write: false, step: "gate", sha: o.sha },
+      ...{
+        id,
+        isolation: "port-check",
+        branch: o.branch,
+        write: false,
+        now: true,
+        step: "gate",
+        sha: o.sha,
+      },
       job: { setup: [o.pm, "install"], argv: ["sh", "-c", script] },
     });
     if (r.status !== "done") return { error: r.reason ?? r.status };

@@ -1130,8 +1130,9 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
       for (let tries = 0; ; ) {
         if (!stays && tries < MAX_WORKERS_PER_DIR && board.canServe(dir, needs)) {
           const there = board.free(dir, needs).best;
-          // With room nowhere it waits for a joined one, until the hub's own has some (`recall`).
-          if (spareHere(agent) <= there) {
+          // With room nowhere a task waits for a joined one, until the hub's own has some (`recall`); one
+          // marked `now` does not.
+          if (spareHere(agent) <= there && (there > 0 || !t.now)) {
             tries++;
             const r = await remote(t, lease, needs);
             if (r === "kept") stays = true;

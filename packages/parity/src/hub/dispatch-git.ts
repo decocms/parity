@@ -141,7 +141,12 @@ export const git = async (cwd: string, args: string[], timeout = 15_000): Promis
     if (e instanceof NoGitAccess) return { ok: false, out: "", err: e.message };
     throw e;
   }
-  return spawnGit(cwd, args, timeout, env);
+  const r = await spawnGit(cwd, args, timeout, env);
+  // Worktrees share their clone's remote refs, and a push from any of them (a landing's, an agent's own) moves one under
+  // a fetch that already read it. The fetch fails on that ref alone, and the next one finds it settled.
+  return !r.ok && args[0] === "fetch" && r.err.includes("refs/remotes/")
+    ? spawnGit(cwd, args, timeout, env)
+    : r;
 };
 
 export interface RepoFacts {

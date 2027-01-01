@@ -62,6 +62,24 @@ describe("what may run beside what", () => {
     expect(next(all, [ran("A")])).toMatchObject({ do: "wait" });
   });
 
+  it("a port starts beside a landing, a second landing does not", () => {
+    const all = [comp("A"), comp("B"), comp("C")];
+    const landing = [ran("A", "ok"), ran("A", undefined, { step: "land", slot: undefined })];
+    expect(next(all, landing)).toMatchObject({ do: "port", component: "B" });
+    // A ceiling of one: each starts from what the last one landed.
+    const inTurn = state({ components: all, runs: landing, maxParallel: 1 });
+    expect(routePorting(inTurn)).toMatchObject({ do: "wait", for: "running" });
+    // B is ported too: it waits its turn, and C starts.
+    expect(next(all, [...landing, ran("B", "ok")])).toMatchObject({ do: "port", component: "C" });
+    const two = [comp("A"), comp("B")];
+    expect(next(two, [...landing, ran("B", "ok")])).toMatchObject({ do: "wait", for: "running" });
+    // Nothing starts beside a build: it judges the whole batch.
+    expect(next(all, [ran("", undefined, { step: "build", component: undefined })])).toMatchObject({ do: "wait" });
+    // The one that takes the others' work in waits for the landing that moves the batch.
+    const conflict = [ran("B", "ok"), ran("B", "conflict", { step: "land" })];
+    expect(next(two, [...conflict, ran("A", "ok"), ran("A", undefined, { step: "land" })])).toMatchObject({ do: "wait" });
+  });
+
   it("no room in the machine holds a second one, never the first: nothing would end and free it", () => {
     const full = { components: [comp("A"), comp("B")], admits: () => false };
     expect(routePorting(state({ ...full, runs: [] }))).toMatchObject({ do: "port" });

@@ -269,10 +269,13 @@ export function routePorting(s: PortingState): PortingDecision {
   }
 
   // ---- landing: one at a time, on the batch's branch --------------------------------------------------
-  if (running.some((r) => r.step !== "port")) return busy();
+  const landingNow = running.some((r) => r.step === "land");
+  if (running.some((r) => r.step !== "port" && r.step !== "land")) return busy();
   // While one takes the others' work into its branch, the batch stays where it is, or it conflicts again.
   const merging = live.find((o) => o.conflicts && !o.land);
-  const landing = live.filter((o) => o.land && !merging);
+  // A port may start beside a landing: one takes minutes, and with each component landing in turn no other agent
+  // started meanwhile. What the landing moves under it is what any port beside it moves.
+  const landing = live.filter((o) => o.land && !merging && !landingNow);
   const next = landing.find((o) => o.conflicts) ?? landing[0];
   if (next?.land) {
     const gate = stopper("porting-gate", "porting: gate", ["retry", "stop"], (since) => {
@@ -293,7 +296,11 @@ export function routePorting(s: PortingState): PortingDecision {
     if (spent) return spent;
     const away = live.filter((o) => !todo.includes(o));
     const pick = merging && todo.includes(merging) ? merging : choose(s.components, todo, away);
-    if (!pick || running.length >= s.maxParallel) return busy();
+    // The one that takes the others' work in needs the batch to stand still. And a ceiling of one is a promise that
+    // each starts from what the last one landed, so none ever conflicts.
+    if (!pick || (landingNow && (pick === merging || s.maxParallel === 1))) return busy();
+    // A landing is no agent: it takes a turn of the machine (`admits`), not one of the ceiling.
+    if (running.filter((r) => r.step === "port").length >= s.maxParallel) return busy();
     const taken = new Set(running.map((r) => r.slot));
     // git checks a branch out once, and its loose work is there: a component keeps its checkout.
     const slot = pick.slot ?? [...Array(s.maxParallel).keys()].find((k) => !taken.has(k));
