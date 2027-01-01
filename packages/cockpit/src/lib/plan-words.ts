@@ -14,6 +14,8 @@ export const PLAN = {
     `${n(k, "página medida tem", "páginas medidas têm")} no plano o que a loja mostra: pode portar.`,
   thin: (t: number, k: number) =>
     `${t} de ${n(k, "página tem", "páginas têm")} pouco do que a loja mostra no plano. Portar assim termina com a página faltando partes.`,
+  declared: (planned: number, all: number) =>
+    `O plano tem linha para ${planned} de ${n(all, "seção", "seções")} que a loja declara${planned / all < 0.8 ? ": o resto não seria portado." : "."}`,
   sections: (held: number, all: number) => `${held} de ${n(all, "seção da loja está", "seções da loja estão")} no plano`,
   height: (vp: string, x: number) => `o plano cobre ${pct(x)} da altura ${where(vp)}`,
   nothing: "nada visível desta página foi lido",

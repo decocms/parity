@@ -24,7 +24,7 @@ import { emitEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { inventoryProgress, loadInventory } from "../migrate/inventory.ts";
 import { MIN_HEIGHT, MIN_SECTIONS, type ThinPage, judgePlan } from "../migrate/plan-judge.ts";
-import { redoPlan, redoSource } from "../migrate/plan-redo.ts";
+import { redoSource } from "../migrate/plan-redo.ts";
 import { loadPlan, mergePlanDecisions, savePlan } from "../migrate/plan.ts";
 import { parkQuestion, readQuestions } from "../questions.ts";
 import { type RoutesScope, filterInScope, inScope, resolveRoutesScope } from "../scope/routes.ts";
@@ -232,7 +232,13 @@ export async function runPlan(o: PlanOptions, deps: PlanDeps = {}): Promise<Plan
   if (!merged) return end({ status: "failed", reason: "the merge did not run" });
   if (merged.status === "planned") {
     const routes = resolveRoutesScope(dir);
-    merged = thinGate(dir, routes.state === "valid" ? routes.scope : null, merged);
+    merged = await thinGate(
+      dir,
+      routes.state === "valid" ? routes.scope : null,
+      merged,
+      parity,
+      signal,
+    );
     if (merged.status === "waiting") return end(merged);
   }
   // Here and not in `nav-strategy`, which runs after porting: the first porters need it too.
@@ -265,11 +271,13 @@ const thinLine = (t: ThinPage) =>
  * "stop" keeps the run here. An answer holds only for the pages it was asked about: a page that turns thin later is
  * asked about again. Never a pass on its own: a thin plan the owner did not accept is `waiting`.
  */
-function thinGate(
+async function thinGate(
   dir: string,
   scope: RoutesScope | null,
   planned: Extract<PlanOutcome, { status: "planned" }>,
-): PlanOutcome {
+  parity: NonNullable<PlanDeps["parity"]>,
+  signal: AbortSignal,
+): Promise<PlanOutcome> {
   const judge = () => {
     const plan = loadPlan(dir);
     return plan
@@ -293,8 +301,18 @@ function thinGate(
     if (answer.startsWith("continue")) return { ...planned, thin };
     // After a redo that still leaves pages thin, the question below is a new one: this answer is not read twice.
     if (answer.startsWith("redo")) {
-      const r = redoPlan(dir, { write: true, by: `answer to ${last.id}` });
-      redone = !("unavailable" in r) && r.written;
+      // Its own process, as the hub's control runs it: it reads every recorded page, up to a minute on a real store,
+      // and this step runs in the hub's.
+      const ran = await parity(["plan", "redo", "--apply", "--json", "--dir", dir], signal, {
+        timeoutMs: 10 * 60_000,
+      });
+      let r: { written?: boolean } = {};
+      try {
+        r = JSON.parse(ran.out);
+      } catch {
+        // Nothing readable came back: the redo did not happen.
+      }
+      redone = r.written === true;
       redoFailed = !redone;
       thin = judge();
       if (!thin.length) return { ...planned, redone: true };

@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The plan of a VTEX IO store is made of the sections it declares.** A large store was planned from the HTML of
+  its pages: 23 rows, nine of them one header menu under other names, the product page with no gallery, price or buy
+  button, while the inventory had read the store's own block tree. The capture now reads each page's declared
+  sections and finds each one's element (the render runtime's wrapper, the block's `blockClass`, the header and
+  footer by order); the plan gets one row per port (same component, and for a layout block the same structure of
+  what it holds, whatever the store named it), the header and footer one row each with their declared pieces, and
+  every section listed on its page with what it is (visual, hidden, head tag, tracker, unmatched). On the real store:
+  75 rows from 146 declared sections, every one matched on both viewports. A deco page and a store with no declared
+  sections are planned as before.
+* **The plan is judged before anyone ports.** Each page records how much of it the rows hold (declared sections, and
+  the share of its height per viewport). A page under 80% of its sections or 75% of its height stops the plan step
+  with a question that names the pages and what is missing: redo the plan, continue as it is, or stop. The hub's
+  overview shows the same judgement under "O plano".
+* **`parity plan redo` and "Refazer o plano".** The rows of a running migration's plan are rebuilt from what is on
+  disk (the recording of production, or a capture that read the declared sections), merged into the plan on record:
+  what was ported or decided stays, pages keep their status and navigation, a guessed row nobody ported is folded
+  into its section's row or left as `vanished` with its reason. What it would change is shown first; the hub's
+  control is admin only and refused while agents work. Written from the recording, each row's capture is recorded at
+  every viewport there, desktop included.
 * **Pages are ported while production is still being recorded.** Porting and the green build no longer wait for the
   recording: a porter builds from the plan's capture. They start beside it where a computer has room (the hub's own,
   or a joined one); otherwise they wait, and the wait says so. What judges a page against production waits for the

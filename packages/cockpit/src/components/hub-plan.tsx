@@ -19,6 +19,8 @@ interface Judgement {
   min: { sections: number; height: number };
   atWork: string | null;
   canRedo: boolean;
+  /** The inventory's declared sections, and how many of them a row of the plan names. */
+  declared?: { sections: number; planned: number };
 }
 interface Redo {
   from: "recording" | "capture";
@@ -120,6 +122,14 @@ export function PlanNow({ admin }: { admin: string }) {
 
   return (
     <Section title={W.title} right={W.what}>
+      {v.declared && (
+        <p
+          className={`text-sm ${v.declared.planned / v.declared.sections < v.min.sections ? "text-tone-warn" : ""}`}
+          data-testid="plan-declared"
+        >
+          {W.declared(v.declared.planned, v.declared.sections)}
+        </p>
+      )}
       {v.measured > 0 && (
         <p className={`text-sm ${v.thin.length ? "text-tone-warn" : ""}`} data-testid="plan-judgement">
           {v.thin.length ? W.thin(v.thin.length, v.measured) : W.fine(v.measured)}

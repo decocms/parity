@@ -28,6 +28,7 @@ import { inventoryView } from "../hub/inventory-step.ts";
 import { capabilitiesView, previewCapabilities, writeCapabilities } from "../scope/capabilities.ts";
 import { filterInScope, resolveRoutesScope, writeRoutesScope } from "../scope/routes.ts";
 import { parityProcess } from "../hub/page-loop.ts";
+import { inventoryProgress, loadInventory } from "../migrate/inventory.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { judgePlan } from "../migrate/plan-judge.ts";
 import { agentsAtWork } from "../migrate/plan-redo.ts";
@@ -336,8 +337,15 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
       const routes = resolveRoutesScope(opts.dir);
       const paths =
         plan && routes.state === "valid" ? new Set(filterInScope(plan.pages, routes.scope, (p) => p.path).kept.map((p) => p.path)) : undefined;
+      // The inventory's sections with no row, whatever made the plan: on a plan measured before it recorded coverage,
+      // the one number that says how little of the store it holds.
+      const inv = loadInventory(opts.dir);
+      const progress = inv && plan ? inventoryProgress(inv, plan) : null;
+      const all = new Set(inv?.templates.flatMap((t) => [...t.sections, ...t.viewportOnly]) ?? []);
+      const unplanned = new Set(progress?.templates.flatMap((t) => t.unplanned) ?? []);
       return sendJson(res, 200, {
         ...judgePlan(plan ?? { pages: [] }, paths),
+        ...(progress?.measured && all.size ? { declared: { sections: all.size, planned: all.size - unplanned.size } } : {}),
         hasPlan: !!plan,
         atWork: agentsAtWork(opts.dir, plan),
         canRedo: mayAdmin && !req.headers[VIA_HUB],

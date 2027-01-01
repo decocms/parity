@@ -602,9 +602,8 @@ export const WORDS = {
   "plan-thin": {
     title: "O plano tem pouco do que a loja mostra em algumas páginas",
     why: "Portar assim termina com essas páginas faltando partes: o plano é o que os agentes constroem.",
-    todo: 'A lista está em "O plano", no início. Escolha abaixo.',
+    todo: 'A lista das páginas e do que falta está em "O plano", no início. Escolha abaixo.',
     yours: false,
-    body: true,
     answers: {
       redo: {
         label: "Refazer o plano",

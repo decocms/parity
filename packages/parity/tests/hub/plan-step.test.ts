@@ -441,7 +441,10 @@ describe("a thin plan does not go through as if fine", () => {
     expect(readQuestions(dir)[1]?.options).toEqual(["redo", "continue", "stop"]);
     // A recording that cannot be read: the redo is tried, says it cannot, and is not offered again.
     answerQuestion(dir, again.questionId, "redo");
-    const third = await runPlan({ dir }, { parity: capture(plan([thinHome])).parity });
+    const c = capture(plan([thinHome]));
+    const third = await runPlan({ dir }, { parity: c.parity });
+    // The redo runs as its own process, never in the hub's.
+    expect(c.calls).toContainEqual(["plan", "redo", "--apply", "--json", "--dir", dir]);
     expect(third.status).toBe("waiting");
     expect(readQuestions(dir)[2]?.options).toEqual(["continue", "stop"]);
   });
