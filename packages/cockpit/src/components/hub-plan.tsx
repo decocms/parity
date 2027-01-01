@@ -28,6 +28,7 @@ interface Redo {
   kept: string[];
   removed: Array<{ name: string; reason: string }>;
   folded: Array<{ name: string; into: string }>;
+  reopened: string[];
   pages: { read: number; unread: Array<{ path: string; why: string }> };
   counts: { rows: { before: number; after: number } };
   coverage: Array<{ path: string; before: Coverage | null; after: Coverage | null }>;
@@ -95,6 +96,7 @@ export function PlanNow({ admin }: { admin: string }) {
         [W.added, redo.added],
         [W.removed, redo.removed.map((x) => x.name)],
         [W.folded, redo.folded.map((f) => `${f.name} → ${f.into}`)],
+        [W.reopened, redo.reopened],
       ].map(([label, names]) =>
         (names as string[]).length ? (
           <details key={label as string} className="text-xs">

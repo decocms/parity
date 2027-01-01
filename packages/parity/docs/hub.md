@@ -774,7 +774,7 @@ works) and **"Refazer o plano"**, admin only. It shows what a redo would change 
 pages before and after), then applies it (`POST /api/plan/redo`, the admin token). Both run `parity plan redo` as
 their own process: it reads every recorded page (from twenty seconds to a minute on a real store) and the hub keeps
 answering. Refused while an agent holds a page or the porting loop runs. Each applied redo logs `plan-redone {by,
-from, added, kept, removed, folded, rows}`.
+from, added, kept, removed, folded, reopened, rows}`.
 
 ### Production, recorded once (#1078)
 

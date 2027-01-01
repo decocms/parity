@@ -113,6 +113,27 @@ describe("redoPlan", () => {
     expect(readFileSync(join(tmp.path, "migration-plan.json"), "utf8")).toBe(before);
   });
 
+  it("a row the run ported without the menus folded into it is work again; a person's or QA's word on it stands", () => {
+    const header = (over: Partial<PlanComponent>) => {
+      const plan = guessed();
+      Object.assign(plan.components.find((c) => c.name === "header") as PlanComponent, over);
+      savePlan(tmp.path, plan);
+      const r = redoPlan(tmp.path, { recording: rec(), write: true });
+      if ("unavailable" in r) throw new Error(r.unavailable);
+      const row = loadPlan(tmp.path)?.components.find((c) => c.name === "header");
+      return { reopened: r.reopened, status: row?.status, note: row?.reference?.note };
+    };
+    const again = header({ statusSource: undefined });
+    expect(again).toMatchObject({ reopened: ["header"], status: "pending" });
+    expect(again.note).toMatch(/add what it was written without: submenu, /);
+    expect(header({ statusSource: "human" })).toMatchObject({ reopened: [], status: "done" });
+    const verified = { at: "2027-01-01T00:00:00.000Z", verdict: "pass", against: "prod" } as never;
+    expect(header({ statusSource: undefined, verified })).toMatchObject({
+      reopened: [],
+      status: "done",
+    });
+  });
+
   it("merges: ported and decided rows stay, nested menus join the header, a row no section backs leaves as vanished", () => {
     const r = redoPlan(tmp.path, {
       recording: rec(),

@@ -1064,6 +1064,7 @@ export function planRedoCommand(dir: string, opts: { apply?: boolean; json?: boo
   console.log(chalk.green(`  + ${r.added.length} added`) + (r.added.length ? `: ${r.added.slice(0, 20).join(", ")}${r.added.length > 20 ? " …" : ""}` : ""));
   console.log(`  = ${r.kept.length} kept${r.kept.length ? `: ${r.kept.join(", ")}` : ""}`);
   for (const f of r.folded) console.log(chalk.dim(`  ⤷ ${f.name} is part of ${f.into}`));
+  for (const n of r.reopened) console.log(chalk.yellow(`  ↺ ${n} is work again: what was folded into it was never written`));
   for (const x of r.removed) console.log(chalk.yellow(`  - ${x.name} → vanished (${x.reason})`));
   for (const u of r.pages.unread) console.log(chalk.yellow(`  ! ${u.path}: not read (${u.why}); its rows stay as they are`));
   const thin = r.coverage.filter((p) => thinPage(p.after));

@@ -13,6 +13,8 @@
  *   - A guessed row nobody ported goes one of two ways. Its element inside a declared row's (a menu inside the
  *     header) is folded into that row (`foldedFrom`). With no section behind it, it stays as `vanished` with its
  *     reason, so the next reader sees what left and why instead of a row that silently disappeared.
+ *     When that row is `done` by the run and no QA passed it, it goes back to `pending`: it was written without the
+ *     folded part, and a finished row hiding work nobody did is how a store ships without its submenus.
  *   - Refused while an agent holds a page or the porting loop runs: their work is written against the rows on disk.
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -52,6 +54,8 @@ export interface PlanRedo {
   removed: Array<{ name: string; reason: string }>;
   /** Guessed rows whose element is inside a declared row's: they are that row now. */
   folded: Array<{ name: string; into: string }>;
+  /** Ported rows that are work again: what was folded into them was never written (`folded` says what). */
+  reopened: string[];
   /** Plan pages read, and the ones that could not be (their rows stay as they were). */
   pages: { read: number; unread: Array<{ path: string; why: string }> };
   counts: {
@@ -210,6 +214,20 @@ function compute(
     });
     removed.push({ name: prev.name, reason });
   }
+  const reopened: string[] = [];
+  for (const c of plan.components) {
+    const more = folded.filter((f) => f.into === c.name).map((f) => f.name);
+    const mine = c.status === "done" && c.statusSource !== "human" && c.verified?.verdict !== "pass";
+    if (!more.length || !mine) continue;
+    c.status = "pending";
+    c.statusSource = "reconcile";
+    c.reference ??= {
+      url: "",
+      selector: null,
+      note: `${at.slice(0, 10)}: already written; keep it and add what it was written without: ${more.join(", ")}`,
+    };
+    reopened.push(c.name);
+  }
   // A page's list names a folded or vanished row no more: its section's row stands for it.
   const gone = new Set([...folded.map((f) => key(f.name)), ...removed.map((r) => key(r.name))]);
   for (const p of plan.pages)
@@ -239,6 +257,7 @@ function compute(
         .map((c) => c.name),
       removed,
       folded,
+      reopened,
       pages: { read: reading.pages.length, unread: reading.unread },
       counts: {
         sections: ids.size,
@@ -333,6 +352,7 @@ export function redoPlan(
       kept: out.kept.length,
       removed: out.removed.length,
       folded: out.folded.length,
+      reopened: out.reopened.length,
       rows: out.counts.rows,
     });
   return out;
