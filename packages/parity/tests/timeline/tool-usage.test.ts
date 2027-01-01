@@ -1,6 +1,7 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { renderTools } from "../../src/commands/tools.ts";
 import { type RegistryEntry, resolveCommand } from "../../src/timeline/registry.ts";
 import { type ToolUsageReport, toolUsage } from "../../src/timeline/tool-usage.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -430,6 +431,50 @@ describe("parity tools", () => {
       failed: 1,
       "failed-before": 1,
     });
+  });
+
+  it("a difference found and a page that could not be judged are answers, and a crash is still a failure", () => {
+    const m = migration(dir);
+    const d = m.dispatch("x-1", "fixer", { expects: { agent: [["heatmap"]], brief: [] } });
+    const exit = (command: string, code: number, out = "verdict") =>
+      d.bash(command, { error: true, out: `Exit code ${code}\n${out}` });
+    exit("cd src && parity heatmap --json", 1);
+    exit("parity exec -- parity heatmap --json", 1, "[exec] exit 1 · 9.1s · 3 lines\ndiffers");
+    exit("parity heatmap --json", 2);
+    // Not its answer: bad arguments, a crash, another code, and a code that belongs to what ran after it.
+    exit("parity heatmap --nope", 1, "error: unknown option '--nope'");
+    exit("parity heatmap --json", 1, "TypeError: x is undefined\n    at y");
+    exit("parity heatmap --json", 137);
+    exit("parity heatmap --json | grep hero", 1);
+    // 1 from a command that answers with no code is a failure, and so is any other program's.
+    exit("parity inventory --json", 1);
+    exit("bun run build", 1);
+    d.done();
+    const r = report();
+    expect(row(r, "heatmap")).toMatchObject({ calls: 7, differs: 2, inconclusive: 1, failed: 4 });
+    expect(row(r, "inventory")).toMatchObject({ differs: 0, failed: 1 });
+    expect(r.tools).toEqual([
+      { tool: "Bash", calls: 9, failed: 6, differs: 2, inconclusive: 1, refused: 0 },
+    ]);
+    expect(r.failures.total).toBe(6);
+    // It ran and answered: used, not "failed".
+    expect(r.skipped.find((s) => s.command === "heatmap")).toMatchObject({ used: 1, notUsed: {} });
+    expect(renderTools(r)).toContain(
+      "Failed: 6 (not counted: 2 found a difference, 1 could not judge)",
+    );
+  });
+
+  it("does not group failures that share only the exit code, and still groups one error", () => {
+    const m = migration(dir);
+    const d = m.dispatch("x-1", "fixer");
+    for (let i = 0; i < 6; i++) {
+      d.bash(`false ${i}`, { error: true, out: "Exit code 1" });
+      d.bash(`bun run x${i}`, { error: true, out: `Exit code 1\nENOSPC: no space left, ${i}` });
+    }
+    d.done();
+    const f = report().failures;
+    expect(f.total).toBe(12);
+    expect(f.common.map((c) => c.calls)).toEqual([6]);
   });
 
   it("never seen says over how much, and under the floor says it cannot tell", () => {

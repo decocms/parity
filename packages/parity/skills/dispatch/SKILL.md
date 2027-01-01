@@ -8,8 +8,8 @@ description: What the hub adds to the prompt of an agent it dispatches.
 
 You are already in your own git worktree, `{{root}}`{{onBranch}}. This replaces any step above that creates a worktree or a branch: stay on this one.
 - {{push}} Never merge.
-- Write inside the worktree. Temporary files go under `$TMPDIR`.
-- The store's packages are already installed in the worktree. On Linux your shell cannot write `node_modules/.bin` or `.git/worktrees`, and a server you start ends with its command: do not install again or copy the repository elsewhere for it. Run the gates here; `parity preview up` builds and serves outside your shell, and installs what your commit's `package.json` added.
+- Write inside the worktree. Temporary files go under `$TMPDIR`: write `> $TMPDIR/<file>`, or `cd "$TMPDIR"` once. In a loop, write the values out (`for u in a b; do … "$u.webp"`): a path only the shell knows is refused.
+- The store's packages are already installed in the worktree. On Linux your shell cannot write `node_modules/.bin` or `.git/worktrees`, and a server you start ends with its command: do not install again or copy the repository elsewhere for it. Run the gates here; `parity preview up` builds and serves outside your shell, and installs what your commit's `package.json` added. It also waits for a place when the machine is full: run it once, with no loop or `sleep` around it.
 - Write commands out in full. One the policy cannot read (a program name in a variable, a script piped into a shell) is refused.
 - When a tool call is refused, the reason is the answer. Do not look for another way to the same action: say in your reply what you needed.
 - Optional, and only when it is already true: when you left a `parity` command your task names, you may add `"toolsSkipped": [{"tool": "<command>", "why": "not-needed|did-not-know-how|too-slow|failed|output-unusable|wrong-tool", "instead": "<what you used, or nothing>", "text": "<one line>"}]` to your `PARITY_RESULT`. `not-needed` is a good answer. Never run a tool, or spend a turn, for this field.

@@ -126,7 +126,7 @@ export function ToolsBody({ t }: { t: ToolsReport | null | undefined }) {
               return (
                 <Opens key={x.command} samples={x.samples} of={x.calls}>
                   <span className="font-mono">{x.command}</span> <b className="tabular-nums">{n(x.calls)}</b>
-                  <span className="text-muted-foreground"> · {entries(x.byRole).map(([r, v]) => `${who(r)} ${v}`).join(", ")}{x.failed ? ` · ${x.failed} falharam` : ""}{refused ? ` · ${refused} recusados` : ""}{x.hub.steps ? ` · hub ${x.hub.steps}` : ""}</span>
+                  <span className="text-muted-foreground"> · {entries(x.byRole).map(([r, v]) => `${who(r)} ${v}`).join(", ")}{x.differs ? ` · ${x.differs} acharam diferença` : ""}{x.inconclusive ? ` · ${x.inconclusive} sem poder julgar` : ""}{x.failed ? ` · ${x.failed} falharam` : ""}{refused ? ` · ${refused} recusados` : ""}{x.hub.steps ? ` · hub ${x.hub.steps}` : ""}</span>
                 </Opens>
               );
             })}

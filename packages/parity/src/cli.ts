@@ -19,7 +19,7 @@ import { cacheGapCommand } from "./commands/cache-gap.ts";
 import { cacheCommand } from "./commands/cache.ts";
 import { browserServeCommand } from "./commands/browser.ts";
 import { capacityCommand } from "./commands/capacity.ts";
-import { previewDown, previewList, previewUp } from "./commands/preview.ts";
+import { WAIT_S, previewDown, previewList, previewUp } from "./commands/preview.ts";
 import { checkCommand } from "./commands/check.ts";
 import { cockpitCommand } from "./commands/cockpit.ts";
 import { hubCommand } from "./commands/hub.ts";
@@ -3475,11 +3475,17 @@ const preview = program
 preview
   .command("up")
   .description(
-    "Build and serve the reserved preview --key at a commit (default: HEAD of the current directory, which must be a worktree of the target's clone). Exits 0 served (prints the URL and the commit), 1 its install, build or start failed (prints the log's end), 2 not started (unknown key, no recipe for the target, no room on the machine).",
+    "Build and serve the reserved preview --key at a commit (default: HEAD of the current directory, which must be a worktree of the target's clone). Already up at that commit = answered at once. With no place on the machine it waits for one by itself, up to --wait seconds, and says so: do not write a loop around it. Exits 0 served (prints the URL and the commit), 1 its install, build or start failed (prints the log's end), 2 not started (unknown key, no recipe for the target, no place within the wait).",
   )
   .requiredOption("--dir <path>", "The migration's .parity directory")
   .requiredOption("--key <key>", "The preview's key, as the brief names it")
   .option("--sha <sha>", "The commit to serve; default HEAD of the current directory")
+  .option(
+    "--wait <seconds>",
+    "How long to wait for a place when the machine is full. The default leaves a build its time within an agent's 120 s shell limit",
+    String(WAIT_S),
+  )
+  .option("--no-wait", "Answer at once when there is no place")
   .option("--json", "One JSON line", false)
   .action(async (opts) => process.exit(await previewUp(opts)));
 preview

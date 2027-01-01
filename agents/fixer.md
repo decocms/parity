@@ -154,7 +154,8 @@ never called a parity command; fix agents were 47% of the run's tokens.
 When the brief has a `## Self check` section, start from the findings that sent this card back
 ("What came back from the last attempt"), not from a new search. After building and committing, run
 exactly what it gives: `parity preview up` (it serves your HEAD, built for production, at `cand_url`; do not
-start a server of your own for it), then `parity heatmap --golden … --selector …` on your own
+start a server of your own for it, and do not loop on it: with the machine full it waits for a place
+by itself, and exit 2 = nothing is served, with what to do), then `parity heatmap --golden … --selector …` on your own
 component at mobile and desktop, then a load check of each page the component is on. The heatmap's
 findings are your work list (element, property, production's value → yours) and `[placement]` is
 your component's own box against production's.

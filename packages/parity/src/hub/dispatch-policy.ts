@@ -24,7 +24,14 @@ import { routesReason } from "../agent-runtime/routes-scope.mjs";
 import { blocksForever, deployReason, killReason } from "../agent-runtime/shell-guard.mjs";
 import type { RoutesResolution } from "../scope/routes.ts";
 import { TAKEN_OUT } from "../server/org-tools.ts";
-import { type ShellCommand, type Word, parseShell } from "./dispatch-shell.ts";
+import {
+  type KnownVars,
+  MARK,
+  type ShellCommand,
+  type Word,
+  isPlain,
+  parseShell,
+} from "./dispatch-shell.ts";
 
 /**
  * Every action the policy knows and the ONE layer that owns it. An action is in one row, so the two
@@ -135,7 +142,7 @@ export function judge(
       if (p.secrets && handlesCredential(command, p.secrets)) refuse("credential", TOOL_ONLY);
       const endless = blocksForever(command);
       if (endless && input.run_in_background !== true) refuse("endless-wait", endless);
-      shell(command, p, approvals, cwd);
+      shell(command, p, approvals, cwd, true);
     }
   } catch (e) {
     if (e instanceof Refused) return e.verdict; // a prohibition beats an approval in the same command
@@ -473,18 +480,41 @@ function mustBeInside(path: string, cwd: string, p: Policy): void {
 }
 
 /** A path in a command: known → checked; half known → only a plain start inside the tree, or `$TMPDIR/`. */
-function writable(w: Word, cwd: string | null, p: Policy): void {
+function writable(w: Word, cwd: string | null, p: Line): void {
   if (/^\/dev\/(null|stdout|stderr|tty|fd\/\d+)$/.test(w.text)) return;
-  if (w.dynamic && /^\$(TMPDIR|\{TMPDIR\})\//.test(w.text) && !w.text.includes("..")) return;
+  const proven = p.launched ? undefined : PROVEN.get(w);
+  const paths = proven ?? (w.dynamic || w.text.includes("..") ? undefined : [w.text]);
+  if (proven && (cwd !== null || proven.every((v) => isAbsolute(v)))) {
+    for (const v of proven) mustBeInside(v, cwd ?? p.worktree, p);
+    return;
+  }
+  if (cwd === null && p.dirs && !p.launched && paths) {
+    for (const dir of p.dirs) for (const v of paths) mustBeInside(v, dir, p);
+    return;
+  }
+  const tmp = w.dynamic && /^\$(TMPDIR|\{TMPDIR\})(?=\/)/.exec(w.text);
+  if (tmp && p.tmpMoved)
+    refuse(
+      "unreadable",
+      "this command gives `$TMPDIR` another value, so a write under it cannot be read. Leave the variable as it is.",
+    );
+  // With its links resolved, like any path: one in the scratch directory can lead out of it.
+  if (tmp && !w.text.includes("..")) {
+    mustBeInside(p.scratch + w.text.slice(tmp[0].length), p.worktree, p);
+    return;
+  }
   if (w.dynamic && (/^[$`]|^$/.test(w.text) || w.text.includes("..")))
     refuse(
       "unreadable",
       w.text.includes(UNKNOWN.text)
         ? "changes the files its input names, which this policy cannot see. Use `find <dir> … -exec <command> {} +`."
-        : "writes to a path only the shell knows. Write the path out.",
+        : 'writes to a path only the shell knows. Write the path out, start it with `$TMPDIR/`, or loop over literal words: `for u in a b; do curl -o "$u.webp" …; done`.',
     );
   if (cwd === null && !isAbsolute(w.text))
-    refuse("unreadable", "writes to a relative path after a `cd` that cannot be read.");
+    refuse(
+      "unreadable",
+      'writes to a relative path after a `cd` that cannot be read. Write to `$TMPDIR/<file>`, or make `cd "$TMPDIR"` the only `cd`, in a command that sets no variable and makes no link.',
+    );
   mustBeInside(w.text, cwd ?? p.worktree, p);
 }
 
@@ -558,7 +588,113 @@ function fed(words: Word[]): Word[] {
   );
 }
 
-function shell(command: string, p: Policy, approvals: Verdict[], from: string | null): undefined {
+/** What one command line adds to the policy it is judged by. */
+interface Line extends Policy {
+  /** It gives `$TMPDIR` a value of its own. */
+  tmpMoved?: boolean;
+  /**
+   * After a `cd` into `$TMPDIR`: every directory the shell can be in, the one it started in too, because a `cd` can
+   * fail or not run. A relative write has to be allowed from each. The rest of the policy still reads "not known".
+   */
+  dirs?: string[];
+  /** Judging what a launcher runs: it may start it elsewhere (`env -C /etc`), so nothing is proven for it. */
+  launched?: true;
+}
+
+/**
+ * Every value a word can have, when each variable in it has one this file can prove (`$TMPDIR`, a loop's over literal
+ * words). Kept by the word itself: a piece cut from it (`-o$u`, `of=$u`) is another word, and not known. Only
+ * `writable` and `cd` ask: a program, a branch or a script with a variable in it is refused as before.
+ */
+const PROVEN = new WeakMap<Word, string[]>();
+const MAX_VALUES = 64;
+/** Commands that can change a variable, or where the shell is, with no word here saying so; and `case`, whose `)` this parser takes for a subshell's. */
+const SETS =
+  /^(source|eval|trap|alias|builtin|function|declare|typeset|local|readonly|export|read|mapfile|readarray|getopts|unset|let|print|vared|coproc|select|wait|enable|emulate|setopt|shopt|chdir|case)$/;
+/** These can put a link where a later write of the same line goes through. */
+const LINKS = /^(ln|link|mv|rsync|ditto|tar|bsdtar|unzip|cpio|pax)$/;
+const hides = (c: ShellCommand) => {
+  const said = texts(c.words);
+  const has = (name: string) => c.words.some((w) => nameOf(w) === name);
+  return (
+    said.some((t) => SETS.test(t) || /\bIFS\b/.test(t)) ||
+    c.words.some((w) => LINKS.test(nameOf(w))) ||
+    programWords(c.words)[0]?.text === "." ||
+    (has("cp") && said.some((t) => t.startsWith("-"))) ||
+    (has("set") && said.some((t) => /^[-+]\w*A/.test(t))) ||
+    (has("printf") && c.words.some((w) => /^-v|^\$/.test(w.text)))
+  );
+};
+/**
+ * `TMPDIR=`, `read TMPDIR`, `printf -vTMPDIR`, `r=TMPDIR`; quotes inside an `eval` do not hide it. `env -i` and `sudo`
+ * start a program without it, and `$TMPDIR/etc` is then `/etc`.
+ */
+const movesTmp = (commands: ShellCommand[]) =>
+  commands.some(
+    ({ words }) =>
+      words.some((w) => /^(sudo|doas)$/.test(nameOf(w))) ||
+      (words.some((w) => nameOf(w) === "env") &&
+        words.some((w) => /^(-\w*i\w*|-|--ignore-environment)$/.test(w.text))) ||
+      texts(words).some((t) =>
+        /(^|[^\w.$])TMPDIR($|\+?=(?!=)|\[|\})|=TMPDIR$|^-\w*TMPDIR$/.test(
+          t.replace(/["'\\]/g, "").replace(/\$(TMPDIR\b|\{TMPDIR\})/g, ""),
+        ),
+      ),
+  );
+/** A `cd` in or after a loop: the loop's next turn can start in another directory. */
+const cdAfterLoop = (commands: ShellCommand[]) => {
+  const has = (re: RegExp) => (c: ShellCommand) => c.words.some((w) => re.test(w.text));
+  const loop = commands.findIndex(has(/^(for|while|until|repeat)$/));
+  return loop >= 0 && commands.slice(loop).some(has(/^(cd|pushd|popd)$/));
+};
+const moves = (commands: ShellCommand[], name: string) => {
+  const ref = new RegExp(`\\$(${name}\\b|\\{${name}\\})`, "g");
+  const set = new RegExp(`(^|[^\\w.$-])${name}(\\+?=(?!=)|\\[|\\}|\\+\\+|--)|(\\+\\+|--)${name}$`);
+  return commands.some((c) =>
+    c.words.some(
+      (w, i) =>
+        set.test(w.text.replace(ref, "")) || (w.text === name && c.words[i - 1]?.text !== "for"),
+    ),
+  );
+};
+
+/** Fills `PROVEN` for a line, or leaves it all unknown. A second reading, so the first one stays what is judged. */
+function prove(command: string, commands: ShellCommand[], p: Line): void {
+  // After `$'…'` this parser and the shell can disagree on where a quote ends.
+  if (/[\uE000\uE001]|\$'/.test(command) || commands.some(hides) || cdAfterLoop(commands)) return;
+  const known: KnownVars = {
+    vars: new Map(isPlain(p.scratch) ? [["TMPDIR", [p.scratch]]] : []),
+    used: [],
+  };
+  const all = (cs: ShellCommand[]) => cs.flatMap((c) => [...c.words, ...c.writes]);
+  const again = all(parseShell(command, known));
+  const words = all(commands);
+  if (again.length !== words.length) return;
+  for (const [i, w] of words.entries()) {
+    const marked = again[i] as Word;
+    if (!w.dynamic || marked.dynamic) continue;
+    let values = [""];
+    // Odd parts are the indexes the marks hold.
+    for (const [k, part] of marked.text.split(MARK).entries()) {
+      const use = k % 2 ? known.used[Number(part)] : undefined;
+      if (use && (use.name === "TMPDIR" ? p.tmpMoved : moves(commands, use.name))) values = [];
+      const next = use ? use.values : [part];
+      if (values.length * next.length > MAX_VALUES) values = [];
+      values = values.flatMap((v) => next.map((n) => v + n));
+    }
+    if (values.length && values.every((v) => v && !v.startsWith("-") && !v.includes("..")))
+      PROVEN.set(w, values);
+  }
+}
+
+/** `top`: the agent's own line, not one inside it: what a nested shell was handed keeps the plain reading. */
+function shell(
+  command: string,
+  given: Line,
+  approvals: Verdict[],
+  from: string | null,
+  top = false,
+): undefined {
   let commands: ShellCommand[];
   try {
     commands = parseShell(command);
@@ -566,8 +702,13 @@ function shell(command: string, p: Policy, approvals: Verdict[], from: string | 
     return refuse("unreadable", `the command cannot be read (${(e as Error).message}).`);
   }
   const all = commands.map((c) => texts(c.words).join(" ")).join("\n");
+  const line: Line = { ...given, tmpMoved: given.tmpMoved || movesTmp(commands), dirs: undefined };
+  if (top) prove(command, commands, line);
   let cwd = from;
+  let dirs: string[] | undefined;
+  let moved = false;
   for (const c of commands) {
+    const p: Line = { ...line, dirs };
     if (p.secrets) {
       if (hidesCredential(c, p.secrets)) refuse("credential", TOOL_ONLY);
       if (filesNamed(c).some((w) => isProcEnv(w, cwd)) || searchesProcess(c, cwd))
@@ -583,6 +724,11 @@ function shell(command: string, p: Policy, approvals: Verdict[], from: string | 
     const x: Ctx = { p, approvals, cwd, all };
     let words = c.words;
     for (;;) {
+      if (words[0]?.text === "case" && words[1]?.dynamic)
+        refuse(
+          "unreadable",
+          'a `case` on a variable cannot be read here. Use `if grep -q "…" <<< "$x"; then …; fi`. `parity preview up` needs neither: it waits by itself.',
+        );
       if (words[0]?.text === "function")
         words = words.slice(2); // its body follows its name
       else if (words[0] && ASSIGNS.test(words[0].text)) {
@@ -595,9 +741,20 @@ function shell(command: string, p: Policy, approvals: Verdict[], from: string | 
     }
     if (!words.length) continue;
     if (words[0]?.text === "cd" || words[0]?.text === "pushd") {
-      const to = operands(words.slice(1))[0];
+      const [to, more] = operands(words.slice(1));
+      const [dir] = (to && !more && PROVEN.get(to)) || [];
+      dirs =
+        dir && from !== null && (dirs || !moved) && isAbsolute(dir) && under(p.scratch, real(dir))
+          ? [...(dirs ?? [from]), dir]
+          : undefined;
+      moved = true;
       cwd = !to || to.dynamic || cwd === null ? null : resolve(cwd, to.text);
       continue;
+    }
+    // `command cd /etc`: it moves this shell as well.
+    if (words.some((w) => /^(cd|pushd)$/.test(w.text))) {
+      dirs = undefined;
+      moved = true;
     }
     run(words, c, x);
   }
@@ -656,8 +813,10 @@ function run(given: Word[], c: ShellCommand, x: Ctx): void {
   )
     refuse("unreadable", "the program it runs is only known to the shell. Write it out.");
   for (let i = 1; i < words.length; i++)
-    if (KNOWN.test(nameOf(words[i]))) program(words.slice(i), c, x);
+    if (KNOWN.test(nameOf(words[i]))) program(words.slice(i), c, inLauncher(x));
 }
+
+const inLauncher = (x: Ctx): Ctx => ({ ...x, p: { ...x.p, launched: true } });
 
 /** A command inside the command. */
 function nested(w: Word | undefined, what: string, x: Ctx): undefined {
@@ -690,7 +849,7 @@ function find(args: Word[], c: ShellCommand, x: Ctx): undefined {
                 : w,
             ),
             c,
-            x,
+            inLauncher(x),
           );
       i += words.length;
     }
@@ -698,7 +857,7 @@ function find(args: Word[], c: ShellCommand, x: Ctx): undefined {
 }
 
 interface Ctx {
-  p: Policy;
+  p: Line;
   approvals: Verdict[];
   cwd: string | null;
   /** The whole command line, for "did something before this move the branch". */
