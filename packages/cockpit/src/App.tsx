@@ -389,7 +389,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
           {screen === "side" && (
             <SideBySide runStatus={st} prodUrl={urls.prodUrl} candUrl={cand?.url ?? null} previews={previews} candId={cand?.id ?? null} onCand={setCandId} onRescan={() => void refresh()} pages={pages} page={page} onPage={(p) => { setFocus(null); setPage(p); }} focus={focus} library={library} onTaskCreated={() => void refresh()} onOpenTasks={() => setScreen("tasks")} />
           )}
-          {screen === "scenarios" && <ScenariosScreen pages={pages} admin={readOnly() ? "" : ctl.admin} />}
+          {screen === "scenarios" && <ScenariosScreen pages={pages} admin={readOnly() ? "" : ctl.admin} setAdmin={readOnly() ? undefined : ctl.setAdmin} />}
           {screen === "tasks" && <TasksScreen tasks={tasks} hub={hub} library={library} pages={pages} onCreated={() => void refresh()} />}
           {screen === "activity" && <ActivityScreen events={events} read={eventsRead}><HunterPanel /></ActivityScreen>}
           {screen === "sessions" && <SessionsScreen data={sessions} failed={sessionsFailed} stream={stream} runStatus={st ?? "no-events"} />}

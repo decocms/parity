@@ -47,7 +47,7 @@ const loadAsks = async (): Promise<{ asks: Ask[]; canAsk: boolean } | null> => {
   return r?.ok ? r.json() : null;
 };
 
-export function ScenariosScreen({ admin = "", pages = [] }: { admin?: string; pages?: string[] }) {
+export function ScenariosScreen({ admin = "", pages = [], setAdmin }: { admin?: string; pages?: string[]; setAdmin?: (v: string) => void }) {
   const [m, setM] = useState<ScenarioMatrix | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [runId, setRunId] = useState<string | undefined>(undefined);
@@ -127,7 +127,7 @@ export function ScenariosScreen({ admin = "", pages = [] }: { admin?: string; pa
         <QaChecklist />
       ) : (
         <>
-          <TestNow m={m} pages={pages} admin={admin} canAsk={canAsk} asks={asks?.asks ?? []} running={running} onAsked={asked} onChecklist={() => setTab("checklist")} />
+          <TestNow m={m} pages={pages} admin={admin} setAdmin={setAdmin} canAsk={canAsk} asks={asks?.asks ?? []} running={running} onAsked={asked} onChecklist={() => setTab("checklist")} />
 
           {!m.run ? (
             <Section title="Resultado">
@@ -270,7 +270,7 @@ async function ask(body: object, admin: string): Promise<string> {
   return r instanceof Error ? r.message : r.ok ? "" : ((await r.json().catch(() => null))?.error ?? `HTTP ${r.status}`);
 }
 
-function TestNow({ m, pages, admin, canAsk, asks, running, onAsked, onChecklist }: { m: ScenarioMatrix; pages: string[]; admin: string; canAsk: boolean; asks: Ask[]; running?: Ask; onAsked: () => void; onChecklist: () => void }) {
+function TestNow({ m, pages, admin, setAdmin, canAsk, asks, running, onAsked, onChecklist }: { m: ScenarioMatrix; pages: string[]; admin: string; setAdmin?: (v: string) => void; canAsk: boolean; asks: Ask[]; running?: Ask; onAsked: () => void; onChecklist: () => void }) {
   const [picked, setPicked] = useState<Set<string>>(() => new Set(m.automated.map((s) => s.id)));
   const [page, setPage] = useState("");
   const [err, setErr] = useState("");
@@ -329,9 +329,16 @@ function TestNow({ m, pages, admin, canAsk, asks, running, onAsked, onChecklist 
             </div>
           </>
         ) : (
-          <p className="text-muted-foreground">
-            {asksAdminToken() ? "Para testar daqui, informe o token de administrador na Visão geral." : "Só um administrador do hub pede um teste; o resultado aparece aqui para todos."}
-          </p>
+          // The token is asked here: the overview shows its field only beside a button to press, so "informe na Visão
+          // geral" sent the person to a field that was not there.
+          asksAdminToken() && setAdmin ? (
+            <label className="flex flex-wrap items-center gap-2 text-muted-foreground">
+              Para testar daqui, o token de administrador:
+              <input type="password" value={admin} onChange={(e) => setAdmin(e.target.value)} autoComplete="off" aria-label="Token de admin" className="rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground" />
+            </label>
+          ) : (
+            <p className="text-muted-foreground">Só um administrador do hub pede um teste; o resultado aparece aqui para todos.</p>
+          )
         )}
         {err && <p className="text-xs text-tone-warn">{err}</p>}
         {last && last.outcome !== "measured" && (
