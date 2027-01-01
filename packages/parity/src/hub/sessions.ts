@@ -12,7 +12,7 @@
 import type { MigrationEvent } from "../events.ts";
 import { openHalts } from "../halts.ts";
 import { type Run, pairRuns } from "../timeline/compute.ts";
-import { type LostCause, NOISE_TYPES, liveRule, lostCause, runState } from "./data.ts";
+import { type LostCause, NOISE_TYPES, liveRule, lostCause, runState, withJoined } from "./data.ts";
 import { type Unpublished, type UnpublishedRead, belongsTo } from "./unpublished.ts";
 
 export const ROLES = [
@@ -39,6 +39,8 @@ export interface SessionEntry {
   component?: string;
   card?: string;
   round?: number;
+  /** The joined computer it runs on, by the name its person gave; absent = the hub's own. */
+  machine?: string;
   startedAt: string;
   stoppedAt?: string;
   ageMin: number;
@@ -117,11 +119,13 @@ const roleOf = (agent: string): Role => {
 };
 
 export function sessionsView(
-  events: MigrationEvent[],
+  log: MigrationEvent[],
   now = Date.now(),
   read: UnpublishedRead = { items: [], readAt: null },
 ): SessionsView {
   const unpublished = read.items;
+  const events = withJoined(log);
+  const handed = new Map(log.flatMap((e) => (e.type === "worker-task-start" ? [[str(e.id), str(e.name)]] : [])));
   const { runs } = pairRuns(events);
   const live = liveRule(events, now);
   const status = runState(events, now).status;
@@ -173,6 +177,7 @@ export function sessionsView(
       component: r.component,
       card: r.card,
       round: r.round,
+      ...(handed.get(r.id) ? { machine: handed.get(r.id) } : {}),
       startedAt: iso(r.startMs),
       stoppedAt: r.stopMs !== undefined ? iso(r.stopMs) : undefined,
       ageMin: Math.max(0, Math.round((now - r.startMs) / 60000)),
