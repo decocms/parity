@@ -7,7 +7,7 @@ import { extractFooterLinks } from "./footer-links-health.ts";
 import { unitCounts } from "./lib/counts.ts";
 import { asDevServerInconclusive, isCandDevServer } from "./lib/dev-server.ts";
 import { navLinks } from "./nav-links-health.ts";
-import { urlPageKey } from "./lib/pairing.ts";
+import { captureKey, urlPageKey } from "./lib/pairing.ts";
 import { probeTimeoutMs } from "./lib/probe-timeout.ts";
 import { TOLERANCES } from "./tolerances.ts";
 
@@ -184,6 +184,8 @@ export async function linkTargetContent(ctx: CheckContext): Promise<CheckResult>
         category: "functional",
         check: name,
         page: key,
+        linkedFrom: captureKey(candHome),
+        waitsFor: path,
         summary: `Link de ${source} "${path}" abre mas perdeu o conteúdo em cand: ${lost.join("; ")}`,
         details: `Prod ${prodUrl}\nCand ${candUrl}\nA queda é maior que ${T.dropRatio.value * 100}%. O status é 200 nos dois lados: só o conteúdo mostra o defeito.`,
         suggestedFix: "Conferir o loader/fonte de dados da página (lista truncada, paginação sem carregar mais, resposta vazia da API).",

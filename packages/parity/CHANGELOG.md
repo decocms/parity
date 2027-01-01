@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **A page's score counts only its own links.** A link that fails because its page is still `pending` in the plan waits for
+  that page: it is out of the score, gets no card, and is named in the report, the hub and the triager's brief. It counts as
+  soon as the page is built, and in the final verification nothing waits. Dead header and footer links now cost the home,
+  which they never did, and one that leads to a page the plan lacks is named as missing from the plan.
+* **New check `link-destination`: a link that opens the wrong page.** Links are paired by name with production's, and a
+  different destination is a defect whatever the state of the page. It also files header and footer links that are gone.
+
 * **"Onde a migração está" says where the migration is.** Its ten bars were the ceiling of fix rounds and read as "3 of 10
   done". It now shows the big step, each group of pages with how many are ready, what is being done on every page in hand
   (score, problems solved) and what comes next; with nothing in hand, why, or that no record says. `GET /api/hub` and

@@ -135,6 +135,7 @@ function renderDashboard(run: Run): string {
       ${inconclusive ? "" : deltaChip}
       ${renderAcceptedFindings(run)}
       ${run.visualDiff ? `<div class="score-delta" style="color:var(--text-dim, #888);font-size:12px;margin-top:4px">${esc(prodVariesSummary(run.prodVaries))}</div>` : ""}
+      ${renderWaitingLinks(run)}
       <div class="verdict-sub">${
         inconclusive
           ? v.checksRun > 0
@@ -171,6 +172,19 @@ function renderDashboard(run: Run): string {
   </div>
 
   ${renderTopIssues(run, "")}`;
+}
+
+/**
+ * Links that fail because the page they lead to is not migrated yet, by that page's name. The run's own score still
+ * counts them; the score of the page that has the link does not (`migrate/page-score.ts`).
+ */
+function renderWaitingLinks(run: Run): string {
+  const by = new Map<string, Set<string>>();
+  for (const w of run.waitingLinks ?? [])
+    by.set(w.waitsFor, (by.get(w.waitsFor) ?? new Set()).add(w.page.replace(/::.*$/, "")));
+  if (!by.size) return "";
+  const list = [...by].map(([to, on]) => `waiting for page ${to} (linked from ${[...on].join(", ")})`);
+  return `<div class="verdict-sub">Links to pages not migrated yet, left out of their page's score until the page is built: ${esc(list.join("; "))}</div>`;
 }
 
 /**
