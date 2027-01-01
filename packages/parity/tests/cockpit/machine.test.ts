@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitChip, machineChips, machineLimit } from "../../../cockpit/src/lib/machine.ts";
+import { fitChip, headerMachine, machineChips } from "../../../cockpit/src/lib/machine.ts";
 import { type CapacityInputs, decideCapacity } from "../../src/commands/capacity.ts";
 import { capacityParams } from "../../src/hub/milestones.ts";
 
@@ -101,21 +101,24 @@ describe("machine chips", () => {
   });
 });
 
-describe("the header's one machine chip (#1075)", () => {
-  it("a healthy machine shows nothing", () => {
-    expect(machineLimit(view())).toBeNull();
-    expect(machineLimit(null)).toBeNull();
+describe("the header's machine", () => {
+  const ids = (over: Partial<CapacityInputs> = {}) => headerMachine(view(over))?.map((m) => m.id);
+  it("memory, processor and disk are always there, in a healthy machine too", () => {
+    expect(headerMachine(view())?.map((m) => [m.text, m.tone])).toEqual([["RAM 12 GB", "ok"], ["CPU 20%", "ok"], ["disco 80 GB", "ok"]]);
+    expect(headerMachine(null)).toBeNull();
   });
-  it("one chip, the worst measure, with what to do in its title", () => {
-    const l = machineLimit(view({ availableGB: 1 }));
-    expect(l?.tone).toBe("bad");
-    expect(l?.text).toMatch(/^RAM /);
-    expect(l?.title).toContain("O que fazer");
+  it("a short measure alerts and says what to do, and the others stay", () => {
+    const [ram, ...rest] = headerMachine(view({ availableGB: 1 })) ?? [];
+    expect(ram?.tone).toBe("bad");
+    expect(ram?.title).toContain("O que fazer");
+    expect(rest.map((m) => m.tone)).toEqual(["ok", "ok"]);
   });
-  it("an unreadable measure alone limits nothing a person can act on", () => {
-    expect(machineChips(view({ load1: null }))?.find((c) => c.id === "cpu")?.tone).toBe("unknown");
-    const l = machineLimit(view({ load1: null }));
-    // Either nothing, or a chip that is about room, never one that calls the unreadable measure "ok".
-    if (l) expect(l.text).toBe("máquina sem folga");
+  it("swap shows only when it alerts", () => {
+    expect(ids({ swapUsedGB: 7.5, availableGB: 20 })).toEqual(["ram", "cpu", "disk"]); // stale pages, not pressure
+    expect(ids({ swapUsedGB: 7.5, availableGB: 3 })).toEqual(["ram", "swap", "cpu", "disk"]);
+  });
+  it("an unreadable measure is a ?, never ok", () => {
+    const cpu = headerMachine(view({ load1: null }))?.find((m) => m.id === "cpu");
+    expect([cpu?.text, cpu?.tone]).toEqual(["CPU ?", "unknown"]);
   });
 });

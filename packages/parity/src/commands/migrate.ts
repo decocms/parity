@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { filterInScope, scopeOrExit } from "../scope/routes.ts";
 import chalk from "chalk";
@@ -574,6 +574,12 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
           auth,
           extraViewports: opts.componentViewports ? viewports.slice(1) : [],
           downloadComponentAssets: opts.downloadComponentAssets ?? false,
+          partial: {
+            path: resolve(runDir, "capture.partial.json"),
+            // What the cut pages were cut with; a capture asked another way starts over.
+            key: JSON.stringify([resolvedPages.map((p) => p.url), viewports, opts.componentViewports ?? false, opts.downloadComponentAssets ?? false, opts.noLlm ?? false, [...(allowlist ?? [])]]),
+            resume: !opts.refresh,
+          },
         },
       ));
       writeFileSync(
@@ -581,6 +587,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
         `${JSON.stringify({ pages, components, vtexBlocks, contentMap } satisfies CaptureCache, null, 2)}\n`,
         "utf8",
       );
+      rmSync(resolve(runDir, "capture.partial.json"), { force: true });
     }
     // Persist the VTEX artifacts (block tree + content map) after capture.
     if (vtexBlocks) writeFileSync(blocksPath, `${JSON.stringify(vtexBlocks, null, 2)}\n`, "utf8");
@@ -734,6 +741,50 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
 /** Global cap on content images downloaded across all captured pages. */
 const CONTENT_IMAGE_BUDGET = 200;
 
+interface PartialCapture {
+  key: string;
+  pages: MigratedPage[];
+  components: MigratedComponent[];
+  globalRoles: string[];
+  blocks: VtexBlock[];
+  contentMap: Record<string, string>;
+}
+
+/**
+ * The menus that sit inside a header, nav or footer already captured on an earlier page. They come in that one's
+ * HTML, and every page has them: cut per page they were a new row of the plan on each of 40 templates. Only menus:
+ * a "header" detected too wide may hold a page's own sections, and those are never dropped.
+ */
+export async function menusInChrome(
+  page: Page,
+  detected: Array<{ role: string; selector: string }>,
+  seen: Set<string>,
+): Promise<Set<string>> {
+  const chrome = detected.filter((c) => isGlobalRole(c.role) && seen.has(c.role)).map((c) => c.selector);
+  const menus = detected.filter((c) => !isGlobalRole(c.role) && /menu|nav/i.test(c.role)).map((c) => c.selector);
+  if (!chrome.length || !menus.length) return new Set();
+  const inside = await page
+    .evaluate(
+      ([outer, inner]) => {
+        const q = (s: string) => {
+          try {
+            return document.querySelector(s);
+          } catch {
+            return null;
+          }
+        };
+        const roots = (outer ?? []).map(q);
+        return (inner ?? []).filter((s) => {
+          const el = q(s);
+          return el !== null && roots.some((r) => r !== null && r !== el && r.contains(el));
+        });
+      },
+      [chrome, menus],
+    )
+    .catch(() => [] as string[]);
+  return new Set(inside);
+}
+
 async function capturePages(
   browser: Awaited<ReturnType<typeof launchBrowser>>,
   viewport: Viewport,
@@ -751,6 +802,8 @@ async function capturePages(
     extraViewports: Viewport[];
     /** Save each component's images next to it (`imageFiles`). */
     downloadComponentAssets: boolean;
+    /** The checkpoint after every page: a store of 40 templates takes most of an hour, and a cut lost all of it. */
+    partial: { path: string; key: string; resume: boolean };
   },
 ): Promise<{
   pages: MigratedPage[];
@@ -769,7 +822,19 @@ async function capturePages(
   let imageMs = 0;
   let lastFailure: string | undefined;
 
+  const before = cfg.partial.resume ? readJson<PartialCapture>(cfg.partial.path) : null;
+  if (before?.key === cfg.partial.key) {
+    pages.push(...before.pages);
+    components.push(...before.components);
+    for (const r of before.globalRoles) seenGlobalRoles.add(r);
+    for (const b of before.blocks) blocksByPath.set(b.treePath, b);
+    Object.assign(contentMap, before.contentMap);
+    console.log(chalk.dim(`  phase 3 components: resuming, ${pages.length} page(s) already captured`));
+  }
+  const held = new Set(pages.map((p) => p.path));
+
   for (const target of resolvedPages) {
+    if (held.has(target.path)) continue;
     const ctx = await newContext(browser, { viewport, keepMotion: true, ...cfg.auth });
     const page = await ctx.newPage();
     const fetchImage: FetchBytesOrReason = async (url) => {
@@ -825,6 +890,8 @@ async function capturePages(
       }
 
       let detected = await detectComponents(page, { llm: cfg.llm });
+      const inChrome = await menusInChrome(page, detected, seenGlobalRoles);
+      detected = detected.filter((c) => !inChrome.has(c.selector));
       if (cfg.allowlist) detected = detected.filter((c) => matchesAllowlist(c.role, cfg.allowlist!));
 
       // Collapse structurally-identical repeated components (e.g. a row of
@@ -944,6 +1011,17 @@ async function capturePages(
         cfg.auth,
       );
     }
+    const now: PartialCapture = {
+      key: cfg.partial.key,
+      pages,
+      components,
+      globalRoles: [...seenGlobalRoles],
+      blocks: [...blocksByPath.values()],
+      contentMap,
+    };
+    // Renamed into place: a cut in the middle of the write must leave the checkpoint before it.
+    writeFileSync(`${cfg.partial.path}.tmp`, JSON.stringify(now), "utf8");
+    renameSync(`${cfg.partial.path}.tmp`, cfg.partial.path);
   }
   if (!pages.length) throw new Error(`no page could be loaded: ${lastFailure}`);
   if (imageBudget) {

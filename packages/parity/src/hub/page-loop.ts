@@ -122,6 +122,7 @@ export interface PageLoopDeps {
   parity: (
     args: string[],
     signal: AbortSignal,
+    o?: { timeoutMs?: number },
   ) => Promise<{ exit: number | null; out: string; err?: string }>;
   github: GitHub;
   /** The body a URL serves: the candidate's HTML a card's QA is pointed at. Absent: none is saved. */
@@ -886,7 +887,7 @@ export function github(dir: string, repoDir: string, repo?: string, retryMs = 2_
 /** This same CLI, as its own process: a step that crashes or hangs must not take the loop with it. */
 export const parityProcess =
   (dir: string, credential?: () => OrgCredential): PageLoopDeps["parity"] =>
-  async (args, signal) => {
+  async (args, signal, o) => {
     const own = credential?.();
     if (own && "error" in own) return { exit: null, out: "", err: own.error };
     let env: NodeJS.ProcessEnv;
@@ -909,6 +910,7 @@ export const parityProcess =
         // Its model calls are on the organization's credential too, when there is one.
         env,
         signal,
+        ...(o?.timeoutMs ? { timeoutMs: o.timeoutMs } : {}),
       },
     );
   };

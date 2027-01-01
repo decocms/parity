@@ -350,3 +350,19 @@ describe("production's navigation, measured with the plan", () => {
     expect(c.calls.filter((a) => a[0] === "nav-modes")).toHaveLength(2);
   });
 });
+
+it("the capture's time limit follows the pages asked for, and is never under the usual one", async () => {
+  const limits: Array<number | undefined> = [];
+  const parity = async (_a: string[], _s: AbortSignal, o?: { timeoutMs?: number }) => {
+    limits.push(o?.timeoutMs);
+    return { exit: 1, out: "", err: "stopped here" };
+  };
+  await runPlan({ dir }, { parity });
+  const templates = Array.from({ length: 42 }, (_, i) => ({
+    ...{ id: `other-${i}`, kind: "other", page: `/t-${i}`, examples: [`/t-${i}`], members: [] },
+  }));
+  writeFileSync(join(dir, "inventory.json"), JSON.stringify({ templates, sections: [] }));
+  await runPlan({ dir }, { parity });
+  expect(limits[0]).toBe(30 * 60_000);
+  expect(limits[1]).toBeGreaterThanOrEqual(42 * 2 * 60_000);
+});
