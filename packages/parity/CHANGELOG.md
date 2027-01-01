@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **The hub lends its Claude account to the computers that work for it, again.** As the plugin's hub did: a joined computer
+  needs no Claude login. Each agent task carries the account the hub chose for it, and a limit met there takes that
+  account out for every machine. Only for the operator's own organization and the machines registered for it.
 * **An organization's Claude accounts take turns, each within its own rules.** What the plugin's hub had for its pool works
   for the accounts that run migrations: a share of the 5-hour session and of the week, the hours it may work, pause, and
   the agents and models it is kept for. The share is judged by Anthropic's own reading of the account. At a usage limit

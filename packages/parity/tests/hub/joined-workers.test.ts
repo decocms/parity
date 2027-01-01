@@ -3,9 +3,9 @@
  * own, what a task carries out (never a token of the hub's), and how its commits come back.
  */
 import { execFile, execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type JoinBoard,
   createJoinBoard,
@@ -15,8 +15,9 @@ import {
 } from "../../src/hub/joined-workers.ts";
 import { withGitAccess } from "../../src/hub/org-git.ts";
 import { readPreviews, reservePreview } from "../../src/hub/preview-run.ts";
-import { type TaskInput, runWorkerTask } from "../../src/hub/worker-task.ts";
+import { type TaskInput, type TaskOutput, runWorkerTask } from "../../src/hub/worker-task.ts";
 import type { Worker, WorkerTask } from "../../src/hub/worker.ts";
+import type { OrgCredential } from "../../src/server/hub-accounts.ts";
 import { git, rig } from "./dispatch.rig.ts";
 import { reading } from "./two-machines.porter.ts";
 
@@ -49,6 +50,7 @@ describe("the joined worker", () => {
     env: Record<string, string> = { ANTHROPIC_API_KEY: KEY },
     room?: () => { slots: number; max: number },
     leaseMs = 60_000,
+    credential: () => OrgCredential = () => ({ label: "acme", env }),
   ) => {
     const r = rig("trunk", "trunk");
     rigs.push(r);
@@ -66,7 +68,7 @@ describe("the joined worker", () => {
     const w = joinedWorker({
       dir: r.dir,
       repoDir: r.work,
-      credential: () => ({ label: "acme", env }),
+      credential,
       own: ownWorker,
       board,
       beatMs: 50,
@@ -325,6 +327,56 @@ describe("the joined worker", () => {
     );
     expect(await run).toMatchObject({ status: "done" });
     expect(own).toEqual([]);
+  });
+
+  it("lends the hub's account to a machine of the operator's organization, and the next one when it meets its limit", async () => {
+    const login = (x: string) => `sk-ant-oat01-${x.repeat(30)}`;
+    const accounts = ["a", "b"];
+    const limited = vi.fn((_at?: string) => void accounts.shift());
+    const { r, board, own, w, lease } = setup({}, undefined, undefined, () =>
+      accounts[0]
+        ? {
+            label: accounts[0],
+            env: { CLAUDE_CODE_OAUTH_TOKEN: login(accounts[0]), ANTHROPIC_API_KEY: undefined },
+            limited,
+          }
+        : { error: "all resting", earliestAt: "2027-01-01T00:00:00.000Z" },
+    );
+    const org = { id: "m1", org: "org_example", subscription: true };
+    // Its own login too: the hub's comes first, it is the one the migration was set up on.
+    const { worker } = board.join(org, r.dir, { ...caps, takesLent: true });
+    expect(board.view(r.dir).workers[0]?.account).toBe("hub");
+    const run = w.run(fixer("x"), lease);
+    const answer = async (result: TaskOutput["result"]) => {
+      const offer = await take(board, "m1", worker);
+      const input = JSON.parse(offer.body.subarray(0, offer.body.indexOf(10)).toString());
+      await board.deliver("m1", worker, offer.lease, { result, files: {} }, r.dir);
+      return input as TaskInput;
+    };
+    const resetAt = new Date(Date.now() + 3_600_000).toISOString();
+    const first = await answer({ status: "limited", limit: "usage", resetAt } as never);
+    expect(first.lent).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: login("a") });
+    expect([first.ownAccount, first.claude]).toEqual([undefined, undefined]);
+    const second = await answer({ status: "done" });
+    expect(second.lent).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: login("b") });
+    expect(limited.mock.calls).toEqual([[resetAt]]);
+    expect(await run).toMatchObject({ status: "done" });
+    expect(own).toEqual([]);
+    // Nothing of a login in what the run records.
+    expect(readFileSync(join(r.dir, "events.jsonl"), "utf8")).not.toContain("sk-ant-oat01");
+  });
+
+  it("lends it to no other: another organization's machine, one that did not say whose, or one of an older version", async () => {
+    const { r, board, own, w, lease } = setup({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-x" });
+    const plain = { ...caps, ownAccount: false, takesLent: true };
+    board.join({ id: "m1", org: "org_example" }, r.dir, plain);
+    board.join({ id: "m2" }, r.dir, { ...plain, name: "b" });
+    board.join({ id: "m3", org: "org_example", subscription: true }, r.dir, {
+      ...plain,
+      ...{ name: "c", takesLent: undefined },
+    });
+    expect(await soon(w.run(fixer("a"), lease))).toMatchObject({ output: "own" });
+    expect(own).toEqual(["a"]);
   });
 
   it("goes through the relay when it can, even to a worker that brought its own account", async () => {

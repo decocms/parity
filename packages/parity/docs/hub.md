@@ -2334,8 +2334,8 @@ branch comes back as a bundle, which the hub fetches as from a stranger's reposi
 ref into a ref of its own) and pushes itself, never to the base branch, never forced. The organization's tools (CMS,
 commerce) go as they go to a container. The model's key never goes: the agent gets `ANTHROPIC_BASE_URL` pointing at the
 hub's own address (`/api/worker/relay/<lease>`) and a token for its task, which the relay checks and holds to its
-task's models and money, as for a container. It needs an API key: with a subscription login, an agent task stays with
-the hub's own worker, unless a worker brought its own account (below). The worker keeps that token in memory and in the agent's environment: parity writes it to no file. It takes
+task's models and money, as for a container. That needs an API key. On a subscription login the hub lends the account
+with the task, or the worker uses its own (both below), and otherwise an agent task stays with the hub's own worker. The worker keeps that token in memory and in the agent's environment: parity writes it to no file. It takes
 this machine's own Claude, GitHub and hub credentials out of its environment before any task starts.
 
 **When none comes.** Only porting, a page's loop and the perf optimization hand tasks out (the callers of `bindWorker`);
@@ -2426,6 +2426,15 @@ it joins again. `GET /api/capacity` carries it: `limits` (`mode`, `setBy`, `max`
 Measured on one shared 12-core machine, both as processes of it, 6 ports of 3 s with a fake agent: 8.9 s on the hub
 alone at 3 at once, 4.4 s with a second one at 3 (`tests/hub/two-machines.drive.test.ts`).
 
+**An account of the hub's, lent with the task.** The accounts stay on the hub. When the organization named with
+`--subscription-org` runs on a subscription, each agent task sent to a machine registered for that organization carries
+the login it runs on, chosen as for an agent here: by its share, its hours and its limit
+([accounts](#claude-credentials-per-organization)). The worker keeps it in memory for that task, gives it to the
+agent's process only, scrubbed from the agent's shell, and writes it to no file. It is the login itself, not a token of
+the relay: whoever controls that machine can read it, so register only machines you trust, and revoke the account at
+Anthropic if one is lost. At its usage limit the account rests for every machine and the task starts again on the next
+one. No other organization's login is ever lent, and a worker of a version before this takes none.
+
 **Its own account (`--own-account`).** A worker may say at join that it runs agents on the Claude login of its own
 computer. The hub receives that it does, nothing of the login, and no name for the account beyond the worker's
 `--name`. On the worker the login is read as a local worker reads it (`ANTHROPIC_*` and `CLAUDE_CODE_OAUTH_TOKEN` of
@@ -2442,8 +2451,8 @@ the computer has.
   hub refuses the offer at join (the answer's `ownAccount: {accepted: false, reason}`, which the worker prints, and
   `ownAccountRefused` on `worker-joined`) and the worker joins as one without. The board decides this, not the worker.
 - *Which wins.* The relay, whenever the hub's credential can go through it: that is the account the migration was set
-  up on, metered by the relay against the task's models and money. A worker's own account serves only an agent the
-  relay cannot carry. A worker that brought its account takes relay tasks like any other then.
+  up on, metered by the relay against the task's models and money. Then an account the hub lends. A worker's own account
+  serves only an agent neither can carry. A worker that brought its account takes relay tasks like any other then.
 - *Its limit.* The worker's account hits its usage limit: the task ends `limited` there, as it does locally, and the
   hub keeps that worker off agent tasks until the reset it reported (five hours when it said none;
   `worker-account-limited`, and the screen says until when). The loops pause a whole run on `limited`, so the hub does
@@ -2802,7 +2811,7 @@ admin of the active organization adds, checks and removes; a member sees the nam
   for any other, and stays off unless Anthropic approves that use in writing. The organization named by
   `--subscription-org` may paste the token of `claude setup-token` in the same field. It is asked again at each use: a
   hub started without the flag no longer hands out one that was saved. Such a credential does not go through the
-  model relay, so a container or a joined computer that needs the relay does not get it. Without sign-in, all the ways
+  model relay: a container does not get it, and a joined computer of that organization is lent it with each task. Without sign-in, all the ways
   in [Claude accounts](#claude-accounts-settings-contas-do-claude) work as before.
 - **The organization is the session's.** Nothing in a request is read as one. A name that belongs to another
   organization answers the same 404 as one that was never used, and is free to use here.

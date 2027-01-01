@@ -106,6 +106,13 @@ describe("runWorkerTask and a joined worker's own account", () => {
     expect(seen).toEqual([{ credential: { label: "own", env: LOGIN }, relay: false }]);
   });
 
+  it("runs on the account the hub lent, before its own, and as a login the agent's shell must not see", async () => {
+    const own = () => ({ label: "own", env: { CLAUDE_CODE_OAUTH_TOKEN: "mine" } });
+    const seen = await heard({ lent: LOGIN }, own);
+    // `relay: false`: the dispatch scrubs it from the shell's environment (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`).
+    expect(seen).toEqual([{ credential: { label: "hub", env: LOGIN }, relay: false }]);
+  });
+
   it("never falls back to this machine's login when it brought none", async () => {
     const seen = await heard({ ownAccount: true });
     expect(seen).toEqual([

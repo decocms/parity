@@ -86,6 +86,11 @@ export interface TaskInput {
    * hands the agent the credential it holds in memory (`runWorkerTask`'s `ownAccount`).
    */
   ownAccount?: true;
+  /**
+   * A joined worker's agent runs on an account of the hub's, sent with the task (the environment it goes in). Kept in
+   * memory and given to the agent's process only; gone with the task.
+   */
+  lent?: Record<string, string>;
 }
 
 /** What it prints on stdout. Anything else there is somebody else's output. */
@@ -292,19 +297,21 @@ export async function runWorkerTask(
   }
   // `githubEnv()`, what an agent reaches GitHub with when the organization gave no tools, reads it here.
   if (input.git && !input.tools) process.env.GH_TOKEN = input.git;
-  const { claude, tools } = input;
+  const { claude, tools, lent } = input;
   const own = input.ownAccount && !claude && !("argv" in input.task.job);
   const worker = localWorker({
     dir,
     repoDir,
     credential: claude
       ? () => ({ label: "container", env: claude })
-      : own
-        ? (o.ownAccount ??
-          (() => ({
-            error: "the hub sent a task for this worker's own account, and it brought none",
-          })))
-        : undefined,
+      : lent
+        ? () => ({ label: "hub", env: lent })
+        : own
+          ? (o.ownAccount ??
+            (() => ({
+              error: "the hub sent a task for this worker's own account, and it brought none",
+            })))
+          : undefined,
     ...(claude ? { modelRelay: true as const } : {}),
     tools: tools ? () => tools : undefined,
     // A yes is a seal only the hub's memory can check, and this process is not the hub.

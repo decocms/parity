@@ -235,6 +235,7 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
       parallel,
       version: getPackageVersion(),
       room: roomNow(),
+      takesLent: true,
       ...(mine ? { ownAccount: true } : {}),
     });
     if (r.status >= 500) throw new NoAnswer("the hub did not answer");
