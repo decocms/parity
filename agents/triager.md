@@ -410,6 +410,9 @@ Write your drafts to `issues_path` as `{ "issues": [Issue, …] }` — the share
 - **Proof.** `parity qa file` holds as `unproven` (not filed, printed with the reason) a finding
   that has neither an `evidence` file on disk nor a `verify` command, or that cites evidence not
   on disk. Attach the diff/screenshot path the source produced, or the command that reproduces it.
+- **A count with no names is a finding.** When a check says how many are missing or differ and not
+  which ("3 of 8 landmarks missing"), the instrument already proved it: file "find which ones and
+  restore them", with the check's id and its numbers in `details` and the count as `expected`.
 - `rootCause`: for a user-visible prod×cand divergence, its fingerprint in the hunter's
   vocabulary (`route|area|control|symptom|viewport`, `${CLAUDE_PLUGIN_ROOT}/agents/hunter.md`
   "Fingerprint"). The filer makes one card of every finding sharing it, across sources (your
