@@ -132,6 +132,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 * **The recording says when it is checking.** Its screen stood at "captura 167 de 168" for the minutes the checks took,
   which read as stuck. The step now turns to "conferindo as fotos: 12 de 57 verificações" at once.
+* **A joined computer's late answer is always on record.** One that woke after its lease ended, and answered while it
+  was joining again, sent the answer with no id: the hub refused it unread and the migration's log did not say so.
 * **Resuming a migration in the hub, said for a person.** "Tentar de novo" (and "Já fiz", "Já fiz o merge",
   "Entendi", "Aceitar a rodada e seguir") on the question a run stopped on now starts the run again, by the same route
   and checks as "Retomar", for someone who may start it; a refused start is said on the card, and no start happens
