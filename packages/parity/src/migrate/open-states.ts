@@ -224,8 +224,9 @@ export async function recordOpenStates(o: RecordOptions): Promise<OpenStatesReco
             break;
           }
           const url = new URL(visit.path, o.prodUrl).href;
-          const load = () => loadClean(page, url);
-          if (!(await load())) continue;
+          // Scripts are cached after the first load; a store with trackers never goes idle, and would wait it out.
+          const load = (idleMs = 3_000) => loadClean(page, url, idleMs);
+          if (!(await load(8_000))) continue;
           const scan = rankTriggers(await scanRawTriggers(page), perPage);
           if (scan.truncated) record.truncated = true;
           for (const r of scan.refused) {
@@ -280,6 +281,8 @@ export async function recordOpenStates(o: RecordOptions): Promise<OpenStatesReco
               };
               continue;
             }
+            // Opened by a tap on every viewport so far: that is how it opens.
+            if (!Object.values(s.views).some((v) => v?.status === "open")) s.action = got.action;
             const html = `${OPEN_STATES_DIR}/${id}.${vp}.html`;
             writeFileSync(join(stage, `${id}.${vp}.html`), got.html, "utf8");
             let boxTree: string | null = null;
@@ -336,12 +339,12 @@ export async function recordOpenStates(o: RecordOptions): Promise<OpenStatesReco
 }
 
 /** Load a page clean: settled, its cookie banner out of the way (it covers triggers on a phone). */
-async function loadClean(page: Page, url: string): Promise<boolean> {
+async function loadClean(page: Page, url: string, idleMs: number): Promise<boolean> {
   const res = await page
     .goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 })
     .catch(() => null);
   if (!res || res.status() >= 400) return false;
-  await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
+  await page.waitForLoadState("networkidle", { timeout: idleMs }).catch(() => undefined);
   await page.waitForTimeout(600);
   await acceptCookieBanner(page).catch(() => false);
   return true;

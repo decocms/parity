@@ -174,8 +174,9 @@ export function rankTriggers(raws: RawTrigger[], max: number): TriggerScan {
   const hovered = raws.filter((r) => classifyOpener(r).opener && r.hoverPanel).map((r) => r.path);
   for (const read of raws) {
     const v = classifyOpener(read);
-    // The link inside a mega menu's item names the same panel the item opens.
-    if (v.opener && hovered.some((p) => read.path.startsWith(`${p} > `))) continue;
+    // The link inside a mega menu's item names the same panel the item opens; a declared toggle in it is its own.
+    const toggle = read.expanded !== null || read.hasPopup !== null || read.controls !== null;
+    if (v.opener && !toggle && hovered.some((p) => read.path.startsWith(`${p} > `))) continue;
     // "0Carrinho": the badge's count is the visit's, not the trigger's name.
     const raw =
       v.opener && v.kind === "minicart"
@@ -393,6 +394,8 @@ export interface OpenFacts {
 export type OpenResult =
   | {
       status: "open";
+      /** What opened it: a hover item that only opened by a tap says `click`. */
+      action: OpenerAction;
       /** nth-of-type chain of the opened panel in the document. */
       panelPath: string;
       box: { x: number; y: number; width: number; height: number };
@@ -428,30 +431,33 @@ function snapshotShown(page: Page): Promise<void> {
       __parityIsShown?: (e: Element) => boolean;
     };
     const memo = new Map<Element, boolean>();
-    const isShown = (el: Element): boolean => {
-      const hit = memo.get(el);
+    // Whether an ancestor hides what is in it: not displayed, faded out, or clipped to nothing. An ancestor's own
+    // size or place says nothing (a `fixed` drawer lives in a wrapper of 0×0, which is how many are written).
+    const reached = (el: Element | null, clips: boolean): boolean => {
+      if (!el || el === document.body || el === document.documentElement) return true;
+      const hit = clips ? memo.get(el) : undefined;
       if (hit !== undefined) return hit;
-      let ok = true;
       const cs = getComputedStyle(el);
-      if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.05)
-        ok = false;
-      else {
+      let ok = cs.display !== "none" && Number(cs.opacity) >= 0.05;
+      if (ok && clips && cs.overflow !== "visible") {
         const r = el.getBoundingClientRect();
-        if (cs.display !== "contents") {
-          if (r.width < 1 || r.height < 1) ok = false;
-          else if (r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight)
-            ok = false;
-        }
-        const parent = el.parentElement;
-        if (ok && parent && parent !== document.body && parent !== document.documentElement) {
-          const pcs = getComputedStyle(parent);
-          const pr = parent.getBoundingClientRect();
-          const clips = pcs.overflow !== "visible" && (pr.height < 1 || pr.width < 1);
-          ok = !clips && isShown(parent);
-        }
+        ok = r.height >= 1 && r.width >= 1;
       }
-      memo.set(el, ok);
+      // A fixed element is laid out on the viewport: no ancestor's overflow cuts it.
+      ok = ok && reached(el.parentElement, clips && cs.position !== "fixed");
+      if (clips) memo.set(el, ok);
       return ok;
+    };
+    const isShown = (el: Element): boolean => {
+      const cs = getComputedStyle(el);
+      if (cs.visibility === "hidden") return false;
+      if (cs.display !== "contents") {
+        const r = el.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) return false;
+        if (r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight)
+          return false;
+      }
+      return reached(el, true);
     };
     w.__parityIsShown = (e: Element) => {
       memo.clear();
@@ -566,6 +572,32 @@ async function act(page: Page, selector: string, action: OpenerAction): Promise<
   if ((await target.count().catch(() => 0)) === 0) return false;
   return (action === "hover" ? target.hover({ timeout: 3_000 }) : target.click({ timeout: 3_000 }))
     .then(() => true)
+    .catch(() => false);
+}
+
+/** Tap a hover item's own head, when that is no link that leaves. False: nothing in it is safe to tap. */
+function tapItem(page: Page, selector: string): Promise<boolean> {
+  return page
+    .evaluate((sel) => {
+      const shown = (e: Element) => {
+        const r = e.getBoundingClientRect();
+        return r.width > 1 && r.height > 1 && getComputedStyle(e).visibility !== "hidden";
+      };
+      let el = Array.from(document.querySelectorAll(sel)).find(shown);
+      // Down to the deepest first visible child: a tap bubbles to whichever of them listens.
+      while (el) {
+        const href = el.tagName === "A" ? (el.getAttribute("href") ?? "") : "";
+        if (href && !/^(#|javascript:)/i.test(href)) return false;
+        if (el.closest("form") || /comprar|adicionar|add to/i.test(el.textContent ?? ""))
+          return false;
+        const next: Element | undefined = Array.from(el.children).find(shown);
+        if (!next) break;
+        el = next;
+      }
+      if (!el) return false;
+      el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
+      return true;
+    }, selector)
     .catch(() => false);
 }
 
@@ -745,7 +777,13 @@ export async function openOne(
       why: "the trigger was not found visible, or could not be clicked",
     };
   }
-  const got = await waitOpened(page, url);
+  let action = trigger.action;
+  let got = await waitOpened(page, url);
+  // The phone's version of a hover menu is an accordion: the same item opens by a tap.
+  if (action === "hover" && !got.length && (await tapItem(page, trigger.selector))) {
+    action = "click";
+    got = await waitOpened(page, url);
+  }
   if (typeof got === "string") {
     await opts.reload();
     return { status: "navigates", to: got };
@@ -756,7 +794,7 @@ export async function openOne(
     return {
       status: "did-not-open",
       why:
-        trigger.action === "hover"
+        action === "hover"
           ? "nothing new became visible after hovering it"
           : "nothing new became visible after clicking it",
     };
@@ -797,7 +835,9 @@ export async function openOne(
       .catch(() => 0);
     if (!visible) {
       await opts.reload();
-      await act(page, trigger.selector, trigger.action);
+      await (action === trigger.action
+        ? act(page, trigger.selector, action)
+        : tapItem(page, trigger.selector));
       await waitOpened(page, url).catch(() => []);
       visible = await page
         .locator(`${sub.raw.path} >> visible=true`)
@@ -834,13 +874,13 @@ export async function openOne(
 
   // Facts: how it closes. The panel may have been re-opened by the level pass; read where it is now.
   const facts: OpenFacts = {
-    focusInside: trigger.action === "click" ? read.focusInside : null,
+    focusInside: action === "click" ? read.focusInside : null,
     escapeCloses: null,
     outsideCloses: null,
     focusOpens: null,
   };
   const stillOpen = await shownNow(page, root.path);
-  if (trigger.action === "click" && stillOpen) {
+  if (action === "click" && stillOpen) {
     await page.keyboard.press("Escape").catch(() => undefined);
     facts.escapeCloses = await waitClosed(page, root.path);
     if (!facts.escapeCloses) {
@@ -852,7 +892,7 @@ export async function openOne(
       }
     }
   }
-  if (trigger.action === "hover") {
+  if (action === "hover") {
     // Whether the keyboard reaches it: focus on the trigger's first focusable element, as a Tab would land, and
     // nothing pressed (Enter on a mega menu's top link is a navigation). Only once the hover panel has closed: a
     // panel still open from the mouse would read as opened by focus. A reload first when it can, so a level opened
@@ -877,8 +917,7 @@ export async function openOne(
     }
   }
   // Closed by Escape or a click outside: the page is as it was, and the next opening needs no reload.
-  if (!(facts.escapeCloses || facts.outsideCloses) || trigger.action === "hover")
-    await opts.reload();
+  if (!(facts.escapeCloses || facts.outsideCloses) || action === "hover") await opts.reload();
 
   const links: OpenLink[] = [
     ...read.links
@@ -888,6 +927,7 @@ export async function openOne(
   ];
   return {
     status: "open",
+    action,
     panelPath: root.path,
     box: read.box,
     html: read.html,

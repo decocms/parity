@@ -202,3 +202,58 @@ describe("openOne", () => {
     expect(r).toMatchObject({ status: "navigates" });
   });
 });
+
+// Shapes read on a real VTEX IO store, each of which the first version got wrong.
+describe("a storefront that declares nothing", () => {
+  let browser: Browser;
+  beforeAll(async () => {
+    browser = await chromium.launch();
+  });
+  afterAll(async () => {
+    await browser?.close();
+  });
+  const HTML = `<body style="margin:0">
+    <button id="wdg" aria-haspopup="true">Acessibilidade</button>
+    <header><div class="sideToggle" style="cursor:pointer;width:30px;height:20px">menu</div>
+      <a href="#" class="minicart">2Carrinho</a></header>
+    <div style="width:0;height:0"><div id="drawer" style="position:fixed;top:0;left:-400px;width:300px;height:600px;background:#fff">
+      <button class="closeIconButton--minicart">x</button><a href="/a">A</a><a href="/b">B</a></div></div>
+    <div style="height:2000px"></div><p style="height:300px">Lazy text far below</p>
+    <nav><ul><li class="col" style="height:40px"><span>Produtos</span><ul style="display:none"><li><a href="/p">P</a></li><li><a href="/q">Q</a></li></ul></li>
+      <li style="height:40px"><a href="/leave">Ofertas</a><ul style="display:none"><li><a href="/p">P</a></li><li><a href="/q">Q</a></li></ul></li></ul></nav>
+    <script>
+      document.querySelector(".sideToggle").addEventListener("click", () => { drawer.style.left = "0" });
+      document.querySelector(".col span").addEventListener("click", (e) => { e.target.nextElementSibling.style.display = "block" });
+    </script></body>`;
+  const open = async (label: string) => {
+    const page = await browser.newPage({ viewport: { width: 412, height: 839 } });
+    const reload = () => page.setContent(HTML);
+    await reload();
+    const { openers } = rankTriggers(await scanRawTriggers(page), 12);
+    const t = openers.find((o) => o.raw.label === label);
+    const out = t
+      ? await openOne(page, page.url(), { selector: t.raw.selector, action: t.action }, { reload })
+      : null;
+    await page.close();
+    return { out, labels: openers.map((o) => o.raw.label) };
+  };
+
+  it("opens a bare-div hamburger whose drawer sits in a 0x0 wrapper, and offers no widget nor parked close button", async () => {
+    const { out, labels } = await open("menu");
+    expect(labels).toEqual(["menu", "Carrinho", "Produtos", "Ofertas"]);
+    if (out?.status !== "open") throw new Error(JSON.stringify(out));
+    expect(out.links.map((l) => l.href)).toEqual(["/a", "/b"]);
+  });
+
+  it("taps a hover item that only opens by a tap, and says it was a click", async () => {
+    const { out } = await open("Produtos");
+    if (out?.status !== "open") throw new Error(JSON.stringify(out));
+    expect(out.action).toBe("click");
+    expect(out.links.map((l) => l.href)).toEqual(["/p", "/q"]);
+  });
+
+  it("does not read what a scroll brought in as opened, nor tap a link that leaves", async () => {
+    const { out } = await open("Ofertas");
+    expect(out?.status).toBe("did-not-open");
+  });
+});
