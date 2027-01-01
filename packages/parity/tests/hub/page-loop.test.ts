@@ -369,12 +369,12 @@ describe("a PR merged by a person while its fixer works", () => {
 });
 
 describe("what the deterministic step holds a card to", () => {
-  const argv = (kinds: Array<string | undefined>, state: object) => {
+  const argv = (kinds: Array<string | undefined>, state: object, id?: string) => {
     const d = { do: "run", step: "deterministic", page: "/", round: 0 } as never;
     const x = {
       ...{ dir: "/x/.parity", state, preview: "http://pr.localhost:1", rows: [] },
       plan: { url: "https://example.com", components: [{ name: "Footer", selector: "footer" }] },
-      cards: kinds.map((kind) => ({ component: "Footer", kind })),
+      cards: kinds.map((kind) => ({ component: "Footer", kind, ...(id ? { id } : {}) })),
     } as never;
     return (planStep(d, x) as { parity: string[][] }).parity[0]?.join(" ");
   };
@@ -383,6 +383,9 @@ describe("what the deterministic step holds a card to", () => {
   it("a card about logic answers for what its PR added over the base branch, not for what was there", () => {
     for (const kinds of [["logic"], ["perf"], ["logic", "sensitive"]])
       expect(argv(kinds, main)).toContain("--base http://main.localhost:1/ --selector footer");
+    // A missing accessible name in the same PR as the head tags: the section's fonts are not what it is about.
+    expect(argv(["logic", "content"], main, "triage:content:/:name")).toContain("--base");
+    expect(argv(["logic", "content"], main, "triage:visual:/:order")).not.toContain("--base");
     // No base to read: production alone, which only refuses more.
     expect(argv(["logic"], {})).not.toContain("--base");
   });

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A fix of a label or a head tag is not refused for how the section already looked.** One content card in the PR held
+  all of it to production pixel by pixel, so three SEO fixes were sent back for a font the base branch had too.
 * **A merged batch's branches are deleted in one push.** They went one by one, some 40 of them at two seconds each, and
   nothing else of the run moved meanwhile.
 * **A step that ended hours ago no longer reads "na fila".** The screens hold the newest 3000 events; in a long run the
