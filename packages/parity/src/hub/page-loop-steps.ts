@@ -14,6 +14,8 @@ import { CONTEXT_FILE } from "../storage/capture-store.ts";
 import { discoverRuns } from "../storage/fs.ts";
 import { defaultOutput, readEvents, readJson } from "./data.ts";
 import type { Json, StepOutcome } from "./page-loop-record.ts";
+import { OVERLAY_FILE, queueOf } from "./queue-overlay.ts";
+import { parseQueueItem } from "./queue.ts";
 import { findingOf } from "./router-input.ts";
 import type { Decision, RouterCard } from "./router.ts";
 import { idOf } from "./router.ts";
@@ -64,6 +66,8 @@ export interface StepContext {
 
 /** Far above a real summary (under 1 KB for one page), far below what crowds a brief. */
 const MAX_MEASURED = 8_000;
+/** Cards named to a triage with where each one stands. */
+const MAX_CARDS_TOLD = 60;
 
 /** The findings, their review and their routes: one directory per page and round, because the review's file name is fixed. */
 export const issuesFile = (dir: string, page: string, round: number) =>
@@ -132,6 +136,32 @@ function cameBack(d: Extract<Decision, { do: "dispatch" }>, x: StepContext): str
     return reasons.filter(Boolean).map((r) => `- ${String(end?.step ?? end?.agent ?? id)}: ${r}`);
   });
 }
+/**
+ * Where each card stands, this page's first. `migration.json` says `todo` of a card that merged long ago: the merge is
+ * in `queue-sync.json`, and a triager that read only the first left new findings to cards nobody would work on again.
+ */
+function cardsNow(x: StepContext, page: string): string[] {
+  const cards = queueOf(x.dir, x.state).flatMap((raw) => {
+    const c = parseQueueItem(raw);
+    const mergedAt = (raw as Json | null)?.mergedAt;
+    const here = c?.page !== undefined && normPath(c.page) === normPath(page);
+    return c
+      ? [{ here, id: idOf(c), page: c.page, component: c.component, status: c.status, mergedAt }]
+      : [];
+  });
+  if (!cards.length) return [];
+  const order = [...cards.filter((c) => c.here), ...cards.filter((c) => !c.here)];
+  const left = order.length - MAX_CARDS_TOLD;
+  return [
+    "",
+    skillPart("dispatch", "cards-now"),
+    ...order.slice(0, MAX_CARDS_TOLD).map(({ here: _, ...c }) => `- ${JSON.stringify(c)}`),
+    ...(left > 0
+      ? [`- and ${left} more, not listed: their status is in ${join(x.dir, OVERLAY_FILE)}`]
+      : []),
+  ];
+}
+
 /** The problem an agent is given, as text: what `shared-findings.ts` looks for a known signature in. */
 export const signalsOf = (d: Extract<Decision, { do: "dispatch" }>, x: StepContext): string[] => [
   ...cameBack(d, x),
@@ -232,6 +262,7 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
           ),
         ]
       : []),
+    ...(triage ? cardsNow(x, d.page) : []),
     ...(x.rows.length
       ? [
           "",

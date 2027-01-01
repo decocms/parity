@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **A page is triaged on the measurement in hand.** A triage that had started before it still counted, and its drafts were
   held as already fixed: a real page kept its score for three rounds while fixes merged. The triage, its review and the
   filing now each start after what they answer for.
+* **A merged card no longer hides what it did not fix.** `migration.json` says `todo` of every card, so the triager left
+  new findings to cards that had merged. It and its reviewer are now told where each card stands, and file them again.
 * **The hub runs the review its own merge asks for.** A content card's route has none, so the merge was refused ("there is no
   review verdict") and a person was asked to do it. What the merge requires is now part of every route it will merge.
 * **The fix rounds are each page's.** The number was compared with the run's round, which grows with every page: on a

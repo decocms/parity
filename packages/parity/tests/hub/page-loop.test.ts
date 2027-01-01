@@ -782,6 +782,22 @@ describe("what an agent is told", () => {
     expect(brief.length).toBeLessThan(12_000);
   });
 
+  it("the triager and its reviewer are told a merged card is done, whatever migration.json says", async () => {
+    landmark([A11Y], {
+      queue: [card("nav"), card("later", { status: "deferred", reason: "the owner's" })],
+    });
+    s.put("queue-sync.json", {
+      cards: { nav: { pr: "7", status: "done", mergedAt: "2026-01-02T00:00:00.000Z" } },
+    });
+    await loop();
+    for (const agent of ["triager", "card-reviewer"]) {
+      const [brief = ""] = briefs(agent);
+      expect(brief).toMatch(/^- \{"id":"nav",.*"status":"done","mergedAt":"2026-01-02/m);
+      expect(brief).toMatch(/^- \{"id":"later",.*"status":"deferred"\}$/m);
+      expect(brief).toContain("covers nothing that the measurement above still shows");
+    }
+  });
+
   it("a triage from before the measurement is done again, and its files hold nothing back", async () => {
     s = site();
     const at = { agent: "parity:triager", id: "old", page: "/", round: 0 };

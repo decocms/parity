@@ -70,6 +70,11 @@ Page {{page}} is at {{score}}, and that is the score held against the target {{t
 <!-- part: measured-triage -->
 It is all here: there is no command to run for it. Every issue in `issues_of_this_page` costs the page score, in any stage: file a finding with the issue's id in its `details`, or say in `deferred` why not.
 
+<!-- part: cards-now -->
+## Where each card stands
+
+This list is right, and `status` in `migration.json` is not: a merge is recorded elsewhere. Only a card that is not `done` covers a finding. A `done` card covers nothing that the measurement above still shows: the measurement was taken after the merge. File that finding again with the same `id` (the hub makes it a new card, `<id>@r<round>`), and say in `details` what the last fix left. Never defer it to the `done` card, and never hold it as already fixed because of that card.
+
 <!-- part: measured-set-aside -->
 {{count}} finding(s) of this page lie wholly inside regions where production differs from itself, so the run set them aside: they are listed in `set_aside_production_varies`, not in `issues_of_this_page`, and do not cost the score. Do not file a finding for them. When one does not look like production's own variation to you, name its id in `deferred` with what you saw.
 
