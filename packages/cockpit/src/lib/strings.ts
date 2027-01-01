@@ -235,7 +235,6 @@ export const S = {
     failed: "O host recusou. Tentar de novo",
     short: { about: "perguntar", on: "no contexto", failed: "recusado" },
   },
-  phase: (p: string) => `fase ${phaseWord(p)}`,
   /**
    * A phase of the run, in words. The id stays the key (migration.json, the log); one not here is shown as
    * written. Names a person searches for (go-live, build) stay as they are.
@@ -560,14 +559,16 @@ export const S = {
     routes: "Somente leitura aqui: a lista é alterada no cockpit do navegador, com o token de admin. Na linha de comando:",
   },
   where: {
-    setupDone: "Preparação pronta",
     /** The loop's centre: the stage in words, then which round of how many (hub-loop.tsx). */
     centre: (stage: string | undefined, round: number | string, total: number) =>
       `${stage ? stageWord(stage) : "estágio não registrado"} · rodada ${round} de ${total}`,
-    round: (n: number | string, step?: string) => `Rodada ${n}${step ? `: ${step}` : ""}`,
-    details: "Ver detalhes do loop",
+    details: "Ver detalhes",
     hideDetails: "Ocultar detalhes",
-    goLive: "go-live",
+    ready: (n: number, total: number, aside: number) => `${n} de ${total} ${total === 1 ? "página pronta" : "páginas prontas"}${aside ? ` (${aside} de fora)` : ""}`,
+    now: "Agora: ",
+    next: "Depois: ",
+    noPlan: "Não há plano de páginas registrado.",
+    old: "Este hub não diz quantas páginas estão prontas.",
   },
   approvals: {
     pending: "Esperando a sua decisão",

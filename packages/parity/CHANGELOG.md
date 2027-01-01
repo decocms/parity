@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **"Onde a migração está" says where the migration is.** Its ten bars were the ceiling of fix rounds and read as "3 of 10
+  done". It now shows the big step, each group of pages with how many are ready, what is being done on every page in hand
+  (score, problems solved) and what comes next; with nothing in hand, why, or that no record says. `GET /api/hub` and
+  `RUN_OVERVIEW` carry it as `where`.
 * **The hub works up to three pages side by side.** One page at a time left most of the run's agents idle while a single
   fix went on. The next page now starts while the run has an agent free. The limit of agents holds over every page,
   merges and measurements go one at a time, no merge changes the candidate another page is being read on, and a phase, a
@@ -25,6 +29,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **`link-target-content` no longer counts the shapes of an inlined SVG sprite as cards.**
 * **`picture-missing-dims` compares with every `<img>` of prod that has no dimensions**, not only those in a `<picture>`,
   and files under the `path::viewport` page like the other checks (the ids are the same).
+* **A page is triaged on the measurement in hand.** A triage that had started before it still counted, and its drafts were
+  held as already fixed: a real page kept its score for three rounds while fixes merged. The triage, its review and the
+  filing now each start after what they answer for.
+* **A merged card no longer hides what it did not fix.** `migration.json` says `todo` of every card, so the triager left
+  new findings to cards that had merged. It and its reviewer are now told where each card stands, and file them again.
+* **A check's count with no names becomes a card.** "3 of 8 missing" was held because it names no element; the card is
+  now to find which ones and restore them.
+* **What the triager leaves out is said.** Nobody read its `deferred` and `blocked`. Each filing now emits
+  `findings-left-out` with what is new, and a linked page that answers 404 and is not in the plan becomes a card.
 * **The hub runs the review its own merge asks for.** A content card's route has none, so the merge was refused ("there is no
   review verdict") and a person was asked to do it. What the merge requires is now part of every route it will merge.
 * **The fix rounds are each page's.** The number was compared with the run's round, which grows with every page: on a

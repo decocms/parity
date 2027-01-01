@@ -22,7 +22,6 @@ describe("the run's details say what happened in Portuguese", () => {
     expect(eventWord("brand-new-event")).toBe("brand-new-event");
     expect(phaseWord("fix")).toBe("correção");
     expect(phaseWord("brand-new-phase")).toBe("brand-new-phase");
-    expect(S.phase("triage")).toBe("fase triagem");
     expect(stopWord("fix-round-budget")).toBe("acabaram as rodadas do orçamento");
     expect(stopWord("brand-new-reason")).toBe("brand-new-reason");
   });
@@ -181,7 +180,6 @@ describe("the run's details say what happened in Portuguese", () => {
 
   it("says migration where a person reads the migration, and the loop's centre names the round", () => {
     expect(S.section.where).toBe("Onde a migração está");
-    expect(S.where.setupDone).toBe("Preparação pronta");
     expect(S.where.centre("pages", 3, 10)).toBe("páginas · rodada 3 de 10");
     expect(S.where.centre("brand-new-stage", 3, 10)).toBe("brand-new-stage · rodada 3 de 10");
     expect(S.where.centre(undefined, 2, 10)).toBe("estágio não registrado · rodada 2 de 10");

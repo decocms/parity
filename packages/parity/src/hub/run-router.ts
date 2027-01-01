@@ -117,6 +117,22 @@ export type RunStep =
   | "perf-optimization"
   | "go-live";
 
+/**
+ * The events a step ends a try with. The verification and the go-live write their own shapes (their `-start` is no
+ * end); `runRoute` reads a wait for those from the open question itself (`github`).
+ */
+export const ENDS: Record<Exclude<RunStep, "porting">, readonly string[]> = {
+  ...(Object.fromEntries(Object.entries(STEP_ENDS).map(([k, v]) => [k, [v.event]])) as Record<
+    StepId,
+    string[]
+  >),
+  verification: ["verify-round-end"],
+  "go-live-sources": ["golive-sources-end", "golive-sources-error"],
+  "drift-now": ["drift-now-end"],
+  "perf-optimization": ["perf-opt-end"],
+  "go-live": ["golive-end"],
+};
+
 /** One step's end, from its event. `done`: one of the statuses that event calls a success. */
 export interface StepRun {
   atMs: number;
@@ -317,11 +333,10 @@ export type RunDecision = {
   facts: Record<string, unknown>;
   /** The pages this decision leaves for later, with why. */
   deferred: Deferred[];
-} & /**
+} /**
  * `slice`: the pages `porting` is entered for (`slices.ts`). `notNeeded`: the phases this run goes past, each with
  * why, written on the phase change so none of them is skipped in silence (an optimize run, `NOT_NEEDED`).
- */
-(
+ */ & (
   | {
       do: "step";
       step: "phase";
@@ -2022,7 +2037,10 @@ function decide(state: RunState): RunDecision {
       return {
         kind: "no-gain",
         reason: `rounds ${two.map((x) => `${x.round} (${x.status}${x.gain === null ? "" : `, ${x.gain.toFixed(1)}`})`).join(" and ")} kept nothing: no gain beyond the noise, or one that changed the page`,
-        numbers: { rounds: two.map((x) => x.round).join(","), gains: two.map((x) => (x.gain === null ? "-" : x.gain.toFixed(1))).join(",") },
+        numbers: {
+          rounds: two.map((x) => x.round).join(","),
+          gains: two.map((x) => (x.gain === null ? "-" : x.gain.toFixed(1))).join(","),
+        },
       };
     if (ended.length >= b.rounds)
       return {

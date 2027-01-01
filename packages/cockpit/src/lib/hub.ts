@@ -20,6 +20,7 @@ import type { LostCause } from "../../../parity/src/hub/data.ts";
 import type { SessionEntry, SessionsView } from "../../../parity/src/hub/sessions.ts";
 import type { Unpublished } from "../../../parity/src/hub/unpublished.ts";
 import type { ChatItem, SessionCall, SessionChat } from "../../../parity/src/hub/chat.ts";
+import type { WhereView } from "../../../parity/src/hub/where.ts";
 import type { UsageSummary } from "../../../parity/src/llm/usage.ts";
 import type { AgentsReport } from "../../../parity/src/timeline/agents.ts";
 import type { Coverage, CoverageRow } from "../../../parity/src/migrate/coverage.ts";
@@ -153,6 +154,8 @@ export interface HubOverview {
   /** Absent while an optimize run's rounds go on, in any other run, and from an older hub. */
   optimizeStop?: OptimizeStop;
   loop: LoopView | null;
+  /** Where the migration is, in the server's words (`hub/where.ts`); absent from an older hub. */
+  where?: WhereView;
   components: ComponentMeasure | null;
   siteIndex: SiteIndexSummary | null;
   /**

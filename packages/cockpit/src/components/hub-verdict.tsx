@@ -1,44 +1,73 @@
 import { useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import type { HubOverview } from "../lib/hub.ts";
-import { S, phaseWord } from "../lib/strings.ts";
+import { S } from "../lib/strings.ts";
 import { LoopPanel } from "./hub-loop.tsx";
 import { Section } from "./hub-parts.tsx";
 
+const W = S.where;
+const muted = "text-muted-foreground";
+
 /**
- * "Onde o run está". Once setup is over the 400px loop drawing says little more than "round 10,
- * triage", so it shrinks to the setup tick and one bar of rounds; the full drawing is one click
- * away. During setup the full stepper is the answer and stays.
+ * "Onde a migração está": the big step, the groups of pages, what is done now and what comes next, in the words the
+ * server wrote (`hub/where.ts`). A bar counts ready pages and nothing else: it used to count fix rounds, which read as
+ * "3 of 10 done". The loop's full drawing is one click away. During setup the full stepper is the answer and stays.
  */
 export function WhereSection({ hub }: { hub: HubOverview }) {
   const [full, setFull] = useState(false);
-  const { loop, state: s } = hub;
-  const compact = Boolean(loop?.setup.done && loop.rounds.length);
-  const cur = hub.round?.steps.find((x) => x.state === "current");
-  const step = cur ? phaseWord(cur.id) : undefined;
-  const total = loop ? Math.max(loop.budget ?? 0, loop.rounds.length) : 0;
+  const { loop, state: s, where: w } = hub;
+  const drawing = <LoopPanel loop={loop} phase={s?.phase} />;
+  if (!loop?.setup.done) return <Section title={S.section.where}>{drawing}</Section>;
+  const pages = s?.currentPages?.join(", ") || s?.currentPage;
   return (
-    <Section title={S.section.where} right={s?.phase ? S.phase(s.phase) : undefined}>
-      {!compact || !loop ? (
-        <LoopPanel loop={hub.loop} phase={s?.phase} />
-      ) : (
-        <>
-          <div className="flex gap-1" role="img" aria-label={`${S.where.setupDone}; ${S.where.round(s?.round ?? "—", step)}`}>
-            {Array.from({ length: total }, (_, i) => {
-              const r = loop.rounds[i];
-              const cls = r?.state === "done" ? "bg-success" : r?.state === "current" ? "bg-brand" : "bg-border";
-              return <span key={i} className={`h-2 flex-1 rounded-full ${cls}`} title={`Rodada ${i + 1}`} />;
-            })}
+    <Section title={S.section.where}>
+      <div className="space-y-3 text-sm">
+        {w?.step != null && (
+          <ol className={`flex flex-wrap gap-x-2 gap-y-1 text-xs ${muted}`}>
+            {w.steps.map((x, i) => (
+              <li key={x} aria-current={i === w.step ? "step" : undefined} className={i === w.step ? "font-semibold text-foreground" : ""}>
+                {i > 0 && <span aria-hidden className={`mr-2 font-normal ${muted}`}>→</span>}
+                {x}
+                {i < w.step! && <span className="text-tone-ok"> ✓</span>}
+              </li>
+            ))}
+          </ol>
+        )}
+        {w?.groups.length ? (
+          <ul className="space-y-2">
+            {w.groups.map((g) => (
+              <li key={g.name}>
+                <div className="flex items-baseline gap-2">
+                  <span className="min-w-0 flex-1"><b className="font-medium">{g.name}</b> <span className={muted}>{g.state}</span></span>
+                  <span className={`shrink-0 text-xs tabular-nums ${muted}`}>{W.ready(g.ready, g.total, g.aside)}</span>
+                </div>
+                <div aria-hidden className="mt-1 flex h-1.5 overflow-hidden rounded-full bg-border">
+                  <div className="bg-success" style={{ width: `${g.total ? (g.ready / g.total) * 100 : 0}%` }} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className={muted}>{w ? W.noPlan : W.old}</p>
+        )}
+        {!!w?.now.length && (
+          <div className="space-y-2">
+            <b className="font-medium">{W.now}</b>
+            {w.now.map((p) => (
+              <div key={p.path} className="min-w-0 border-l border-border pl-3">
+                <p className="break-words"><b className="font-medium">{p.name}</b> <span className={muted}>{p.path}</span></p>
+                <p className="break-words">{p.doing}</p>
+                <p className={`text-xs ${muted}`}>{p.facts}</p>
+              </div>
+            ))}
           </div>
-          <div className="mt-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>{S.where.setupDone} <span aria-hidden className="text-tone-ok">✓</span></span>
-            <span><b className="text-foreground">{S.where.round(s?.round ?? "—", step)}</b></span>
-            <span>{S.where.goLive}</span>
-          </div>
-          <Button variant="ghost" size="sm" data-tap className="mt-2 -ml-2" aria-expanded={full} onClick={() => setFull((f) => !f)}>{full ? S.where.hideDetails : S.where.details}</Button>
-          {full && <div className="mt-2 border-t border-border pt-3"><LoopPanel loop={hub.loop} phase={s?.phase} /></div>}
-        </>
-      )}
+        )}
+        {w?.idle && <p>{w.idle}</p>}
+        {!w && pages && <p><b className="font-medium">{W.now}</b>{pages}</p>}
+        {w?.next && <p><b className="font-medium">{W.next}</b>{w.next}</p>}
+      </div>
+      <Button variant="ghost" size="sm" data-tap className="mt-2 -ml-2" aria-expanded={full} onClick={() => setFull((f) => !f)}>{full ? W.hideDetails : W.details}</Button>
+      {full && <div className="mt-2 border-t border-border pt-3">{drawing}</div>}
     </Section>
   );
 }
