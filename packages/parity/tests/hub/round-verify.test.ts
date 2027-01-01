@@ -441,7 +441,7 @@ describe("the round's verification, measured part", () => {
 
   it("does not loop past the fix-round budget: a person decides", async () => {
     put("migration.json", { ...state(), round: 3 });
-    for (const round of [1, 2])
+    for (const round of [0, 1, 2])
       emitEvent(dir, "verify-end", { key: `r${round}:m1`, round, milestone: "m1", status: "failed" });
     const v = await runVerification({ dir }, deps({ run: () => report([vitals()]) }).d);
     expect(v.budget).toEqual({ fixRounds: 3, left: false });
