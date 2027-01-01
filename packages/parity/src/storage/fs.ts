@@ -2,7 +2,7 @@ import { type Dirent, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, 
 import { dirname, join } from "node:path";
 import type { FlowCapture } from "../types/schema.ts";
 import { Run } from "../types/schema.ts";
-import { withoutHtml } from "./packed-html.ts";
+import { withoutPacked } from "./packed-html.ts";
 
 export interface RunPaths {
   runDir: string;
@@ -67,7 +67,7 @@ function stripCaptureHtml<T extends { flowCaptures?: FlowCapture[] }>(run: T): T
     ...run,
     flowCaptures: run.flowCaptures.map((flow) => ({
       ...flow,
-      pages: flow.pages.map((p) => withoutHtml(p)),
+      pages: flow.pages.map((p) => withoutPacked(p)),
     })),
   };
 }

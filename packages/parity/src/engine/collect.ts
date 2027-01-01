@@ -16,7 +16,7 @@ import type {
   WebVitalsStats,
 } from "../types/schema.ts";
 import { TOLERANCES } from "../checks/tolerances.ts";
-import { packHtml } from "../storage/packed-html.ts";
+import { packFields } from "../storage/packed-html.ts";
 import { type ContextOptions, newContext } from "./browser.ts";
 import { stabilizeCarousels } from "./carousel-stabilizer.ts";
 import { INTERACTIVE_SELECTOR, readClickProbe } from "./click-probe.ts";
@@ -1340,7 +1340,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
   // managed to gather, so the rest of the crawl can proceed.
   const buildPartial = (): PageCapture =>
     // A run keeps every capture to its end: the two documents are held compressed (`packed-html.ts`).
-    packHtml({
+    packFields({
       url: opts.url,
       finalUrl,
       status: response?.status() ?? 0,
