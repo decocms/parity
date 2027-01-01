@@ -9,7 +9,7 @@
  * ported; `lib/studio-board.ts` adapts parity's plan, tasks and events to the card shape instead.
  * Cards are read-only here: nothing on this screen changes the plan.
  */
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertOctagon,
@@ -41,7 +41,7 @@ import {
 import { flag, oneOf, pickFrom, setOf, text } from "../lib/url-state.ts";
 import { useUrlState } from "../lib/use-url-state.ts";
 import { AgentAvatar } from "./agent-avatar.tsx";
-import { Skeleton, StatusChip, hscroll } from "./hub-parts.tsx";
+import { EmptyNote, Skeleton, StatusChip, hscroll } from "./hub-parts.tsx";
 import { S, statusTone, statusWord } from "../lib/strings.ts";
 
 /** Lane header glyphs, as Studio's STATUS_CONFIG. */
@@ -188,6 +188,7 @@ function ListView({ by, onOpen }: { by: Record<Lane, BoardCard[]>; onOpen?: (c: 
 const TYPE_CHIPS: CardType[] = ["component", "task", "hunter"];
 
 export function StudioBoard({ cards, pages, agents, onOpen, loading }: { cards: BoardCard[]; pages: string[]; agents: Array<{ value: string; label: string }>; onOpen?: (c: BoardCard) => void; loading?: boolean }) {
+  const note = useContext(EmptyNote).board;
   // Filters and view are in the URL (`board.*`), prefixed: other screens filter by agent too, and a
   // screen's keys stay in the URL after leaving it.
   const [search, setSearch] = useUrlState("board.q", text);
@@ -244,7 +245,7 @@ export function StudioBoard({ cards, pages, agents, onOpen, loading }: { cards: 
     return (
       <div className="mx-auto max-w-md p-8 text-center">
         <p className="text-sm font-medium">{S.board.empty}</p>
-        <p className="mt-1 text-sm text-muted-foreground">{S.board.emptyWhy}</p>
+        {note ?? <p className="mt-1 text-sm text-muted-foreground">{S.board.emptyWhy}</p>}
       </div>
     );
   return (

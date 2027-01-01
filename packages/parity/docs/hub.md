@@ -2845,6 +2845,13 @@ a repeat (×n) or the end of an agent already listed updates its row and is not 
 nothing passes and a log that could not be read are three screens; a failed read after a good one keeps the list
 and says that it may be incomplete.
 
+**Empty screens** (browser hub) say what will appear there, after which step, and the step the run is on now
+(`cockpit/src/lib/empty-words.ts`, from the overview's `setupSteps`): Quadro (a card per component to port and per
+defect the hunter finds, once pages are being ported), the open cards in Tarefas, and Lado a lado, whose candidate
+the hub previews itself (`preview-run.ts`) once pages are being ported, one more per port or fix: it no longer tells
+anyone to run a server by hand. Tarefas says what happens to an owner task in a run the hub drives: it is recorded
+and listed on its component's card, and no step hands it to an agent yet.
+
 In the browser hub each event reads in plain Portuguese (`cockpit/src/lib/event-words.ts`): a label for every type
 the repo emits (a test lists them from the code, with a floor, and fails on one without words; a type that still
 arrives without words reads as its name in words), a line with the step, the numbers and the target ("inventário:

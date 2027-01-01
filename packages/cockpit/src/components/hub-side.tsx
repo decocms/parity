@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
-import { type LibComponent, type Preview, addTask, loadPaneOrigin, takeShot } from "../lib/hub.ts";
+import { type HubEvent, type LibComponent, type Preview, addTask, loadPaneOrigin, takeShot } from "../lib/hub.ts";
+import { NoPreview } from "./hub-empty.tsx";
 import { type ElLike, resolveComponent } from "../lib/resolve.ts";
 import { type AnchoredNote, ComparePanes } from "./compare-panes.tsx";
 import { DesignPane, useDesignPages } from "./design-pane.tsx";
@@ -16,9 +17,11 @@ const join = (origin: string, path: string) => {
   }
 };
 
-export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onRescan, pages, page, onPage, focus, library, onTaskCreated, onOpenTasks, runStatus }: {
+export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onRescan, pages, page, onPage, focus, library, onTaskCreated, onOpenTasks, runStatus, events }: {
   /** The run's state, to say WHY there is no preview (a stopped run starts none). */
   runStatus?: string;
+  /** The log, for the step the run is on when there is no preview yet. */
+  events?: HubEvent[] | null;
   /** Scroll both panes to this selector (from a card's "Open in side by side"). */
   focus?: string | null;
   prodUrl: string | null;
@@ -103,12 +106,8 @@ export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onResca
     );
   if (!candUrl)
     return (
-      <div className="mx-auto max-w-md p-8 text-center">
-        <p className="text-sm font-medium">{S.side.noPreview}</p>
-        <p className="mt-1 text-sm text-muted-foreground">{S.side.why}{runStatus === "stopped" || runStatus === "paused" ? ` ${S.side.whyStopped}` : ""}</p>
-        <p className="mt-2 text-sm">{S.side.todo}</p>
-        <Button variant="outline" data-tap className="mt-4" onClick={onRescan}>{S.side.rescan}</Button>
-      </div>
+      // In V1 the hub makes the previews: the advice is when one comes, never a command to run by hand.
+      <NoPreview events={events ?? null} runStatus={runStatus ?? null} onRescan={onRescan} rescan={S.side.rescan} />
     );
   return (
     <div className="flex min-h-0 flex-1 flex-col">

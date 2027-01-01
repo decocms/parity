@@ -20,13 +20,14 @@ import { GeneralChat } from "./components/hub-general-chat.tsx";
 import { UsageHome } from "./components/hub-usage.tsx";
 import { SessionKit, SessionsScreen } from "./components/hub-sessions.tsx";
 import { askKit } from "./components/hub-session-ask.tsx";
+import { emptyNotes } from "./components/hub-empty.tsx";
 import { eventLabel, eventWords } from "./lib/event-words.ts";
 import { HeaderRunButton, MigrationHome, useHome } from "./components/hub-migration-home.tsx";
 import { openOverview } from "./components/hub-open-overview.tsx";
 import { routeWords } from "./lib/home.ts";
 import { StepLine } from "./components/hub-step-line.tsx";
 import { stepLeft, stepLine, stepRetry } from "./lib/step-line.ts";
-import { StatusChip, StatusDot, useDetailsDismiss } from "./components/hub-parts.tsx";
+import { EmptyNote, StatusChip, StatusDot, useDetailsDismiss } from "./components/hub-parts.tsx";
 import { S } from "./lib/strings.ts";
 import { pickRootMigration } from "./lib/migrations.ts";
 import { SideBySide } from "./components/hub-side.tsx";
@@ -273,10 +274,12 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
 
   const admin = readOnly() ? "" : ctl.admin;
   const kit = useMemo(() => askKit(admin), [admin]);
+  const notes = useMemo(() => emptyNotes(events, st === "running"), [events, st]);
 
   return (
     <TooltipProvider delayDuration={0}>
       <SessionKit.Provider value={kit}>
+      <EmptyNote.Provider value={notes}>
       <div className="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
         <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-1.5 sm:h-12 sm:flex-nowrap sm:px-4 sm:py-0">
           <div className="flex min-w-0 items-center gap-2">
@@ -393,7 +396,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
             />
           )}
           {screen === "side" && (
-            <SideBySide runStatus={st} prodUrl={urls.prodUrl} candUrl={cand?.url ?? null} previews={previews} candId={cand?.id ?? null} onCand={setCandId} onRescan={() => void refresh()} pages={pages} page={page} onPage={(p) => { setFocus(null); setPage(p); }} focus={focus} library={library} onTaskCreated={() => void refresh()} onOpenTasks={() => setScreen("tasks")} />
+            <SideBySide events={events} runStatus={st} prodUrl={urls.prodUrl} candUrl={cand?.url ?? null} previews={previews} candId={cand?.id ?? null} onCand={setCandId} onRescan={() => void refresh()} pages={pages} page={page} onPage={(p) => { setFocus(null); setPage(p); }} focus={focus} library={library} onTaskCreated={() => void refresh()} onOpenTasks={() => setScreen("tasks")} />
           )}
           {screen === "scenarios" && <ScenariosScreen pages={pages} admin={readOnly() ? "" : ctl.admin} setAdmin={readOnly() ? undefined : ctl.setAdmin} />}
           {screen === "tasks" && <TasksScreen tasks={tasks} hub={hub} library={library} pages={pages} onCreated={() => void refresh()} />}
@@ -419,6 +422,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
         </nav>
       </div>
       <ChatDrawer open={chatOpen} onClose={() => setChatOpen(false)} sessions={sessions} />
+      </EmptyNote.Provider>
       </SessionKit.Provider>
     </TooltipProvider>
   );
