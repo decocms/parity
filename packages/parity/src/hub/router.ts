@@ -935,7 +935,8 @@ export function route(state: RouterState, results: RouterResults): Decision {
       });
       continue;
     }
-    if (!startedNow.has(idOf(c)) && room-- <= 0) {
+    // The owner's task is no finding of a triage: the cap does not hold it, or a page at its target would close on it.
+    if (!startedNow.has(idOf(c)) && c.from !== "owner" && room-- <= 0) {
       waiting++;
       defer(c, `over the ${MAX_CARDS_PER_ROUND} cards of round ${round}: it goes in the next one`);
     } else ready.push({ ...c, status: "todo" });

@@ -4,6 +4,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type CapacityInputs, decideCapacity } from "../../src/commands/capacity.ts";
 import { emitEvent } from "../../src/events.ts";
+import { runOwnerTasks } from "../../src/hub/owner-tasks.ts";
+import { appendTask, readTasks } from "../../src/task/inbox.ts";
 import { readJsonl } from "../../src/hub/data.ts";
 import { claimLock, newRec } from "../../src/hub/dir-lock.ts";
 import { runPerfOptimization } from "../../src/hub/go-live-perf.ts";
@@ -252,6 +254,49 @@ describe("the candidate's URL", () => {
       "page / #1",
     ]);
     expect(state().parity).toEqual({ target: 95, preview: "https://cand.example.com/" });
+  });
+});
+
+describe("the owner's task, from the inbox to the agents that do and judge it", () => {
+  const START = [
+    ...["page / #1", "close /", "page /b #1", "close /b"],
+    ...["owner-tasks #1", "reopen /b", "round 1 [/b]", "page /b #1"],
+  ];
+  /** Both pages at target, one task sent; what the run decided, and the agents it sent. */
+  async function sent() {
+    s.scores.splice(0, 1, 100);
+    const text = "Deixe o botão da vitrine verde";
+    const { id } = appendTask(s.dir, text, "web", { page: "/b" });
+    const out = await run({
+      steps: {
+        "owner-tasks": (signal) => runOwnerTasks({ dir: s.dir, signal }, { parity: s.deps.parity }),
+      },
+    });
+    const jobs = s.tasks.flatMap((t) => ("agent" in t.job ? [t.job] : []));
+    for (const j of jobs) expect(j.prompt).toContain("## The owner asked for this");
+    const task = readTasks(s.dir).tasks.find((t) => t.id === id);
+    return { out, task, agents: jobs.map((j) => j.agent) };
+  }
+
+  it("already as asked: QA says so, and the task ends with that reason", async () => {
+    twoPages();
+    s.github.find = async () => null;
+    s.agents.fixer = [() => 'PARITY_RESULT: {"ok": true, "files_changed": []}'];
+    const { out, task, agents } = await sent();
+    expect(out.decisions).toEqual([...START, "close /b", "verification #1", ...GO_LIVE]);
+    expect(agents).toEqual(["fixer", "qa"]);
+    expect(task).toMatchObject({ status: "done", reason: expect.stringContaining("já está") });
+  });
+
+  it("a change: the reviewer and QA judge it, and a page at its target does not close over it", async () => {
+    twoPages();
+    const { out, task, agents } = await sent();
+    // The merge waits for a person here: the page stays open, whatever it measures, and so does the task.
+    expect(out.decisions).toEqual(START);
+    expect(out.end).toBe("waiting");
+    expect(agents).toEqual(["fixer", "reviewer", "qa"]);
+    expect(s.called.map((a) => a[0])).not.toContain("heatmap");
+    expect(task?.status).toBe("queued");
   });
 });
 

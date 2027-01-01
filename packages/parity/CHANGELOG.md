@@ -45,6 +45,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A task you send becomes work in a run the hub conducts.** It was only recorded. At the end of the round it is now a
+  high-priority card on its page, with your text, selector, viewport and screenshot; an agent does it, and the reviewer and
+  QA hold it to what you asked. One with no page the run can work comes back `deferred`, with what to do.
+* **Raising the fix-round budget takes effect at once.** In such a run nobody applied it. It now lets go of the pages and of
+  the round's verification that stopped for want of rounds.
 * **A paused run with questions open can be resumed.** The overview only offered the answers, though the questions were of
   some pages and the rest could go on.
 * **The hub signs in with a Claude account for the organization's migrations again.** The list that runs the migrations

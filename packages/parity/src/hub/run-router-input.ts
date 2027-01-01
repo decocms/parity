@@ -19,6 +19,7 @@ import { defaultOutput, readEvents, readJson } from "./data.ts";
 import { alive } from "./dir-lock.ts";
 import { lastPerfOptimization, perfOptEnds } from "./go-live-perf.ts";
 import { driftNowOf } from "./drift-now.ts";
+import { ownerTasksOf } from "./owner-tasks.ts";
 import { type GoLiveSourcesRecord, nextAfterGoLiveSources } from "./go-live-sources.ts";
 import { joinBoard, needsOfAgent } from "./joined-workers.ts";
 import type { Json } from "./page-loop-record.ts";
@@ -27,7 +28,7 @@ import { machineCapacity } from "./milestones.ts";
 import { OPTIMIZE_VIEWPORTS, lastBaseline, optimizeBudget } from "./optimize.ts";
 import { AGENT_LIMITS, candidateOf } from "./page-loop-steps.ts";
 import { lastHunt } from "./round-hunt.ts";
-import { type VerifyRecord, nextAfterVerification, verifyKey } from "./round-verify.ts";
+import { type VerifyRecord, nextAfterVerification, verifyKey, withBudget } from "./round-verify.ts";
 import { targetOf } from "./router-input.ts";
 import { readCeiling } from "./run-ceiling.ts";
 import {
@@ -207,8 +208,11 @@ export function loadRunInput(
     kind: typeof state.kind === "string" && state.kind ? state.kind : null,
     round,
     stackPrs: state.budget?.stackPrs === true,
-    verification: verificationOf(events, round, activeMilestone),
+    verification: verificationOf(events, round, activeMilestone, Number(state.budget?.fixRounds) || 0),
     driftNow: driftNowOf(events),
+    ownerTasks: ownerTasksOf(dir, events),
+    budgetRaisedAtMs:
+      Date.parse(events.filter((e) => e.type === "budget-request").at(-1)?.ts ?? "") || 0,
     roundStart: (() => {
       const e = events.filter((x) => x.type === "round-start").at(-1);
       const atMs = Date.parse(e?.ts ?? "");
@@ -435,6 +439,7 @@ function verificationOf(
   events: Ev[],
   round: number,
   milestone: string | null,
+  fixRounds: number,
 ): RunState["verification"] {
   const key = verifyKey(round, milestone);
   const ends = events.filter((e) => e.type === "verify-end" && e.key === key);
@@ -443,7 +448,7 @@ function verificationOf(
   const strip = ({ ts: _t, type: _y, seq: _s, ...rec }: Ev) => rec as unknown as VerifyRecord;
   const final = ends.filter((e) => e.status === "passed" || e.status === "failed").at(-1);
   const summed = events.some((e) => e.type === "round-summary" && e.round === round);
-  const v = final && strip(final);
+  const v = final && withBudget(events, strip(final), fixRounds);
   const hunt = v && lastHunt(events, `r${round}`);
   const next = v && hunt && summed ? nextAfterVerification(v, hunt) : null;
   // A try is what the log holds from its start to the next one: by order, since two lines share a millisecond.

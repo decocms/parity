@@ -24,7 +24,9 @@ import {
 } from "../questions.ts";
 import { type ApprovalSeal, approvalContent } from "./approval-seal.ts";
 import { discoverRuns, loadRunDir } from "../storage/fs.ts";
+import { writeStateAtomic } from "../migrate/state-file.ts";
 import { type TaskContext, appendBudgetRequest } from "../task/inbox.ts";
+import { withWriteLock } from "./dir-lock.ts";
 import { type Run, pairRuns, parseEventLines, parseEvents } from "../timeline/compute.ts";
 
 /**
@@ -658,19 +660,44 @@ export function addTask(
 
 /**
  * Raise the fix-round budget: owner-only, reached solely through the hub's admin-gated route. The
- * new total must exceed the current one, or "raise" would be a no-op or a cut. The orchestrator
- * applies it; this only records the request and the event the cockpit shows it by.
+ * new total must exceed the current one, or "raise" would be a no-op or a cut. Written at once, so a
+ * run nobody but the hub conducts goes on with it; the inbox line and `budget-request` stay, for the
+ * plugin's orchestrator (which finds it applied) and for the screens. What waits only for this is answered.
  */
 export function requestBudget(dir: string, fixRounds: unknown, reason: unknown, via = "hub") {
-  const cur = readJson<{ budget?: { fixRounds?: number; used?: number } }>(join(dir, "migration.json"))?.budget;
-  if (typeof cur?.fixRounds !== "number") return { ok: false as const, error: "this migration has no round budget" };
-  if (!Number.isInteger(fixRounds) || (fixRounds as number) <= cur.fixRounds || (fixRounds as number) <= (cur.used ?? 0)) {
-    return { ok: false as const, error: `the new total must be a whole number above the current ${cur.fixRounds}` };
-  }
   const why = typeof reason === "string" ? reason.trim().slice(0, 500) : "";
-  const item = appendBudgetRequest(dir, fixRounds as number, why || undefined, via);
-  emitEvent(dir, "budget-request", { fixRounds, from: "owner", via });
-  return { ok: true as const, id: item.id, fixRounds: fixRounds as number };
+  const r = withWriteLock(dir, () => {
+    const state = readJson<Record<string, unknown> & { budget?: { fixRounds?: number; used?: number } }>(join(dir, "migration.json"));
+    const cur = state?.budget;
+    if (!state || typeof cur?.fixRounds !== "number") return { ok: false as const, error: "this migration has no round budget" };
+    if (!Number.isInteger(fixRounds) || (fixRounds as number) <= cur.fixRounds || (fixRounds as number) <= (cur.used ?? 0)) {
+      return { ok: false as const, error: `the new total must be a whole number above the current ${cur.fixRounds}` };
+    }
+    writeStateAtomic(dir, { ...state, budget: { ...cur, fixRounds: fixRounds as number } });
+    const item = appendBudgetRequest(dir, fixRounds as number, why || undefined, via);
+    emitEvent(dir, "budget-request", { fixRounds, from: "owner", via });
+    emitEvent(dir, "state-set", { key: "budget", by: "owner" });
+    return { ok: true as const, id: item.id, fixRounds: fixRounds as number };
+  });
+  // After the lock, which answering takes too.
+  if (r.ok) settleBudget(dir, r.fixRounds);
+  return r;
+}
+
+/** Answers the open questions that a page (`router.ts`) or a round's verification (`round-verify.ts`) asked for want of fix rounds. */
+function settleBudget(dir: string, fixRounds: number): void {
+  const spent = new Set(
+    readEvents(dir).flatMap((e) =>
+      e.type === "verify-end" && e.status !== "inconclusive" && (e.budget as { left?: unknown } | undefined)?.left === false
+        ? [`run: verification r${e.round}`]
+        : [],
+    ),
+  );
+  for (const q of readQuestions(dir)) {
+    const n = /^page .+: budget\.fixRounds (\d+)$/.exec(q.blocks ?? "")?.[1];
+    if (q.status === "open" && ((n && Number(n) < fixRounds) || spent.has(q.blocks ?? "")))
+      answerQuestionLine(dir, q.id, "resumed", { by: "budget", note: `the fix-round budget was raised to ${fixRounds} in the hub` });
+  }
 }
 
 /** The newest budget request and whether the run has taken it: `applied` once `budget.fixRounds` reaches it. */

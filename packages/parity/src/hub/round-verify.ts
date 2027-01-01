@@ -214,6 +214,13 @@ function roundsLeft(events: Ev[], v: VerifyRecord, fixRounds: number): boolean {
   return !back.length || back.some((p) => spent(p) < fixRounds);
 }
 
+/** The record under the budget as it is now: one the owner raised since may have a round left where it had none. */
+export function withBudget(events: Ev[], v: VerifyRecord, fixRounds: number): VerifyRecord {
+  return v.budget?.left === false && fixRounds > (v.budget.fixRounds ?? 0)
+    ? { ...v, budget: { fixRounds, left: roundsLeft(events, v, fixRounds) } }
+    : v;
+}
+
 /** The measured part of a round's verification. A failure to measure is its record, never a pass. */
 export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promise<VerifyRecord> {
   const dir = resolve(o.dir);

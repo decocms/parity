@@ -33,6 +33,7 @@ export const Q = {
   unknown: "Não dá para saber",
   unknownSub: "O estado do run não foi lido.",
   raise: "Aumentar orçamento",
+  raised: (n: number, when: string) => `Orçamento aumentado para ${n} rodadas ${when}: já vale.`,
   noEta: "Sem previsão ainda",
   noEtaSetup: "A previsão começa depois da preparação, quando os agentes tiverem trabalho medido.",
   score: "Nota de paridade",

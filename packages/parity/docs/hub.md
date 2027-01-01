@@ -1080,6 +1080,28 @@ While one runs it says **Medindo…** and offers **Parar**. **relatório** opens
 /api/measure-now/report/<id>/report.html`; the file is found from the reading's own end event, never from the path).
 The control is in the web app only; the MCP app has no admin to send.
 
+### Owner tasks in a run the hub drives
+
+A task sent from Tarefas, Lado a lado, `TASK_ADD` or `parity task add` is taken by the run loop at a round boundary:
+every page of the round closed, before its verification, or between the go-live's steps (`owner-tasks`,
+`src/hub/owner-tasks.ts`). No model is asked. A comment, a message and a budget line are not tasks. An optimize run has
+no page loop and takes none.
+
+- **Its page**: the task's `page`, else the first page of the plan with its `component`. With neither, or a page that is
+  not in the plan, is skipped, out of scope or marked done by hand, the task is `deferred` with what to do. A page is
+  never guessed.
+- **Its card**: filed through `parity qa file` and the queue, with the task's id, `from: "owner"` and high severity. It
+  goes before the other cards of the page, and the limit of cards per round does not hold it. The text in full, the
+  selector, side, viewport and screenshot are in its finding. The cards open a round on their pages, and a closed page
+  is reopened; the `round-start` names them in `tasks`.
+- **Who says it is done**: the card has no route, so it takes the full chain (fixer, build, reviewer, QA, merge), and
+  the reviewer and the QA agent are told to hold it to the request (`skills/dispatch`, `owner-request`). `deterministic`
+  never closes it: a heatmap does not read the request. When QA cannot tell twice, the card asks the owner.
+- **Its end**: the merge of its PR closes the card and the task (`parity queue sync`). When there was nothing to change,
+  and QA agreed, the task is `done` with that reason.
+- **Once**: each task's `task-status` is its record. A try killed between the card and that event finds the card on the
+  queue. Two tries in a row that could not file ask a person (`run: owner-tasks`), and the tasks keep waiting.
+
 ### Bringing the source's changes in mid-run (#907)
 
 What `/parity:reconcile` did in the plugin. Beside **Medir agora**, with the same gate (an admin: the role, or the
@@ -2558,7 +2580,7 @@ Two appends, one screenshot and (behind the admin token) a launch or a design up
 | upload a Figma file (`POST /api/intake/design`, **admin token**) | `<drafts>/<slug>-<sha256:12>.fig` | the raw `.fig`, streamed, capped |
 | answer a parked question (`ANSWER_QUESTION`) | `<dir>/questions.jsonl` + a `question-answered` event | the line `/parity:decide` writes: `{"id","ts","status":"answered","answer","by":"user"}`, with the signed-in person as `by`; `revision` (from `QUESTIONS`) refuses the answer when the question changed, and an approval requires it. With sign-in, an approval is answered only by a signed-in admin, and the line carries the hub's `seal` (see Aprovações). The reply carries `goOn: true` when the answer means "go on" (`retry`, `done`, `merged`, `seen`, `advance`, `spa`, `reload`), the run ended on a person and no other blocking question is open: the web app then starts the run by the same route and checks as "Retomar", for someone who may |
 
-| raise the fix-round budget (`POST /api/budget`, **admin token**) | `<dir>/inbox.jsonl` + a `budget-request` event | `{"id","ts","text","from":"owner","via":"hub","kind":"budget","fixRounds":<new total>,"reason"?}`; the total must exceed the current one |
+| raise the fix-round budget (`POST /api/budget`, **admin token**) | `budget.fixRounds` in `<dir>/migration.json`, at once, with a `state-set` event; `<dir>/inbox.jsonl` + a `budget-request` event, as the record | `{"id","ts","text","from":"owner","via":"hub","kind":"budget","fixRounds":<new total>,"reason"?}`; the total must exceed the current one |
 | edit the route allow-list (`PUT /api/routes`, **admin token**) | `<dir>/routes.json` (atomic) + a `routes-changed` event | `{"allow":[…],"deny":[…],"updatedBy":"hub","updatedAt"}`; an empty or malformed `allow` is a 400 and nothing is written. `GET /api/routes` (hub token) returns `none\|valid\|invalid` plus an in/out preview of plan pages and already-seen routes, and `canEdit`: whether this hub would take the save (signed in: you are an admin; otherwise it has an `--admin-token`, which the page sends only with the save), false through another hub; `POST /api/routes/preview` previews a draft and writes nothing. The cockpit's "Rotas do escopo" section edits it; semantics in [scope.md](scope.md) |
 | confirm the run contract (`POST /api/contract/confirm`, **admin token**; signed in: an owner or admin of the organization) | `<dir>/migration.json` (`autonomy`, and `stage`, `budget`, `qa.fixMode`, `intake`, and `target.platform`, `target.repo` as `owner/name`, `target.commerce`, `target.hosting` where state had none) + `state-set` and `contract-confirmed {by, mode, revision, decisions}` events | body `{"revision"}` from `GET /api/contract`, which shows source, scope, budget and autonomy (`mode` included: a recorded one wins over the intake's) with where each value comes from (`state`, `intake`, `default`, `unset`; a null PR limit that is not `unset` is "no limit"), `canConfirm` (false through another hub) and `open`: what still needs the owner. Refused (409) when the contract, or anything in the intake, changed since it was shown, when an item is open (no intake, an invalid one, a source nobody settled), or when it is already confirmed; a value already in state is kept. `autonomy.decisions` is `owner` unless the intake said `delegated`. Until it is confirmed (`autonomy.mode: autonomous` + `confirmedAt`) the run does not go on by itself. An agent cannot confirm it: the dispatch policy refuses `parity state … autonomy` and this route, and `parity state` writes no `autonomy` with `PARITY_AGENT` set. The cockpit's "Contrato da execução" section shows and confirms it |
 | measure now (`POST /api/measure-now` `{kind: "parity"\|"cache"\|"scenarios", scope: "page"\|"milestone", page?, scenarios?}`, **admin token**; signed in: an admin; `POST /api/measure-now/stop`) | `<dir>/readings/runs/<run>/` + `measure-now-start` and `measure-now-end` events | a run in its own folder, read by nothing that scores (see "Measuring on demand"); refused (409) with the reason when a page asked is held by its loop, the machine has no room, another measurement runs, or the record has no candidate. `GET /api/measure-now` (anyone the hub lets in) returns `{asks, canAsk}`. A migration on this machine only. No CLI verb and no MCP tool |
@@ -2567,8 +2589,10 @@ Two appends, one screenshot and (behind the admin token) a launch or a design up
 
 The budget is the owner's: it needs the same `x-parity-admin` token as launching (the hub token
 every agent-facing surface holds gets 403), it has no CLI verb and no MCP tool, and it wakes an idle
-session like `parity task add`. The Overview shows "Round N de M" (last round highlighted) and the
-request as `requested` until `budget.fixRounds` reaches it, then `applied`.
+session like `parity task add`. The new total counts from the next decision of the run. The open questions that
+waited only for it are answered (`by: budget`): a page's whose fix rounds were spent, and a round's verification held
+because no round was left. A delegated run parks no question for a page out of rounds; its loop runs again. A run that
+had ended waiting still needs "Retomar". The Overview says for an hour that the new total holds.
 
 **Go-live readiness** (`parity readiness --dir <.parity> [--json]`, `GET /api/readiness`, MCP tool
 `READINESS`) lists eleven items read from disk, each `pass | fail | unknown`: the score of record (below) vs `parity.target` (95 when none is recorded; the contract shows it), and every page of the plan with each group at its target ("A page's score" in `reports.md`),
@@ -2633,7 +2657,7 @@ when a capability is off ([capabilities.md](capabilities.md#what-off-does)): it 
 A reader never starts a run, opens a PR or edits the plan (an admin does, see "What it can change"); the plan-mutating MCP tools
 (`SET_STATUS` …) stay refused, as on a read-only `parity mcp`.
 
-Task status comes only from `task-status` events the orchestrator records
+Task status comes only from `task-status` events the run loop, the queue sync or the plugin's orchestrator records
 (`received | queued | deferred | in-progress | done | dropped`, with `round`, `reason`,
 `pr`). Until the first one a task shows as `sent`: the hub does not guess.
 
@@ -3220,8 +3244,8 @@ and says that it may be incomplete.
 (`cockpit/src/lib/empty-words.ts`, from the overview's `setupSteps`): Quadro (a card per component to port and per
 defect the hunter finds, once pages are being ported), the open cards in Tarefas, and Lado a lado, whose candidate
 the hub previews itself (`preview-run.ts`) once pages are being ported, one more per port or fix: it no longer tells
-anyone to run a server by hand. Tarefas says what happens to an owner task in a run the hub drives: it is recorded
-and listed on its component's card, and no step hands it to an agent yet.
+anyone to run a server by hand. Tarefas says what happens to an owner task (see "Owner tasks in a run the hub
+drives").
 
 In the browser hub each event reads in plain Portuguese (`cockpit/src/lib/event-words.ts`): a label for every type
 the repo emits (a test lists them from the code, with a floor, and fails on one without words; a type that still

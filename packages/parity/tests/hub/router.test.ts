@@ -1097,6 +1097,16 @@ describe("a page worked beside this one", () => {
       expect(go({ page, plan: p, cards: [both], runs })).toBe("wait agents [x]");
   });
 
+  it("the owner's task goes first and past the round's five cards; a sixth finding waits (false positive)", () => {
+    const runs = ["1", "2", "3", "4", "5"].map((n) =>
+      run(`f${n}`, "fixer", 1, "ok", { page: "/", cards: [`K${n}`] }),
+    );
+    const found = card("C-1");
+    expect(go({ cards: [found], runs })).not.toContain("dispatch fixer");
+    const asked = card("t-1", { from: "owner", severity: "high" });
+    expect(go({ cards: [found, asked], runs })).toBe("dispatch fixer [t-1] r0 #1");
+  });
+
   it("does not spend this page's five cards of the round, nor start its triage again by moving the round", () => {
     const runs = ["1", "2", "3", "4", "5"].map((n) =>
       run(`f${n}`, "fixer", 1, "ok", { page: "/p", cards: [`K${n}`] }),

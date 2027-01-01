@@ -33,7 +33,7 @@ export function BudgetDialog({ used, total, onClose, onDone }: { used: number; t
         {msg && <p role="alert" className="text-sm text-tone-bad">{msg}</p>}
         <div className="flex justify-end gap-2">
           <Button variant="outline" size="sm" onClick={onClose}>Cancelar</Button>
-          <Button variant="brand" size="sm" disabled={bad || !admin} onClick={send}>Pedir mais rodadas</Button>
+          <Button variant="brand" size="sm" disabled={bad || !admin} onClick={send}>Aumentar rodadas</Button>
         </div>
       </div>
     </div>

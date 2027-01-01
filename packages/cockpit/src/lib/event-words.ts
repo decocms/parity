@@ -97,6 +97,7 @@ export const EVENT_WORDS: Record<string, string> = {
   "run-step-paused": "passo pausado",
   "run-step-start": "passo começou",
   "scaffold-end": "estrutura do projeto criada",
+  "owner-tasks-end": "suas tarefas viraram cards",
   "section-keys": "chaves das seções",
   "self-check": "autoverificação",
   "site-create-unapproved": "criação de site sem aprovação",
@@ -144,6 +145,7 @@ const STEP_NAME: Record<string, string> = {
   catalog: "Catálogo",
   baseline: "Medição de partida",
   "final-measure": "Medição final",
+  "owner-tasks": "Suas tarefas",
 };
 export const stepName = (id: string) => STEP_NAME[id] ?? phaseWord(id);
 

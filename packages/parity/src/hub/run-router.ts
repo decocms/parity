@@ -121,6 +121,8 @@ export type RunStep =
   | "go-live-sources"
   /** `runDriftNow` (`drift-now.ts`): the source's changes an admin asked for in the hub, read at a round boundary. */
   | "drift-now"
+  /** `runOwnerTasks` (`owner-tasks.ts`): the owner's tasks nobody took, filed as cards at a round boundary. */
+  | "owner-tasks"
   | "perf-optimization"
   | "go-live";
 
@@ -136,6 +138,7 @@ export const ENDS: Record<Exclude<RunStep, "porting">, readonly string[]> = {
   verification: ["verify-round-end"],
   "go-live-sources": ["golive-sources-end", "golive-sources-error"],
   "drift-now": ["drift-now-end"],
+  "owner-tasks": ["owner-tasks-end"],
   "perf-optimization": ["perf-opt-end"],
   "go-live": ["golive-end"],
 };
@@ -238,6 +241,17 @@ export interface RunState {
     tries: number;
     filed: { ids: string[]; cards: string[]; pages: string[] } | null;
   };
+  /**
+   * The owner's tasks (`ownerTasksOf`): those nobody took, each end of the step that files them, and the tasks filed
+   * as cards (a card has its task's id) that no round was opened for yet. Absent = none.
+   */
+  ownerTasks?: {
+    open: string[];
+    ends: Array<{ atMs: number; failed: boolean; reason?: string }>;
+    filed: { ids: string[]; pages: string[] } | null;
+  };
+  /** When the owner last raised the fix-round budget: a page that stopped on it before then goes on. */
+  budgetRaisedAtMs?: number;
   /** The last round the run opened (`round-start`): a loop of one of its pages from before it was the last round's. */
   roundStart: { round: number; atMs: number; pages: string[] } | null;
   /** `source.kind` and the target's id (`target.platform`): whether the pair has a transpiler orders the setup. */
@@ -377,9 +391,9 @@ export type RunDecision = {
     }
   /**
    * The round's verification sent `pages` back: the next round starts on them (`state.round`). `drift`: the asks of
-   * the source drift whose cards it was opened for, so none opens another.
+   * the source drift whose cards it was opened for, so none opens another. `tasks`: the owner's tasks, alike.
    */
-  | { do: "step"; step: "round"; round: number; pages: string[]; drift?: string[] }
+  | { do: "step"; step: "round"; round: number; pages: string[]; drift?: string[]; tasks?: string[] }
   /** A person answered "run: candidate" with the candidate's URL: the run loop records it as `parity.preview`. */
   | { do: "step"; step: "candidate"; url: string }
   /**
@@ -1465,9 +1479,9 @@ function decide(state: RunState): RunDecision {
       const next = order.find((p) => unclosed(p, row));
       return { next: next ? normPath(next.path) : null };
     };
-    // Cards the source drift filed: their round opens before any page, or a page closed meanwhile is never worked.
-    const drifted = driftRound(true);
-    if (drifted) return drifted;
+    // Cards the source drift or the owner's tasks filed: their round opens before any page, or a page closed meanwhile is never worked.
+    const filed = filedRound(true);
+    if (filed) return filed;
     // A verification that ended is acted on before any page: it may send closed pages back, or move on.
     if (state.verification?.next)
       return afterVerification(state.verification.next, (p) => unclosed(p, null));
@@ -1493,7 +1507,7 @@ function decide(state: RunState): RunDecision {
         !ofAct.has(page) &&
         !plan.pages.some((p) => ofAct.has(normPath(p.path)) && unclosed(p, null))
       )
-        return driftAsk() ?? verify(`every page of the milestone ${act.id} is closed`);
+        return ownerAsk() ?? driftAsk() ?? verify(`every page of the milestone ${act.id} is closed`);
       if (scope && !inScope(page, scope)) {
         deferred.push({ page, reason: "outside the migration's routes" });
         continue;
@@ -1623,9 +1637,11 @@ function decide(state: RunState): RunDecision {
       if (last?.end === "waiting" || last?.end === "stuck" || (last?.end === "stop" && !fell)) {
         // ponytail: any answer counts, not only this page's; a page whose own question is still open ends
         // its next loop at once, waiting again, and is then held here.
-        const answered = questions.some(
-          (q) => q.status === "answered" && at(q) > (last.stopMs ?? last.startMs),
-        );
+        // So does a budget raised after it stopped on the budget: a delegated run parks no question for that.
+        const endedAt = last.stopMs ?? last.startMs;
+        const answered =
+          questions.some((q) => q.status === "answered" && at(q) > endedAt) ||
+          (last.why === "budget" && (state.budgetRaisedAtMs ?? 0) > endedAt);
         if (!answered) {
           // What was parked while its loop ran is its loop's, but for what a page worked beside it parked; so is an
           // older one it waits for.
@@ -1734,6 +1750,7 @@ function decide(state: RunState): RunDecision {
     const below = deferred.filter((d) => !/^outside/.test(d.reason)).map((d) => d.page);
     const short = below.length ? `; below target or left: ${below.join(", ")}` : "";
     return (
+      ownerAsk() ??
       driftAsk() ??
       verify(`every page of the plan is closed (${atTarget} of ${considered} at target${short})`)
     );
@@ -1762,8 +1779,8 @@ function decide(state: RunState): RunDecision {
         facts: { round: r },
       });
     // Between the go-live's steps is a round boundary too: an ask is read here, and its cards open a round.
-    const drifted = driftRound(false) ?? driftAsk();
-    if (drifted) return drifted;
+    const between = filedRound(false) ?? ownerAsk() ?? driftAsk();
+    if (between) return between;
     if (!state.candidate)
       return candidate(
         "No candidate URL is recorded (parity.preview), so nothing can be timed or swept before go-live.",
@@ -2122,26 +2139,57 @@ function decide(state: RunState): RunDecision {
       })
     );
   }
+  /** The owner's tasks nobody took, filed as cards at the same boundary. Null = none waiting. */
+  function ownerAsk(): RunDecision | null {
+    const t = state.ownerTasks;
+    if (!t?.open.length) return null;
+    const about = { round: state.round, tasks: t.open, tries: t.ends.length };
+    return (
+      github(about) ??
+      failedTwice("owner-tasks", t.ends, about) ??
+      say({
+        do: "run",
+        step: "owner-tasks",
+        attempt: t.ends.length + 1,
+        reason: `${t.open.length} task(s) of the owner nobody took: filed at the end of round ${state.round}`,
+        facts: about,
+      })
+    );
+  }
   /**
-   * A round on the pages the source drift filed cards on, through the same path as the go-live sources' cards. A
+   * A round on the pages the source drift or the owner's tasks filed cards on, through the same path as the go-live sources' cards. A
    * verification that sent pages back too shares the round (two rounds in a row would leave the first one's pages
-   * with no round of their own); one that moves on or waits on a person goes first, and the drift's round follows.
+   * with no round of their own); one that moves on or waits on a person goes first, and this round follows.
    */
-  function driftRound(afterVerification: boolean): RunDecision | null {
-    const f = state.driftNow?.filed;
-    if (!f) return null;
+  function filedRound(afterVerification: boolean): RunDecision | null {
+    const drift = state.driftNow?.filed;
+    const tasks = state.ownerTasks?.filed;
+    if (!drift && !tasks) return null;
     const v = afterVerification ? state.verification : null;
     if (v?.next && v.next.do !== "round") return null;
     const sent = v?.next?.do === "round" ? v.next.pages : [];
-    const pages = [...new Set([...f.pages, ...sent])].sort();
+    const pages = [...new Set([...(drift?.pages ?? []), ...(tasks?.pages ?? []), ...sent])].sort();
+    const said = [
+      ...(drift
+        ? [
+            `the source drift asked in the hub filed ${drift.cards.length} card(s) on ${drift.pages.join(", ")}`,
+          ]
+        : []),
+      ...(tasks ? [`the owner sent ${tasks.ids.length} task(s) on ${tasks.pages.join(", ")}`] : []),
+      ...(sent.length
+        ? [`round ${state.round}'s verification sent back ${sent.join(", ")}`]
+        : []),
+    ];
     return opensRound(
       {
-        ...{ round: state.round + 1, pages, drift: f.ids },
-        reason: `the source drift asked in the hub filed ${f.cards.length} card(s) on ${f.pages.join(", ")}${sent.length ? `, and round ${state.round}'s verification sent back ${sent.join(", ")}` : ""}`,
+        ...{ round: state.round + 1, pages },
+        ...(drift ? { drift: drift.ids } : {}),
+        ...(tasks ? { tasks: tasks.ids } : {}),
+        reason: said.join(", and "),
       },
-      "the source drift asked in the hub",
-      [...f.cards, ...(sent.length ? (v?.cards ?? []) : [])],
-      { round: state.round, drift: f.ids },
+      drift ? "the source drift asked in the hub" : "the owner's tasks",
+      [...(drift?.cards ?? []), ...(tasks?.ids ?? []), ...(sent.length ? (v?.cards ?? []) : [])],
+      { round: state.round, drift: drift?.ids, tasks: tasks?.ids },
       sent.length ? v?.runId : undefined,
       sent.length ? v?.fell : [],
     );
@@ -2152,7 +2200,7 @@ function decide(state: RunState): RunDecision {
    * would close it again. `by`: who sent them back, for the reasons.
    */
   function opensRound(
-    next: { round: number; pages: string[]; reason: string; drift?: string[] },
+    next: { round: number; pages: string[]; reason: string; drift?: string[]; tasks?: string[] },
     by: string,
     cards: string[],
     about: Record<string, unknown>,
@@ -2190,6 +2238,7 @@ function decide(state: RunState): RunDecision {
     return say({
       ...{ do: "step", step: "round", round: next.round, pages: next.pages },
       ...(next.drift ? { drift: next.drift } : {}),
+      ...(next.tasks ? { tasks: next.tasks } : {}),
       reason: next.reason,
       facts: about,
     });

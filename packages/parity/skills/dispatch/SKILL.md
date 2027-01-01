@@ -64,6 +64,15 @@ The agent sent to fix this card changed nothing: there is no PR and no diff. Jud
 - Another difference on the page is not this card's. Do not refuse for it: name it in your reply.
 - You could not open the page or do the steps: that is `inconclusive`, never an approval.
 
+<!-- part: owner-request -->
+## The owner asked for this
+
+A card with `"from": "owner"` is a request of the migration's owner, not a measured difference. Its `details`, in the findings file, have the request in the owner's words and the place the owner pointed at: the selector, the side, the viewport, the screenshot.
+- The request is what the card is held to. Where it departs from production, the request wins in that place; everything else is still held to production.
+- To fix it: do what was asked, no more. When the candidate already is as asked, change nothing and say so.
+- To judge it: look at that place on the candidate, in the viewport named (both when none is), and say what you saw there. A heatmap, a gate or a score that passes says nothing about the request. Refuse when what was asked is not there, and name what is missing.
+- You cannot tell what was asked, or could not see the place: that is `inconclusive`, never an approval.
+
 <!-- part: measured-page -->
 Page {{page}} is judged in three groups, each with its own target: `visual` (how it looks), `behaviour` (what works) and `seo`. Every group has to reach its own. Below target: {{below}}. Their average is {{score}}: it only shows progress. The score in `run` is the whole run's: both are right.
 

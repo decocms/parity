@@ -307,6 +307,8 @@ export async function runRunLoop(
         pages: d.pages,
         // The source drift's asks it takes the cards of (`drift-now.ts`): read so that none opens a second round.
         ...(d.drift ? { drift: d.drift } : {}),
+        // The owner's tasks it works (`owner-tasks.ts`), for the same reason.
+        ...(d.tasks ? { tasks: d.tasks } : {}),
         by: runId,
         reason: d.reason,
       });
