@@ -31,8 +31,8 @@ const footer = (extra: string) => `
   <div style="${"color:red;".repeat(10)}">${extra}</div>
 </footer>`;
 
-const page = (extra: string) =>
-  `<html><head><link rel="stylesheet" href="/a.css"><link rel="stylesheet" href="/down.css"><style>.acme-news{display:flex}</style><script src="/app.js"></script></head><body><main class="other-section">x</main>${footer(extra)}</body></html>`;
+const page = (extra: string, head = "") =>
+  `<html><head>${head}<link rel="stylesheet" href="/a.css"><link rel="stylesheet" href="/down.css"><style>.acme-news{display:flex}</style><script src="/app.js"></script></head><body><main class="other-section">x</main>${footer(extra)}</body></html>`;
 
 const CSS = `
 @font-face { font-family: "Acme Sans"; src: url(/acme.woff2); }
@@ -57,7 +57,7 @@ function fakeFetch(): { fetch: FetchText; calls: string[] } {
   return { fetch, calls };
 }
 
-function recording(dir: string): string {
+function recording(dir: string, o: { head?: string } = {}): string {
   const golden = join(dir, "golden");
   mkdirSync(golden, { recursive: true });
   const cap = (viewport: "mobile" | "desktop", extra: string) =>
@@ -67,7 +67,7 @@ function recording(dir: string): string {
       viewport,
       pass: "visual",
       pairKey: "/",
-      html: page(extra),
+      html: page(extra, o.head),
     });
   saveCheckContext(
     golden,
@@ -159,6 +159,59 @@ describe("portFacts", () => {
     const lines = factsLines(f);
     expect(lines[1]).toMatch(/^Read these first/);
     expect(lines.filter((l) => l.startsWith("- "))).toHaveLength(6);
+  });
+
+  it("keeps what styles the component in its page: a link's own media, each rule once, no other section's", async () => {
+    const goldenDir = recording(tmp.path, {
+      head: `<link rel="stylesheet" href="/wide.css" media="screen and (min-width: 64em)"><link rel="stylesheet" href="/late.css" media="print" onload="this.media='all'"><link rel="stylesheet" href="/twice.css">`,
+    });
+    const sheets: Record<string, string> = {
+      "/wide.css": ".acme-footer__seal { width: 200px }",
+      "/late.css": ".acme-footer__seal { opacity: .9 }",
+      "/twice.css": `${CSS}
+        .checkout .acme-footer__seal { display: none }
+        body:hover .acme-footer__seal { opacity: 1 }
+        .menu-open .acme-footer__seal { opacity: .2 }
+        .elsewhere:not(.menu-open) .acme-footer__seal { opacity: .3 }`,
+    };
+    const { fetch } = fakeFetch();
+    const f = await portFacts({
+      ...{ dir: tmp.path, component: "Footer", selector: "footer.acme-footer", page: "/" },
+      ...{ prodUrl: PROD, goldenDir },
+      fetchText: async (u) => {
+        const own = sheets[u.slice(PROD.length)];
+        return own ? { text: own } : fetch(u);
+      },
+    });
+    const css = readFileSync(
+      f.files.find((x) => x.path.endsWith("styles.css"))?.path as string,
+      "utf8",
+    );
+    // The viewport is on the link, not in the sheet.
+    const wide = css.slice(css.indexOf("@media screen and (min-width: 64em)"));
+    expect(wide).toMatch(/applies at: desktop \*\/\n\.acme-footer__seal \{ width: 200px \}/);
+    // A sheet loaded late is no print sheet.
+    expect(css).not.toContain("@media print");
+    expect(css).toContain(".acme-footer__seal { opacity: .9 }");
+    // Both /a.css and /twice.css carry it.
+    expect(css.split('font-family: "Acme Sans", sans-serif; padding').length).toBe(2);
+    // Another page's rule on the same class is left out and counted; a pseudo-class is no reason to leave one out;
+    // a state a script sets is kept and said; the same word inside `:not()` is no state.
+    expect(css).not.toContain(".checkout");
+    expect(css).not.toContain(".elsewhere");
+    expect(css).toContain("left out: 2 rule(s)");
+    expect(css).toContain("body:hover .acme-footer__seal { opacity: 1 }");
+    expect(css).toMatch(/\.menu-open \.acme-footer__seal \{ opacity: \.2 \} \/\* in a state/);
+  });
+
+  it("writes one tree when both viewports have the same markup, and says so", async () => {
+    const f = await portFacts({
+      ...{ dir: tmp.path, component: "Seal", selector: "img.acme-footer__seal", page: "/" },
+      ...{ prodUrl: PROD, goldenDir: recording(tmp.path), fetchText: fakeFetch().fetch },
+    });
+    const trees = f.files.filter((x) => /tree-/.test(x.path));
+    expect(trees.map((x) => x.path.split("/").at(-1))).toEqual(["tree-mobile.txt"]);
+    expect(trees[0]?.holds).toContain("mobile and desktop, the same markup at both");
   });
 
   it("downloads the store's stylesheets once per migration, not per component, and retries a failure only later", async () => {
@@ -300,6 +353,21 @@ describe("parseCss", () => {
 });
 
 describe("the readable tree and the links", () => {
+  it("shows two of a long run of the same markup and counts the rest; a short run or a different one stays whole", () => {
+    const item = (n: number, c = "") => `<li class="card${c}"><a href="/p${n}">p${n}</a></li>`;
+    const long = tree(
+      `<ul>${item(1)}${item(2, " is-active")}${item(3)}${item(4)}${item(5)}${item(6)}<li class="more">x</li></ul>`,
+      "t",
+    );
+    expect(long).toContain('"p2"');
+    expect(long).not.toContain('"p3"');
+    expect(long).toContain("… 4 more li with the same markup as the two above");
+    expect(long).toContain("li.more");
+    const short = tree(`<ul>${item(1)}${item(2)}${item(3)}</ul>`, "t");
+    expect(short).toContain('"p3"');
+    expect(short).not.toContain("more li");
+  });
+
   it("aliases VTEX IO's repeated app prefix and keeps a legend", () => {
     const p = "vtex-store-footer-2-x-";
     const t = tree(

@@ -962,17 +962,20 @@ loop does not call it yet. It holds `.parity/porting.lock` while its process liv
 - **Facts made before the porter starts (`src/hub/port-facts.ts`).** What every porter used to rebuild with throwaway
   scripts, made by code in `.parity/briefs/facts/<component>/` and named in the brief under "Read these first", one
   line each, never pasted: `tree-mobile.txt` and `tree-desktop.txt` (its markup as an indented tree, svg and long
-  inline styles cut, VTEX IO's repeated class prefix aliased in a legend), `links.json` (links and labels grouped by
+  inline styles cut, VTEX IO's repeated class prefix aliased in a legend, a run of more than four siblings of one
+  markup shown by two and a count; one file when both viewports have the same markup), `links.json` (links and labels grouped by
   list, under the list's heading), `images.json` (intrinsic size from the saved file's header, else the tag's
-  `width`/`height`), `styles.css` (production's rules whose subject names only the component's classes, grouped by
-  media query with the viewports each applies to, plus the `@font-face` of the families they use) and `code.txt`
+  `width`/`height`), `styles.css` (production's rules whose subject names only the component's classes and that
+  match in it as it stands in the recorded page, each once, grouped by media query, the sheet's `<link media>`
+  included, with the viewports each applies to, plus the `@font-face` of the families they use; a rule for a state a
+  script sets is kept and marked, the rest are counted) and `code.txt`
   (where the store's published JS names its form's `action`, input names and ids; on VTEX IO, the app's bundle by
   URL). Markup comes from the recording for both viewports when it holds the page, else from the capture, and each
   file says which; a viewport neither holds is a `not made:` line with the `parity html --viewport` command that reads
   it live. Stylesheets and scripts are in neither: they are read live, once per migration, into
   `briefs/facts/cache/` (a failure is tried again after 30 minutes), and without a recording their list comes from
-  production's served HTML. No model; capped at 60 stylesheets, 80 scripts, 4 MB a file and 45 s, and every cap and
-  unreadable file is said in the file it would have filled. The same inputs reuse the files.
+  production's served HTML. No model; capped at 150 stylesheets, 80 scripts, 4 MB a file and 45 s, and every cap and
+  unreadable file is said in the file it would have filled. The same inputs reuse the files, unless something was not read then.
 - **Ported is a fact.** Each component has a branch of its own. Code checks that its file is in the commits and
   not empty, merges it into the batch's branch, runs `conventions.gates` there one by one (`<pm> run build` when
   none is recorded), and only then moves the batch's branch and sets the row `done`. One lands at a time. A gate

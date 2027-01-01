@@ -41,9 +41,9 @@ interface Node {
 type Element = Node;
 type Vp = (typeof VIEWPORTS)[number];
 
-/** Bounds. A VTEX IO page links ~40 stylesheets and ~80 scripts; a store's CSS rarely passes 3 MB a sheet. */
+/** Bounds. A large VTEX IO store links 60 to 95 stylesheets and over 80 scripts on a page. */
 export const FACT_BOUNDS = {
-  sheets: 60,
+  sheets: 150,
   scripts: 80,
   bytesPerFile: 4_000_000,
   fetchMs: 10_000,
@@ -52,6 +52,8 @@ export const FACT_BOUNDS = {
   treeLines: 1_200,
   cssBytes: 200_000,
   codeBytes: 24_000,
+  /** Excerpts per name searched for, over all the scripts: a name like `email` is in every bundle. */
+  hitsPerName: 4,
   /** A failed download is tried again after this: a blip must not blind the other 139 components. */
   retryFailedMs: 30 * 60_000,
 };
@@ -128,14 +130,18 @@ async function make(i: PortFactsInput, out: string): Promise<PortFacts> {
   const pages = readPages(i, entry, selector, missing);
 
   // The component's markup per viewport, and what each fact below is read from.
+  const { mobile, desktop } = pages.component;
+  // One markup at both (the store hides by CSS): one file, or the porter reads it twice to find that out.
+  const same = mobile && desktop && tree(mobile.html, "") === tree(desktop.html, "");
   for (const vp of VIEWPORTS) {
     const h = pages.component[vp];
-    if (!h) continue;
+    if (!h || (same && vp === "desktop")) continue;
     const path = join(out, `tree-${vp}.txt`);
-    writeFileSync(path, tree(h.html, `${vp}, from ${h.from}`));
+    const at = same ? "mobile and desktop, the same markup at both" : vp;
+    writeFileSync(path, tree(h.html, `${at}, from ${h.from}`));
     files.push({
       path,
-      holds: `the component's markup at ${vp} as an indented tree (svg and long styles cut; from ${h.from})`,
+      holds: `the component's markup at ${at} as an indented tree (svg and long styles cut; from ${h.from})`,
     });
   }
 
@@ -171,7 +177,7 @@ async function make(i: PortFactsInput, out: string): Promise<PortFacts> {
 
   // Production's CSS and scripts: read live, once per migration, from the list the page links.
   const fetchText = i.fetchText ?? nodeFetch;
-  const html = [...new Set(Object.values(pages.page))];
+  const html = Object.values(pages.page);
   // No recording: the list of stylesheets comes from the HTML production serves, read live. Only the list: the
   // component's own markup is the capture's, since the served HTML is not what a browser renders.
   let listFrom = "the recording's pages";
@@ -182,7 +188,7 @@ async function make(i: PortFactsInput, out: string): Promise<PortFacts> {
     const url = absolute(i.page ?? "/", i.prodUrl);
     const got = url ? await fetchText(url) : { error: "no address" };
     if ("text" in got) {
-      html.push(got.text);
+      html.push(cheerio.load(got.text));
       pages.pageUrl = url ?? undefined;
       listFrom = `production's served HTML of ${i.page ?? "/"}, read live`;
     } else
@@ -198,7 +204,7 @@ async function make(i: PortFactsInput, out: string): Promise<PortFacts> {
     const cache = new SheetCache(join(i.dir, "briefs", "facts", "cache"), fetchText, i.now);
     const deadline = (i.now ?? Date.now)() + FACT_BOUNDS.budgetMs;
     const base = pages.pageUrl ?? i.prodUrl ?? "";
-    const css = await cssFacts(html, base, pages.component, entry, cache, deadline);
+    const css = await cssFacts(html, base, pages, entry, cache, deadline);
     const path = join(out, "styles.css");
     writeFileSync(path, css.text);
     files.push({
@@ -227,7 +233,7 @@ async function make(i: PortFactsInput, out: string): Promise<PortFacts> {
 }
 
 /** Bump when what the files hold changes: old ones are rebuilt rather than reused. */
-const FACTS_VERSION = 1;
+const FACTS_VERSION = 2;
 
 const unread = (line: string) => /\b[1-9]\d* not read\b|could not be read live/.test(line);
 const hash = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 16);
@@ -241,7 +247,9 @@ interface Pages {
   component: Partial<Record<Vp, { html: string; from: string }>>;
   why: Partial<Record<Vp, string>>;
   /** Whole-page markup, to list stylesheets and scripts from. */
-  page: Partial<Record<Vp | "served", string>>;
+  page: Partial<Record<Vp, cheerio.CheerioAPI>>;
+  /** The component's elements, in the whole page, per viewport: a rule's ancestors are judged there. */
+  within: cheerio.Cheerio<never>[];
   pageUrl?: string;
   pageWhy: string;
 }
@@ -252,7 +260,7 @@ function readPages(
   selector: string | undefined,
   missing: string[],
 ): Pages {
-  const p: Pages = { source: "none", component: {}, why: {}, page: {}, pageWhy: "" };
+  const p: Pages = { source: "none", component: {}, why: {}, page: {}, within: [], pageWhy: "" };
   if (i.goldenDir && i.page) {
     const g = loadGolden(i.goldenDir);
     if ("rec" in g) {
@@ -263,11 +271,14 @@ function readPages(
           p.why[vp] = `the recording has no ${vp} capture of ${i.page}`;
           continue;
         }
-        p.page[vp] = html;
+        const $ = cheerio.load(html);
+        p.page[vp] = $;
         p.pageUrl ??= at.cap.finalUrl ?? at.cap.url;
-        const found = selector ? pick(html, selector) : null;
-        if (found) p.component[vp] = { html: found, from: `the recording of ${i.page}` };
-        else
+        const found = selector ? pick($, selector) : null;
+        if (found) {
+          p.component[vp] = { html: $.html(found), from: `the recording of ${i.page}` };
+          p.within.push(found.find("*").add(found) as unknown as cheerio.Cheerio<never>);
+        } else
           p.why[vp] = selector
             ? `the selector ${selector} matches nothing in the recording's ${vp} page (it may not render at ${vp})`
             : "the row has no selector to find it with";
@@ -309,12 +320,11 @@ function readPages(
   return p;
 }
 
-/** The first element `selector` matches, as outer HTML; null when it matches nothing or cheerio cannot parse it. */
-function pick(html: string, selector: string): string | null {
+/** The first element `selector` matches; null when it matches nothing or cheerio cannot parse it. */
+function pick($: cheerio.CheerioAPI, selector: string): cheerio.Cheerio<never> | null {
   try {
-    const $ = cheerio.load(html);
     const el = $(selector).first();
-    return el.length ? ($.html(el) ?? null) : null;
+    return el.length ? (el as unknown as cheerio.Cheerio<never>) : null;
   } catch {
     return null;
   }
@@ -414,13 +424,35 @@ export function tree(html: string, from: string): string {
       return;
     }
     push(depth, line);
-    for (const c of el.children) walk(c, depth + 1);
+    walkAll(el.children, depth + 1);
+  };
+  // Siblings of one markup (a shelf's cards, a menu's items): two are enough to write it, and 40 hide the rest.
+  const shape = (n: Node): string =>
+    n.type === "tag"
+      ? `${n.name}.${(n.attribs.class ?? "")
+          .split(/\s+/)
+          .filter((c) => c && !STATE.test(c))
+          .join(".")}(${n.children.map(shape).filter(Boolean).join()})`
+      : "";
+  const walkAll = (nodes: Node[], depth: number) => {
+    const shown = nodes.filter((n) => n.type !== "text" || String(n.data ?? "").trim());
+    for (let k = 0; k < shown.length; ) {
+      const first = shown[k] as Node;
+      const s = shape(first);
+      let end = k + 1;
+      while (s && end < shown.length && shape(shown[end] as Node) === s) end++;
+      const all = end - k <= 4;
+      for (const n of shown.slice(k, all ? end : k + 2)) walk(n, depth);
+      if (!all)
+        push(depth, `… ${end - k - 2} more ${first.name} with the same markup as the two above`);
+      k = end;
+    }
   };
   const push = (depth: number, s: string) => {
     if (lines.length >= FACT_BOUNDS.treeLines) cut++;
     else lines.push(`${"  ".repeat(depth)}${s}`);
   };
-  for (const n of $.root().contents().toArray()) walk(n as unknown as Node, 0);
+  walkAll($.root().contents().toArray() as unknown as Node[], 0);
   const head = [`# the component's markup (${from})`];
   for (const [p, a] of alias) head.push(`# ${a} = ${p}`);
   if (cut) lines.push(`… ${cut} more lines left out (cap ${FACT_BOUNDS.treeLines})`);
@@ -823,6 +855,27 @@ export function stylesComponent(selector: string, classes: Set<string>, ids: Set
   });
 }
 
+/** Words of a class a script puts there: open, scrolled, active. */
+const STATE =
+  /open|clos|active|current|scroll|select|expand|collaps|visib|hidden|show|sticky|fixed|loading|checked|disabled|error|success/i;
+/** The selector with no pseudo-class: `:not(.scrolled)` is not a state of what it names. */
+const bare = (selector: string) => selector.replace(/::?[\w-]+(\((?:[^()]|\([^()]*\))*\))?/g, "");
+
+/** Does `selector` match in the component, as it stands in its page (ancestors included)? null = cannot be judged. */
+function matches(selector: string, within: cheerio.Cheerio<never>[]): boolean | null {
+  if (!within.length) return null;
+  const at = selector
+    .replace(/::[\w-]+(\([^)]*\))?/g, "")
+    .replace(/:(before|after|hover|focus[\w-]*|active|visited|link|target|checked|-[\w-]+)\b/g, "")
+    .replace(/:(not|is|where)\(\s*\)/g, "");
+  try {
+    // `is`, not `find`: `find` looks for the ancestors inside the component too.
+    return within.some((els) => els.is(at));
+  } catch {
+    return null;
+  }
+}
+
 const unescapeCss = (s: string) => s.replace(/\\(.)/g, "$1");
 
 /** Which of our two viewports a media query holds at: the widths only; anything else is "not judged". */
@@ -856,9 +909,9 @@ interface CssOut {
 }
 
 async function cssFacts(
-  pages: string[],
+  pages: cheerio.CheerioAPI[],
   base: string,
-  component: Pages["component"],
+  { component, within }: Pages,
   entry: CaptureEntry | null,
   cache: SheetCache,
   deadline: number,
@@ -877,11 +930,16 @@ async function cssFacts(
   // The stylesheets every page links, in order, and its inline <style> blocks.
   const hrefs: string[] = [];
   const inline: string[] = [];
-  for (const html of pages) {
-    const $ = cheerio.load(html);
+  // VTEX IO puts a sheet's viewport on its link, not in the sheet (`media="screen and (min-width: 40em)"`).
+  const mediaOf = new Map<string, string>();
+  for (const $ of pages) {
     $("link[rel~=stylesheet][href], link[as=style][href]").each((_, el) => {
       const u = absolute(String($(el).attr("href")), base);
-      if (u && !hrefs.includes(u)) hrefs.push(u);
+      if (!u) return;
+      if (!hrefs.includes(u)) hrefs.push(u);
+      const media = ($(el).attr("media") ?? "").trim();
+      // `media="print" onload="this.media='all'"` is how a sheet is loaded late: it applies everywhere.
+      if (media && media !== "all" && !$(el).attr("onload")) mediaOf.set(u, media);
     });
     $("style").each((_, el) => {
       const t = $(el).text();
@@ -896,7 +954,11 @@ async function cssFacts(
   for (const [u, r] of got)
     if ("text" in r) {
       const nodes = parseCss(r.text);
-      sheets.push({ from: u, nodes });
+      const media = mediaOf.get(u);
+      sheets.push({
+        from: u,
+        nodes: media ? [{ kind: "block", at: "media", prelude: media, children: nodes }] : nodes,
+      });
       for (const s of nodes)
         if (s.kind === "statement" && s.at === "import") {
           const m = /url\((['"]?)([^'")]+)\1\)|(['"])([^'"]+)\3/.exec(s.prelude);
@@ -909,22 +971,31 @@ async function cssFacts(
   inline.forEach((t, k) => sheets.push({ from: `inline <style> #${k + 1}`, nodes: parseCss(t) }));
 
   // Kept rules, grouped by their at-rule chain; @font-face and @keyframes kept when a kept rule uses them.
-  const groups = new Map<string, string[]>();
+  const groups = new Map<string, Set<string>>();
   const fontFaces: Array<{ family: string; css: string }> = [];
   const keyframes = new Map<string, string>();
   const families = new Set<string>();
   const animations = new Set<string>();
   let total = 0;
-  let kept = 0;
+  let elsewhere = 0;
   const visit = (nodes: CssNode[], chain: string[]) => {
     for (const s of nodes) {
       if (s.kind === "rule") {
         total++;
-        const hit = splitList(s.selector).filter((x) => stylesComponent(x, classes, ids));
-        if (!hit.length) continue;
-        kept++;
+        const named = splitList(s.selector).filter((x) => stylesComponent(x, classes, ids));
+        const hit = named.filter((x) => matches(x, within) !== false);
+        const state = hit.length ? [] : named.filter((x) => STATE.test(bare(x)));
+        if (!hit.length && !state.length) {
+          if (named.length) elsewhere++;
+          continue;
+        }
         const key = chain.join(" ∧ ");
-        groups.set(key, [...(groups.get(key) ?? []), `${hit.join(",\n")} { ${s.body} }`]);
+        const group = groups.get(key) ?? new Set<string>();
+        groups.set(key, group);
+        const rule = `${(hit.length ? hit : state).join(",\n")} { ${s.body} }${hit.length ? "" : " /* in a state the recording does not show */"}`;
+        // The same rule in several bundles: the last one is the one the cascade uses.
+        group.delete(rule);
+        group.add(rule);
         for (const m of s.body.matchAll(/font-family\s*:\s*([^;]+)/gi))
           for (const f of m[1]?.split(",") ?? []) families.add(normFamily(f));
         for (const m of s.body.matchAll(/animation(?:-name)?\s*:\s*([^;]+)/gi))
@@ -939,6 +1010,7 @@ async function cssFacts(
     }
   };
   for (const sh of sheets) visit(sh.nodes, []);
+  const kept = [...groups.values()].reduce((n, g) => n + g.size, 0);
   for (const f of String(entry?.computedStyles?.fontFamily ?? "").split(","))
     if (f.trim()) families.add(normFamily(f));
 
@@ -947,8 +1019,13 @@ async function cssFacts(
   >;
   const lines = [
     `/* production's CSS for this component: ${kept} of ${total} rules kept, from ${sheets.length} stylesheet(s) read live`,
-    "   (cached once per migration). A rule is kept when its subject names only this component's classes/ids;",
+    "   (cached once per migration). A rule is kept once, when its subject names only this component's classes/ids;",
     "   rules grouped by media query, source order kept inside a group. */",
+    ...(elsewhere
+      ? [
+          `/* left out: ${elsewhere} rule(s) with these classes that match nothing here (another section or page) */`,
+        ]
+      : []),
     ...failed.map(([u, r]) => `/* NOT READ: ${u} — ${r.error} */`),
     ...(over
       ? [`/* NOT READ: ${over} more stylesheet(s) past the cap of ${FACT_BOUNDS.sheets} */`]
@@ -1013,7 +1090,7 @@ function absolute(href: string, base: string): string | null {
  * Only when the component has a form or an input: a menu of links has no handler worth reading.
  */
 async function codeFacts(
-  pages: string[],
+  pages: cheerio.CheerioAPI[],
   base: string,
   component: Pages["component"],
   cache: SheetCache,
@@ -1039,8 +1116,7 @@ async function codeFacts(
   }
   if (!needles.size && !apps.size) return {};
   const srcs: string[] = [];
-  for (const html of pages) {
-    const $ = cheerio.load(html);
+  for (const $ of pages) {
     $("script[src]").each((_, el) => {
       const u = absolute(String($(el).attr("src")), base);
       if (u && !srcs.includes(u)) srcs.push(u);
@@ -1059,12 +1135,18 @@ async function codeFacts(
         lines.push(`# the app's bundle (${app}): ${u}\n#   cached at ${cached(u)}`);
   }
   let hits = 0;
-  for (const needle of needles)
+  for (const needle of needles) {
+    let left = FACT_BOUNDS.hitsPerName;
     for (const [u, r] of got) {
       if (!("text" in r)) continue;
       let at = r.text.indexOf(needle);
-      for (let k = 0; at >= 0 && k < 2; k++, at = r.text.indexOf(needle, at + needle.length)) {
+      for (
+        let k = 0;
+        at >= 0 && k < 2 && left > 0;
+        k++, at = r.text.indexOf(needle, at + needle.length)
+      ) {
         hits++;
+        left--;
         lines.push(
           `# ${JSON.stringify(needle)} in ${u} at ${at} (cached at ${cached(u)})`,
           r.text.slice(Math.max(0, at - 300), at + 300).replace(/\s+/g, " "),
@@ -1072,6 +1154,7 @@ async function codeFacts(
         );
       }
     }
+  }
   if (!lines.length)
     return {
       why: `none of ${[...needles].slice(0, 5).join(", ")} appears in the ${got.size - failed} script(s) read${failed ? ` (${failed} not read)` : ""}`,

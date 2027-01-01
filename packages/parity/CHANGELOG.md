@@ -25,8 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   intrinsic sizes, and where the store's published JS handles its form. From the recording when it holds the page,
   otherwise from the capture, and each file says which; stylesheets and scripts are downloaded once per migration and
   shared by every component. Bounded in bytes, count and time; a fact that could not be made says why (an unreachable
-  stylesheet is named). On a made-up footer the brief grew by ~1 KB of paths and replaced a 31 KB markup string and a
-  68 KB stylesheet with an 8 KB tree and 0.6 KB of matching rules. See "Facts made before the porter starts" in
+  stylesheet is named). On a large VTEX IO store, a carousel's 22,761 linked rules come down to 108 (11 KB), made in
+  one second. See "Facts made before the porter starts" in
   docs/migrate.md.
 
 * **The plan of a VTEX IO store is made of the sections it declares.** A large store was planned from the HTML of
