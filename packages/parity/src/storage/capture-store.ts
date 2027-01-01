@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -221,11 +222,22 @@ export function assertRecordDirFree(dir: string): void {
 
 // --- save ---------------------------------------------------------------------------------------
 
+/** A hard link, or false where the disk has none (a FAT drive, some network mounts): the caller copies. */
+const linked = (from: string, to: string) => {
+  try {
+    linkSync(from, to);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMeta): void {
   assertRecordDirFree(dir);
   mkdirSync(join(dir, "files"), { recursive: true });
 
   const copied = new Map<string, string>();
+  const images = new Map<string, string>();
   const missing: z.infer<typeof MissingFile>[] = [];
   const omitted = { har: 0, trace: 0, video: 0 };
   let n = 0;
@@ -237,8 +249,14 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
     if (hit !== undefined) return hit;
     // Counter prefix: two different dirs can hold the same basename.
     const dest = `files/${String(++n).padStart(4, "0")}-${basename(p)}`;
-    if (existsSync(p)) copyFileSync(p, join(dir, dest));
-    else if (!expectedAbsent) missing.push({ path: dest, original: p });
+    if (existsSync(p)) {
+      // Byte-equal images (a page unchanged between two passes, a flow's step on a listed page) are one file on disk,
+      // under every name: each source keeps its own path, so no `visualProbes` key merges with another's.
+      const sha = createHash("sha256").update(readFileSync(p)).digest("hex");
+      const same = images.get(sha);
+      if (!same || !linked(join(dir, same), join(dir, dest))) copyFileSync(p, join(dir, dest));
+      if (!same) images.set(sha, dest);
+    } else if (!expectedAbsent) missing.push({ path: dest, original: p });
     copied.set(p, dest);
     return dest;
   };

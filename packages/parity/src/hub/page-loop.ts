@@ -907,9 +907,30 @@ export function github(dir: string, repoDir: string, repo?: string, retryMs = 2_
 }
 
 /** This same CLI, as its own process: a step that crashes or hangs must not take the loop with it. */
+/** Minutes a `parity run` of so many pages may take: a page took about 1.5 on a real store of 42 templates. */
+export const runMinutes = (pages: number) => 30 + 3 * pages;
+/**
+ * A `parity run` follows the pages it is asked for, on both clocks that can stop it: its own (`--timeout`, 30 minutes
+ * by default) and this process's (`runProcess`, 30 as well). With only the first one raised, a recording of 42 pages
+ * was killed at 30 minutes on each try, with everything captured. Ours is the longer one: `run` then ends by itself
+ * and says so.
+ */
+export function runLimits(args: string[]): { args: string[]; timeoutMs?: number } {
+  if (args[0] !== "run") return { args };
+  const after = (flag: string) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
+  const pages = after("--pages")?.split(",").length ?? 0;
+  const own = Number(after("--timeout"));
+  const minutes = own > 0 ? own : runMinutes(pages);
+  return {
+    args: own > 0 ? args : [...args, "--timeout", String(minutes)],
+    timeoutMs: (minutes + 5) * 60_000,
+  };
+}
+
 export const parityProcess =
   (dir: string, credential?: () => OrgCredential): PageLoopDeps["parity"] =>
-  async (args, signal, o) => {
+  async (asked, signal, o) => {
+    const { args, timeoutMs = o?.timeoutMs } = runLimits(asked);
     const own = credential?.();
     if (own && "error" in own) return { exit: null, out: "", err: own.error };
     let env: NodeJS.ProcessEnv;
@@ -933,7 +954,7 @@ export const parityProcess =
         // Its model calls are on the organization's credential too, when there is one.
         env,
         signal,
-        ...(o?.timeoutMs ? { timeoutMs: o.timeoutMs } : {}),
+        ...(timeoutMs ? { timeoutMs } : {}),
       },
     );
   };

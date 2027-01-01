@@ -824,7 +824,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const mr = /^\/api\/claude-accounts\/(lease|report)$/.exec(path);
     const chatDoor = /^(?:\/m\/[^/]+)?\/api\/chat\/bot$/.test(path);
     // A worker on another machine (#1071): its credential, or its lease's relay token, is checked behind these.
-    const wr = /^\/m\/([^/]+)\/api\/worker\/(join|poll|renew|deliver|leave)$/.exec(path);
+    const wr = /^\/m\/([^/]+)\/api\/worker\/(join|poll|renew|deliver|leave|golden)$/.exec(path);
     const rr = /^\/api\/worker\/relay\/([0-9a-f]{32})(\/.*)$/.exec(path);
     if (!hostOk(req) && !(signIn && (mr || chatDoor || wr || rr))) {
       // `localhost` for `127.0.0.1`, or the LAN address: a page goes to the one address, anything else is refused.
@@ -1422,11 +1422,15 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       const r = accounts.addLoggedIn(fields, got.token);
       return sendJson(res, r.status, r.status === 200 ? { ...view(), ...r.body } : r.body);
     }
+    // With sign-in every migration has an organization, and a machine without one joins none of them (workerDoor). The
+    // screen asks only for a name, so a registration that names no organization is for the one the person is in.
+    const org = signIn ? people.get(req)?.org.id : undefined;
+    const mine = (b: unknown) => (org && b && typeof b === "object" ? { org, ...b } : b);
     const r =
       kind === "import"
         ? accounts.importLocal(body)
         : kind === "machines"
-        ? id === "local" ? accounts.useLocal() : id ? (req.method === "PUT" ? accounts.patchMachine(id, body) : accounts.revokeMachine(id)) : accounts.createMachine(body)
+        ? id === "local" ? accounts.useLocal() : id ? (req.method === "PUT" ? accounts.patchMachine(id, body) : accounts.revokeMachine(id)) : accounts.createMachine(mine(body))
         : kind === "accounts"
           ? req.method === "DELETE" ? accounts.removeAccount(id as string) : accounts.patchAccount(id as string, body)
           : req.method === "POST" ? accounts.addAccount(body) : accounts.patchPool(body);

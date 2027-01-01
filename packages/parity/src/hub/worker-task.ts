@@ -17,6 +17,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -59,6 +60,11 @@ export interface TaskInput {
   back?: string[];
   /** Bytes of the golden recording's tar, first after the line. It lands in the task's `.parity/golden`. */
   golden?: number;
+  /**
+   * A joined worker's task names the recording instead (`golden-copy.ts`): which one the hub holds. The worker keeps
+   * one copy of it, and the task's `.parity/golden` points at that copy.
+   */
+  goldenCopy?: string;
   /** The source's cut: a tar of it follows the line (and the recording's), and lands in the task's `source/`. */
   source?: string;
   /**
@@ -93,6 +99,12 @@ export interface TaskOutput {
   back?: Record<string, string>;
   /** With `TaskInput.code`: a git bundle (base64) of the task's branch as it pushed it, when it moved. */
   commits?: string;
+  /**
+   * With `TaskInput.goldenCopy`: the worker could not have the recording, why, and what the task did instead: read
+   * live production (`live`, as a task whose recording is over a container's cap does), or nothing (`refused`, its
+   * brief needs the recording past its `golden_dir:` line).
+   */
+  goldenMissing?: { reason: string; instead: "live" | "refused" };
 }
 
 /** The pieces of a task a worker times itself (`localWorker`): what the hub keeps of another machine's spans. */
@@ -177,6 +189,8 @@ export async function runWorkerTask(
     ownAccount?: LocalWorkerOptions["credential"];
     /** Told the deadline, once read: the command makes sure the process ends past it. */
     deadline?: (ms: number) => void;
+    /** For `TaskInput.goldenCopy`: the worker's copy of it (read-only, `golden-copy.ts`), or why it has none. */
+    golden?: string | { missing: string };
   },
 ): Promise<TaskOutput> {
   const nl = raw.indexOf(10);
@@ -213,6 +227,28 @@ export async function runWorkerTask(
   const after = code + (input.golden ?? 0);
   if (input.golden) await untar(raw.subarray(code, after), join(dir, GOLDEN_AT));
   if (input.source) await untar(raw.subarray(after), join(root, SOURCE_AT));
+  let goldenMissing: TaskOutput["goldenMissing"];
+  if (input.goldenCopy && !("argv" in input.task.job)) {
+    if (typeof o.golden === "string") symlinkSync(o.golden, join(dir, GOLDEN_AT));
+    else {
+      // What a container's task does when the recording is over its cap (`shipBrief`): without the line, its agent reads
+      // production itself. A brief that names the recording elsewhere (a command to run on it) cannot do without it.
+      const reason = (o.golden?.missing ?? "this worker was given no copy").slice(0, 300);
+      const without = input.task.job.prompt.replace(/^golden_dir: .*\n?/m, "");
+      const named = `${HERE}/${PARITY_AT}/${GOLDEN_AT}`.replace(/\./g, "\\.");
+      if (new RegExp(`${named}(?![\\w.-])`).test(without))
+        return {
+          result: {
+            status: "failed",
+            reason: `the recording could not be had (${reason}), and the brief needs it`,
+          },
+          files: {},
+          goldenMissing: { reason, instead: "refused" },
+        };
+      input.task.job.prompt = without;
+      goldenMissing = { reason, instead: "live" };
+    }
+  }
   if (!("argv" in input.task.job)) input.task.job.prompt = land(input.task.job.prompt);
   for (const [name, text] of Object.entries(input.files))
     if (/^[\w.-]+$/.test(name)) writeFileSync(join(dir, name), land(text));
@@ -310,6 +346,7 @@ export async function runWorkerTask(
     files,
     back: given,
     ...(commits ? { commits } : {}),
+    ...(goldenMissing ? { goldenMissing } : {}),
   };
 }
 

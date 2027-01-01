@@ -193,8 +193,8 @@ export async function runGolden(
         ...["--record", from, "--output", join(scratch, "output")],
         // What the closing run asks for (`round-verify.ts`): a golden run is served from this recording alone.
         ...["--flows", flows.join(",") || "none", "--vitals-pages", "1", "--llm", "none"],
-        // `run` stops itself at 30 minutes, which a plan of many pages passes.
-        ...["--plan-dir", dir, "--timeout", String(30 + 3 * asked.length)],
+        // Its time follows the pages asked for (`runLimits`).
+        ...["--plan-dir", dir],
       ],
       signal,
     );

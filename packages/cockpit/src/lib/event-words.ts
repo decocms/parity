@@ -110,6 +110,8 @@ export const EVENT_WORDS: Record<string, string> = {
   "verify-end": "verificação terminou",
   "verify-step": "passo de verificação",
   "worker-account-limited": "conta de trabalhador no limite",
+  "worker-golden-missing": "tarefa sem a gravação da produção",
+  "worker-golden-sent": "gravação da produção enviada a um trabalhador",
   "worker-kept-here": "trabalho mantido nesta máquina",
   "worker-task": "tarefa de trabalhador",
   "worker-task-start": "tarefa de trabalhador começou",
