@@ -12,6 +12,7 @@ import { componentCard, warmCardPr } from "./card.ts";
 import { sessionCall, sessionChat } from "./chat.ts";
 import { capacityView, milestonesReport } from "./milestones.ts";
 import { wordsOf } from "./question-words.ts";
+import { answerResumesRun } from "./run-start.ts";
 import { readiness } from "./readiness.ts";
 import { scenarioMatrix } from "./scenarios.ts";
 import { sessionsView } from "./sessions.ts";
@@ -327,7 +328,10 @@ export function hubTools(
       handler: (a) => {
         const r = answerQuestion(dir, str(a, "id"), str(a, "answer"), { by, revision: str(a, "revision"), seal });
         // Like `parity task add`: an idle session has no Stop to deliver the answer on, so it is nudged.
-        return r.ok ? json({ ok: true, id: str(a, "id"), wake: wakeSession(dir) }) : fail(r.error);
+        // `goOn`: the answer means "go on" and the run ended on it; a screen that may start the run starts it.
+        if (!r.ok) return fail(r.error);
+        const goOn = answerResumesRun(dir, str(a, "id"), str(a, "answer"));
+        return json({ ok: true, id: str(a, "id"), wake: wakeSession(dir), ...(goOn ? { goOn } : {}) });
       },
     },
     {

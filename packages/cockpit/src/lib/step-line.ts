@@ -43,32 +43,39 @@ export function stepLeft(s: SetupStep, progress: StepsProgress | null | undefine
  * A step that ran more than once, said whole: which try this is, why the one before stopped and after how long, and
  * the time of every try together. The duration beside the step is this try's alone: "8min, pronto" over a first try
  * that ran 30 minutes and failed hid the failure and most of the time. Null for a first try.
+ *
+ * The total is the time the tries worked, summed: between two tries the run stood waiting for an answer (a failed
+ * step asks after its second failure), and three tries of a recording that worked 55 minutes read "2 h 44 min no
+ * total". A try with no end on record ends at the last event before the next one began (its process died).
  */
 export function stepRetry(s: SetupStep, events: HubEvent[] | null, now = Date.now()): string | null {
   const def = SETUP_STEPS.find((x) => x.id === s.id);
   if (!def || !events) return null;
-  const tries: Array<{ from: number; end: HubEvent | null }> = [];
+  const tries: Array<{ from: number; end: HubEvent | null; last: number }> = [];
   for (const e of events) {
+    const at = Date.parse(e.ts);
     if (e.type === def.start || (e.type === "run-step-start" && e.step === s.id)) {
       // A step that writes its own start as well as the loop's: one try, not two.
       const last = tries.at(-1);
-      if (last && !last.end && Date.parse(e.ts) - last.from < 1000) continue;
-      tries.push({ from: Date.parse(e.ts), end: null });
-    } else if (e.type === def.end && tries.length) {
+      if (last && !last.end && at - last.from < 1000) continue;
+      tries.push({ from: at, end: null, last: at });
+    } else {
       const t = tries.at(-1);
-      if (t) t.end = e;
+      if (!t || t.end) continue;
+      if (e.type === def.end) t.end = e;
+      t.last = at;
     }
   }
   if (tries.length < 2) return null;
+  const worked = (t: (typeof tries)[number], i: number) =>
+    (t.end ? Date.parse(t.end.ts) : i === tries.length - 1 && s.state === "running" ? now : t.last) - t.from;
   const prev = tries.at(-2) as (typeof tries)[number];
-  const first = tries[0] as (typeof tries)[number];
   const cur = tries.at(-1) as (typeof tries)[number];
-  const prevMs = (prev.end ? Date.parse(prev.end.ts) : cur.from) - prev.from;
-  const endMs = cur.end ? Date.parse(cur.end.ts) : s.state === "running" ? now : null;
   const n = tries.length;
+  const done = cur.end !== null || s.state === "running";
   return [
-    `${n}ª tentativa; a ${n - 1}ª parou após ${mins(prevMs)} porque ${prev.end ? whyStopped(prev.end.reason) : "foi interrompida"}`,
-    ...(endMs === null ? [] : [`${mins(endMs - first.from)} no total`]),
+    `${n}ª tentativa; a ${n - 1}ª parou após ${mins(worked(prev, n - 2))} porque ${prev.end ? whyStopped(prev.end.reason) : "foi interrompida"}`,
+    ...(done ? [`${mins(tries.reduce((a, t, i) => a + Math.max(0, worked(t, i)), 0))} no total`] : []),
   ].join(" · ");
 }
 
@@ -85,6 +92,7 @@ export function stepLine(
     const p = progress?.[s.id];
     // Written before this try began: an earlier one's, whatever process has its pid now.
     if (!p || (s.startedAt && Date.parse(p.at) < Date.parse(s.startedAt))) return null;
+    if (s.id === "golden" && GOLDEN[p.what]) return goldenLine(p);
     const count = p.total === undefined ? "" : ` ${W.of(p.done ?? 0, p.total)}`;
     return [`${W.doing[p.what]}${count}`, p.label].filter(Boolean).join(" · ");
   }
@@ -92,6 +100,25 @@ export function stepLine(
   const type = SETUP_STEPS.find((x) => x.id === s.id)?.end;
   const end = type && (events ?? []).filter((e) => e.type === type).at(-1);
   return end ? found(s.id, end) : null;
+}
+
+/**
+ * The recording of the store runs for up to an hour on a large one, in parts always in this order (`golden-step.ts`,
+ * then `parity run --record`): "captura 12 de 42" gave no sense of where in it it was. The count is of photos (each
+ * page, at each viewport, twice: production is recorded against itself), so it is said as photos, not pages.
+ */
+const GOLDEN: Partial<Record<StepProgressRead["what"], string>> = {
+  "ab-test": "vendo se há teste A/B",
+  flow: "navegando na loja",
+  capture: "fotografando as páginas",
+  checks: "conferindo as fotos",
+  varies: "vendo o que muda sozinho na loja",
+};
+const PARTS = Object.keys(GOLDEN);
+function goldenLine(p: StepProgressRead): string {
+  const count = p.total === undefined ? "" : `: ${W.of(p.done ?? 0, p.total)} fotos`;
+  const part = `parte ${PARTS.indexOf(p.what) + 1} de ${PARTS.length}`;
+  return [part, `${GOLDEN[p.what]}${p.what === "capture" ? count : ""}`, p.label].filter(Boolean).join(" · ");
 }
 
 /**

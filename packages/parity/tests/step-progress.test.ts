@@ -376,6 +376,58 @@ describe("a setup step's second line", () => {
     expect(stepRetry(plan as never, ev.slice(0, 2))).toBeNull();
   });
 
+  it("the total is the time the tries worked: the waits for an answer between them are not counted", () => {
+    // Three tries of a recording, each failing after about 18 min, with the run waiting on an answer in between.
+    const ev: HubEvent[] = [
+      { ...start("golden", 0), attempt: 1 },
+      { ts: ts(18), type: "golden-end", status: "failed", reason: "heap out of memory" },
+      { ts: ts(19), type: "question-parked", id: "q-run-1" },
+      { ...start("golden", 70), attempt: 1 },
+      { ts: ts(88), type: "golden-end", status: "failed", reason: "heap out of memory" },
+      { ...start("golden", 145), attempt: 2 },
+      { ts: ts(164), type: "golden-end", status: "recorded", pages: 42 },
+    ];
+    const g = setupSteps(ev, true).find((x) => x.id === "golden");
+    expect(g?.state).toBe("done");
+    expect(stepRetry(g as never, ev)).toBe(
+      "3ª tentativa; a 2ª parou após 18 min porque o parity ficou sem memória · 55 min no total",
+    );
+    // A try with no end on record (its process died) ends at the last thing it wrote, not at the next try.
+    const died: HubEvent[] = [
+      start("golden", 0),
+      { ts: ts(10), type: "state-set", key: "golden" },
+      start("golden", 60),
+      { ts: ts(65), type: "golden-end", status: "recorded", pages: 1 },
+    ];
+    const d = setupSteps(died, true).find((x) => x.id === "golden");
+    expect(stepRetry(d as never, died)).toBe(
+      "2ª tentativa; a 1ª parou após 10 min porque foi interrompida · 15 min no total",
+    );
+  });
+
+  it("the recording of the store says which of its parts it is in, and counts photos, not pages", () => {
+    const at = { at: ts(1) };
+    const golden = (p: StepsProgress["golden"]) =>
+      lines([start("golden")], { golden: p as NonNullable<StepsProgress["golden"]> }).golden;
+    expect(golden({ what: "ab-test", label: "/", ...at })).toBe(
+      "parte 1 de 5 · vendo se há teste A/B · /",
+    );
+    expect(golden({ what: "flow", label: "listing (desktop)", ...at })).toBe(
+      "parte 2 de 5 · navegando na loja · listing (desktop)",
+    );
+    expect(golden({ what: "capture", label: "/acme", done: 12, total: 42, ...at })).toBe(
+      "parte 3 de 5 · fotografando as páginas: 12 de 42 fotos · /acme",
+    );
+    expect(golden({ what: "checks", ...at })).toBe("parte 4 de 5 · conferindo as fotos");
+    expect(golden({ what: "varies", ...at })).toBe(
+      "parte 5 de 5 · vendo o que muda sozinho na loja",
+    );
+    // Another step's capture keeps its own words: the parts are the recording's.
+    expect(
+      lines([start("plan")], { plan: { what: "capture", done: 3, total: 9, ...at } }).plan,
+    ).toBe("captura 3 de 9");
+  });
+
   it("an end with no numbers says nothing, never zero", () => {
     const end = (type: string, status: string): HubEvent => ({ ts: ts(1), type, status });
     const said = lines([

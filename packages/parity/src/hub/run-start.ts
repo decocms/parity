@@ -169,3 +169,29 @@ export function runView(dir: string, o: { now?: number; paneAlive?: PaneAlive } 
   if (end.end === "paused" || end.end === "stop") return { ...base, ...at, state: "paused" };
   return { ...base, ...at, state: "failed", questions: open() };
 }
+
+/**
+ * Answers that tell the run to go on: "Tentar de novo" and the ones that mean the same ("Já fiz", "Já fiz o merge",
+ * "Entendi", "Aceitar a rodada e seguir"). A run that ended on a person reads an answer only at its next start, so
+ * without one the button's promise ("O passo roda outra vez") was kept only once someone also pressed "Retomar".
+ * Anything else (a stop, a refusal, a typed value whose meaning the hub does not know) leaves the start to a person.
+ */
+const GOES_ON = new Set(["retry", "done", "merged", "seen", "advance"]);
+
+/**
+ * Whether answering `id` with `answer` should start the run again: it ended waiting on a person (or failed and
+ * asked), and nothing else open still holds it. An end a person chose (`paused`, or a stop) is theirs to undo;
+ * `run-loop-restarted` is the one question whose "retry" is exactly that undo. Read after the answer is written.
+ */
+export function answerResumesRun(dir: string, id: string, answer: string): boolean {
+  if (!GOES_ON.has(answer.trim().toLowerCase())) return false;
+  const events = readEvents(dir);
+  const start = events.filter((e) => e.type === "run-loop-start").at(-1);
+  const end = start && events.find((e) => e.type === "run-loop-end" && e.id === start.id);
+  if (!end || leaseHolder(dir)) return false;
+  const qs = readQuestions(dir);
+  const mine = qs.find((q) => q.id === id);
+  const onPerson = end.end === "waiting" || end.end === "failed" || end.end === "stuck";
+  if (!onPerson && !(end.end === "stop" && mine?.code === "run-loop-restarted")) return false;
+  return !qs.some((q) => q.id !== id && q.status === "open" && q.applied === "blocked");
+}

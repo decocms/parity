@@ -74,6 +74,21 @@ describe("parity hub with several migrations", () => {
     expect(byId.down.reachable).toBe(false);
   });
 
+  // The list read the log's silence: a run an answer had stopped was "Rodando", a long quiet recording "Parado".
+  it("a card says the hub's own run where it has one, and nothing where it never ran one", async () => {
+    writeFileSync(
+      join(a, "events.jsonl"),
+      `${[ev(3, "run-loop-start", { id: "run-1" }), ev(2, "run-loop-end", { id: "run-1", end: "waiting", why: "answer" }), ev(1, "question-answered", { id: "q1" })].join("\n")}\n`,
+    );
+    const list = await (await get("/api/migrations")).json();
+    const byId = Object.fromEntries(list.map((c: { id: string }) => [c.id, c]));
+    expect(Object.keys(byId)).toHaveLength(4);
+    expect(byId.alpha.runState.status).toBe("running"); // the log alone still says it
+    expect(byId.alpha.run).toBe("waiting");
+    expect(byId.bravo.run).toBeUndefined(); // never ran in the hub: the log's words stand
+    expect(byId.far.run).toBeUndefined();
+  });
+
   it("answers the list inside a migration's scope too — the app there asks through it", async () => {
     const scoped = await (await get("/m/alpha/api/migrations")).json();
     expect(scoped.length).toBe(4); // the whole list, not alpha alone

@@ -218,6 +218,8 @@ export async function proxyRequest(
     assetPrefix?: string;
     /** Served on the panes' own origin, framed by the cockpit at this other one (hub-compare.ts). */
     cockpit?: string;
+    /** Put before the page's title ("Site atual · "): said by the hub for a page opened in a tab of its own. */
+    tabTitle?: string;
   } = {},
 ): Promise<void> {
   let target: URL;
@@ -368,8 +370,9 @@ export async function proxyRequest(
     const baseHref = pfx ? pfx + landed.pathname + landed.search : target.toString();
     const baseTag = `<base href="${escapeAttr(baseHref)}">${opts.cockpit ? paneShim(opts.cockpit) : ""}${originShim(pfx ? landed : target, opts.proxyBase ?? "", pfx)}${
       opts.scrollTo ? scrollToShim(opts.scrollTo) : ""
-    }`;
+    }${opts.tabTitle ? titleShim(opts.tabTitle) : ""}`;
     let html = pfx ? rewriteHtmlUrls(buf, pfx, landed) : buf;
+    if (opts.tabTitle) html = tabTitled(html, opts.tabTitle);
     if (opts.forceMobile) {
       const viewportMeta = `<meta name="viewport" content="width=375, initial-scale=1">`;
       // Strip any existing viewport meta so ours wins; then inject our own.
@@ -518,6 +521,23 @@ function rewriteHtmlUrls(html: string, prefix: string, page: URL): string {
     return `${pre}${q}${next}${q}`;
   });
   return rewriteScriptish(out, prefix);
+}
+
+/**
+ * The tab says which site it is: through the hub both open at the same kind of address (`<key>.localhost`), and a
+ * person asked whether production was "the migrated home already". Only the title, which nothing on the page draws.
+ */
+export function tabTitled(html: string, prefix: string): string {
+  // As entities, "·" too: a page that declares no charset is read as Latin-1, and the raw bytes would show "Â·".
+  const safe = prefix.replace(/[&<>\u0080-\uffff]/g, (c) => `&#${c.charCodeAt(0)};`);
+  const open = /<title(\s[^>]*)?>/i;
+  if (open.test(html)) return html.replace(open, (_, a = "") => `<title${a}>${safe}`);
+  const own = `<title>${safe.replace(/\s*&#183;\s*$/, "")}</title>`;
+  return html.includes("<head>") ? html.replace("<head>", `<head>${own}`) : html;
+}
+/** A title the page's own script sets later (a client-side route) keeps the prefix too. */
+function titleShim(prefix: string): string {
+  return `<script>(function(){var P=${JSON.stringify(prefix).replace(/[<\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)};function k(){var t=document.title;if(t.indexOf(P)!==0)document.title=P+t}addEventListener("DOMContentLoaded",function(){k();new MutationObserver(k).observe(document.head,{subtree:true,childList:true,characterData:true})})})()</script>`;
 }
 
 function escapeAttr(s: string): string {

@@ -809,6 +809,8 @@ export interface MigrationCard {
   site: string | null;
   state: { phase?: string; round?: number; budget?: { fixRounds?: number; used?: number } } | null;
   runState: HubOverview["runState"] | null;
+  /** The hub's own run loop, on a migration of this machine it ever ran (`RunView.state`); absent otherwise. */
+  run?: RunView["state"];
   scores: Array<{ score?: number }>;
   scoreOfRecord?: ScoreOfRecord;
   phases: PhaseStep[];
