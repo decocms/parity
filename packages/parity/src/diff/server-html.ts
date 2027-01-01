@@ -6,9 +6,10 @@
  * Attributes and classes are compared as sets (their order means nothing), `style` by its declarations, whitespace
  * collapsed. Only `<body>`: the head is `meta-seo-parity`'s.
  */
-import * as cheerio from "cheerio";
+import type * as cheerio from "cheerio";
 import { diffArrays } from "diff";
 import { PAGE_SECTION_ADAPTERS, type PageSectionAdapter } from "../engine/platforms/index.ts";
+import { loadHtml } from "./load-html.ts";
 
 export const SERVER_HTML_RULES = {
   machinery: "script, style, link, meta, template and noscript elements are left out",
@@ -88,7 +89,7 @@ export function readServerHtml(
   ownHosts: string[],
   o: { structureOnly?: boolean } = {},
 ): ServerDoc {
-  const $ = cheerio.load(html);
+  const $ = loadHtml(html);
   const rules: RuleCounts = {};
   let masked = 0;
   const mask = (v: string) => {

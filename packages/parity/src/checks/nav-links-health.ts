@@ -1,5 +1,5 @@
 import { allLinksOutOfScope, scopeHrefs } from "./lib/route-scope.ts";
-import * as cheerio from "cheerio";
+import { loadHtml } from "../diff/load-html.ts";
 import { politeFetch } from "../engine/noise.ts";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
@@ -102,7 +102,7 @@ const routable = (links: NavLink[]) => links.filter((l) => !/^(#|mailto:|tel:|ja
 export function navLinks(page: PageCapture): NavLink[] {
   const out: NavLink[] = [];
   try {
-    const $ = cheerio.load(page.html ?? "");
+    const $ = loadHtml(page.html ?? "");
     $("header a[href], nav a[href]").each((_, el) => {
       const href = $(el).attr("href")?.trim();
       if (!href) return;
@@ -118,7 +118,7 @@ export function navLinks(page: PageCapture): NavLink[] {
 function deadAnchors(page: PageCapture): string[] {
   const dead: string[] = [];
   try {
-    const $ = cheerio.load(page.html ?? "");
+    const $ = loadHtml(page.html ?? "");
     const seen = new Set<string>();
     $("header a[href^='#'], nav a[href^='#']").each((_, el) => {
       const href = $(el).attr("href")?.trim();
