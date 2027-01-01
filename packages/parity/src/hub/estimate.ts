@@ -65,7 +65,7 @@ export function estimateMilestone(o: {
   remaining: RemainingWork;
   work: WorkCell[];
   rounds: RoundTime[];
-  /** Agents the machine can run at once right now (`decideCapacity().slots`, capped by `budget.maxParallel`). */
+  /** Agents at once: the ones that run and the ones that still fit, capped by `budget.maxParallel`. */
   slots: number;
 }): Estimate {
   const { fin, timedRuns } = stats(o.work);
