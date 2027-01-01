@@ -14,6 +14,7 @@ import {
 } from "../../src/hub/round-verify.ts";
 import { loadRunInput } from "../../src/hub/run-router-input.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
+import { JUDGED } from "../helpers/page-groups.ts";
 
 let tmp: ReturnType<typeof makeTmpDir>;
 let dir: string;
@@ -70,7 +71,7 @@ function report(
       timestamp: new Date(Date.now() + runs).toISOString(),
       viewports: ["mobile"],
       issues,
-      checks,
+      checks: [...JUDGED, ...checks],
     },
     ...{ prodUrl: "https://shop.example.com", candUrl: "https://cand.example.com" },
     ...{ flowCaptures: [side("prod"), side("cand")], verdict: { status: "pass", score: 98 } },
@@ -294,6 +295,21 @@ describe("the round's verification, measured part", () => {
     expect(nextAfterVerification(failing)).toMatchObject({ do: "ask" });
   });
 
+  it("a group the closing run judged on no page is a hole, never a pass", async () => {
+    const noSeo = () => {
+      const id = report();
+      const at = join(dir, `runs/${id}/report.json`);
+      const r = JSON.parse(readFileSync(at, "utf8"));
+      r.checks = r.checks.filter((c: { name: string }) => c.name !== "meta-seo-parity");
+      writeFileSync(at, JSON.stringify(r));
+      return id;
+    };
+    const v = await runVerification({ dir }, deps({ run: noSeo }).d);
+    expect(v.status).toBe("inconclusive");
+    expect(JSON.stringify(v.unmeasured)).toContain("judged nothing of");
+    expect(JSON.stringify(v.unmeasured)).toContain("(seo)");
+  });
+
   it("says which pages fell, and the router's round takes them", async () => {
     const eight = Array.from({ length: 8 }, (_, i) => ({
       ...{ id: `d${i}`, severity: "high", category: "visual", page: "/c", check: "dom" },
@@ -301,7 +317,7 @@ describe("the round's verification, measured part", () => {
     }));
     const v = await runVerification({ dir }, deps({ run: () => report(eight) }).d);
     expect(v.status).toBe("failed");
-    expect(v.fell).toEqual([{ page: "/c", score: expect.any(Number), target: 90 }]);
+    expect(v.fell).toMatchObject([{ page: "/c", score: expect.any(Number), target: 90 }]);
     expect(nextAfterVerification(v)).toMatchObject({ do: "round", round: 3, pages: ["/c"] });
   });
 

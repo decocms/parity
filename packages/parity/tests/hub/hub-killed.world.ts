@@ -21,6 +21,7 @@ import { replaceGolden } from "../../src/migrate/golden.ts";
 import { loadPlan, savePlan, setComponentVerified } from "../../src/migrate/plan.ts";
 import { INIT, fakeSdk, git, success } from "./dispatch.rig.ts";
 import { LOGIC, roomyInput } from "./page-loop.rig.ts";
+import { JUDGED } from "../helpers/page-groups.ts";
 
 export const PROD = "https://acme.example.com";
 export const CAND = "https://cand.example.com";
@@ -149,7 +150,7 @@ export async function hub(dir: string, work: string, point: Point): Promise<RunL
           JSON.stringify({
             ...{ timestamp: new Date().toISOString(), viewports: ["mobile"], issues },
             ...{ prodUrl: PROD, candUrl: CAND, flowCaptures: [side("prod"), side("cand")] },
-            checks: [{ name: "web-vitals-mobile", status: "pass" }],
+            checks: [...JUDGED, { name: "web-vitals-mobile", status: "pass" }],
             verdict: { status: score >= 95 ? "pass" : "warn", score },
           }),
         );

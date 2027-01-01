@@ -111,13 +111,15 @@ export async function plpSorting(ctx: CheckContext): Promise<CheckResult> {
     // sort option, which is a defect whatever prod does. How sure it is depends on what was tried:
     // an option read from the page's OWN sort control is what the site advertises, so ignoring it
     // is medium; only guessed conventions (`?sort=price-asc`) could be a param this site never
-    // had, so that is low. Never higher: prod could not confirm it sorts server-side at all.
+    // had, so that says nothing about cand and is inconclusive: nothing to fix, no points to lose.
+    // Never higher than medium: prod could not confirm it sorts server-side at all.
     const own = c.tried.some((q) => c.fromPage.has(q));
     issues.push({
       ...common,
       id: "plp-sorting:cand-no-reorder",
       rootCause: sortRootCause(candPlp),
       severity: own ? "medium" : "low",
+      ...(own ? {} : { inconclusive: true }),
       summary: `cand returns the same order for every sort option tried (${c.tried.join(", ")}); prod could not be judged from server HTML (${p.why})`,
       details: `PLP: ${candPlp}. ${own ? "The options come from the candidate's own sort control." : "The options are guessed conventions; the site's own sort control exposed none."} Prod's listing renders client-side, so its sort cannot be read here: confirm by hand that the sort works on the candidate in a browser.`,
     });

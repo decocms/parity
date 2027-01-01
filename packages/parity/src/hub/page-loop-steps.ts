@@ -6,6 +6,7 @@ import type { MigrationEvent } from "../events.ts";
 import { skillPart } from "../llm/skill.ts";
 import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
 import { normPath } from "../migrate/coverage.ts";
+import { type GroupGap, gapsText } from "../migrate/milestones.ts";
 import { pageScoresOfRecord, productsOn } from "../migrate/page-score.ts";
 import type { MigrationPlan } from "../migrate/plan.ts";
 import { key } from "../migrate/plan.ts";
@@ -183,6 +184,7 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
   // How many of the page's findings its measurement set aside as production's own variation (`router-input.ts`).
   const setAside = triage && typeof d.facts.setAsideCount === "number" ? d.facts.setAsideCount : 0;
   const waiting = triage && typeof d.facts.waitingCount === "number" ? d.facts.waitingCount : 0;
+  const goLive = triage && typeof d.facts.goLiveCount === "number" ? d.facts.goLiveCount : 0;
   const facts: Record<string, unknown> = {
     target_dir: "the current directory",
     plan_path: join(dir, "migration-plan.json"),
@@ -246,7 +248,7 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
           skillPart("dispatch", "measured-page", {
             page: d.page,
             score: String(d.facts.score),
-            target: String(d.facts.target),
+            below: gapsText((d.facts.below as GroupGap[] | undefined) ?? []) || "none",
           }),
           ...(d.agent === "triager" ? [skillPart("dispatch", "measured-triage")] : []),
           ...(setAside
@@ -255,6 +257,7 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
           ...(waiting
             ? [skillPart("dispatch", "measured-waiting", { count: String(waiting) })]
             : []),
+          ...(goLive ? [skillPart("dispatch", "measured-go-live", { count: String(goLive) })] : []),
           UNTRUSTED_DATA_RULE,
           // The page's own issues first: `run` is about every page of the run, and is what a cut may take. The ids
           // set aside name the page's path, which the page chose: inside the frame.
@@ -262,8 +265,8 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
             "measurement",
             `issues_of_this_page: ${JSON.stringify(d.facts.issues ?? [])}\n${
               setAside ? `set_aside_production_varies: ${JSON.stringify(d.facts.setAside)}\n` : ""
-            }${
-              waiting ? `waiting_for_other_pages: ${JSON.stringify(d.facts.waiting)}\n` : ""
+            }${waiting ? `waiting_for_other_pages: ${JSON.stringify(d.facts.waiting)}\n` : ""}${
+              goLive ? `judged_at_go_live: ${JSON.stringify(d.facts.goLive)}\n` : ""
             }run: ${x.measured}`.slice(0, MAX_MEASURED),
           ),
         ]

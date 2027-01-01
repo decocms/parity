@@ -1,7 +1,7 @@
 import { loadHtml } from "../diff/load-html.ts";
 import { diffDom, snapshotDom } from "../diff/dom.ts";
 import { hostsOf, linkInventory, multisetDiff } from "../diff/inventory.ts";
-import type { CheckResult, Issue } from "../types/schema.ts";
+import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { unitCounts } from "./lib/counts.ts";
 import { pairCaptures } from "./lib/pairing.ts";
@@ -25,10 +25,34 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
   /** page key → count deltas not judged because the page appends content on scroll. */
   const unboundedDeltas: Array<{ page: string; summary: string }> = [];
 
+  const shells = { prod: bodyShell(ctx.prodPages), cand: bodyShell(ctx.candPages) };
+
   for (const pair of pairs) {
     const prodSnap = snapshotDom(pair.prod.html ?? "");
     const candSnap = snapshotDom(pair.cand.html ?? "");
     const diff = diffDom(prodSnap, candSnap, { countTolerance: COUNT_TOLERANCE });
+
+    // Controls a vendor appends to <body> (accessibility bar, cookie notice) exist only where the
+    // vendor runs: taken out of both sides before counting, and listed once with the vendors.
+    const injectedLines: string[] = [];
+    let prodHtml = pair.prod.html ?? "";
+    let candHtml = pair.cand.html ?? "";
+    if (staging) {
+      const prod = withoutInjected(prodHtml, shells.prod);
+      const cand = withoutInjected(candHtml, shells.cand);
+      prodHtml = prod.html;
+      candHtml = cand.html;
+      const prodLeft = snapshotDom(prodHtml).counts;
+      const candLeft = snapshotDom(candHtml).counts;
+      for (const tag of COUNTED_CONTROLS) {
+        delete diff.countsDelta[tag];
+        const delta = candLeft[tag] - prodLeft[tag];
+        if (Math.abs(delta) > COUNT_TOLERANCE)
+          diff.countsDelta[tag] = { prod: prodLeft[tag], cand: candLeft[tag], delta };
+      }
+      for (const [side, names] of [["prod", prod.names], ["cand", cand.names]] as const)
+        if (names.length) injectedLines.push(`added to <body> after load, only counted apart (${side}): ${names.join(", ")}`);
+    }
 
     // On a staging host, vendors licensed per domain (pixels, anti-fraud, checkout SDKs like
     // Trinio's iframe) mount on prod and stay silent on cand, and each one drops its own
@@ -39,7 +63,7 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
       const site = new Set(
         [pair.prod, pair.cand].map((p) => hostDomain(p.finalUrl || p.url)).filter(Boolean),
       );
-      const lines: string[] = [];
+      const lines: string[] = [...injectedLines];
       for (const tag of ["scripts", "iframes"] as const) {
         const prod = embeds(pair.prod.html ?? "", tag, site);
         const cand = embeds(pair.cand.html ?? "", tag, site);
@@ -123,7 +147,11 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
     // really missing shows up where it matters (console errors, flows, the elements it renders).
     const entries = Object.entries(diff.countsDelta);
     const bundling = entries.filter(([k]) => k === "scripts");
-    const structural = entries.filter(([k]) => !NOISY.has(k) && k !== "scripts");
+    // MORE links or controls on cand is not a loss: one stack writes the closed menu, the shelf's
+    // arrows or the other viewport's copy into the HTML and the other builds them when they are
+    // needed. What a visitor sees twice is the visual comparison's to judge. Recorded, by name.
+    const surplus = entries.filter(([k, v]) => (COUNTED_CONTROLS as readonly string[]).includes(k) && (v?.delta ?? 0) > 0);
+    const structural = entries.filter((e) => !NOISY.has(e[0]) && e[0] !== "scripts" && !surplus.includes(e));
     const noisy = entries.filter(([k]) => NOISY.has(k));
 
     if (structural.length > 0) {
@@ -142,8 +170,8 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
             staging
               ? "cand em host de staging: scripts/iframes contados só first-party (inline, relativos ou do domínio do site); os de terceiros estão no issue html-structural:staging-vendors."
               : "",
-            structural.some(([k]) => k === "links") ? whichLinks(pair.prod, pair.cand) : "",
-            whichControls(pair.prod.html ?? "", pair.cand.html ?? "", structural.map(([k]) => k)),
+            structural.some(([k]) => k === "links") ? whichLinks({ ...pair.prod, html: prodHtml }, { ...pair.cand, html: candHtml }) : "",
+            whichControls(prodHtml, candHtml, structural.map(([k]) => k)),
           ].filter(Boolean);
           return details.length ? { details: details.join("\n") } : {};
         })(),
@@ -151,6 +179,25 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
           { kind: "screenshot", path: pair.prod.screenshotPath, label: "prod" },
           { kind: "screenshot", path: pair.cand.screenshotPath, label: "cand" },
         ],
+      });
+    }
+
+    if (surplus.length > 0) {
+      const names = surplus.map(([k]) => k);
+      issues.push({
+        id: `html-structural:surplus-informational:${pair.key}`,
+        severity: "low",
+        category: "functional",
+        page: pair.key,
+        check: "html-structural-diff",
+        inconclusive: true,
+        summary: `Mais elementos em cand em ${pair.key} (informativo — nada falta): ${surplus.map(([k, v]) => `${k}: ${v?.prod}→${v?.cand} (Δ${v?.delta})`).join(", ")}`,
+        details: [
+          names.includes("links") ? whichLinks({ ...pair.prod, html: prodHtml }, { ...pair.cand, html: candHtml }) : "",
+          whichControls(prodHtml, candHtml, names),
+        ]
+          .filter(Boolean)
+          .join("\n"),
       });
     }
 
@@ -258,9 +305,48 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
       informational: (i) =>
         i.id.startsWith("html-structural:counts-informational:") ||
         i.id.startsWith("html-structural:scripts-informational:") ||
+        i.id.startsWith("html-structural:surplus-informational:") ||
         i.id === "html-structural:staging-vendors",
     }),
   };
+}
+
+const COUNTED_CONTROLS = ["links", "buttons", "inputs", "forms"] as const;
+
+/** What a direct child of <body> is called, stable enough to find it in another page's HTML. */
+const topName = (el: { attribs?: Record<string, string> }): string =>
+  el.attribs?.id ? `#${el.attribs.id}` : el.attribs?.class ? `.${el.attribs.class.trim().split(/\s+/)[0]}` : "";
+
+/**
+ * The containers a side's server writes directly under <body>, over all its pages: a page recorded
+ * without its server HTML is read by its siblings'. `null` = no page has it, and nothing is known.
+ */
+function bodyShell(pages: PageCapture[]): Set<string> | null {
+  const served = pages.filter((p) => p.serverHtml);
+  if (served.length === 0) return null;
+  const names = new Set<string>();
+  for (const p of served)
+    for (const el of loadHtml(p.serverHtml ?? "")("body").children().toArray()) names.add(topName(el));
+  return names;
+}
+
+/**
+ * The page without the containers a script appended to <body> after the server answered: that is
+ * where vendors put their widgets, while the site renders inside the root its server sent (an empty
+ * root of a client-rendered site is in the server HTML too, so it stays counted). A container with
+ * no id and no class cannot be named, so it stays as well: unknown is not evidence.
+ */
+function withoutInjected(html: string, shell: Set<string> | null): { html: string; names: string[] } {
+  if (!shell) return { html, names: [] };
+  const $ = loadHtml(html);
+  const names: string[] = [];
+  for (const el of $("body").children().toArray()) {
+    const name = topName(el);
+    if (!name || shell.has(name) || $(el).find("a[href],button,input,form").length === 0) continue;
+    names.push(name);
+    $(el).remove();
+  }
+  return names.length ? { html: $.html(), names } : { html, names };
 }
 
 const WHICH_LINKS = 10;

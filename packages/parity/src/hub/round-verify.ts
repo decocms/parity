@@ -16,7 +16,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { loadMilestones } from "../commands/milestones.ts";
-import { targetScoreOf } from "../migrate/milestones.ts";
+import { type GroupGap, PAGE_GROUPS, belowTarget, targetScoreOf } from "../migrate/milestones.ts";
 import { emitEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { pageScoresOfRecord } from "../migrate/page-score.ts";
@@ -75,7 +75,7 @@ export interface VerifyRecord {
   runId?: string;
   score?: number | null;
   /** Pages of the scope below their target in the closing run: the run router sends them back to their loop. */
-  fell: Array<{ page: string; score: number; target: number }>;
+  fell: Array<{ page: string; score: number; target: number; below?: GroupGap[] }>;
   /**
    * Links that fail because the page they lead to is `pending` in the plan, by name. Of a milestone: to pages outside
    * it, which a later round builds, so they fail nothing here. With no milestone every page should be built, so they
@@ -374,6 +374,16 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
           reason: `run ${run.id} did not compare ${missed.join(", ")} on both sides`,
         },
       };
+    // A group nothing judged is a hole in the closing run, and the page loop has nothing to fix for it.
+    const holes = rec.pages.flatMap((p) => {
+      const none = PAGE_GROUPS.filter((g) => seen.get(p)?.groups[g] === null);
+      return none.length ? [`${p} (${none.join(", ")})`] : [];
+    });
+    if (holes.length)
+      return {
+        ok: false,
+        data: { runId: run.id, reason: `run ${run.id} judged nothing of ${holes.join(", ")}` },
+      };
     return {
       ok: true,
       data: {
@@ -403,7 +413,10 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
     if (!r || r.score === null) continue; // checked in the step
     if (target === null)
       rec.unmeasured.push({ what: `page ${page}`, reason: "no target is recorded for it" });
-    else if (r.score < target) rec.fell.push({ page, score: r.score, target });
+    else {
+      const below = belowTarget(r, target);
+      if (below.length) rec.fell.push({ page, score: r.score, target, below });
+    }
   }
   // Before readiness, which reads the declared run. One with no perf reading is the round's only if the round fails:
   // on a page below target or, over the whole site, on its own score (readiness then says `score`).

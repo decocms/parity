@@ -17,6 +17,7 @@ import { type CapacityReport, capacityExitCode } from "../commands/capacity.ts";
 import type { Stagnation } from "../commands/loop.ts";
 import { planBatches } from "../commands/route-batch.ts";
 import { normPath } from "../migrate/coverage.ts";
+import { type GroupScores, type PageGroup, belowTarget, gapsText } from "../migrate/milestones.ts";
 import { type MigrationPlan, isExpired, key, pagePlan } from "../migrate/plan.ts";
 import type { ParkInput, Question } from "../questions.ts";
 import {
@@ -129,7 +130,7 @@ export interface RouterState {
   fixRounds: number | null;
   tokenLimit: number | null;
   maxParallel: number;
-  /** The score this page must reach: its milestone's, else the contract's. */
+  /** The visual score this page must reach: its milestone's, else the contract's. The other groups: `groupTargets`. */
   target: number | null;
   /** `autonomy.confirmedAt` is set on an autonomous contract. */
   confirmed: boolean;
@@ -158,11 +159,26 @@ export interface RouterState {
 export interface RouterResults {
   /** The newest run that compared the page. `score: null` = it gave no usable verdict. */
   reading: {
+    /** The average of `groups`: said, never compared with a target (`belowTarget` is). */
     score: number | null;
+    groups: GroupScores;
     runId: string;
     atMs: number;
-    /** What it lists for the page, worst first, one per root cause. `cards`: those whose finding names it. */
-    issues?: Array<{ id: string; summary: string; cards: string[]; missingFromPlan?: string }>;
+    /** The flow checks a run with no flow could not run (`PageReading.left`): the closing verification's. */
+    left?: string[];
+    /**
+     * What it lists for the page, worst first, one per root cause, with the group each one costs. `cards`: those whose
+     * finding names it.
+     */
+    issues?: Array<{
+      id: string;
+      group: PageGroup;
+      summary: string;
+      cards: string[];
+      missingFromPlan?: string;
+    }>;
+    /** Ids of its `goLive` findings: in no page's score, so no work of this loop, and not in `issues`. */
+    goLive?: string[];
     /** Ids of the page's findings the run set aside as production's own variation (#908): not in `issues`. */
     setAside?: string[];
     /** Links to pages the plan has as `pending`: out of the score and not in `issues` (`page-score.ts`, `waitingOn`). */
@@ -293,6 +309,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
     fixRounds: state.fixRounds,
     target: state.target,
     score: reading?.score ?? null,
+    groups: reading?.groups ?? null,
     runId: reading?.runId ?? null,
     tokens,
     running: live.map((r) => r.id),
@@ -1000,11 +1017,12 @@ export function route(state: RouterState, results: RouterResults): Decision {
   // again would pay for the same answer. Cards with no room this round are the exception: they need the next one.
   const left = mine.filter((c) => !merged(c));
   const parked = left.flatMap((c) => openOn(c) ?? []);
+  const below = belowTarget(reading, state.target as number);
   const asTriaged =
     !waiting &&
     reading &&
     reading.atMs >= candidateAt &&
-    (reading.score ?? NEVER) < (state.target as number) &&
+    below.length > 0 &&
     latest(filed.map((r) => r.startMs)) > candidateAt;
   if (asTriaged && parked.length) {
     const on = [...new Set(parked.map((q) => q.id))];
@@ -1033,7 +1051,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
   // Nobody is left to ask about a card. Either the cards are the whole story, and the page stays as it is, or
   // something was never put on one: that gets one more triage, and then a person.
   if (asTriaged && reading.score !== null && left.every(heldBack)) {
-    const short = `the target ${state.target} was not reached: the page is at ${reading.score}`;
+    const short = `the target was not reached: the page is at ${gapsText(below)}`;
     if (left.length && !(empty && bare.length)) {
       const decided = left.map((c) => `${idOf(c)} (${heldBack(c)})`).join(", ");
       return say({
@@ -1060,7 +1078,12 @@ export function route(state: RouterState, results: RouterResults): Decision {
   }
   const changedAt = latest([candidateAt, ...filed.map((r) => r.stopMs)]);
   const fresh = reading && reading.atMs >= changedAt ? reading : null;
-  if (fresh?.score == null) {
+  // A group nothing judged is measured again like a page nothing judged, and after two tries a person is asked: never
+  // a pass, and never a wait with no end. One with defects of its own beside it goes to triage first.
+  const unread = fresh ? below.filter((g) => g.score === null) : [];
+  if (fresh?.score == null || (unread.length > 0 && unread.length === below.length)) {
+    const nothing =
+      fresh?.score == null ? "nothing" : `no ${unread.map((g) => g.group).join(" or ")}`;
     const blocks = `page ${page}: measurement`;
     const since = Math.max(changedAt, retriedAt(blocks));
     const tries = runs.filter((r) => r.step === "measure" && onPage(r) && r.startMs >= since);
@@ -1070,8 +1093,8 @@ export function route(state: RouterState, results: RouterResults): Decision {
       return ask(
         "page-nothing-measured",
         blocks,
-        `${n} measurements of ${page} measured nothing. Fix the candidate or the instrument, then retry?`,
-        `${n} measurements in a row measured nothing`,
+        `${n} measurements of ${page} measured ${nothing}. Fix the candidate or the instrument, then retry?`,
+        `${n} measurements in a row measured ${nothing}`,
         "nothing-measured",
         extra,
         { count: n },
@@ -1084,7 +1107,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
       step: "measure",
       ...work([], [`plan:${page}`], n + 1),
       reason: n
-        ? "the last measurement measured nothing"
+        ? `the last measurement measured ${nothing}`
         : reading
           ? "the page changed after its last measurement"
           : "the page was never measured",
@@ -1171,25 +1194,30 @@ export function route(state: RouterState, results: RouterResults): Decision {
         : round;
   const another = spentRounds < fixRounds && stagnation.verdict !== "stagnant";
   // At target with cards the round had no room for: they get their round while there is one.
-  if (fresh.score >= target && !(waiting && another)) {
+  if (!below.length && !(waiting && another)) {
     const owed = pageQa();
     if (owed) return owed;
     leftOpen();
     return say({
       do: "stop",
       why: "target",
-      reason: `${fresh.score} reaches the target ${target}`,
-      facts: { pageReady: sheet.ready, waiting },
+      // The loop walks no flow: what only a flow judges is left to the closing verification, and said to be.
+      reason: `every group reaches its target (visual ${fresh.groups.visual} of ${target}, behaviour and seo 100)${fresh.left?.length ? `; no flow ran here, so the closing verification still has to judge ${fresh.left.join(", ")}` : ""}`,
+      facts: {
+        pageReady: sheet.ready,
+        waiting,
+        ...(fresh.left?.length ? { left: fresh.left } : {}),
+      },
     });
   }
   if (spentRounds >= fixRounds) {
     leftOpen();
-    const why = `the ${fixRounds} fix rounds are spent and the page is at ${fresh.score}`;
+    const why = `the ${fixRounds} fix rounds are spent and the page is at ${gapsText(below) || "its target"}`;
     if (state.delegated) return say({ do: "stop", why: "budget", reason: why, facts: { next } });
     return ask(
       "page-fix-rounds",
       `page ${page}: budget.fixRounds ${fixRounds}`,
-      `${why}, below ${target}. Raise the budget or accept it?`,
+      `${why}. Raise the budget or accept it?`,
       why,
       "budget",
       { next },
@@ -1204,7 +1232,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
     return ask(
       "page-stagnant",
       stuck,
-      `${stagnation.reason}. ${page} is at ${fresh.score}, below ${target}. Go on or stop here?`,
+      `${stagnation.reason}. ${page} is at ${gapsText(below) || "its target"}. Go on or stop here?`,
       stagnation.reason,
       "stagnant",
       extra,
@@ -1243,15 +1271,18 @@ export function route(state: RouterState, results: RouterResults): Decision {
       ),
       round: next,
     };
-    const reason =
-      fresh.score < target
-        ? `${fresh.score} is below the target ${target}${empty ? `, and the last triage of this same page filed no card, with ${bare.length} measured issue(s) on none` : ""}`
-        : `${waiting} cards had no room in round ${round}`;
+    const reason = below.length
+      ? `below target: ${gapsText(below)}${empty ? `, and the last triage of this same page filed no card, with ${bare.length} measured issue(s) on none` : ""}`
+      : `${waiting} cards had no room in round ${round}`;
     const issues = bare.slice(0, MAX_LISTED);
     const extra = {
       next,
       stagnation: stagnation.verdict,
       issues,
+      below,
+      ...(fresh.goLive?.length
+        ? { goLive: fresh.goLive.slice(0, MAX_LISTED), goLiveCount: fresh.goLive.length }
+        : {}),
       // The round's files are still the older triage's: its drafts, and the review that held them.
       ...(step === "triager" && all.at(-1)?.outcome === "ok" ? { startsOver: true } : {}),
       ...(fresh.setAside?.length

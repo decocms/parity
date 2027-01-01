@@ -36,6 +36,7 @@ import {
 import { mergedLessons } from "../learned/shared-lessons.ts";
 import { skillPart } from "../llm/skill.ts";
 import { wrapUntrusted } from "../llm/untrusted.ts";
+import { belowTarget, measuredBelow } from "../migrate/milestones.ts";
 import { key } from "../migrate/plan.ts";
 import { HERE } from "./container-brief.ts";
 import { readEvents, readJson } from "./data.ts";
@@ -43,7 +44,14 @@ import { withWriteLock } from "./dir-lock.ts";
 import { type Json, resultOf } from "./page-loop-record.ts";
 import { prNumbers } from "./queue.ts";
 import { admitDispatch, releaseDispatch } from "./run-ceiling.ts";
-import { type RouterCard, type RouterState, WRITERS, belongs, idOf } from "./router.ts";
+import {
+  type RouterCard,
+  type RouterResults,
+  type RouterState,
+  WRITERS,
+  belongs,
+  idOf,
+} from "./router.ts";
 import type { TaskResult, WorkerTask } from "./worker.ts";
 
 /** A brief is read whole by a model each time: a few, and a cap in characters whatever their length. */
@@ -520,7 +528,9 @@ export function withdrawFinding(dir: string, id: string, reason: string): string
 /** What one page loop knows when it looks: `loadRouterInput`'s answer. */
 export interface Record_ {
   state: Pick<RouterState, "page" | "plan" | "cards" | "runs" | "target">;
-  results: { reading: { score: number | null; runId: string; atMs: number } | null };
+  results: {
+    reading: Pick<NonNullable<RouterResults["reading"]>, "groups" | "runId" | "atMs"> | null;
+  };
 }
 
 /**
@@ -580,7 +590,7 @@ export function judgeClaims(f: Finding, { state, results }: Record_): ClaimVerdi
     }
     // A reading from before the merge measured the site without the change: it says nothing either way.
     const after = !!reading && card.mergedAtMs !== undefined && reading.atMs > card.mergedAtMs;
-    if (after && reading?.score != null && target !== null && reading.score < target) {
+    if (after && target !== null && measuredBelow(reading, target).length) {
       out.push({ card: id, refuted: "its page is under its target after the merge" });
       continue;
     }
@@ -589,7 +599,9 @@ export function judgeClaims(f: Finding, { state, results }: Record_): ClaimVerdi
       ...(card.mergedAtMs === undefined ? ["when its PR was merged"] : []),
       ...(!pr ? ["its PR"] : []),
       ...(!reading ? ["a measurement of its page with a time"] : []),
-      ...(reading && reading.score == null ? ["a score in that measurement"] : []),
+      ...(reading && belowTarget(reading, target ?? 0).some((g) => g.score === null)
+        ? ["a score in that measurement"]
+        : []),
       ...(reading && card.mergedAtMs !== undefined && !after
         ? ["a measurement after the merge"]
         : []),

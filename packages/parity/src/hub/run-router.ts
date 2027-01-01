@@ -12,6 +12,13 @@
  * by getting a line in `BY_CODE` (or `BY_STEPS`, for a phase made of steps), and losing its row in `BY_HAND`.
  */
 import { normPath } from "../migrate/coverage.ts";
+import {
+  type GroupGap,
+  type GroupScores,
+  belowTarget,
+  gapsText,
+  measuredBelow,
+} from "../migrate/milestones.ts";
 import { type MigrationPlan, type PageStatus, type PlanPage, isExpired } from "../migrate/plan.ts";
 import { transpilerFor } from "../migrate/targets/index.ts";
 import type { ParkInput, Question } from "../questions.ts";
@@ -249,7 +256,10 @@ export interface RunState {
    */
   measured: Record<
     string,
-    { target: number | null; reading: { score: number | null; runId: string; atMs: number } | null }
+    {
+      target: number | null;
+      reading: { score: number | null; groups: GroupScores; runId: string; atMs: number } | null;
+    }
   >;
   /** Another live run loop on this migration, by name; null = none. */
   leaseHeldBy: string | null;
@@ -360,7 +370,7 @@ export type RunDecision = {
       step: "reopen";
       page: string;
       /** The later measurement below the target. */
-      reading?: { run: string; score: number; target: number };
+      reading?: { run: string; score: number; target: number; below?: GroupGap[] };
       /** Or: the round's verification filed cards for it, at a score that may well be at target. */
       cards?: string[];
       to: PageStatus;
@@ -1497,9 +1507,7 @@ function decide(state: RunState): RunDecision {
       /** A measurement newer than `since` that puts the page below its target. */
       const fellAfter = (since: number) =>
         reading && reading.score !== null && target !== null && reading.atMs > since
-          ? reading.score < target
-            ? { run: reading.runId, score: reading.score, target }
-            : null
+          ? fellIn(reading.runId, reading.score, target, measuredBelow(reading, target))
           : null;
       if (row.status === "done") {
         const c = row.closed;
@@ -1513,13 +1521,13 @@ function decide(state: RunState): RunDecision {
             page,
             reading: fell,
             to: c.from === "done" ? "code" : c.from,
-            reason: `${page} was closed at ${c.score} in ${c.run}, and ${fell.run}, measured later, has it at ${fell.score}, below its target ${fell.target}`,
+            reason: `${page} was closed at ${c.score} in ${c.run}, and ${fell.run}, measured later, has it below its target: ${shortOf(fell)}`,
             facts: { page, closedIn: c.run, reading: fell },
           });
         if (fell && !c)
           deferred.push({
             page,
-            reason: `done in the plan by hand, but ${fell.run} measures it at ${fell.score}, below its target ${fell.target}`,
+            reason: `done in the plan by hand, but ${fell.run} measures it below its target: ${shortOf(fell)}`,
           });
         else atTarget++;
         continue;
@@ -1561,11 +1569,16 @@ function decide(state: RunState): RunDecision {
       // after it (another page's merge moved a shared component) that is below target runs the loop again.
       const fell = last?.end === "stop" && last.why === "target" && fellAfter(last.stopMs ?? 0);
       if (last?.end === "stop" && last.why === "target" && !fell) {
-        if (!reading || reading.score === null || target === null || reading.score < target)
+        if (
+          !reading ||
+          reading.score === null ||
+          target === null ||
+          belowTarget(reading, target).length
+        )
           return need(
             "run-page-unproven",
             `run: page ${page}`,
-            `The loop of ${page} stopped at its target (${last.reason ?? ""}), but its newest measurement (${reading ? `${reading.runId}: ${reading.score}` : "none"}) against the target ${target ?? "(none recorded)"} does not show it, so it is not written done. Measure it again, then answer "retry".`,
+            `The loop of ${page} stopped at its target (${last.reason ?? ""}), but its newest measurement (${reading ? `${reading.runId}: ${target === null ? reading.score : gapsText(belowTarget(reading, target))}` : "none"}) against the target ${target ?? "(none recorded)"} does not show it, so it is not written done. Measure it again, then answer "retry".`,
             `the loop of ${page} stopped at target, and no measurement on record shows it`,
           );
         return say({
@@ -1577,7 +1590,7 @@ function decide(state: RunState): RunDecision {
             ...{ measuredAt: new Date(reading.atMs).toISOString(), loop: last.id },
           },
           ...movesOn(row),
-          reason: `the loop of ${page} stopped at its target: ${reading.runId} measured ${reading.score}, at or above ${target}`,
+          reason: `the loop of ${page} stopped at its target: ${reading.runId} measured visual ${reading.groups.visual} of ${target}, behaviour and seo 100`,
           facts: { ...about, reading },
         });
       }
@@ -1690,7 +1703,7 @@ function decide(state: RunState): RunDecision {
         reason: !last
           ? `${page} is the next open page, and its loop never ran`
           : fell
-            ? `${fell.run}, measured after the last loop of ${page} stopped at target, has it at ${fell.score}, below ${fell.target}`
+            ? `${fell.run}, measured after the last loop of ${page} stopped at target, has it below its target: ${shortOf(fell)}`
             : limit
               ? `the last loop of ${page} hit the usage limit, and it is ${limit.how === "it resets" ? "past its reset time" : "time to try the limit again"}`
               : last.end === undefined
@@ -2144,7 +2157,7 @@ function decide(state: RunState): RunDecision {
     cards: string[],
     about: Record<string, unknown>,
     runId?: string,
-    fellIn: Array<{ page: string; score: number; target: number }> = [],
+    sentBack: Array<{ page: string; score: number; target: number; below?: GroupGap[] }> = [],
   ): RunDecision {
     for (const path of next.pages) {
       const row = state.plan?.pages.find((p) => normPath(p.path) === normPath(path));
@@ -2155,16 +2168,21 @@ function decide(state: RunState): RunDecision {
         deferred.push({ page, reason: `done in the plan by hand; ${by} sent it back` });
         continue;
       }
-      const fell = fellIn.find((f) => normPath(f.page) === page);
+      const fell = sentBack.find((f) => normPath(f.page) === page);
       const to = c.from === "done" ? "code" : c.from;
       return say({
         ...{ do: "step", step: "reopen", page, to },
         ...(fell && runId
-          ? { reading: { run: runId, score: fell.score, target: fell.target } }
+          ? {
+              reading: {
+                ...{ run: runId, score: fell.score, target: fell.target },
+                ...(fell.below ? { below: fell.below } : {}),
+              },
+            }
           : { cards }),
         reason:
           fell && runId
-            ? `${by.replace(/verification$/, "closing run")} ${runId} has ${page} at ${fell.score}, below its target ${fell.target}`
+            ? `${by.replace(/verification$/, "closing run")} ${runId} has ${page} below its target: ${shortOf(fell)}`
             : `${by} filed cards on ${page} (${cards.join(", ")})`,
         facts: { ...about, page },
       });
@@ -2235,6 +2253,13 @@ function decide(state: RunState): RunDecision {
     });
   }
 }
+
+/** A page's measured gaps as the record of its fall; null = it did not fall. */
+const fellIn = (run: string, score: number, target: number, below: GroupGap[]) =>
+  below.length ? { run, score, target, below } : null;
+/** A fall recorded before the groups has only its one number. */
+const shortOf = (f: { score: number; target: number; below?: GroupGap[] }) =>
+  f.below?.length ? gapsText(f.below) : `${f.score} of ${f.target}`;
 
 /** When a loop that ended on the usage limit may be tried again, and from what. */
 function limitOf(l: Pick<PageLoopRun, "startMs" | "stopMs" | "resetMs">): {

@@ -605,7 +605,7 @@ export const ITEM_WORD: Record<string, string> = {
   "on-doubt": "Na dúvida",
   "hard-stops": "Para e pergunta antes de",
   authorized: "Autorizado sem perguntar",
-  "target-score": "Nota para uma página estar pronta",
+  "target-score": "Nota visual para uma página estar pronta",
   "done-when": "Pronto quando",
   "measured-at": "Medido em",
   "out-of-bounds": "Fora dos limites",
@@ -748,8 +748,9 @@ export interface PageRow {
   routes: number | null;
   /** % of its sections migrated; null = not measured. */
   pct: number | null;
-  /** The lowest parity score among its templates: the one that holds the kind back. */
+  /** The lowest parity score among its templates: the one that holds the kind back. `said`: its groups in words. */
   score: number | null;
+  said?: string;
   next: string;
   /** Sections its score leaves out because their app was left out (#1067), as `section (app x)`; empty = none. */
   notCovered: string[];
@@ -776,17 +777,20 @@ export function pageRows(
   return kinds.map((kind) => {
     const ts = v.progress.templates.filter((t) => t.kind === kind);
     const pcts = ts.map((t) => t.pct).filter((x): x is number => typeof x === "number");
-    const scores = ts.map((t) => t.score?.value).filter((x): x is number => typeof x === "number");
+    const scored = ts.flatMap((t) => (typeof t.score?.value === "number" ? [{ ...t.score, value: t.score.value }] : []));
+    // At target is the server's word, group by group; an older hub only had the one number.
+    const ok = (s: (typeof scored)[number]) => s.atTarget ?? s.value >= 100;
+    const worst = scored.sort((a, b) => Number(ok(a)) - Number(ok(b)) || a.value - b.value)[0];
     const pct = pcts.length ? Math.round(pcts.reduce((a, b) => a + b, 0) / pcts.length) : null;
-    const score = scores.length ? Math.min(...scores) : null;
+    const score = worst?.value ?? null;
     const pending = ts.reduce((a, t) => a + t.pending, 0);
     const next = ts.some((t) => !t.covered)
       ? "entrar no plano"
       : pending > 0
         ? `migrar ${pending} ${pending === 1 ? "seção" : "seções"}`
-        : score === null
+        : !worst
           ? "medir contra a loja atual"
-          : score < 100
+          : !ok(worst)
             ? "corrigir as diferenças"
             : "pronta";
     return {
@@ -795,6 +799,7 @@ export function pageRows(
       routes: v.inventory?.kinds[kind]?.routes ?? null,
       pct,
       score,
+      ...(worst?.said ? { said: worst.said } : {}),
       next,
       notCovered: [
         ...new Set(ts.flatMap((t) => (t.notCovered ?? []).map((n) => S.mig.notCoveredItem(n.section, n.app)))),

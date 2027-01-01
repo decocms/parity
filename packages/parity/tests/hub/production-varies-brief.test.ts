@@ -116,6 +116,17 @@ describe("the triager's brief, which decides what becomes a card (#908)", () => 
     expect(triage({ issues: [wrong] })).not.toContain("waiting_for_other_pages");
   });
 
+  it("names the groups below target and each issue's own; go-live findings are told apart, not dropped", () => {
+    const seo = { id: "meta:title:/", group: "seo", summary: "title differs", cards: [] };
+    const below = [{ group: "seo", score: 92, target: 100 }];
+    const p = triage({ issues: [seo], below, goLive: ["vitals:lcp:/"], goLiveCount: 1 });
+    expect(p).toContain("Below target: seo 92 of 100");
+    expect(p).toContain(`issues_of_this_page: ${JSON.stringify([seo])}`);
+    expect(p).toContain("1 finding(s) of this page are about analytics");
+    expect(p).toContain('judged_at_go_live: ["vitals:lcp:/"]');
+    expect(triage({ issues: [seo], below })).not.toContain("judged_at_go_live");
+  });
+
   it("real defect: with nothing set aside it says nothing of it, and every listed issue stays the triage's", () => {
     const live = { id: "visual:heatmap:/::desktop:1", summary: "[size] banner height", cards: [] };
     const p = triage({ issues: [live] });

@@ -497,6 +497,8 @@ export interface PageAttainment {
   path: string;
   /** `null` = never measured (or the newest measurement did not finish). */
   score: number | null;
+  /** Its groups in words, from the server; absent from an older hub. */
+  said?: string;
   runId: string | null;
   atTarget: boolean;
 }

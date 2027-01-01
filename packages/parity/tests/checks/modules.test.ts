@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { ALL_CHECKS_BY_NAME } from "../../src/checks/index.ts";
-import { MODULES, moduleOfCheck, resolveSelection } from "../../src/checks/modules.ts";
+import { ALL_CHECKS_BY_NAME, FLOW_DEPENDENT_CHECKS } from "../../src/checks/index.ts";
+import {
+  CHECK_GROUP,
+  MODULES,
+  groupOfFinding,
+  moduleOfCheck,
+  resolveSelection,
+} from "../../src/checks/modules.ts";
+import { PAGE_GROUPS } from "../../src/migrate/milestones.ts";
+import { BASELINE } from "../../src/scope/capabilities.ts";
 
 describe("MODULES completeness", () => {
   it("every check in ALL_CHECKS_BY_NAME belongs to exactly one module", () => {
@@ -20,6 +28,32 @@ describe("MODULES completeness", () => {
         seen.set(check, mod.name);
       }
     }
+  });
+});
+
+describe("CHECK_GROUP: what each check counts for in a page's score", () => {
+  it("every registered check is in exactly one group, and the map names no other", () => {
+    expect(Object.keys(ALL_CHECKS_BY_NAME).length).toBeGreaterThan(50); // floor
+    expect(Object.keys(CHECK_GROUP).sort()).toEqual(Object.keys(ALL_CHECKS_BY_NAME).sort());
+    for (const g of [...PAGE_GROUPS, "goLive"])
+      expect(Object.values(CHECK_GROUP).filter((x) => x === g).length, g).toBeGreaterThan(5);
+  });
+
+  it("each group of a page has a check the page loop always runs: no flow, and no capability turns it off", () => {
+    expect(PAGE_GROUPS).toHaveLength(3); // floor
+    for (const g of PAGE_GROUPS)
+      expect(
+        BASELINE.checks.filter((c) => CHECK_GROUP[c] === g && !FLOW_DEPENDENT_CHECKS.has(c)),
+        g,
+      ).not.toEqual([]);
+  });
+
+  it("a finding of a check this version does not have goes by its category, and is never dropped", () => {
+    expect(groupOfFinding({ check: "link-destination", category: "seo" })).toBe("behaviour");
+    expect(groupOfFinding({ check: "gone", category: "seo" })).toBe("seo");
+    expect(groupOfFinding({ check: "gone", category: "performance" })).toBe("goLive");
+    expect(groupOfFinding({ check: "toString", category: "constructor" })).toBe("behaviour");
+    expect(groupOfFinding({})).toBe("behaviour");
   });
 });
 

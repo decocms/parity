@@ -295,6 +295,38 @@ describe("judgePair", () => {
     expect(r.hotspots.length).toBe(1);
   });
 
+  describe("what floated over production's page in the recording", () => {
+    // A 400px-tall component with a notice drawn over its foot, as a recorded cookie notice is.
+    const judge = (height: number, patch: { x: number; y: number; w: number; h: number }, cand = false) => {
+      for (const p of [paths.prod, paths.prodRepeat]) makePngWithPatch(p, 100, 400, [200, 200, 200], patch);
+      if (cand) makePngWithOnePixelOff(paths.cand, 100, 400, [200, 200, 200]);
+      else makePng(paths.cand, 100, 400, [200, 200, 200]);
+      return judgePair({
+        spec: SPEC,
+        paths,
+        prod: side({ screenshot: paths.prod }),
+        cand: side({ screenshot: paths.cand }),
+        prodRepeatScreenshot: paths.prodRepeat,
+        covered: [{ x: 0, y: 400 - height, width: 100, height, name: 'section "We use cookies"' }],
+      });
+    };
+    it("FALSE POSITIVE: a cookie notice over the component is not the component's difference", () => {
+      const r = judge(40, { x: 0, y: 360, w: 100, h: 40 });
+      expect([r.verdict, r.diffPixels]).toEqual(["identical", 0]);
+      expect(r.reason).toMatch(/13\.0% of it is under .*We use cookies.* not compared/);
+    });
+    it("a difference beside it still fails", () => {
+      const r = judge(40, { x: 0, y: 360, w: 100, h: 40 }, true);
+      expect([r.verdict, r.diffPixels]).toEqual(["differs", 1]);
+      expect(r.reason).toContain("We use cookies");
+    });
+    it("a clean rest is not a pass when much of the component was hidden", () => {
+      const r = judge(200, { x: 0, y: 200, w: 100, h: 200 });
+      expect(r.verdict).toBe("inconclusive");
+      expect(r.reason).toMatch(/the rest is identical, but 53\.0%/);
+    });
+  });
+
   it("different dimensions are inconclusive, NOT a pass by cropping", () => {
     // The whole reason this file exists: a cand 20px shorter scores zero on the
     // intersection, and zero used to read as parity.

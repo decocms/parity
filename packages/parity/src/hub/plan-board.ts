@@ -12,6 +12,7 @@
  * Pure but for `loadPlanBoard`, which reads the record the run loop reads.
  */
 import { normPath } from "../migrate/coverage.ts";
+import { groupsSaid, measuredBelow } from "../migrate/milestones.ts";
 import type { PlanPage } from "../migrate/plan.ts";
 import { type PortingInput, loadPorting } from "./porting-input.ts";
 import { type PortingDecision, routePorting } from "./porting-router.ts";
@@ -64,6 +65,8 @@ export interface PlanCard {
   /** A page's newest reading and its target, when there is one. */
   score?: number | null;
   target?: number | null;
+  /** The groups of `score`, in words (`groupsSaid`). */
+  said?: string;
 }
 
 export interface PlanBoard {
@@ -440,7 +443,7 @@ export function planBoard({ run, porting, live }: PlanBoardInput): PlanBoard {
     const done = p.status === "done";
     const loop = run.loops.filter((l) => l.page === page).at(-1);
     const looping = live && !!loop && loop.stopMs === undefined;
-    const below = score !== null && target !== null && score < target;
+    const below = target !== null && measuredBelow(reading, target).length > 0;
     // What has to be there before the page can be judged: the install and build, and its own components.
     const waits = done
       ? []
@@ -469,7 +472,13 @@ export function planBoard({ run, porting, live }: PlanBoardInput): PlanBoard {
         agent: AGENT[step],
         ...(l === "doing" ? { working: true } : {}),
         ...(step === "measure" && l === "todo" && waits.length ? { waits } : {}),
-        ...(step === "gate" ? { score, target } : {}),
+        ...(step === "gate"
+          ? {
+              score,
+              target,
+              ...(reading && score !== null ? { said: groupsSaid(reading.groups, target) } : {}),
+            }
+          : {}),
       });
     }
   }

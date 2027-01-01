@@ -67,7 +67,7 @@
 | `parity exec` | Run ONE command and keep its whole output out of the caller's context: stdout+stderr go to `.parity/logs/<id>.log`; printed are the exit code, the time, every error/warning line with its line number, the last 20 lines and the log path. Deterministic, no LLM; the runner subagent uses it ([below](#parity-exec--a-long-log-never-enters-an-agents-context)) |
 | `parity deco port-page` | Port ONE CMS page block from a v7 source into a v8 target, deterministically: unwrap the `Lazy`/`SingleDeferred`/`Deferred` wrappers, apply the legacy type renames, rejoin strings spread into numeric keys, report `ids: [null]`, copy the saved blocks it references under the same name, remove the keys `deco check` calls `unknown field`. Exit 0 written and checked clean, 1 needs a decision (never a pass), 2 nothing written ([below](#parity-deco-port-page--the-hygiene-a-porter-improvised)) |
 | `parity loop state` | Is the run draining for a context restart? Reads the `loop.json` next to the nearest `.parity/migration.json` (the file the Stop hook writes); exit 0 not draining, 1 draining (dispatch nothing), 2 unreadable |
-| `parity loop stagnation` | The round-level stagnation gate: did the last 2 rounds file any card the board had never seen (`findings-filed` from `parity qa file --dir --round`), and did the score rise? Exit 0 moving, 1 stagnant (nothing new, score flat), 2 cannot judge (a round with no filing or no score). Not the Stop hook's `noProgress`, which counts turns with no progress event |
+| `parity loop stagnation` | The round-level stagnation gate: did the last 2 rounds file any card the board had never seen (`findings-filed` from `parity qa file --dir --round`), and did the score rise (or any of the `groups` of the `score` event)? Exit 0 moving, 1 stagnant (nothing new, score flat), 2 cannot judge (a round with no filing or no score). Not the Stop hook's `noProgress`, which counts turns with no progress event |
 | `parity loop page <path> [--run]` | Experimental: the hub's loop for one page of the plan. Without `--run` it prints what the router would do next and starts nothing. With `--run` it starts paid model sessions, pushes branches and opens PRs, files cards, and parks a question for each step only a person may do. Where people sign in on the hub, an agent's call that needs an approval is refused here and never parked: only a loop the hub started takes a person's sealed yes ([hub.md](hub.md), "Who can say yes"). Exit 0 stopped at its target (or only looked), 1 ended before it, 2 could not run. See [migrate.md](migrate.md) |
 | `parity loop run [--run]` | Experimental: the hub's loop for the whole migration. Without `--run` it prints what the run router would do next and starts nothing. With `--run` it runs the plan's pages through `loop page`, with every cost of it, up to three side by side while the run has agents free (`budget.maxParallel` holds over all of them; merges and measurements go one at a time), and parks a question for each phase the hub has no code for yet. Exit 0 stopped with the migration done (or only looked), 1 ended before it, 2 could not run (also: `PARITY_WORKER=container` and Docker or the image is missing, the Claude credential is not an API key, or a container cannot reach the hub's model relay, see [hub.md](hub.md), "Where a task runs"). See [migrate.md](migrate.md) |
 | `parity budget` | The run's token budget (`budget.tokens`) against what it spent: the transcripts `parity timeline` reads plus parity's own `llm-usage.jsonl`. Records `budget-usage`; the autonomy Stop hook warns at 80% and stops the loop at 100% (`loop-stop {reason: token-budget}`, a `waiting-owner` halt). Exit 0 ok/warn, 1 spent, 2 cannot judge (no budget, nothing measured). Only the owner raises the budget |
@@ -1918,6 +1918,10 @@ What a recording can answer, and what it cannot:
 | `heatmap` | prod's full-page frame, its repeat (the noise floor) and box tree, per preset viewport; with `--selector`, the element's crop of that frame and its subtree, placed through the recorded DOM | a selector the recorded page does not place on exactly one element (or whose recorded DOM and frame disagree at that place), a literal `WxH` size, `--prod-cookie` / `--prod-storage-state`, a viewport or page the recording lacks, a recording with no repeat frame or a clipped capture |
 | `section` | the HTML facet (`--output-html` alone) | any of styles, screenshot, `--heatmap`, `--box-tree`, `--css-source`, `--prompt` (no facet flag means all of them), a cookie / login pin, a viewport or page the recording lacks |
 
+With `--selector`, what was fixed to the screen over the element in the recorded frame (a cookie notice, a
+buy bar) is left out of the comparison and named in the reason (`covered` in `--json`). A clean rest is
+`inconclusive`, never `identical`, when more was hidden than the noise ceiling allows.
+
 Anything the recording cannot answer is read live from prod, with a note (stderr for `section` and
 `heatmap`, so `--json` stays one line; the `caveats` of `locate`), never compared against an empty
 side. A recording that does not load exits 2. The JSON says where prod came from: `section` has
@@ -3589,13 +3593,14 @@ listed, never dropped. The orchestrator records the result as `state.milestones`
 `measureMilestone` in `src/migrate/progress.ts` (component ruler over its pages + share of
 its flows passing on the candidate).
 
-A milestone may carry `target` (0–100, in the intake and in `state.milestones`): the score its
-pages must reach **together**. Without it nothing changes. With it, each milestone in
+A milestone may carry `target` (0–100, in the intake and in `state.milestones`): the visual score its
+pages must reach **together**, with behaviour and SEO at 100 (see "A page's score" in `reports.md`). Without it nothing changes. With it, each milestone in
 `--json` (and in the hub's `/api/milestones` and MCP `MILESTONES`) gains `attainment`:
-`pages: [{path, score, runId, atTarget}]`, `complete: {atTarget, total, measured, pct}` and
+`pages: [{path, score, said?, runId, atTarget}]` (`said`: the groups in words), `complete: {atTarget, total, measured, pct}` and
 `done`. A page's score is its latest record (`src/migrate/page-score.ts`): the newest paired
 run against the plan's prod that compared it on both sides on every viewport it measured,
-scored with the run's own formula over that page's findings (a live critical holds it at 79).
+scored by group with the run's own formula over that page's findings (a live critical holds its group at 79);
+`score` is the average of the groups and decides nothing.
 A `--pages` re-measure counts. **A page no run compared is `score: null` and not at target**,
 never a pass for having no findings; a newest measurement that did not finish (no verdict,
 inconclusive) is `null` too, an older run's number does not stand in. `attainment.together` is `{runId, atTarget, total}` for the newest run that compared EVERY page

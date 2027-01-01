@@ -623,6 +623,19 @@ describe("the table of pages", () => {
       notCovered: [],
     });
   });
+  it("ready is the server's word, group by group: a visual 96 is, a higher average short of a group is not", () => {
+    const row = (...scores: Array<{ value: number; said: string; atTarget: boolean }>) =>
+      pageRows({
+        inventory: { kinds: {} },
+        progress: progress(
+          scores.map((s, i) => t(`p${i}`, "pdp", { pending: 0, score: { ...s, page: "/p", runId: "r" } })),
+        ),
+      })?.[0];
+    const ok = { value: 98, said: "Visual 96", atTarget: true };
+    const short = { value: 99, said: "SEO 98 de 100", atTarget: false };
+    expect(row(ok)).toMatchObject({ score: 98, said: "Visual 96", next: "pronta" });
+    expect(row(ok, short)).toMatchObject({ score: 99, said: "SEO 98 de 100", next: "corrigir as diferenças" });
+  });
   it("a score that leaves a section out says which, once per kind, with its app (#1067)", () => {
     const off = [
       { section: "footer#main", app: "acme.footer@1.x", why: "the new site has its own" },

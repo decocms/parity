@@ -52,6 +52,8 @@ export interface StagnationRound {
   /** Findings the board had never seen, or had closed: `created + regressions` of the round's filings. */
   new: number;
   score: number | null;
+  /** The scores by group, when the event carried them (`{"groups":{"visual":85,…}}`). */
+  groups?: Record<string, number>;
 }
 export interface Stagnation {
   verdict: "moving" | "stagnant" | "inconclusive";
@@ -77,11 +79,17 @@ export function stagnation(events: MigrationEvent[]): Stagnation {
     if (e.type !== "findings-filed" || typeof r !== "number" || !Number.isInteger(r)) continue;
     filed.set(r, (filed.get(r) ?? 0) + (Number(e.created) || 0) + (Number(e.regressions) || 0));
   }
-  // `parity event score` is not stamped with a round: a round's score is the last one in its window.
-  const scoreOf = (r: number) => {
-    const e = selectEvents(events, { round: r })
+  const lastScore = (r: number) =>
+    selectEvents(events, { round: r })
       .filter((x) => x.type === "score")
       .at(-1);
+  const groupsOf = (r: number): Pick<StagnationRound, "groups"> => {
+    const g = lastScore(r)?.groups;
+    return g && typeof g === "object" ? { groups: g as Record<string, number> } : {};
+  };
+  // `parity event score` is not stamped with a round: a round's score is the last one in its window.
+  const scoreOf = (r: number) => {
+    const e = lastScore(r);
     const v = typeof e?.score === "string" ? Number.parseFloat(e.score) : e?.score;
     return typeof v === "number" && Number.isFinite(v) ? v : null;
   };
@@ -89,7 +97,7 @@ export function stagnation(events: MigrationEvent[]): Stagnation {
   const rounds: StagnationRound[] = [];
   for (let r = last - STAGNANT_ROUNDS + 1; r <= last; r++) {
     const found = filed.get(r);
-    if (found !== undefined) rounds.push({ round: r, new: found, score: scoreOf(r) });
+    if (found !== undefined) rounds.push({ round: r, new: found, score: scoreOf(r), ...groupsOf(r) });
   }
   if (rounds.length < STAGNANT_ROUNDS)
     return {
@@ -110,6 +118,15 @@ export function stagnation(events: MigrationEvent[]): Stagnation {
     return {
       verdict: "inconclusive",
       reason: "no new findings, but a round has no score to compare",
+      rounds,
+    };
+  // Progress in any group is progress: the average is rounded, and one group can fall while another rises.
+  const [was, is] = [rounds[0]?.groups, rounds.at(-1)?.groups];
+  const rose = Object.keys(is ?? {}).filter((g) => (is?.[g] ?? 0) > (was?.[g] ?? Number.POSITIVE_INFINITY));
+  if (rose.length && b <= a)
+    return {
+      verdict: "moving",
+      reason: `no new findings, ${rose.map((g) => `${g} rose ${was?.[g]} → ${is?.[g]}`).join(", ")}`,
       rounds,
     };
   return b > a

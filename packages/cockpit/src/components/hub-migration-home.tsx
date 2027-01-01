@@ -523,6 +523,7 @@ function Progress({
                     <span className="block text-xs font-normal text-muted-foreground sm:hidden">
                       {r.next}
                     </span>
+                    {r.said && <span className="block text-xs font-normal text-muted-foreground">{r.said}</span>}
                     {/* A score that left a section out says which, on the row the score is read on. */}
                     {r.notCovered.length > 0 && (
                       <span className="block text-xs font-normal text-tone-warn">

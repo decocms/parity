@@ -35,6 +35,7 @@ import { answerQuestion, readQuestions } from "../../src/questions.ts";
 import { INIT, fakeSdk, git, rig, success } from "./dispatch.rig.ts";
 import { PAGES, PROD, PROMO, capture, record, storeFetch } from "./outside.rig.ts";
 import { roomyInput } from "./page-loop.rig.ts";
+import { JUDGED } from "../helpers/page-groups.ts";
 
 vi.unmock("../../src/llm/providers/claude-agent-sdk.ts");
 
@@ -162,7 +163,12 @@ const parity: PageLoopDeps["parity"] = async (args) => {
       `runs/${id}/report.json`,
       JSON.stringify({
         ...{ timestamp: new Date().toISOString(), viewports: ["mobile"], issues: [] },
-        ...{ prodUrl: PROD, candUrl: CAND, verdict: { status: "pass", score: 100 } },
+        ...{
+          prodUrl: PROD,
+          candUrl: CAND,
+          verdict: { status: "pass", score: 100 },
+          checks: JUDGED,
+        },
         flowCaptures: [side("prod"), side("cand")],
       }),
     );

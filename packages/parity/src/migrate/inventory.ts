@@ -672,8 +672,17 @@ export interface TemplateProgress {
   unplanned: string[];
   /** migrated / sections; null = not measured (no plan, or no section read). */
   pct: number | null;
-  /** The newest parity score of a plan page standing for it; null = no run measured one. */
-  score: { value: number | null; page: string; runId: string } | null;
+  /**
+   * The newest parity score of a plan page standing for it; null = no run measured one. `said`: its groups in words
+   * (`groupsSaid`); `atTarget` is absent when no target is recorded.
+   */
+  score: {
+    value: number | null;
+    page: string;
+    runId: string;
+    said?: string;
+    atTarget?: boolean;
+  } | null;
   /** A plan page stands for it; false = an open item: the plan does not cover this template. */
   covered: boolean;
   /**
@@ -726,7 +735,10 @@ const rowNames = (c: Row): string[] =>
 export function inventoryProgress(
   inv: Inventory | null,
   plan: PlanLike | null,
-  scores: Map<string, { score: number | null; runId: string }> = new Map(),
+  scores: Map<
+    string,
+    { score: number | null; runId: string; said?: string; atTarget?: boolean }
+  > = new Map(),
   /** Sections whose app the owner left out (`notCoveredBy`): left out like a skipped row, with the app's reason. */
   appsLeftOut: NotCovered[] = [],
 ): InventoryProgress {
@@ -798,7 +810,13 @@ export function inventoryProgress(
       leftOut,
       unplanned,
       pct: plan && all.length ? Math.round((migrated / all.length) * 100) : null,
-      score: scored?.r ? { value: scored.r.score, page: scored.page, runId: scored.r.runId } : null,
+      score: scored?.r
+        ? {
+            ...{ value: scored.r.score, page: scored.page, runId: scored.r.runId },
+            ...(scored.r.said ? { said: scored.r.said } : {}),
+            ...(scored.r.atTarget === undefined ? {} : { atTarget: scored.r.atTarget }),
+          }
+        : null,
       covered: pages.length > 0,
       ...(notCovered.length ? { notCovered } : {}),
     };
