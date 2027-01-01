@@ -784,6 +784,26 @@ export function route(state: RouterState, results: RouterResults): Decision {
       };
     }
     const merges = after.filter((r) => r.step === "merge");
+    const conflict = merges.at(-1);
+    if (conflict?.outcome === "changes") {
+      // Its writer takes in what was merged meanwhile; every gate then judges the new head.
+      const no = own.filter((r) => r.step === "merge" && r.outcome === "changes").length;
+      const died = after.filter(
+        (r) => WRITERS.has(r.step) && r.startMs >= (conflict.stopMs ?? NEVER),
+      );
+      if (no > MAX_ATTEMPTS || died.length >= MAX_ATTEMPTS)
+        return giveUp(cards, `PR ${pr} conflicted with the base branch ${no} times`, {
+          step: "merge",
+          pr,
+        });
+      return write(
+        cards,
+        [...refs, `dispatch:${conflict.id}`, ...died.map((r) => `dispatch:${r.id}`)],
+        died.length + 1,
+        "its PR conflicts with what was merged meanwhile",
+        { step: "merge", verdict: conflict.id, cycles: no },
+      );
+    }
     if (merges.length >= MAX_ATTEMPTS)
       return giveUp(cards, `the merge of PR ${pr} was refused ${merges.length} times`, {
         step: "merge",
