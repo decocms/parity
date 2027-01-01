@@ -106,6 +106,9 @@ export function classifyOpener(t: RawTrigger): OpenerVerdict {
     return { opener: false, why: "buys" };
   if (e2e === "quantityIncrement") return { opener: false, why: "buys" };
   if (t.hoverPanel) return { opener: true, kind: "megamenu", action: "hover" };
+  // A panel's own close button carries the panel's name (`close-cart`, "fechar menu"): it closes, it opens nothing.
+  if (/\b(fechar|close|dismiss|voltar|back)\b/.test(t.hint) && !declared)
+    return { opener: false, why: "not-an-opener" };
   if (e2e === "loginTrigger" && !declared) return { opener: false, why: "logs-in" };
   if (t.submits && !declared) return { opener: false, why: "submits" };
   if (leaves(t.href) && !declared) return { opener: false, why: "navigates" };
@@ -543,8 +546,13 @@ async function act(page: Page, selector: string, action: OpenerAction): Promise<
 }
 
 /** Wait until something opened (a new root), or the page left. Returns the roots, or the URL it went to. */
-async function waitOpened(page: Page, from: string, within?: string): Promise<NewRoot[] | string> {
-  const until = Date.now() + OPEN_WAIT_MS;
+async function waitOpened(
+  page: Page,
+  from: string,
+  within?: string,
+  waitMs = OPEN_WAIT_MS,
+): Promise<NewRoot[] | string> {
+  const until = Date.now() + waitMs;
   let roots: NewRoot[] = [];
   while (Date.now() < until) {
     if (stripHash(page.url()) !== stripHash(from)) return page.url();
@@ -822,10 +830,13 @@ export async function openOne(
       .focus({ timeout: 1_000 })
       .catch(() => undefined);
     await page.keyboard.press("Enter").catch(() => undefined);
-    const f = await waitOpened(page, url);
+    // A focus that opens does so at once (`:focus-within`); this is not the time a click gets.
+    const f = await waitOpened(page, url, undefined, 800);
     facts.focusOpens = Array.isArray(f) ? f.length > 0 : null;
   }
-  await opts.reload();
+  // Closed by Escape or a click outside: the page is as it was, and the next opening needs no reload.
+  if (!(facts.escapeCloses || facts.outsideCloses) || trigger.action === "hover")
+    await opts.reload();
 
   const links: OpenLink[] = [
     ...read.links
@@ -856,5 +867,6 @@ async function waitOpenedAfter(
   action: OpenerAction,
 ): Promise<NewRoot[] | string> {
   if (!(await act(page, selector, action))) return [];
-  return waitOpened(page, url);
+  // Inside a panel that is already open, a level opens at once or not at all.
+  return waitOpened(page, url, undefined, 1_500);
 }

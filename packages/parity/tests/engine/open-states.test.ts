@@ -72,6 +72,10 @@ describe("classifyOpener", () => {
       opener: false,
       why: "navigates",
     });
+    // A panel's close button carries the panel's word: it is not an opening.
+    expect(classifyOpener(raw({ label: "Fechar", hint: "fechar close-cart" }))).toMatchObject({
+      opener: false,
+    });
     // A `#` link is a script's handle: it may open.
     expect(classifyOpener(raw({ tag: "a", hint: "menu", href: "#" }))).toMatchObject({
       opener: true,

@@ -153,6 +153,7 @@ import { runCommand } from "./commands/run.ts";
 import { sectionCommand } from "./commands/section.ts";
 import { serveCommand } from "./commands/serve.ts";
 import { statesCommand } from "./commands/states.ts";
+import { openStatesRecordCommand } from "./commands/open-states.ts";
 import { stressCommand } from "./commands/stress.ts";
 import {
   studioCommentCommand,
@@ -3889,6 +3890,28 @@ program
       }),
     );
   });
+
+program
+  .command("open-states")
+  .description(
+    "What opens on a click or a hover (a side menu, the minicart, the search panel, a mega menu, filters, a size guide, a modal): found from what the markup declares, opened, and read open. `record` writes production's openings into a recording it has; `compare` opens the same ones on a candidate and compares contents, levels, box tree and how they close.",
+  )
+  .addCommand(
+    new Command("record")
+      .description(
+        "Open production's openings and write them into the recording (open-states.json + open-states/), each once per viewport: HTML, box tree, picture, links in order, second levels, and whether Escape or a click outside closes it. Never submits, buys, logs in or leaves the page. Only that file changes: the recording's pages are not recorded again. Exit 0 recorded, 2 nothing found or no recording.",
+      )
+      .requiredOption("--recording <dir>", "The recording (<target>/.parity/golden)")
+      .option("--plan-dir <dir>", "<target>/.parity: its plan names the kinds of page, so each kind is visited once")
+      .option("--pages <list>", "Pages to visit instead (comma-separated paths)")
+      .option("--viewports <list>", "Viewports (default: the recording's)")
+      .option("--per-page <n>", "Openings per page at most", "8")
+      .option("--budget <s>", "Seconds per viewport at most", "150")
+      .option("--json", "One line of JSON", false)
+      .action(async (opts) => {
+        process.exit(await openStatesRecordCommand(opts));
+      }),
+  );
 
 program
   .command("overlay")
