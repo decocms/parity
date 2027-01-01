@@ -17,6 +17,7 @@ import { readiness } from "./readiness.ts";
 import { scenarioMatrix } from "./scenarios.ts";
 import { sessionsView } from "./sessions.ts";
 import { unpublishedRead } from "./unpublished.ts";
+import { overviewWithWhere } from "./where.ts";
 import { routesScopeView } from "../commands/routes.ts";
 import { readPrices, summarizeUsage } from "../llm/usage.ts";
 import { loadCoverage } from "../migrate/coverage.ts";
@@ -36,7 +37,6 @@ import {
   readEventsOrThrow,
   readJsonl,
   listTasks,
-  hubOverview,
   forAgent,
   readQuestions,
   roundText,
@@ -89,7 +89,7 @@ export function hubTools(
         "One call for the whole run: phase, round and budget, last scores and verdict, running agents, open questions, task counts, and RUN STATE — `stopped`/`stale` means the loop is not progressing and a person should look. Opens the hub view in hosts that render MCP Apps.",
       inputSchema: NONE,
       _meta: { ui: { resourceUri: HUB_UI_URI }, "ui/resourceUri": HUB_UI_URI },
-      handler: () => json(hubOverview(dir, ctx.output)),
+      handler: () => json(overviewWithWhere(dir, ctx.output)),
     },
     // The React cockpit's reads. In a host (MCP App) the view cannot fetch the hub, so every
     // route it GETs over HTTP has a tool here; the cockpit maps route -> tool (lib/api.ts).

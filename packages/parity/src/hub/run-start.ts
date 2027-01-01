@@ -119,13 +119,17 @@ export interface RunView {
 
 /** What the run loop is doing, from the events it wrote and its lease. Never a guess beyond them. */
 export function runView(dir: string, o: { now?: number; paneAlive?: PaneAlive } = {}): RunView {
-  const now = o.now ?? Date.now();
+  const plugin = pluginSession(dir, o.paneAlive);
+  const refusal = runStartRefusal(dir, o.paneAlive);
+  return { ...runRecord(dir, o.now), plugin, refusal };
+}
+
+/** `runView` without what asks the machine for a live plugin session: for a read that is polled. */
+export function runRecord(dir: string, now = Date.now()): Omit<RunView, "plugin" | "refusal"> {
   const events = readEvents(dir);
   const start = events.filter((e) => e.type === "run-loop-start").at(-1);
   const end = start && events.find((e) => e.type === "run-loop-end" && e.id === start.id);
   const holder = leaseHolder(dir);
-  const plugin = pluginSession(dir, o.paneAlive);
-  const refusal = runStartRefusal(dir, o.paneAlive);
   const open = () =>
     readQuestions(dir)
       .filter((q) => q.status === "open")
@@ -134,7 +138,7 @@ export function runView(dir: string, o: { now?: number; paneAlive?: PaneAlive } 
         question: q.question ?? "",
         untrusted_client_note: q.untrusted_client_note,
       }));
-  const base = { questions: [] as RunView["questions"], plugin, refusal };
+  const base = { questions: [] as RunView["questions"] };
   const text = (v: unknown) => (typeof v === "string" ? v : "");
   // The end is written just before the lease is let go: an end on record wins.
   if (holder && !end) {

@@ -12,6 +12,7 @@ import {
   roundsList,
   runState,
 } from "../../src/hub/data.ts";
+import { overviewWithWhere } from "../../src/hub/where.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const NOW = Date.parse("2026-11-18T12:00:00Z");
@@ -130,6 +131,31 @@ describe("hub data", () => {
     );
     writeFileSync(join(dir, "migration.json"), JSON.stringify({ currentPage: "/" }));
     expect(overview(dir, undefined, NOW).state?.currentPages).toEqual(["/", "/b"]);
+  });
+
+  it("where the migration is: pages in hand, live commands only, and the cards the sync closed", () => {
+    const claim = { token: "t", by: "elsewhere/loop-1", heartbeatAt: new Date(NOW).toISOString() };
+    writeFileSync(
+      join(dir, "migration-plan.json"),
+      JSON.stringify({ pages: [{ path: "/p", kind: "pdp", components: [] }, { path: "/", kind: "home", components: [], claim }], components: [] }),
+    );
+    writeFileSync(
+      join(dir, "migration.json"),
+      JSON.stringify({ phase: "fix", queue: [{ id: "a", title: "x", page: "/" }, { id: "b", title: "y", page: "/" }] }),
+    );
+    writeFileSync(join(dir, "queue-sync.json"), JSON.stringify({ cards: { a: { status: "done", pr: "3", prState: "merged" } } }));
+    events(
+      ev(600, "step-start", { id: "dead", step: "measure", page: "/" }),
+      ev(9, "step-start", { id: "s1", step: "deterministic", page: "/", cards: ["b"] }),
+      ev(8, "step-stop", { id: "s1" }),
+      ev(2, "step-start", { id: "s2", step: "gate", page: "/", cards: ["b"] }),
+    );
+    const o = overviewWithWhere(dir, undefined, NOW);
+    const where = "where" in o ? o.where : undefined;
+    expect(where?.now).toEqual([
+      { name: "Página inicial", path: "/", facts: "ainda sem nota, meta 95 · 1 de 2 problemas resolvidos", doing: "testando a correção" },
+    ]);
+    expect(where?.groups.map((g) => g.name)).toEqual(["Página inicial", "Produto"]);
   });
 
   describe("agents running (the Stop hook's rule: this session, younger than 3h)", () => {
