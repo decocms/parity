@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 * **A joined computer's agent gets every file its brief names.** One named in a list (`- <path>: what it holds`) was
   left behind with nothing said, so a porter there rebuilt by hand the facts the hub had made for it.
+* **A component that conflicted no longer stops the others while it waits.** Its own checkout was another agent's, and
+  until that one ended nothing landed and no agent started: on a real run, two to four at work with room for seven.
 * **A migration with a total in dollars is not stopped by a second limit nobody set.** Porting had its own (US$ 80, 2400
   turns, 60 agents) and asked at it with the contract's total half spent. Now it applies only where there is no total,
   or where `budget.porting` says so.
