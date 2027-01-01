@@ -1331,6 +1331,9 @@ describe("production's recording beside the setup (#908)", () => {
   const log = () => readJsonl(join(s.dir, "events.jsonl"));
   /** What the router answered to each input the loop gave it, waits included. */
   const routed = () => asked.map((line) => runRoute(JSON.parse(line)));
+  /** The router said `what` waits: a recording that lasts until then, not a number of ms a busy machine overruns. */
+  const waitsFor = (what: string) =>
+    routed().some((d) => d.do === "wait" && d.reason.startsWith(`${what} waits`));
   const full = () => ({ ...decideCapacity(FULL), advice: "" });
   beforeEach(() => {
     spans.clear();
@@ -1370,7 +1373,7 @@ describe("production's recording beside the setup (#908)", () => {
   it("porting waits for it where no computer has room, says why, and runs beside it on a joined computer's", async () => {
     s = site({ phase: "reconcile" }, ["/"]);
     await run({
-      steps: setup(300),
+      steps: setup(() => waitsFor("porting")),
       input: (d, o) => loadRunInput(d, { ...o, capacity: full, joined: () => 0 }),
     });
     const g = spans.get("golden") as { from: number; to: number };
@@ -1404,7 +1407,7 @@ describe("production's recording beside the setup (#908)", () => {
       ["/"],
     );
     await run({
-      steps: setup(200),
+      steps: setup(() => waitsFor("transpile")),
       input: (d, o) => loadRunInput(d, { ...o, capacity: full }),
     });
     const g = spans.get("golden") as { from: number; to: number };
