@@ -146,6 +146,7 @@ export function JoinSteps({ credential }: { credential: string | null }) {
       {local.length > 1 && <Pick label="Migração em que ele entra" value={migration} options={local.map((m) => ({ value: m.id, label: m.name }))} onChange={setPicked} />}
       <Line text={commands[0]} secret={credential !== null} />
       <Line text={commands[1]} />
+      <p className="text-meta">{J.ownAccountHint}</p>
       {tunnel && (
         <>
           <p className="text-meta">O endereço deste hub só abre neste computador. Antes, rode aqui e deixe aberto (ou abra esta página pelo endereço https do hub):</p>
