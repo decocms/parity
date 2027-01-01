@@ -130,11 +130,12 @@ export function headerMachine(c: Capacity | null | undefined): HeaderMeasure[] |
   const chips = machineChips(c);
   const i = c?.inputs;
   if (!chips || !i) return null;
+  // "RAM 2.3 GB" did not say whether that was used or free: each says which, and its total where one is measured.
   const short: Record<ChipId, string> = {
-    ram: i.availableGB === null ? "?" : gb(i.availableGB),
-    swap: i.swapUsedGB === null ? "?" : gb(i.swapUsedGB),
-    cpu: i.load1 === null || !i.cores ? "?" : `${Math.round((i.load1 / i.cores) * 100)}%`,
-    disk: i.freeDiskGB === null ? "?" : gb(i.freeDiskGB),
+    ram: i.availableGB === null ? "?" : `${gb(i.availableGB)} livres`,
+    swap: i.swapUsedGB === null || i.swapTotalGB === null ? "?" : `${gb(i.swapUsedGB)} de ${gb(i.swapTotalGB)} em uso`,
+    cpu: i.load1 === null || !i.cores ? "?" : `${Math.round((i.load1 / i.cores) * 100)}% de ${i.cores} núcleos`,
+    disk: i.freeDiskGB === null ? "?" : `${gb(i.freeDiskGB)} livres`,
   };
   return chips
     .filter((k) => k.id !== "swap" || k.tone === "warn" || k.tone === "bad")

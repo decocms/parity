@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Configurações says which Claude account runs the organization's migrations.** Signed in, "Contas do Claude"
+  opens with the credential in use now (and the next one if it is refused or expires), read the way the server
+  picks it; for a subscription, its week and 5-hour session as Anthropic measured them, or "Ler agora", never an
+  estimate. The machine's own accounts are apart, for who operates the hub, with what they serve. Credenciais says
+  what its credentials are for first (they were said to be unused, which stopped being true), and its "not yet" last.
+  The settings page no longer runs past a phone's edge. See docs/hub.md.
+* **The header's machine says free or used, and of how much.** "RAM 7.7 GB livres", "CPU 40% de 12 núcleos",
+  "disco 49 GB livres"; swap, when it alerts, "7.5 GB de 8.0 GB em uso". "RAM 2.3 GB" did not say which. At
+  1280 px the three fit beside the menu; the route text gives way before the store's name.
+* **The overview answers first, and no longer hides what a person uses.** Three questions on top ("Está rodando?",
+  "O que me bloqueia?", "Quando termina?"), then the card with the setup steps (or the rounds' bar once they run),
+  the numbers as tiles, the milestones and "Pronto para ir ao ar?", then "Quanto já foi feito" and the score and
+  components over time. They were all behind "Detalhes". A tile or panel with nothing measured yet is left out; the
+  go-live list is one closed line during the setup. The coverage item with no run read carries `code: "no-runs"`
+  (additive), so its sentence with the paths stays behind "Ver o motivo técnico". See docs/hub.md.
 * **The first screen, read as a person reads it.** While the store is prepared, the card says first whether it needs
   you, what runs now and what comes next. A setup step that ran more than once says so, with why the try before
   stopped and the time of every try ("2ª tentativa; a 1ª parou após 30 min porque passou do tempo · 38 min no

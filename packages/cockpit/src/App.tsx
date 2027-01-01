@@ -20,6 +20,7 @@ import { GeneralChat } from "./components/hub-general-chat.tsx";
 import { UsageScreen } from "./components/hub-dashboard.tsx";
 import { SessionsScreen } from "./components/hub-sessions.tsx";
 import { HeaderRunButton, MigrationHome, useHome } from "./components/hub-migration-home.tsx";
+import { openOverview } from "./components/hub-open-overview.tsx";
 import { routeWords } from "./lib/home.ts";
 import { StepLine } from "./components/hub-step-line.tsx";
 import { stepLeft, stepLine, stepRetry } from "./lib/step-line.ts";
@@ -277,8 +278,9 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
             <div className="size-5 shrink-0 rounded-md bg-brand" title="parity" />
             {/* The store and where it goes, as the person says them: the state is the first screen's, never the raw status. */}
             {/* With several migrations the switch already names this one. */}
-            {!migrations && <span className="min-w-0 truncate font-semibold tracking-tight" data-testid="store-name">{store}</span>}
-            {route && <span className="hidden whitespace-nowrap text-xs text-muted-foreground lg:inline" data-testid="store-route">{route}</span>}
+            {!migrations && <span className="max-w-[40vw] shrink-0 truncate font-semibold tracking-tight" data-testid="store-name">{store}</span>}
+            {/* The route gives way first, whole in its title: the store's name and the machine's measures are what a person reads. */}
+            {route && <span className="hidden min-w-0 truncate whitespace-nowrap text-xs text-muted-foreground lg:inline" title={route} data-testid="store-route">{route}</span>}
             <StatusChip tone={home.tone} dot={<StatusDot status={home.kind === "working" || home.kind === "setting-up" ? "running" : home.kind === "waiting" ? "waiting" : home.kind === "stopped" ? (home.tone === "bad" ? "stopped" : "paused") : "no-events"} size="size-1.5" />}>
               {home.chip}
             </StatusChip>
@@ -366,7 +368,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
           )}
         </nav>
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">
-          {screen === "overview" && <MigrationHome home={home} ctl={ctl} hub={hub} plan={plan} library={library} events={events} eventsRead={eventsRead} questions={questions} onRefresh={refresh} onOpen={openLink} lineOf={(s) => <StepLine text={stepLine(s, events, progress)} left={stepLeft(s, progress)} note={stepRetry(s, events)} />} measure={<><MeasureNow pages={pages} admin={readOnly() ? "" : ctl.admin} /><DriftNow admin={readOnly() ? "" : ctl.admin} /></>} />}
+          {screen === "overview" && <MigrationHome home={home} ctl={ctl} hub={hub} plan={plan} library={library} events={events} eventsRead={eventsRead} questions={questions} onRefresh={refresh} onOpen={openLink} lineOf={(s) => <StepLine text={stepLine(s, events, progress)} left={stepLeft(s, progress)} note={stepRetry(s, events)} />} measure={<><MeasureNow pages={pages} admin={readOnly() ? "" : ctl.admin} /><DriftNow admin={readOnly() ? "" : ctl.admin} /></>} open={hub ? (ms) => openOverview({ hub, home, plan, library, events, questions, usage, onRefresh: refresh, onOpen: openLink, onComponents: () => openLink("components"), onUsage: () => setScreen("usage") }, ms) : undefined} />}
           {screen === "board" && (
             <BoardScreen
               hub={hub}
@@ -387,7 +389,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
           {screen === "side" && (
             <SideBySide runStatus={st} prodUrl={urls.prodUrl} candUrl={cand?.url ?? null} previews={previews} candId={cand?.id ?? null} onCand={setCandId} onRescan={() => void refresh()} pages={pages} page={page} onPage={(p) => { setFocus(null); setPage(p); }} focus={focus} library={library} onTaskCreated={() => void refresh()} onOpenTasks={() => setScreen("tasks")} />
           )}
-          {screen === "scenarios" && <ScenariosScreen pages={pages} admin={readOnly() ? "" : ctl.admin} />}
+          {screen === "scenarios" && <ScenariosScreen pages={pages} admin={readOnly() ? "" : ctl.admin} setAdmin={readOnly() ? undefined : ctl.setAdmin} />}
           {screen === "tasks" && <TasksScreen tasks={tasks} hub={hub} library={library} pages={pages} onCreated={() => void refresh()} />}
           {screen === "activity" && <ActivityScreen events={events} read={eventsRead}><HunterPanel /></ActivityScreen>}
           {screen === "sessions" && <SessionsScreen data={sessions} failed={sessionsFailed} stream={stream} runStatus={st ?? "no-events"} />}

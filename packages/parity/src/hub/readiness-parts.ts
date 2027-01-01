@@ -239,7 +239,7 @@ export function coverageItem(
   // Zero reports read is its own reading: "N pages never compared" would blame the pages for runs
   // the walk did not find. Still `fail`: nothing compared never opens the gate.
   if (!c.runs)
-    return withMissing({ id: "coverage", label, status: "fail", detail: `nada comparado: nenhum relatório de run desta prod foi lido (${sourcesText(c, "em", true)})`, link: "coverage" });
+    return withMissing({ id: "coverage", label, status: "fail", detail: `nada comparado: nenhum relatório de run desta prod foi lido (${sourcesText(c, "em", true)})`, link: "coverage", code: "no-runs" });
   const covered = rows.filter((r) => r.state === "covered").length;
   const waived = rows.filter((r) => r.waived).length;
   const open = rows.filter((r) => r.state !== "covered" && !r.waived);

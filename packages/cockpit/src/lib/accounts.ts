@@ -272,3 +272,36 @@ export function dayPreset(days: number[]): string {
   const key = [...days].sort().join();
   return DAY_PRESETS.find((p) => p.days.join() === key)?.value ?? "custom";
 }
+
+/** A credential that came in as a person's subscription (the server stores an organization's as `token`). */
+export const isSubscriptionSource = (s: AccountView["source"]) => s === "token" || s === "login" || s === "import";
+
+/** Why the hub passes over an organization's credential, in the order the server asks (`credential()`, hub-accounts.ts). */
+export type SkipReason = "refused" | "expired" | "subscription";
+export const SKIP_TEXT: Record<SkipReason, string> = {
+  refused: "recusada pela Anthropic na última verificação",
+  expired: "expirou",
+  subscription: "é uma assinatura, e esta organização só usa API key",
+};
+
+/**
+ * Which of an organization's Claude credentials its migrations spend now, read off the view the way the server picks
+ * (`credential()` in src/server/hub-accounts.ts): the first in the list's order that was not refused, has not expired,
+ * and is not a subscription where the organization may not use one. One nobody checked is used, as there. The list
+ * comes in the server's order, so the order is not redone here.
+ */
+export function orgInUse(
+  view: { accounts: Array<Pick<AccountView, "label" | "live" | "expiresAt" | "source">>; subscription?: boolean },
+  now = Date.now(),
+): { current: string | null; next: string | null; skipped: Array<{ label: string; why: SkipReason }> } {
+  const skipped: Array<{ label: string; why: SkipReason }> = [];
+  const usable: string[] = [];
+  for (const a of view.accounts) {
+    if (a.live?.invalid) skipped.push({ label: a.label, why: "refused" });
+    else if (Date.parse(a.expiresAt ?? "") <= now) skipped.push({ label: a.label, why: "expired" });
+    // The server reads the token's prefix; the view says how it came in, and only these are a subscription.
+    else if (isSubscriptionSource(a.source) && !view.subscription) skipped.push({ label: a.label, why: "subscription" });
+    else usable.push(a.label);
+  }
+  return { current: usable[0] ?? null, next: usable[1] ?? null, skipped };
+}
