@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A setup step says what it does now, and what it found.** On a migration's first screen each step has a second
+  line: "página 3 de 24 · /smartphones" while the plan captures, the page or sitemap the inventory reads, the capture
+  the recording is at, the command an install or a build runs; once done, what it found ("733 rotas, 42 modelos de
+  página, 140 seções"). A count is shown only when its total is known. See "What a setup step does now" in docs/hub.md.
 * **Measure now, from the hub (#907).** An admin asks, on the migration's first screen, for a parity run of one page
   or of the current milestone (the page loop's own measurement) or for the cache probe of the candidate. It is a
   reading: its run goes to `.parity/readings/`, where nothing that scores looks, it writes two events with who asked

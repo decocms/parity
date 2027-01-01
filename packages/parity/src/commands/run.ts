@@ -123,6 +123,7 @@ import type {
   Viewport,
   VisualDiffSummary,
 } from "../types/schema.ts";
+import { stepProgress } from "../step-progress.ts";
 import { attachSpinnerHeartbeat } from "../util/heartbeat.ts";
 import { type RunCaveat, detectRunCaveats } from "../engine/run-context.ts";
 import {
@@ -1472,6 +1473,8 @@ async function runCommandInner(
           const sideTag = side === "prod" ? chalk.cyan("prod") : chalk.magenta("cand");
           const prefix = `${chalk.dim(`[${viewport}/`)}${sideTag}${chalk.dim("]")}`;
           setSpinnerLabel(`${prefix} ${flow}: starting…`);
+          // No count: the sides and viewports run their flows at once, each at its own step.
+          stepProgress({ what: "flow", label: `${flow} (${viewport})` });
           const cap = await runFlow(flow, {
             baseUrl,
             accountHost: hostOf(opts.prod),
@@ -1670,6 +1673,7 @@ async function runCommandInner(
             }
           }
           let done = 0;
+          stepProgress({ what: "capture", done, total: tasks.length });
           await primeCand(extraPaths);
           const runTask = async (task: (typeof tasks)[number]) => {
             const baseUrl = task.side === "prod" ? opts.prod : opts.cand;
@@ -1757,6 +1761,8 @@ async function runCommandInner(
               done++;
               vitalsHb.bump();
               extraSpinner.text = `[vitals extras] ${done}/${tasks.length} (último: ${task.path})`;
+              // A page tried again (`retryColdCand`) counts past the total: its reader then leaves the count out.
+              stepProgress({ what: "capture", label: task.path, done, total: tasks.length });
             }
           };
           await runCapturePool(tasks, opts.cand, runTask);
@@ -1856,6 +1862,7 @@ async function runCommandInner(
         } else {
           visualSpinner.text = `Visual diff: capturando ${tasks.length} screenshot(s) (${visualPaths.length} páginas × ${viewports.length} viewport(s) × 2 sides)…`;
           let done = 0;
+          stepProgress({ what: "capture", done, total: tasks.length });
           await primeCand(visualPaths.map((p) => p.cand));
           const runTask = async (task: (typeof tasks)[number]) => {
             const baseUrl = task.side === "prod" ? opts.prod : opts.cand;
@@ -1931,6 +1938,7 @@ async function runCommandInner(
               done++;
               visualHb.bump();
               visualSpinner.text = `[visual] ${done}/${tasks.length} (último: ${task.path})`;
+              stepProgress({ what: "capture", label: task.path, done, total: tasks.length });
             }
           };
           await runCapturePool(tasks, opts.cand, runTask);
@@ -2064,6 +2072,7 @@ async function runCommandInner(
 
     currentPhase = "checks";
     setSpinnerLabel("Rodando checks…");
+    stepProgress({ what: "checks" });
     spinner.start();
     const checksHb = attachSpinnerHeartbeat(spinner, { baseText: "Rodando checks…" });
     const checkCtx: CheckContext = {

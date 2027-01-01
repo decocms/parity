@@ -161,6 +161,9 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
     neverReadWhole: true,
     noDuplicate: "events.jsonl — it keeps the milestones of the run, not the steps of an agent",
   }),
+  internal("step-progress/", "the hub's setup steps and the `parity` commands they start (src/step-progress.ts): <step>.json, what a running step does now, overwritten in place and removed when it ends", {
+    noDuplicate: "events.jsonl — it has each step's start and end, never its progress",
+  }),
   file("questions.jsonl", "`parity question add|answer`", "parity question list --json"),
   file("feedback.jsonl", "`parity feedback record`", "parity feedback list --json", { neverReadWhole: true }),
   file("feedback-filed.json", "`parity feedback file`", "parity feedback list --json"),
