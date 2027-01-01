@@ -444,13 +444,20 @@ function runStateBase(events: MigrationEvent[], now: number): RunState {
  */
 export const AGENT_STALE_MS = 3 * 60 * 60 * 1000;
 
+/** Written on a joined computer and taken back (`joined-workers.ts` stamps each line with who ran it). */
+const awayFrom = (e: MigrationEvent) => e.workerKind === "joined";
+
 /** The rule above as a predicate over unmatched runs; the Sessions view applies the same one. */
 export function liveRule(events: MigrationEvent[], now = Date.now()) {
-  // The live session is whoever wrote the newest event that names one.
-  const current = [...events].reverse().find((e) => typeof e.session === "string" && e.session)?.session as
-    | string
-    | undefined;
-  return (r: Run) => r.stopMs === undefined && (!current || !r.session || r.session === current) && now - r.startMs <= AGENT_STALE_MS;
+  // The live session is whoever wrote the newest event that names one. Not an agent lent to a joined computer
+  // (`awayFrom`): it has a session of its own there, runs beside the hub's, and never replaces it.
+  const named = events.filter((e) => typeof e.session === "string" && e.session);
+  const current = named.filter((e) => !awayFrom(e)).at(-1)?.session as string | undefined;
+  const lent = new Set(named.flatMap((e) => (awayFrom(e) ? [e.session as string] : [])));
+  return (r: Run) =>
+    r.stopMs === undefined &&
+    (!current || !r.session || r.session === current || lent.has(r.session)) &&
+    now - r.startMs <= AGENT_STALE_MS;
 }
 
 /** Why an agent whose session died is not running: the halt the log recorded, and when it ended. */
@@ -474,7 +481,7 @@ export interface LostCause {
 export function lostCause(events: MigrationEvent[], r: { id?: string; startMs: number; session?: string }): LostCause | undefined {
   const start = events.findIndex((e) => (r.id ? e.type === "agent-start" && e.id === r.id : Date.parse(e.ts) >= r.startMs));
   if (start < 0) return undefined;
-  const replaced = r.session ? events.findIndex((e, i) => i > start && typeof e.session === "string" && e.session !== "" && e.session !== r.session) : -1;
+  const replaced = r.session ? events.findIndex((e, i) => i > start && !awayFrom(e) && typeof e.session === "string" && e.session !== "" && e.session !== r.session) : -1;
   const end = replaced < 0 ? events.length : replaced;
   let found: { haltId: string; cause: LostCause; at: number } | undefined;
   for (let i = start + 1; i < end; i++) {
