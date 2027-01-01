@@ -101,9 +101,12 @@ describe("process start time across locales", () => {
     const saved = { PATH: process.env.PATH, LC_ALL: process.env.LC_ALL };
     process.env.PATH = `${t.path}:${saved.PATH}`;
     process.env.LC_ALL = "pt_BR.UTF-8";
+    // A process nobody asked about yet: this one's answer is already kept on Linux, and no ps would run.
+    const child = spawn("/bin/sleep", ["30"]);
     try {
-      expect(start(process.pid)).toBe("LC_ALL=C");
+      expect(start(child.pid as number)).toBe("LC_ALL=C");
     } finally {
+      child.kill("SIGKILL");
       process.env.PATH = saved.PATH;
       if (saved.LC_ALL === undefined) delete process.env.LC_ALL;
       else process.env.LC_ALL = saved.LC_ALL;
