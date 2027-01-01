@@ -505,7 +505,7 @@ function limitWords(f: Form): string[] {
   const hunt = huntOf(f.huntMinutes);
   const cap = dollars(f.maxUsd);
   return [
-    rounds ? `até ${rounds} ${rounds === 1 ? "rodada" : "rodadas"} de correção` : "sem número de rodadas (o loop de correção não começa sem um)",
+    rounds ? `até ${rounds} ${rounds === 1 ? "rodada" : "rodadas"} de correção por página` : "sem número de rodadas (o loop de correção não começa sem um)",
     agents ? `${agents} ${agents === 1 ? "agente" : "agentes"} ao mesmo tempo` : "o número de agentes que o computador aguentar",
     hunt === 0 ? "sem caça a defeitos" : `${hunt ?? 30} minutos de caça a defeitos por rodada${hunt === undefined ? " (o padrão)" : ""}`,
     cap ? `gasto total até US$ ${cap} (preço de tabela)` : "sem teto de gasto",

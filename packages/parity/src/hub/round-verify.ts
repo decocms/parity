@@ -175,6 +175,39 @@ export function nextAfterVerification(
   return { do: "round", round: v.round + 1, pages, reason: `round ${v.round} failed: ${what}` };
 }
 
+/**
+ * Whether another round can change anything. The rounds are each page's (`router.ts`), so a page sent back with none
+ * left would stop at once and the site be verified again as it was; and the rounds a verification starts are held to
+ * the same number.
+ */
+function roundsLeft(events: Ev[], v: VerifyRecord, fixRounds: number): boolean {
+  const failed = new Set(
+    events.flatMap((e) =>
+      e.type === "verify-end" && e.status === "failed" && e.milestone === v.milestone
+        ? [e.key]
+        : [],
+    ),
+  );
+  // The first one judges the pages as they were made: it is what sends them back, and spends no round.
+  if (failed.add(v.key).size > fixRounds) return false;
+  const ok = new Set(
+    events.flatMap((e) => (e.type === "step-stop" && e.outcome === "ok" ? [e.id] : [])),
+  );
+  const spent = (page: string) =>
+    new Set(
+      events.flatMap((e) =>
+        e.type === "step-start" &&
+        e.step === "file-findings" &&
+        ok.has(e.id) &&
+        normPath(String(e.page)) === normPath(page)
+          ? [e.round]
+          : [],
+      ),
+    ).size;
+  const back = [...v.fell.map((f) => f.page), ...v.cardPages];
+  return !back.length || back.some((p) => spent(p) < fixRounds);
+}
+
 /** The measured part of a round's verification. A failure to measure is its record, never a pass. */
 export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promise<VerifyRecord> {
   const dir = resolve(o.dir);
@@ -199,7 +232,7 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
       unmeasured: [],
       excluded: [],
     },
-    budget: { fixRounds, left: fixRounds === null ? null : round < fixRounds },
+    budget: { fixRounds, left: null },
   };
   let found = 0;
   /** The round's closing run, once: readiness and every screen read the score from it. */
@@ -214,6 +247,7 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
   const end = (): VerifyRecord => {
     const failed = rec.fell.length || rec.failing.length || rec.cards.length;
     rec.status = failed ? "failed" : rec.unmeasured.length ? "inconclusive" : "passed";
+    if (fixRounds !== null) rec.budget.left = roundsLeft(readEvents(dir) as Ev[], rec, fixRounds);
     if (rec.runId && rec.status !== "inconclusive") declare();
     emitEvent(dir, "verify-end", { ...rec });
     return rec;

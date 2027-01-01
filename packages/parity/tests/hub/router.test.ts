@@ -482,9 +482,15 @@ describe("stop reasons", () => {
     ],
     [
       "the last round is spent",
-      { round: 2, runs: [filed(2, 1)] },
+      { fixRounds: 1, round: 2, runs: [filed(2, 1)] },
       { reading: { score: 80, runId: "r", atMs: min(5) } },
       "stop budget",
+    ],
+    [
+      "the run is past its rounds on other pages, and this one spent a single one",
+      { round: 9, runs: [filed(9, 1)] },
+      { reading: { score: 80, runId: "r", atMs: min(5) } },
+      "dispatch triager [] r10 #1",
     ],
     [
       "a round is left",
@@ -494,17 +500,18 @@ describe("stop reasons", () => {
     ],
     [
       "the last round is spent and the owner decides",
-      { delegated: false, round: 2, runs: [filed(2, 1)] },
+      { delegated: false, fixRounds: 1, round: 2, runs: [filed(2, 1)] },
       { reading: { score: 80, runId: "r", atMs: min(5) } },
-      "park page /: budget.fixRounds 3",
+      "park page /: budget.fixRounds 1",
     ],
     [
       "…once asked, it stops",
       {
         delegated: false,
+        fixRounds: 1,
         round: 2,
         runs: [filed(2, 1)],
-        questions: [parked("page /: budget.fixRounds 3")],
+        questions: [parked("page /: budget.fixRounds 1")],
       },
       { reading: { score: 80, runId: "r", atMs: min(5) } },
       "stop budget",
@@ -574,7 +581,7 @@ describe("stop reasons", () => {
     ],
   ];
   it("covers every reason", () => {
-    expect(cases).toHaveLength(16);
+    expect(cases).toHaveLength(17);
     const whys = cases.flatMap(([, , , e]) => (e.startsWith("stop") ? [e.slice(5)] : []));
     expect([...new Set(whys)].sort()).toEqual([
       "budget",
@@ -879,7 +886,7 @@ describe("what must hold", () => {
       ["below target", {}, {}, "dispatch triager [] r0 #1"],
       [
         "rounds spent",
-        { round: 2, runs: [filed(2, 1)] },
+        { fixRounds: 1, round: 2, runs: [filed(2, 1)] },
         { reading: { score: 80, runId: "r", atMs: min(5) } },
         "stop budget",
       ],
