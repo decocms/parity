@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **One unknown word no longer loses a whole triage.** An agent that named an evidence's kind its own way ("log") had its
+  file refused, every finding in it lost, and the run stopped with a question. The kind is now read from the path.
+
 * **Checks no longer charge the candidate for what they could not read.** Each of these is now said as inconclusive, and the
   real defect beside it is still found. `html-structural-diff`: more `<script>` tags (they count the bundler, not the page).
   `banner-aspect-ratio`: no banner recognised on a side that plainly has large images. `meta-seo-parity`: a JSON-LD type
