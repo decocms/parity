@@ -23,6 +23,7 @@ import { readToolUsage } from "../commands/tools.ts";
 import { runRunLoop } from "../hub/run-loop.ts";
 import { type JoinBoard, joinBoard } from "../hub/joined-workers.ts";
 import { runSteps } from "../hub/run-steps.ts";
+import { loadPlanBoard } from "../hub/plan-board.ts";
 import { runStartRefusal, runView } from "../hub/run-start.ts";
 import { workerKind, workerRefusal } from "../hub/container-worker.ts";
 import { type ApprovalSeal, createApprovalSeal } from "../hub/approval-seal.ts";
@@ -992,7 +993,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       if (src) return sendJson(res, 200, machinesView(src.dir));
     }
     if (rest === "/api/loop/page") return pageLoopRoute(req, res, mig);
-    if (rest === "/api/loop/run") return runLoopRoute(req, res, mig, null);
+    if (rest === "/api/loop/run") return runLoopRoute(req, res, mig, null, url);
     if (rest === "/api/loop/run/start") return runLoopRoute(req, res, mig, "start");
     if (rest === "/api/loop/run/pause") return runLoopRoute(req, res, mig, "pause");
     if (rest === "/api/measure-now" || rest.startsWith("/api/measure-now/")) return measureRoute(req, res, mig, rest);
@@ -1054,11 +1055,19 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
    * loses nothing: the loop is not started again by itself, and the screens say it is paused.
    */
   const runs = new Map<string, AbortController>();
-  async function runLoopRoute(req: IncomingMessage, res: ServerResponse, mig: Migration, action: "start" | "pause" | null) {
+  async function runLoopRoute(req: IncomingMessage, res: ServerResponse, mig: Migration, action: "start" | "pause" | null, url?: URL) {
     const src = viewOf(req).local.find((s) => s.id === mig.id);
     if (action === null) {
       if (req.method !== "GET") return sendJson(res, 405, { error: "GET only" }, { allow: "GET" });
       if (!src) return sendJson(res, 409, { error: "the run loop runs only on a migration on this machine" });
+      // `?view=board`: the whole plan as the board's cards, in the run's order (`hub/plan-board.ts`). A read of the
+      // record this loop reads, under this route so the MCP bundle, which lists every read, grows by nothing.
+      if (url?.searchParams.get("view") === "board")
+        try {
+          return sendJson(res, 200, loadPlanBoard(resolve(src.dir)));
+        } catch (e) {
+          return sendJson(res, 500, { error: (e as Error).message });
+        }
       return sendJson(res, 200, { ...runView(resolve(src.dir)), inHub: runs.has(resolve(src.dir)) });
     }
     if (req.method !== "POST") return sendJson(res, 405, { error: "POST only" }, { allow: "POST" });

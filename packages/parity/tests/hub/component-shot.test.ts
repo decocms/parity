@@ -13,6 +13,7 @@ import {
   type ShotDeps,
   type ShotEvent,
   pngToJpeg,
+  prodFromPages,
   prodFromRecording,
   recordComponentShots,
   saidComponent,
@@ -185,6 +186,7 @@ describe("the picture at the end of a task", () => {
       page: "/p",
     });
     expect(saidComponent({ component: { page: "http://evil.example.com/" } })).toBeUndefined();
+    expect(saidComponent({ component: { page: "//evil.example.com/" } })).toBeUndefined();
     expect(saidComponent({ component: "header" })).toBeUndefined();
     expect(saidComponent(null)).toBeUndefined();
   });
@@ -238,6 +240,14 @@ describe("production's side, from the recording", () => {
     expect("jpeg" in got).toBe(true);
     const img = jpeg.decode((got as { jpeg: Buffer }).jpeg);
     expect([img.width, img.height]).toEqual([100, 50]);
+  });
+
+  it("takes it from a page of the plan when the agent showed it on the bench route", () => {
+    const pages = ["/__parity/bench?c=AcmeHeader", "/"];
+    expect("jpeg" in prodFromPages(rec(), pages, "mobile", ".acme-header")).toBe(true);
+    expect(prodFromPages(rec(), pages.slice(0, 1), "mobile", ".acme-header")).toMatchObject({
+      why: "not-in-recording",
+    });
   });
 
   it("says why when the recording cannot place it", () => {

@@ -115,10 +115,23 @@ One server, two faces:
   `/api/hub`, the record's or the form's ids), the state in two words and Pausar / Retomar. The machine's memory,
   processor and disk, each with its unit and, where one is measured, its total ("RAM 7.7 GB livres", "CPU 40% de 12
   núcleos", "disco 49 GB livres"); swap only when it alerts ("swap 7.5 GB de 8.0 GB em uso"). Below 1280 px only a
-  measure that alerts stays ("sem folga · CPU" when no agent fits and none does), and the route ("VTEX IO → FastStore") gives way before the store's name. The MCP App draws the same screen. The **Board** shows work only (queue and hunter cards, owner
-  tasks, components with an agent, an open task or finding, or a failed check); the whole plan
-  inventory is the **Components** lens. On a phone the board is one lane per screen, swiped with
-  scroll-snap. Motion is CSS only and off under `prefers-reduced-motion`.
+  measure that alerts stays ("sem folga · CPU" when no agent fits and none does), and the route ("VTEX IO → FastStore") gives way before the store's name. The MCP App draws the same screen. The browser's **Board** is the whole plan: every step the run
+  will take, in the order it takes them, from the routers' own code (`src/hub/plan-board.ts`, served at
+  `GET /m/<id>/api/loop/run?view=board`): the setup's steps (`runOutline`, over the tables `runRoute` walks), each
+  component in porting's scope order, the batch's review and merge, install and build, then each page in
+  `pageOrderOf`'s order as four cards (measure, QA's judgement, its fixes, closed at its target), then the
+  verification and the go-live steps. Lanes: A fazer (in the run's order; "próximo" on the card `runRoute`, or in
+  porting `routePorting`, would run next on this record), Fazendo, Em revisão, Feito; a card that waits says what
+  for ("espera: cabeçalho, menu"), a landed component what it misses ("falta o merge do lote", "falta o QA da
+  página"), and each says which agent will do it. What no record says yet (how many fix rounds) is not invented. Cards
+  are grouped by page or by kind, filtered by kind of task (Preparar, Componente, Página / QA, Correção, Publicação),
+  page, agent and text, counted per lane, and a lane shows 40 before "mais N". Titles are the plan's own words (a
+  component's role, a page's kind); the raw id is under "detalhes". An empty plan says it is empty, never "all done".
+  Owner tasks and the queue's findings join as Correção. While porting runs, the overview says how many components
+  are written of how many and which is being written. The MCP App, and a migration this hub reads from another one,
+  keep the older board: work only (queue and hunter cards, owner tasks, components with an agent, an open task or
+  finding, or a failed check). The whole plan inventory is also the **Components** lens. On a phone the board is one
+  lane at a time. Motion is CSS only and off under `prefers-reduced-motion`.
 - **What a setup step does now** (`GET /api/step-progress`, `src/step-progress.ts`): `{<step>: {what, label?, done?,
   total?, at, since?, from?}}` (`since`/`from`: when the current count began and its `done` then, the pace the
   estimate reads), read every 3 s while a step runs on the open first screen. The inventory, the plan's capture, the
