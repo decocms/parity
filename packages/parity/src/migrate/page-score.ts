@@ -5,7 +5,7 @@ import { discoverRuns } from "../storage/fs.ts";
 import type { ExpectedDivergence, Issue, Run } from "../types/schema.ts";
 import { compared, hostOf, measuredThisProd, normPath } from "./coverage.ts";
 import type { PageReading, Together } from "./milestones.ts";
-import { loadPlan } from "./plan.ts";
+import { type MigrationPlan, type PlanPage, loadPlan } from "./plan.ts";
 import { loadSiteIndex } from "./site-index.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: report.json is read raw so an older CLI's report never throws here
@@ -39,13 +39,20 @@ export function pageScoresOfRecord(
    * decision does not keep holding the page down over a section nobody will build.
    */
   accept: ExpectedDivergence[] = [],
+  /** Pages no link may wait for: a closing verification's own. `"all"` = nothing waits. */
+  built: Built = [],
 ): Map<string, PageReading> {
   const out = new Map<string, PageReading>();
-  for (const { id, r, seen } of eligibleRuns(dir, output, keep)) {
+  for (const { id, r, seen, plan } of eligibleRuns(dir, output, keep)) {
     if (out.size === paths.length) break;
     for (const path of paths) {
       if (out.has(path) || seen.get(normPath(path))?.state !== "covered") continue;
-      out.set(path, { score: scoreIn(r, path, accept), runId: id });
+      const waiting = [...new Set(waitingOn(r, path, plan, built).map((i) => i.waitsFor as string))];
+      out.set(path, {
+        score: scoreIn(r, path, plan, accept, built),
+        runId: id,
+        ...(waiting.length ? { waiting } : {}),
+      });
     }
   }
   return out;
@@ -69,9 +76,9 @@ export function togetherOfRecord(
 ): Together {
   const total = paths.length;
   if (total === 0) return { runId: null, atTarget: 0, total };
-  for (const { id, r, seen } of eligibleRuns(dir, output, keep)) {
+  for (const { id, r, seen, plan } of eligibleRuns(dir, output, keep)) {
     if (!paths.every((p) => seen.get(normPath(p))?.state === "covered")) continue;
-    const atTarget = paths.filter((p) => (scoreIn(r, p) ?? -1) >= target).length;
+    const atTarget = paths.filter((p) => (scoreIn(r, p, plan) ?? -1) >= target).length;
     return { runId: id, atTarget, total };
   }
   return { runId: null, atTarget: 0, total };
@@ -90,16 +97,70 @@ function* eligibleRuns(dir: string, output: string, keep?: (r: RawRun) => boolea
     }
     if (r.partial || !(r.verdict || r.candUrl) || !onProd(r)) continue;
     if (keep && !keep(r)) continue;
-    yield { id, r, seen: compared([{ id, ...r }]) };
+    yield { id, r, seen: compared([{ id, ...r }]), plan };
   }
 }
 
-/** The findings a page's score is made of. */
+const keyIs = (key: unknown, path: string) =>
+  typeof key === "string" && normPath(key.replace(/::[^:]*$/, "")) === normPath(path);
+
+/**
+ * The findings that are a page's: filed on it, or on a page one of its links leads to (`linkedFrom`). Its score is
+ * made of these less `waitingOn`.
+ */
 export const issuesOn = (r: RawRun, path: string): Issue[] =>
   (Array.isArray(r.issues) ? r.issues : []).filter(
-    (i: RawRun) =>
-      typeof i?.page === "string" && normPath(i.page.replace(/::[^:]*$/, "")) === normPath(path),
+    (i: RawRun) => keyIs(i?.page, path) || keyIs(i?.linkedFrom, path),
   );
+
+type Built = "all" | string[];
+
+/**
+ * The plan's row for where a link leads: that path, with or without its query, or a page the crawl listed as another
+ * of the same template (`samples`). A path that only looks like a template is not looked up: it would excuse any 404.
+ */
+export function planRowOf(plan: MigrationPlan | null, to: string): PlanPage | undefined {
+  const at = [normPath(to), normPath(to.split("?")[0] ?? to)];
+  const pages = Array.isArray(plan?.pages) ? plan.pages : [];
+  return (
+    pages.find((p) => at.includes(normPath(p.path))) ??
+    pages.find((p) => p.samples?.some((s) => at.includes(normPath(s))))
+  );
+}
+
+/**
+ * THE rule of a link to a page nobody migrated yet (the owner's): it fails because of a page we know is missing, so
+ * it is not a defect of the page that has the link. Only the plan says so, and only with the word `pending`: no
+ * plan, no row, no status or one not known here excuses nothing. The plan is read as it is NOW, never as it was when
+ * the run measured, so the link counts as soon as the page is built, with nobody acting.
+ */
+const waits = (i: Issue, plan: MigrationPlan | null, built: Built = []): boolean => {
+  if (typeof i.waitsFor !== "string" || i.inconclusive || i.accepted || built === "all")
+    return false;
+  const row = planRowOf(plan, i.waitsFor);
+  return row?.status === "pending" && !built.some((p) => normPath(p) === normPath(row.path));
+};
+
+/** A page's findings that wait for another page (`waits`). A finding about the page itself never waits for itself. */
+export const waitingOn = (
+  r: RawRun,
+  path: string,
+  plan: MigrationPlan | null,
+  built: Built = [],
+): Issue[] =>
+  issuesOn(r, path).filter(
+    (i) => keyIs(i.linkedFrom ?? i.page, path) && !keyIs(i.waitsFor, path) && waits(i, plan, built),
+  );
+
+/** What waits in a run that just ended, for its report (`Run.waitingLinks`). */
+export const waitingLinksOf = (
+  issues: Issue[],
+  plan: MigrationPlan | null,
+): NonNullable<Run["waitingLinks"]> =>
+  issues.flatMap((i) => {
+    const page = i.linkedFrom ?? i.page;
+    return page && waits(i, plan) ? [{ id: i.id, page, waitsFor: i.waitsFor as string }] : [];
+  });
 
 /**
  * The ids of a page's findings its run set aside as production's own variation (#908, `applyProdVariance`): kept in
@@ -126,14 +187,23 @@ export const productsOn = (
   );
 
 /** One page's score in one run that compared it; `null` when that run has no usable verdict. */
-function scoreIn(r: RawRun, path: string, accept: ExpectedDivergence[] = []): number | null {
+function scoreIn(
+  r: RawRun,
+  path: string,
+  plan: MigrationPlan | null,
+  accept: ExpectedDivergence[] = [],
+  built: Built = [],
+): number | null {
   const v = r.verdict;
   if (!v || v.status === "inconclusive" || typeof v.score !== "number") return null;
   // Two different products and nothing comparable left (#1067): every finding was the product's values, so a 100
   // here would be a pass nobody measured.
   if (productsOn(r, path)?.comparable === false) return null;
+  const waiting = new Set(waitingOn(r, path, plan, built));
   const mine = issuesOn(r, path).filter(
-    (i) => i.severity === "critical" || !accept.some((rule) => namesComponent(rule, i)),
+    (i) =>
+      !waiting.has(i) &&
+      (i.severity === "critical" || !accept.some((rule) => namesComponent(rule, i))),
   );
   const { score } = computeScore(mine, { pagesAnalyzed: Math.max(1, r.viewports?.length ?? 1) });
   return capTriggers([], mine).length ? Math.min(score, FAIL_SCORE_CAP) : score;

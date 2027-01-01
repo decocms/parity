@@ -756,6 +756,17 @@ export const Issue = z.object({
   severity: Severity,
   category: Category,
   page: z.string().optional(),
+  /**
+   * The page (`path::viewport`) that has the link, when `page` is the one it leads to. The finding is in the score
+   * of both: the destination is the one that is broken, and this one has a link to it.
+   */
+  linkedFrom: z.string().optional(),
+  /**
+   * A link that fails or opens empty: the path it leads to. While the migration plan has that page `pending` the
+   * finding is out of the score of the page that has the link (`migrate/page-score.ts`). Never set on a link that
+   * leads to the wrong place: that is a defect whatever the state of either page.
+   */
+  waitsFor: z.string().optional(),
   check: z.string(),
   summary: z.string(),
   details: z.string().optional(),
@@ -1511,6 +1522,13 @@ export const Run = z.object({
         }),
       ),
     })
+    .optional(),
+  /**
+   * Links to pages the plan had as `pending` when this run ended, by the page that has them. For showing only: a
+   * page's score reads the plan as it is NOW (`migrate/page-score.ts`), so this list never excuses anything.
+   */
+  waitingLinks: z
+    .array(z.object({ id: z.string(), page: z.string(), waitsFor: z.string() }))
     .optional(),
 });
 export type Run = z.infer<typeof Run>;
