@@ -47,6 +47,8 @@ const MAX_CARDS_PER_ROUND = 5;
 const MAX_NAMED = 5;
 const MAX_LISTED = 20;
 
+/** Closes a card whose defect neither its writer nor QA found. Nothing merges, so the candidate did not change. */
+export const NOT_THERE = "not-reproduced";
 /** The steps that produce the change; every other step of a route judges it. */
 export const WRITERS = new Set(["fixer", "fallbacker", "perf-optimizer", "cms-writer", "porter"]);
 /** Route steps an agent does; the rest are commands the hub runs itself. */
@@ -92,6 +94,8 @@ export interface RouterRun {
    * Absent = free text, which cannot be told apart from the refusal before it.
    */
   findings?: string[];
+  /** A writer's only: it ended well having changed nothing, because it found no defect. Its word, until QA looks. */
+  noChange?: boolean;
   /**
    * Started by the loop that asks, in this process, and not ended: running by construction. No age makes it a ghost,
    * or a laptop that slept past `AGENT_STALE_MS` with a fixer open would start a second one on the same card.
@@ -434,9 +438,16 @@ export function route(state: RouterState, results: RouterResults): Decision {
   const defer = (c: QueueCard, reason: string) =>
     deferred.push({ kind: "card", id: idOf(c), reason });
   const blocksOf = (c: QueueCard) => `card ${idOf(c)}`;
-  // A reopened card starts over: what ran before its merge is about the previous fix.
+  // A reopened card starts over: what ran before its merge, or before it was closed as not there, is about the
+  // previous finding.
   const sinceOf = (c: RouterCard) =>
-    latest([c.status === "done" ? undefined : c.mergedAtMs, retriedAt(blocksOf(c))]);
+    latest([
+      c.status === "done" ? undefined : c.mergedAtMs,
+      ...runs
+        .filter((r) => r.step === NOT_THERE && r.outcome === "ok" && r.cards.includes(idOf(c)))
+        .map((r) => r.stopMs),
+      retriedAt(blocksOf(c)),
+    ]);
   const runsOf = (c: RouterCard) =>
     runs.filter((r) => r.cards.includes(idOf(c)) && r.startMs >= sinceOf(c));
   const routeOf = (cards: RouterCard[]) => {
@@ -457,8 +468,15 @@ export function route(state: RouterState, results: RouterResults): Decision {
     const w = runsOf(c).filter((r) => WRITERS.has(r.step) && r.outcome !== undefined);
     return !w.length || w.some((r) => r.outcome === "ok" || r.outcome === "unreported");
   };
+  // No PR because there was nothing to fix. Not a failed attempt, and not an answer either: QA settles it.
+  const claimOf = (c: RouterCard) => {
+    const w = runsOf(c).filter((r) => WRITERS.has(r.step) && r.outcome === "ok");
+    return !hasPr(c) && w.at(-1)?.noChange ? w.at(-1) : undefined;
+  };
   const written = (c: RouterCard) =>
-    (hasPr(c) && delivered(c)) || (writerOf([c]) === "cms-writer" && cmsWrite(c) !== undefined);
+    (hasPr(c) && delivered(c)) ||
+    (writerOf([c]) === "cms-writer" && cmsWrite(c) !== undefined) ||
+    claimOf(c) !== undefined;
 
   const disabled = (agent: string): string | undefined => {
     if (state.capabilities.state === "invalid") return undefined; // refused above
@@ -660,7 +678,9 @@ export function route(state: RouterState, results: RouterResults): Decision {
     const reworked =
       runs.filter((r) => WRITERS.has(r.step) && carried.some((c) => r.cards.includes(idOf(c))))
         .length > 1;
-    const steps = routeOf(carried).filter((s) => !WRITERS.has(s) && s !== "merge");
+    const claim = claimOf(lead);
+    // With no diff there is nothing to build, review or measure: only whether the defect is there.
+    const steps = claim ? ["qa"] : routeOf(carried).filter((s) => !WRITERS.has(s) && s !== "merge");
     const added = after.flatMap((r) => (r.step === "route-check" ? (r.missing ?? []) : []));
     for (const s of sorted(
       [...new Set(added)],
@@ -674,7 +694,9 @@ export function route(state: RouterState, results: RouterResults): Decision {
       const tries = after.filter((r) => r.step === step);
       const last = tries.at(-1);
       if (
-        last ? last.outcome === "ok" : !reworked && cards.every((c) => c.recorded.includes(step))
+        last
+          ? last.outcome === "ok"
+          : !claim && !reworked && cards.every((c) => c.recorded.includes(step))
       ) {
         passedAt = Math.max(passedAt, last?.stopMs ?? NEVER);
         continue;
@@ -721,9 +743,26 @@ export function route(state: RouterState, results: RouterResults): Decision {
       const w = work(cards, [...refs, ...tries.map((r) => `dispatch:${r.id}`)], tries.length + 1);
       const reason = tries.length
         ? `${step} gave no verdict (${last?.outcome ?? "lost"})`
-        : `${step} is next on the route`;
-      if (!JUDGE_AGENTS.has(step)) return { do: "run", step, ...w, reason, facts: { step } };
-      return admitted(step) ? { do: "dispatch", agent: step, ...w, reason, facts: { step } } : null;
+        : claim
+          ? `${claim.step} changed nothing: QA says whether the defect is there`
+          : `${step} is next on the route`;
+      const facts = { step, ...(claim ? { noChange: claim.id } : {}) };
+      if (!JUDGE_AGENTS.has(step)) return { do: "run", step, ...w, reason, facts };
+      return admitted(step) ? { do: "dispatch", agent: step, ...w, reason, facts } : null;
+    }
+    if (claim) {
+      const closes = after.filter((r) => r.step === NOT_THERE);
+      if (closes.length >= MAX_ATTEMPTS)
+        return giveUp(cards, `it could not be closed in ${closes.length} attempts`, {
+          step: NOT_THERE,
+        });
+      return {
+        do: "run",
+        step: NOT_THERE,
+        ...work(cards, [`dispatch:${claim.id}`], closes.length + 1),
+        reason: "its writer found nothing to fix, and QA did not find the defect either",
+        facts: {},
+      };
     }
     if (pr === undefined) return null; // a CMS write: nothing to merge
 
@@ -767,7 +806,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
   // Work that already has a change goes first: it is the closest to done.
   const units = new Map<string, RouterCard[]>();
   for (const c of open.filter(written)) {
-    const unit = hasPr(c) ? `pr:${c.pr}` : `cms:${cmsWrite(c)?.id}`;
+    const unit = hasPr(c) ? `pr:${c.pr}` : `run:${(claimOf(c) ?? cmsWrite(c))?.id}`;
     units.set(unit, [...(units.get(unit) ?? []), c]);
   }
   for (const cards of units.values()) {
