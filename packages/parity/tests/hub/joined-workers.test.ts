@@ -476,6 +476,8 @@ describe("the joined worker", () => {
     const refused = { accepted: false, reason: expect.stringContaining("has ended") };
 
     const slow = join1("slow");
+    // Alive all along: its calls get through, only the ones for that lease come too late.
+    const heard = setInterval(() => board.renew("slow", slow, "0".repeat(32)), 100);
     const first = run("first");
     const a = await take(board, "slow", slow);
     const late = await work(a.body);
@@ -483,6 +485,7 @@ describe("the joined worker", () => {
     // It never renewed: the hub gives the task up, and the loop runs it again, here on another computer.
     expect(await first).toMatchObject({ status: "lost" });
     expect(board.renew("slow", slow, a.lease)).toBe("gone");
+    expect(board.view(r.dir).workers.map((x) => x.name)).toEqual(["slow"]);
     const second = join1("second");
     const again = run("second");
     const b = await take(board, "second", second);
@@ -502,6 +505,7 @@ describe("the joined worker", () => {
     }
     expect(await again).toMatchObject({ status: "done" });
     expect(await board.deliver("slow", slow, a.lease, late, r.dir)).toEqual(refused);
+    clearInterval(heard);
     expect(git(r.remote, "log", "--format=%s", "trunk..fix/c")).toBe("second");
     expect(own).toEqual([]);
   }, 30_000);
