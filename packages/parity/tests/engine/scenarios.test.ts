@@ -36,7 +36,8 @@ describe("scenario table", () => {
   });
 
   it("gives every in-app scenario a user agent carrying its app token and arrival params", () => {
-    const inApp = SCENARIOS.filter((s) => s.kind === "in-app");
+    // The real app on a phone is its own device-only item: no user agent stands in for it.
+    const inApp = SCENARIOS.filter((s) => s.kind === "in-app" && !s.manualOnly);
     expect(inApp.length).toBe(3);
     const token: Record<string, RegExp> = {
       "inapp-instagram": /Instagram/,

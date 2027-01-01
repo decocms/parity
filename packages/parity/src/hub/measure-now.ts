@@ -15,6 +15,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { type CapacityReport, capacityExitCode } from "../commands/capacity.ts";
 import { loadMilestones } from "../commands/milestones.ts";
+import { SCENARIOS, SCENARIO_MAX_PAGES, resolveScenarios } from "../engine/scenarios.ts";
 import { emitEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { isExpired, loadPlan } from "../migrate/plan.ts";
@@ -23,8 +24,9 @@ import { defaultOutput, readEvents, readJson } from "./data.ts";
 import type { Json } from "./page-loop-record.ts";
 import { candidateOf, planStep } from "./page-loop-steps.ts";
 import type { PageLoopDeps } from "./page-loop.ts";
+import { readPreviews } from "./preview-run.ts";
 
-export type MeasureKind = "parity" | "cache";
+export type MeasureKind = "parity" | "cache" | "scenarios";
 export type MeasureScope = "page" | "milestone";
 /** Never "passed": a measurement is a reading, and one that could not judge says so. */
 export type MeasureOutcome = "measured" | "inconclusive" | "failed" | "stopped";
@@ -55,12 +57,15 @@ export function measureArgs(
   dir: string,
   kind: MeasureKind,
   pages: string[],
+  scenarios: string[] = [],
 ): string[] | { refused: string } {
   const state = readJson<Json>(join(dir, "migration.json")) ?? {};
   const plan = loadPlan(dir);
   if (!plan) return { refused: "a migração ainda não tem plano" };
   const page = pages.join(",");
   const out = ["--output", readingsDir(dir)];
+  if (kind === "scenarios")
+    return scenarioArgs(state, plan.url, pages, scenarios, readingsDir(dir));
   if (kind === "cache") {
     const cand = candidateOf(state);
     if (!cand) return { refused: "a migração não tem endereço de candidata registrado" };
@@ -89,6 +94,80 @@ export function measureArgs(
   return [...step.parity[0], ...out];
 }
 
+/**
+ * The scenario pass on these pages (`--only scenarios`), on LIVE production. The recording cannot serve it: a golden
+ * run skips the pass, since prod was never captured under a scenario (`run.ts`, "golden run"), and `--golden` here
+ * would answer a reading with no capture at all. Both URLs come from the record, never from the request.
+ */
+export function scenarioArgs(
+  state: Json,
+  planUrl: string | undefined,
+  pages: string[],
+  scenarios: string[],
+  output: string,
+): string[] | { refused: string } {
+  const prod: string | undefined = state.source?.prodUrl ?? planUrl;
+  const cand = candidateOf(state);
+  if (!prod || !cand)
+    return {
+      refused: `a migração não tem endereço de ${prod ? "candidata" : "produção"} registrado`,
+    };
+  // Never an empty `--scenario`: `run` would read it as "no scenario" and answer a run that measured none.
+  if (!scenarios.length || !pages.length) return { refused: "nenhum cenário ou página pedido" };
+  return [
+    ...[
+      "run",
+      "--prod",
+      prod,
+      "--cand",
+      cand,
+      "--only",
+      "scenarios",
+      "--scenario",
+      scenarios.join(","),
+    ],
+    ...[
+      "--pages",
+      pages.slice(0, SCENARIO_MAX_PAGES).join(","),
+      "--flows",
+      "none",
+      "--vitals-pages",
+      "0",
+    ],
+    ...["--llm", "none", "--output", output],
+  ];
+}
+
+/** Every scenario a browser reproduces, in the registry's order: what "all" means. */
+export const automatedScenarios = () => SCENARIOS.filter((s) => !s.manualOnly).map((s) => s.id);
+
+/**
+ * The scenarios of an ask, checked against the registry: none named is every automated one; an unknown or
+ * device-only id is refused, never dropped (a reading that quietly ran without it would claim coverage).
+ */
+export function askedScenarios(v: unknown): string[] | { refused: string } {
+  if (v === undefined || (Array.isArray(v) && !v.length)) return automatedScenarios();
+  if (!Array.isArray(v) || v.some((x) => typeof x !== "string"))
+    return { refused: "scenarios é uma lista de ids (parity scenarios)" };
+  const r = resolveScenarios(v as string[]);
+  return r.ok ? r.scenarios.map((s) => s.id) : { refused: r.reason };
+}
+
+/** The commit the candidate serves, when the hub started it (`previews.json`); otherwise nobody knows it. */
+export function candidateCommit(dir: string): string | undefined {
+  const cand = candidateOf(readJson<Json>(join(dir, "migration.json")) ?? {});
+  const origin = (u: string) => {
+    try {
+      return new URL(u).origin;
+    } catch {
+      return u;
+    }
+  };
+  return cand
+    ? readPreviews(dir).find((p) => p.sha && origin(p.url) === origin(cand))?.sha
+    : undefined;
+}
+
 /** Why it cannot start now, or null. Said in the hub's words, with who holds what. */
 export function measureRefusal(
   dir: string,
@@ -114,6 +193,11 @@ export interface MeasureAsk {
   pages: string[];
   /** Who asked: the signed-in person, or `admin` (the admin token). */
   by: string;
+  /** `scenarios`: the ids asked, and the milestone pages past the pass's five (said, not dropped). */
+  scenarios?: string[];
+  left?: string[];
+  /** The commit the candidate served, when known. */
+  commit?: string;
 }
 
 /** Runs it and records the reading. Throws nothing: a crash is a `failed` reading with its reason. */
@@ -146,7 +230,24 @@ export async function measureNow(
         r.exit === 2 || r.exit === 3 || r.exit === 4
           ? { outcome: "inconclusive", runId: run.id, findings, reason: `exit ${r.exit}: ${tail}` }
           : { outcome: "measured", runId: run.id, findings };
-    else {
+    else if (kind === "scenarios") {
+      // The run's verdict is not the answer (one scenario feeds two checks, under `MIN_JUDGED`): the captures are.
+      const sr = report.scenarioRun;
+      const read = Array.isArray(sr?.captures)
+        ? sr.captures.filter((c: Json) => c?.status && !c.error)
+        : [];
+      end =
+        !sr || sr.skippedReason || !read.length
+          ? {
+              outcome: "inconclusive",
+              runId: run.id,
+              findings,
+              reason:
+                sr?.skippedReason ??
+                (sr ? "no capture was readable" : `run ${run.id} has no scenarioRun`),
+            }
+          : { outcome: "measured", runId: run.id, findings };
+    } else {
       const v = report.verdict;
       end =
         !v || v.status === "inconclusive" || typeof v.score !== "number"

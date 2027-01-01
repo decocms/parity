@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Scenarios, tested from the hub and before go-live.** The Cenários screen has **Testar agora**: an admin picks the
+  scenarios (every automated one by default, or one from its own row) and the page (the current milestone's, five at
+  most), and the hub runs `parity run --only scenarios` into `.parity/readings/`, production live and both URLs from
+  the record; ids are checked against the registry, and it is refused as any measure-now is. The screen reads those
+  readings, newest first, with when, who and the commit when known, and shows each scenario as production and the new
+  site side by side: igual, diferente (the findings), não deu para julgar (why) or não rodado. The hub also runs the
+  automated scenarios once before go-live, as a go-live source whose findings become cards. A device-only scenario,
+  `inapp-instagram-app`, is the real Instagram app on a phone: the emulated in-app scenarios reproduce the user agent
+  and tracking parameters, not the app's webview. See "Cenários" in docs/hub.md.
 * **A setup step says what it does now, and what it found.** On a migration's first screen each step has a second
   line: "página 3 de 24 · /smartphones" while the plan captures, the page or sitemap the inventory reads, the capture
   the recording is at, the command an install or a build runs; once done, what it found ("733 rotas, 42 modelos de

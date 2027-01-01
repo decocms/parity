@@ -41,8 +41,9 @@ import {
 import { capacityView, machineCapacity } from "../hub/milestones.ts";
 import { askDrift, driftView, liveOnly, runDriftNow } from "../hub/drift-now.ts";
 import { leaseHolder } from "../hub/run-router-input.ts";
-import { inlineImages, measureArgs, measureNow, measureRefusal, measureView, pagesOf, readingRun } from "../hub/measure-now.ts";
+import { askedScenarios, candidateCommit, inlineImages, measureArgs, measureNow, measureRefusal, measureView, pagesOf, readingRun } from "../hub/measure-now.ts";
 import { parityProcess } from "../hub/page-loop.ts";
+import { SCENARIO_MAX_PAGES } from "../engine/scenarios.ts";
 import { runPathsFor } from "../storage/fs.ts";
 import { type ChatMigration, generalChat } from "../hub/general-chat.ts";
 import { withGitAccess } from "../hub/org-git.ts";
@@ -1099,19 +1100,24 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       return sendJson(res, 202, { stopping: live.id });
     }
     if (rest !== "/api/measure-now") return sendJson(res, 404, { error: "not found" });
-    let b: { kind?: unknown; scope?: unknown; page?: unknown };
+    let b: { kind?: unknown; scope?: unknown; page?: unknown; scenarios?: unknown };
     try {
       b = JSON.parse((await readBody(req)) || "{}");
     } catch {
       return sendJson(res, 400, { error: "invalid JSON" });
     }
-    const kind = b.kind === "cache" ? "cache" : b.kind === "parity" ? "parity" : null;
+    const kind = b.kind === "cache" || b.kind === "parity" || b.kind === "scenarios" ? b.kind : null;
     const scope = b.scope === "milestone" ? "milestone" : b.scope === "page" ? "page" : null;
-    if (!kind || !scope) return sendJson(res, 400, { error: "kind (parity | cache) e scope (page | milestone) são obrigatórios" });
+    if (!kind || !scope) return sendJson(res, 400, { error: "kind (parity | cache | scenarios) e scope (page | milestone) são obrigatórios" });
+    // Checked against the registry here, whatever the screen sent: an unknown or device-only id is refused.
+    const scenarios = kind === "scenarios" ? askedScenarios(b.scenarios) : [];
+    if (!Array.isArray(scenarios)) return sendJson(res, 400, { error: scenarios.refused });
     if (live) return sendJson(res, 409, { error: "uma medição desta migração já roda: espere ela acabar ou pare-a" });
-    const pages = pagesOf(dir, scope, typeof b.page === "string" ? b.page : undefined);
-    if (typeof pages === "string") return sendJson(res, 409, { error: pages });
-    const args = measureArgs(dir, kind, pages);
+    const all = pagesOf(dir, scope, typeof b.page === "string" ? b.page : undefined);
+    if (typeof all === "string") return sendJson(res, 409, { error: all });
+    // The scenario pass visits five pages at most (`SCENARIO_MAX_PAGES`): the rest are recorded as left out.
+    const pages = kind === "scenarios" ? all.slice(0, SCENARIO_MAX_PAGES) : all;
+    const args = measureArgs(dir, kind, pages, scenarios);
     if ("refused" in args) return sendJson(res, 409, { error: args.refused });
     const why = measureRefusal(dir, pages, Date.now(), machineCapacity(dir, readJson<{ budget?: { maxParallel?: number } }>(join(dir, "migration.json"))?.budget?.maxParallel));
     if (why) return sendJson(res, 409, { error: why });
@@ -1119,7 +1125,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const stop = new AbortController();
     measuring.set(dir, { id, stop });
     // No credential: `--llm none` calls no model, and neither command touches git.
-    measureNow(dir, { id, kind, scope, pages, by: who ? (who.email ?? who.id) : "admin" }, args, parityProcess(dir), stop.signal)
+    const extra = kind === "scenarios" ? { scenarios, ...(all.length > pages.length ? { left: all.slice(pages.length) } : {}), ...((c) => (c ? { commit: c } : {}))(candidateCommit(dir)) } : {};
+    measureNow(dir, { id, kind, scope, pages, by: who ? (who.email ?? who.id) : "admin", ...extra }, args, parityProcess(dir), stop.signal)
       .then((r) => console.error(`hub: measurement ${src.id} ${id}: ${r.outcome}${r.reason ? `: ${r.reason}` : ""}`))
       .finally(() => measuring.delete(dir));
     return sendJson(res, 202, { started: id });
