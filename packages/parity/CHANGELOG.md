@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The overview no longer says "Nada precisa de você agora" before it has read the questions.** While the page loaded,
+  a run with eight open ones read as quiet, and one deep in its pages as still being prepared.
 * **A merged batch's branches are deleted in one push.** They went one by one, some 40 of them at two seconds each, and
   nothing else of the run moved meanwhile.
 * **A step that ended hours ago no longer reads "na fila".** The screens hold the newest 3000 events; in a long run the

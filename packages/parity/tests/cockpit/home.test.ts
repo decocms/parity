@@ -491,6 +491,15 @@ describe("the first screen: one state, one sentence, one action", () => {
     expect(homeState(input({ hub: undefined, run: undefined })).kind).toBe("loading");
   });
 
+  it("says neither its phase nor that nothing needs the person before it has read them", () => {
+    // The run answers first: its phase is not known yet.
+    expect(homeState(input({ hub: undefined, run: run("running") })).kind).toBe("loading");
+    const setup = homeState(input({ hub: hub({ phase: "porting" }), run: run("running"), questions: null }));
+    expect(setup.kind).toBe("setting-up");
+    expect(setup.lines.join(" ")).toContain("As perguntas ainda não foram lidas.");
+    expect(setup.lines.join(" ")).not.toContain("Nada precisa de você");
+  });
+
   it("only a running run with no open question says nothing needs the person", () => {
     const states = [
       input(),
