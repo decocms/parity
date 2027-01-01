@@ -187,6 +187,25 @@ describe("redoPlan", () => {
     expect(r.counts.rows.after).toBeGreaterThan(r.counts.rows.before);
   });
 
+  it("keeps the row of what opens: no section of a closed page declares a side menu", () => {
+    const plan = guessed();
+    plan.components.push(
+      row("menu-open", {
+        scope: "global",
+        selector: "#header-menu > li:nth-of-type(8) > nav",
+        opens: [{ id: "menu-menu", as: "row" }],
+      }),
+    );
+    savePlan(tmp.path, plan);
+    const r = redoPlan(tmp.path, { recording: rec(), write: true });
+    if ("unavailable" in r) throw new Error(r.unavailable);
+    expect(r.kept).toContain("menu-open");
+    expect(loadPlan(tmp.path)?.components.find((c) => c.name === "menu-open")).toMatchObject({
+      status: "pending",
+      opens: [{ id: "menu-menu", as: "row" }],
+    });
+  });
+
   it("is refused while an agent holds a page, and says so", () => {
     const plan = guessed();
     (plan.pages[1] as MigrationPlan["pages"][number]).claim = {
