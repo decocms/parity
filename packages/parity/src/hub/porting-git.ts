@@ -93,6 +93,8 @@ export function portingGit(repoDir: string) {
     port: string;
     component: string;
     file: string | null;
+    /** It landed before, and its review or a person sent it back: a fix may be in another of its files only. */
+    again?: boolean;
     /** Absent = the target declares none. */
     files?: LandingFiles;
   }): Promise<Landing> {
@@ -111,7 +113,9 @@ export function portingGit(repoDir: string) {
     const file = o.file
       ? files.includes(o.file)
         ? o.file
-        : files.find((f) => f.startsWith("src/") && basename(f) === basename(o.file as string))
+        : (files.find((f) => f.startsWith("src/") && basename(f) === basename(o.file as string)) ??
+          // Its own file is there from the first time: `size` below still wants it on the branch, with something in it.
+          (o.again ? o.file : undefined))
       : files.find((f) => /\.[jt]sx?$/.test(f));
     const some = files.slice(0, 10).join(", ");
     if (!file)

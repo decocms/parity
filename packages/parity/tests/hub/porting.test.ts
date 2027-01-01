@@ -187,6 +187,21 @@ describe("a page from zero", () => {
       expect(merged).toHaveLength(1);
     });
 
+    it("a fix in another of its files lands: the component's own file is there from the first time", async () => {
+      s.only("Hero");
+      const reviews = agents([REFUSE("src/sections/Hero.tsx"), APPROVE]);
+      const elsewhere: Porter = (o) =>
+        /What came back/.test(o.prompt)
+          ? commit(o.cwd, { "src/lib/reviews.ts": "export const sc = 1;\n" })
+          : reviews(o);
+      const out = await s.run(elsewhere, { merger: merger() });
+      expect(out).toMatchObject({ end: "stop", why: "ported" });
+      expect(reviewed()).toEqual(["rejected", "ok"]);
+      expect(s.ends("land").map((e) => e.outcome)).toEqual(["ok", "ok"]);
+      expect(s.seen.filter((x) => x.component === "Hero")).toHaveLength(2);
+      expect(merged).toHaveLength(1);
+    });
+
     it("a person after two refusals, or one that names none of its components", async () => {
       s.only("Hero");
       const file = "src/sections/Hero.tsx";
