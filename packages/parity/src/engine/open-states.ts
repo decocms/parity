@@ -821,18 +821,28 @@ export async function openOne(
     }
   }
   if (trigger.action === "hover") {
+    // Whether the keyboard reaches it: focus on the trigger's first focusable element, as a Tab would land, and
+    // nothing pressed (Enter on a mega menu's top link is a navigation). Only once the hover panel has closed: a
+    // panel still open from the mouse would read as opened by focus. A reload first when it can, so a level opened
+    // above does not linger either.
+    await opts.reload();
     await page.mouse.move(1, 1).catch(() => undefined);
-    await page.waitForTimeout(300);
     await snapshotShown(page);
-    await page
-      .locator(trigger.selector)
-      .first()
-      .focus({ timeout: 1_000 })
-      .catch(() => undefined);
-    await page.keyboard.press("Enter").catch(() => undefined);
-    // A focus that opens does so at once (`:focus-within`); this is not the time a click gets.
-    const f = await waitOpened(page, url, undefined, 800);
-    facts.focusOpens = Array.isArray(f) ? f.length > 0 : null;
+    if (await waitClosed(page, root.path, 800).catch(() => false)) {
+      await snapshotShown(page);
+      await page
+        .evaluate((sel) => {
+          const t = document.querySelector(sel);
+          const f = t?.matches("a[href], button, [tabindex]")
+            ? t
+            : t?.querySelector("a[href], button, [tabindex]");
+          (f as HTMLElement | null | undefined)?.focus();
+        }, trigger.selector)
+        .catch(() => undefined);
+      // A focus that opens does so at once (`:focus-within`); this is not the time a click gets.
+      const f = await waitOpened(page, url, undefined, 800);
+      facts.focusOpens = Array.isArray(f) ? f.length > 0 : null;
+    }
   }
   // Closed by Escape or a click outside: the page is as it was, and the next opening needs no reload.
   if (!(facts.escapeCloses || facts.outsideCloses) || trigger.action === "hover")

@@ -13,6 +13,8 @@ export interface StoreVariant {
   menuLinks?: Array<[string, string]>;
   /** The drawer's second level. */
   subLinks?: Array<[string, string]>;
+  /** The mega menu also opens from the keyboard (`:focus-within`). */
+  megaKeyboard?: boolean;
 }
 
 const DEFAULT_MENU: Array<[string, string]> = [
@@ -39,6 +41,7 @@ export function storePage(v: StoreVariant = {}): string {
   .mega { position: relative; list-style: none; display: flex; gap: 16px; margin: 0; padding: 0; }
   .mega .panel { display: none; position: absolute; top: 24px; left: 0; width: 600px; height: 200px; background: #fff; border: 1px solid #ccc; }
   .mega li:hover > .panel { display: block; }
+  ${v.megaKeyboard ? ".mega li:focus-within > .panel { display: block; }" : ""}
   #drawer { position: fixed; top: 0; left: 0; bottom: 0; width: 300px; background: #fff; transform: translateX(-100%); transition: transform .15s; z-index: 10; }
   #drawer.open { transform: none; }
   #drawer .sub { display: none; }

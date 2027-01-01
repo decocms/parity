@@ -169,7 +169,24 @@ describe("openOne", () => {
     expect(r.status).toBe("open");
     if (r.status !== "open") return;
     expect(r.links.map((l) => l.text)).toEqual(["Linha A", "Linha B", "Linha C"]);
-    expect(r.facts.focusOpens).not.toBeNull();
+    // The store's panel opens on :hover only: the keyboard does not reach it, on every read.
+    expect(r.facts.focusOpens).toBe(false);
+  });
+
+  it("says when the keyboard opens a hover panel too", async () => {
+    const kb = await serveStore({ megaKeyboard: true });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const reload = async () => void (await page.goto(kb.origin));
+    await reload();
+    const r = await openOne(
+      page,
+      kb.origin,
+      { selector: "html > body > header > ul > li", action: "hover" },
+      { reload },
+    );
+    await page.close();
+    await kb.close();
+    expect(r.status === "open" && r.facts.focusOpens).toBe(true);
   });
 
   it("opens the minicart", async () => {
