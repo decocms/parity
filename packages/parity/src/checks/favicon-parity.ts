@@ -1,4 +1,4 @@
-import * as cheerio from "cheerio";
+import { loadHtml } from "../diff/load-html.ts";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { probeTimeoutMs } from "./lib/probe-timeout.ts";
@@ -88,7 +88,7 @@ interface Icons {
 
 function extractIcons(page: PageCapture): Icons {
   try {
-    const $ = cheerio.load(page.html ?? "");
+    const $ = loadHtml(page.html ?? "");
     const icon =
       $('link[rel~="icon"]').first().attr("href")?.trim() ||
       $('link[rel="apple-touch-icon"]').first().attr("href")?.trim() ||

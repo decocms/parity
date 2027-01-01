@@ -1,4 +1,4 @@
-import * as cheerio from "cheerio";
+import { loadHtml } from "../diff/load-html.ts";
 import type { CheckResult, Issue } from "../types/schema.ts";
 import { isLocalhost } from "../util/localhost.ts";
 import type { CheckContext } from "./index.ts";
@@ -40,7 +40,7 @@ const HIDDEN = "[hidden], [aria-hidden='true'], script, style, template, noscrip
 const SECTIONING = "main, article, section, aside, nav";
 
 export function readA11yStructure(html: string): A11yStructure {
-  const $ = cheerio.load(html);
+  const $ = loadHtml(html);
   $(HIDDEN).remove();
   const headings = $("h1, h2, h3, h4, h5, h6, [role=heading]")
     .toArray()

@@ -96,6 +96,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **The checks of a recording run in a sixth of the time, with the same result (#908).** On a store whose pages are
+  some ten million characters, mostly inline scripts, the checks of 42 pages × 2 viewports took 23.5 minutes and now
+  take under 4, at a lower memory peak. The HTML parser no longer reads a large inline script one character at a time
+  (the same tree, checked against the old parse), a page's DOM snapshot and JSON-LD are read once and shared by the
+  checks that ask for them, and the guard that skips pages with no HTML no longer unpacks every page to ask.
 * **Production is recorded beside the rest of the setup (#908).** The recording (`golden`), 20 minutes or more on a
   large store, no longer holds up the template, the conventions, the workflows, the transpiler and the scaffold: none
   of them reads it, and porting, the green build and everything after still wait for its end. The transpiler's install
