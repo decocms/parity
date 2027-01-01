@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Scenarios, tested from the hub and before go-live.** The Cenários screen has **Testar agora**: an admin picks the
+  scenarios (every automated one by default, or one from its own row) and the page (the current milestone's, five at
+  most), and the hub runs `parity run --only scenarios` into `.parity/readings/`, production live and both URLs from
+  the record; ids are checked against the registry, and it is refused as any measure-now is. The screen reads those
+  readings, newest first, with when, who and the commit when known, and shows each scenario as production and the new
+  site side by side: igual, diferente (the findings), não deu para julgar (why) or não rodado. The hub also runs the
+  automated scenarios once before go-live, as a go-live source whose findings become cards. A device-only scenario,
+  `inapp-instagram-app`, is the real Instagram app on a phone: the emulated in-app scenarios reproduce the user agent
+  and tracking parameters, not the app's webview. See "Cenários" in docs/hub.md.
 * **Measure now, from the hub (#907).** An admin asks, on the migration's first screen, for a parity run of one page
   or of the current milestone (the page loop's own measurement) or for the cache probe of the candidate. It is a
   reading: its run goes to `.parity/readings/`, where nothing that scores looks, it writes two events with who asked

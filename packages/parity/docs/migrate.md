@@ -1099,7 +1099,7 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   a failure. A plan with one
   route is `skipped`. Then the phase moves to `triage`.
 - **Go-live.** `go-live` runs three steps in order, each read from its own end. First `runGoLiveSources`
-  (`src/hub/go-live-sources.ts`: drift, the benchmark, the QA sweep; `golive-sources-start` / `-end` / `-error`
+  (`src/hub/go-live-sources.ts`: drift, the benchmark, the QA sweep, the automated scenarios; `golive-sources-start` / `-end` / `-error`
   under `g<round>`), read by `nextAfterGoLiveSources`: `advance` goes on; `round` reopens the `done` pages its cards
   are on and opens the next round on them, as a verification's does, and the phase goes back to `fix` (the round
   is verified again before go-live); `ask` waits on a question a source parked itself (the drift's files no

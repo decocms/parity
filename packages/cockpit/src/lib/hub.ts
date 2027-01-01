@@ -24,13 +24,13 @@ import type { AgentsReport } from "../../../parity/src/timeline/agents.ts";
 import type { Coverage, CoverageRow } from "../../../parity/src/migrate/coverage.ts";
 import type { Inventory, InventoryProgress, TemplateProgress } from "../../../parity/src/migrate/inventory.ts";
 import type { AppRow, AppsView } from "../../../parity/src/migrate/app-decisions.ts";
-import type { CellState, ScenarioCell, ScenarioMatrix } from "../../../parity/src/hub/scenarios.ts";
+import type { CellState, ScenarioCell, ScenarioMatrix, ScenarioRunRef } from "../../../parity/src/hub/scenarios.ts";
 import type { ChecklistView } from "../../../parity/src/qa/checklist.ts";
 import type { LoopView } from "./loop.ts";
 import { hubFetch, pageHeaders } from "./session.ts";
 
 export type { LostCause, Unpublished };
-export type { CellState, ChecklistView, ScenarioCell, ScenarioMatrix };
+export type { CellState, ChecklistView, ScenarioCell, ScenarioMatrix, ScenarioRunRef };
 export type { AgentsReport, ChatItem, ComponentMeasure, Coverage, CoverageRow, SessionCall, SessionChat, SessionEntry, SessionsView, UsageSummary };
 
 /** Kept for the screens that build a URL themselves (shots, links): the http scope prefix. */
@@ -320,7 +320,8 @@ export async function setComponentStatus(name: string, status: string, note?: st
 }
 /** `GET /api/coverage`: the ledger with its rows (src/migrate/coverage.ts). */
 export const loadCoverage = () => get<Coverage>("/api/coverage");
-export const loadScenarios = () => get<ScenarioMatrix>("/api/scenarios");
+export const loadScenarios = (run?: string) =>
+  get<ScenarioMatrix>(`/api/scenarios${run ? `?run=${encodeURIComponent(run)}` : ""}`);
 export const loadChecklist = () => get<ChecklistView>("/api/qa/checklist");
 export const checklistEvidenceUrl = (file: string) => `${base()}/api/qa/checklist/evidence?file=${encodeURIComponent(file)}`;
 

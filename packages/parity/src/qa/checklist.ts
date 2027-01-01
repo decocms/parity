@@ -172,7 +172,7 @@ export const TEMPLATES: readonly Template[] = [
     expected: "Abre o mesmo produto (sem ir para a home), a sacola funciona e o voltar retorna à conversa.",
   },
   {
-    id: "inapp-instagram", section: "device", scenario: "inapp-instagram", linkScenario: "inapp-instagram", label: "Link aberto no Instagram", device: "iPhone e Android", page: "pdp",
+    id: "inapp-instagram", section: "device", scenario: "inapp-instagram-app", linkScenario: "inapp-instagram", label: "Link aberto no Instagram", device: "iPhone e Android", page: "pdp",
     steps: ["Envie o link do item por DM no Instagram (ou use o link da bio).", "Toque no link: ele abre no navegador do próprio Instagram.", "Adicione à sacola e siga até o carrinho; tente o login, se a loja pedir.", COMPARE],
     expected: "Abre o produto certo dentro do Instagram; popups e login funcionam no navegador do app; os parâmetros de campanha (utm) não somem.",
   },

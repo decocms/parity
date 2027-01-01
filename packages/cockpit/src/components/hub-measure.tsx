@@ -11,7 +11,7 @@ const M = S.measure;
 
 interface Ask {
   id: string;
-  kind: "parity" | "cache";
+  kind: "parity" | "cache" | "scenarios";
   pages: string[];
   by: string;
   ts: string;
@@ -74,7 +74,7 @@ export function MeasureNow({ pages, admin }: { pages: string[]; admin: string })
       <ul className="mt-2 space-y-1 text-xs" data-testid="measure-now">
         {v.asks.map((a) => (
           <li key={a.id} title={a.reason}>
-            {agoText(a.ts)} · {a.kind === "cache" ? M.cache : S.tile.score} · {a.pages.length > 1 ? M.milestone : a.pages[0]} · {a.by} ·{" "}
+            {agoText(a.ts)} · {a.kind === "cache" ? M.cache : a.kind === "scenarios" ? "cenários" : S.tile.score} · {a.pages.length > 1 ? M.milestone : a.pages[0]} · {a.by} ·{" "}
             {a.running ? (
               <span className="text-tone-info">{M.running}</span>
             ) : a.outcome === "measured" ? (

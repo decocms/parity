@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SCENARIOS } from "../../src/engine/scenarios.ts";
+import { readingsDir } from "../../src/hub/measure-now.ts";
 import { scenarioMatrix, scenarioShot } from "../../src/hub/scenarios.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
@@ -17,8 +18,8 @@ beforeEach(() => {
 afterEach(() => tmp.cleanup());
 
 // biome-ignore lint/suspicious/noExplicitAny: a raw report.json fixture
-function writeRun(id: string, report: Record<string, any>, shots: string[] = []) {
-  const runDir = join(output, "runs", id);
+function writeRun(id: string, report: Record<string, any>, shots: string[] = [], into = output) {
+  const runDir = join(into, "runs", id);
   mkdirSync(join(runDir, "screenshots"), { recursive: true });
   writeFileSync(join(runDir, "report.json"), JSON.stringify({ id, timestamp: id, ...report }));
   for (const s of shots) writeFileSync(join(runDir, "screenshots", s), "png");
@@ -45,7 +46,7 @@ describe("scenarioMatrix", () => {
     const automated = SCENARIOS.filter((s) => !s.manualOnly);
     expect(automated.length).toBeGreaterThan(0);
     expect(m.notRun.map((s) => s.id)).toEqual(automated.map((s) => s.id));
-    expect(m.deviceOnly.map((s) => s.id).sort()).toEqual(["ios-low-power", "voiceover"]);
+    expect(m.deviceOnly.map((s) => s.id).sort()).toEqual(["inapp-instagram-app", "ios-low-power", "voiceover"]);
   });
 
   it("greens a cell only when both sides were captured, readable and judged clean", () => {
@@ -106,6 +107,73 @@ describe("scenarioMatrix", () => {
     const m = scenarioMatrix(dir, output);
     expect(m.pages).toEqual([]);
     expect(m.skippedReason).toBe("golden run");
+  });
+});
+
+/** The two events "Testar agora" leaves for a scenario pass. */
+function asked(id: string, runId: string, o: Record<string, unknown> = {}) {
+  const ev = [
+    { ts: "2026-12-10T00:00:00Z", type: "measure-now-start", id, kind: "scenarios", pages: ["/p/x"], by: "ana@example.com", scenarios: ["slow-3g"], ...o },
+    { ts: "2026-12-10T00:05:00Z", type: "measure-now-end", id, kind: "scenarios", by: "ana@example.com", outcome: "measured", runId },
+  ];
+  writeFileSync(join(dir, "events.jsonl"), `${ev.map((e) => JSON.stringify(e)).join("\n")}\n`, { flag: "a" });
+}
+
+describe("scenarioMatrix over the readings", () => {
+  it("reads a pass asked in the hub, newest first beside the migration's runs, with who asked and the commit", () => {
+    writeRun("2026-12-06T00-00-00Z", { scenarioRun: { requested: ["slow-3g"], captures: both("slow-3g") }, issues: [], checks: [] });
+    writeRun(
+      "2026-12-09T00-00-00Z",
+      { scenarioRun: { requested: ["inapp-instagram"], captures: both("inapp-instagram") }, issues: [], checks: [] },
+      [],
+      readingsDir(dir),
+    );
+    asked("m-1", "2026-12-09T00-00-00Z", { commit: "0123456789" });
+    const m = scenarioMatrix(dir, output);
+    expect(m.runs.map((r) => [r.id, r.from])).toEqual([
+      ["2026-12-09T00-00-00Z", "reading"],
+      ["2026-12-06T00-00-00Z", "run"],
+    ]);
+    expect(m.run).toMatchObject({ id: "2026-12-09T00-00-00Z", by: "ana@example.com", commit: "0123456789" });
+    expect(m.cells["/p/x::mobile"]?.["inapp-instagram"]?.state).toBe("pass");
+    // The older one is still there to open.
+    expect(scenarioMatrix(dir, output, "2026-12-06T00-00-00Z").cells["/p/x::mobile"]?.["slow-3g"]?.state).toBe("pass");
+    // Its screenshots are served from the readings too, by name only.
+    const shot = "scenario-inapp-instagram-_p_x-mobile-cand.png";
+    writeRun(
+      "2026-12-09T00-00-00Z",
+      { scenarioRun: { requested: ["inapp-instagram"], captures: both("inapp-instagram") }, issues: [], checks: [] },
+      [shot],
+      readingsDir(dir),
+    );
+    expect(scenarioShot(dir, output, "2026-12-09T00-00-00Z", shot)?.toString()).toBe("png");
+  });
+
+  it("an unreadable pass the hub asked for is the latest word, never replaced by an older green one", () => {
+    writeRun("2026-12-06T00-00-00Z", { scenarioRun: { requested: ["slow-3g"], captures: both("slow-3g") }, issues: [], checks: [] });
+    const torn = join(readingsDir(dir), "runs", "2026-12-09T00-00-00Z");
+    mkdirSync(torn, { recursive: true });
+    writeFileSync(join(torn, "report.json"), '{"timestamp": "2026-12-09T00-00-00Z", "scenarioRun": {');
+    asked("m-1", "2026-12-09T00-00-00Z");
+    const m = scenarioMatrix(dir, output);
+    expect(m.run?.id).toBe("2026-12-09T00-00-00Z");
+    expect(m.run?.unreadable).toMatch(/não pôde ser lido/);
+    expect(m.pages).toEqual([]);
+    expect(m.counts.pass).toBe(0);
+    // Said as not run, every one of them: nothing of it counts.
+    expect(m.notRun).toHaveLength(m.automated.length);
+    expect(m.runs).toHaveLength(2);
+  });
+
+  it("false positive: a torn report nobody asked for as a scenario pass is not listed", () => {
+    const torn = join(readingsDir(dir), "runs", "2026-12-09T00-00-00Z");
+    mkdirSync(torn, { recursive: true });
+    writeFileSync(join(torn, "report.json"), "{");
+    writeRun("2026-12-08T00-00-00Z", { verdict: { score: 90 } }, [], readingsDir(dir)); // a parity reading
+    const m = scenarioMatrix(dir, output);
+    expect(m.run).toBeNull();
+    expect(m.runs).toEqual([]);
+    expect(m.automated.length).toBeGreaterThan(0);
   });
 });
 

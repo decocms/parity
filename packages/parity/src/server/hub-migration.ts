@@ -218,7 +218,7 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
     if (path === "/api/milestones" && req.method === "GET") return sendJson(res, 200, milestonesReport(opts.dir, { output, outputIsDefault }));
     if (path === "/api/capacity" && req.method === "GET") return sendJson(res, 200, capacityView(opts.dir));
     if (path === "/api/readiness" && req.method === "GET") return sendJson(res, 200, readiness(opts.dir, { output, outputIsDefault }));
-    if (path === "/api/scenarios" && req.method === "GET") return sendJson(res, 200, scenarioMatrix(opts.dir, output));
+    if (path === "/api/scenarios" && req.method === "GET") return sendJson(res, 200, scenarioMatrix(opts.dir, output, url.searchParams.get("run") ?? undefined));
     if (path === "/api/qa/checklist" && req.method === "GET") return sendJson(res, 200, checklistView(opts.dir, { cand: opts.candUrl, output }));
     if (path === "/api/qa/checklist/evidence" && (req.method === "GET" || req.method === "HEAD")) {
       const e = checklistEvidence(opts.dir, url.searchParams.get("file") ?? "");

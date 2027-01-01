@@ -253,25 +253,42 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
 
 ## Cenários (`?v=scenarios`)
 
-The pages × environment scenarios of the newest run that captured any (`parity run --scenario`, see
-[scenarios.md](./scenarios.md)). Read from `report.json` `scenarioRun` by `GET /api/scenarios`
-(`src/hub/scenarios.ts`); the hub and the cockpit both serve it, it writes nothing.
+Each automated environment scenario ([scenarios.md](./scenarios.md)), production and the new site side by side under
+the same condition. Read from `report.json` `scenarioRun` by `GET /api/scenarios[?run=<id>]` (`src/hub/scenarios.ts`),
+over the migration's output **and** `.parity/readings/`: the newest scenario pass on record, whoever took it. The list
+of passes (`runs`, newest first) says when each was measured, who asked, whether it was a test from this screen, the
+go-live's own pass or a `parity run --scenario`, and the commit the new site served when the hub started that preview
+(`previews.json`); otherwise it says the commit is not known.
 
-- **A cell is green only when both sides were captured, readable and judged with no finding.**
-  Every other cell says why:
-  - `não medido` (grey, dashed): not captured on one or both sides, or the capture could not read
-    the scenario (a CDP call failed, the page never answered);
-  - `inconclusivo`: captured, but the check that owns the scenario could not judge it (the cand
-    stored nothing on a first visit), or every finding was inconclusive;
-  - `atenção` / `falha`: medium/low or high/critical findings of the `scenarios` checks.
-  A finding on the base run's page key never lands in a scenario cell.
-- Clicking a cell opens its findings and the prod | candidate screenshots taken under the scenario.
-  Images come from `GET /api/scenarios/shot?run=<id>&file=<name>`, which serves only a file that
-  run's `scenarioRun` lists.
-- **Ainda não rodados** lists the automated scenarios that run did not ask for. They are coverage
-  nobody measured and never count as ok. **Só no aparelho** lists the device-only ones (VoiceOver,
-  iOS Low Power Mode), which will become a guided checklist.
-- With no scenario run, the screen shows the command that produces one.
+- **Testar agora** (admins; the web app only): the scenarios to test (every automated one by default; each row also
+  has **Testar só este**) and the page (default: the current milestone's pages, the first five, since the pass visits
+  five at most; the ones left out are said). It is a third kind of measure-now, `scenarios`: `parity run --only
+  scenarios --scenario <ids> --pages <pages> --flows none --vitals-pages 0 --llm none --output <.parity>/readings`,
+  with production and the candidate from the migration's record, never from the request. Ids are checked against the
+  registry on the server: an unknown or device-only id is refused (400). Refused as any measure-now is: a page its
+  loop holds, a machine with no room, another measurement running. **Production is live**: a golden run skips the
+  scenario pass (prod was never captured under a scenario), so the recording cannot serve it, and the screen says so.
+  A pass whose captures are all unreadable ends `inconclusive`; the run's own verdict is not read (one scenario feeds
+  two checks, under `MIN_JUDGED`).
+- **Four states, per scenario, for the page chosen:** `igual` only when both sides were captured, readable and judged
+  with no finding; `diferente` with the findings of the `scenarios` checks, in Portuguese; `não deu para julgar` for
+  every hole (captured on one side, unreadable, left unjudged, only inconclusive findings), with the reason in plain
+  Portuguese; `não rodado` for a scenario the pass did not ask for. Nothing of these reads as ok but `igual`. Clicking
+  the pair opens it large. Labels are the registry's; the id is secondary text.
+- **A pass the hub asked for whose report cannot be read** stays the latest word, said as unreadable, with every
+  scenario `não rodado`: an older pass that reads is never shown in its place. A torn report nobody asked for as a
+  scenario pass is not listed.
+- Images come from `GET /api/scenarios/shot?run=<id>&file=<name>`, which serves only a file that run's `scenarioRun`
+  lists, in the output or the readings.
+- **The limit, on the screen:** the in-app scenarios (Instagram, Facebook, WhatsApp) reproduce the app's user agent
+  and tracking parameters, not the real app's webview. The real app is the Checklist's "No aparelho" section
+  (`inapp-instagram-app`, a device-only scenario).
+- **Before go-live** the hub runs every automated scenario once per round, as a go-live source (`scenarios` in
+  `src/hub/go-live-sources.ts`), on the milestone's pages (with no milestone, the pages the plan closed), into
+  `readings/`. Its findings become cards through `parity qa file --source scenarios`, on the plan page of their pair
+  key, with a `verify` that reruns the one scenario on that page; a cell it could not judge, with nothing found,
+  holds the go-live as `inconclusive`, like any source that could not judge.
+- **Só no aparelho** lists the device-only scenarios (VoiceOver, iOS Low Power Mode, the Instagram app on a phone).
 - **Checklist** (`?v=scenarios&tab=checklist`): the QA checklist (`GET /api/qa/checklist`,
   [qa-checklist.md](./qa-checklist.md)). It shows items by section with the automated suggestion,
   device items with a QR code, and evidence (`GET /api/qa/checklist/evidence?file=`, only files an
@@ -837,7 +854,8 @@ runs again from its record.
 ### Measuring on demand (#907)
 
 What `/parity:validate` and `/parity:cache-gap` did in the plugin. On the migration's first screen, **Medir agora**
-takes one page of the plan or the current milestone (`activeMilestone`), and one of two commands:
+takes one page of the plan or the current milestone (`activeMilestone`), and one of two commands (a third kind,
+`scenarios`, is asked from the Cenários screen: see [Cenários](#cenários-vscenarios)):
 
 - **Nota de paridade**: the page loop's own measurement (`planStep`'s `measure`, `src/hub/page-loop-steps.ts`),
   `parity run --cand <candidate> --pages <pages> --flows none --vitals-pages 0 --llm none`, against the recording
@@ -2102,7 +2120,7 @@ Two appends, one screenshot and (behind the admin token) a launch or a design up
 | raise the fix-round budget (`POST /api/budget`, **admin token**) | `<dir>/inbox.jsonl` + a `budget-request` event | `{"id","ts","text","from":"owner","via":"hub","kind":"budget","fixRounds":<new total>,"reason"?}`; the total must exceed the current one |
 | edit the route allow-list (`PUT /api/routes`, **admin token**) | `<dir>/routes.json` (atomic) + a `routes-changed` event | `{"allow":[…],"deny":[…],"updatedBy":"hub","updatedAt"}`; an empty or malformed `allow` is a 400 and nothing is written. `GET /api/routes` (hub token) returns `none\|valid\|invalid` plus an in/out preview of plan pages and already-seen routes, and `canEdit`: whether this hub would take the save (signed in: you are an admin; otherwise it has an `--admin-token`, which the page sends only with the save), false through another hub; `POST /api/routes/preview` previews a draft and writes nothing. The cockpit's "Rotas do escopo" section edits it; semantics in [scope.md](scope.md) |
 | confirm the run contract (`POST /api/contract/confirm`, **admin token**; signed in: an owner or admin of the organization) | `<dir>/migration.json` (`autonomy`, and `stage`, `budget`, `qa.fixMode`, `intake`, and `target.platform`, `target.repo` as `owner/name`, `target.commerce`, `target.hosting` where state had none) + `state-set` and `contract-confirmed {by, mode, revision, decisions}` events | body `{"revision"}` from `GET /api/contract`, which shows source, scope, budget and autonomy (`mode` included: a recorded one wins over the intake's) with where each value comes from (`state`, `intake`, `default`, `unset`; a null PR limit that is not `unset` is "no limit"), `canConfirm` (false through another hub) and `open`: what still needs the owner. Refused (409) when the contract, or anything in the intake, changed since it was shown, when an item is open (no intake, an invalid one, a source nobody settled), or when it is already confirmed; a value already in state is kept. `autonomy.decisions` is `owner` unless the intake said `delegated`. Until it is confirmed (`autonomy.mode: autonomous` + `confirmedAt`) the run does not go on by itself. An agent cannot confirm it: the dispatch policy refuses `parity state … autonomy` and this route, and `parity state` writes no `autonomy` with `PARITY_AGENT` set. The cockpit's "Contrato da execução" section shows and confirms it |
-| measure now (`POST /api/measure-now` `{kind: "parity"\|"cache", scope: "page"\|"milestone", page?}`, **admin token**; signed in: an admin; `POST /api/measure-now/stop`) | `<dir>/readings/runs/<run>/` + `measure-now-start` and `measure-now-end` events | a run in its own folder, read by nothing that scores (see "Measuring on demand"); refused (409) with the reason when a page asked is held by its loop, the machine has no room, another measurement runs, or the record has no candidate. `GET /api/measure-now` (anyone the hub lets in) returns `{asks, canAsk}`. A migration on this machine only. No CLI verb and no MCP tool |
+| measure now (`POST /api/measure-now` `{kind: "parity"\|"cache"\|"scenarios", scope: "page"\|"milestone", page?, scenarios?}`, **admin token**; signed in: an admin; `POST /api/measure-now/stop`) | `<dir>/readings/runs/<run>/` + `measure-now-start` and `measure-now-end` events | a run in its own folder, read by nothing that scores (see "Measuring on demand"); refused (409) with the reason when a page asked is held by its loop, the machine has no room, another measurement runs, or the record has no candidate. `GET /api/measure-now` (anyone the hub lets in) returns `{asks, canAsk}`. A migration on this machine only. No CLI verb and no MCP tool |
 | bring the source's changes in (`POST /api/drift-now`, **admin token**; signed in: an admin) | `drift-ask`, `drift-now-start`, `drift-now-end` events; cards through `parity qa file`; `source.reconciledTo` | read at once with no run loop going; with one, `202 {asked, waiting: true}` and its router reads it at the round's end (see "Bringing the source's changes in mid-run"); refused (409) on a live-only source or while a reading runs. `GET /api/drift-now` (anyone the hub lets in) returns `{asks, canAsk, liveOnly, run}`. A migration on this machine only. No CLI verb and no MCP tool |
 | turn a capability on or off (`PUT /api/capabilities`, **admin token**) | `<dir>/capabilities.json` (atomic) + a `capabilities-changed {by: "hub", from, to}` event | body `{"enabled":{"perf":false},"reason":"…"}`: only what changes, and a reason to turn anything off. `GET /api/capabilities` (hub token, MCP `CAPABILITIES`) returns `none\|valid\|invalid` with each state and its source (a default's reason also as a `reasonCode`: `login-test-none`, `cms-content-off`, `content-site`), and over HTTP `canEdit` (false through another hub: a remote migration is read-only there); `POST /api/capabilities/preview` answers `{stops, starts}` for the same body and writes nothing. An invalid file is a 409 on both: the hub never replaces it. The cockpit's "Capacidades da migração" section edits it; semantics in [capabilities.md](capabilities.md) |
 
