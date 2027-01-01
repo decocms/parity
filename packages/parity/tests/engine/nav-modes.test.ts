@@ -1,3 +1,4 @@
+import type { EventEmitter } from "node:events";
 import { type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type Browser, chromium } from "playwright";
@@ -93,8 +94,8 @@ describe("measured in a real browser", () => {
   }, 180_000);
 
   it("a tab that crashes stops taking routes, and the others measure the rest", async () => {
-    // The second tab crashes on its first click. Left working, it failed every route it took next in milliseconds,
-    // spending their tries: routes read `null`, "failed: Target crashed", that a live tab could have clicked.
+    // The second tab crashes on its first page, and no call on it settles again, as one under way in a real crash may
+    // not. Said by the event, not by `chrome://crash`: that took the whole browser down with it on a CI machine.
     let n = 0;
     const crashing = new Proxy(browser, {
       get(target, key) {
@@ -103,10 +104,11 @@ describe("measured in a real browser", () => {
             const ctx = await target.newContext(...a);
             ctx.on("page", (p) => {
               if (++n === 2)
-                p.once(
-                  "framenavigated",
-                  () => void p.goto("chrome://crash").catch(() => undefined),
-                );
+                p.once("framenavigated", () => {
+                  const never = () => new Promise<never>(() => undefined);
+                  Object.assign(p, { goto: never, evaluateHandle: never, evaluate: never });
+                  (p as unknown as EventEmitter).emit("crash", p);
+                });
             });
             return ctx;
           };

@@ -133,9 +133,22 @@ export async function measureNavigation(
   const context = await newContext(browser, { viewport });
   const tabs = await Promise.all(Array.from({ length: tabsFor() }, () => context.newPage()));
   // A crashed tab fails every click in milliseconds: left working, it would spend the queue's tries and the click
-  // budget on routes it never clicked. It stops; the others take the rest.
+  // budget on routes it never clicked. It stops; the others take the rest. A call already made on it may never settle,
+  // so every use of a tab is raced against its crash (`on`), or one crash would hold the measurement for ever.
   const crashed = new Set<Page>();
-  for (const t of tabs) t.on("crash", () => crashed.add(t));
+  const crash = new Map(
+    tabs.map((t) => {
+      const p = new Promise<never>((_, reject) =>
+        t.on("crash", () => {
+          crashed.add(t);
+          reject(new Error("the browser tab crashed"));
+        }),
+      );
+      p.catch(() => undefined);
+      return [t, p] as const;
+    }),
+  );
+  const on = <T>(t: Page, work: Promise<T>) => Promise.race([work, crash.get(t) as Promise<never>]);
   const alive = () => tabs.filter((t) => !crashed.has(t));
   let opened = 0;
   let clicks = 0;
@@ -153,8 +166,8 @@ export async function measureNavigation(
       if (!page) break;
       let links: string[];
       try {
-        await open(page, at(origin), 500);
-        links = await linkPaths(page);
+        await on(page, open(page, at(origin), 500));
+        links = await on(page, linkPaths(page));
         opened++;
       } catch (e) {
         last = `${origin}: ${(e as Error).message.split("\n")[0]}`;
@@ -172,8 +185,8 @@ export async function measureNavigation(
         tries.set(r.path, (tries.get(r.path) ?? 0) + 1);
         const how = `clicking ${to} on ${origin}`;
         try {
-          let mode = await clickTo(page, at(origin), to, 500);
-          if (mode === "reload") mode = await clickTo(page, at(origin), to, 3_000);
+          let mode = await on(page, clickTo(page, at(origin), to, 500));
+          if (mode === "reload") mode = await on(page, clickTo(page, at(origin), to, 3_000));
           got.set(r.path, {
             mode,
             reason:
@@ -193,7 +206,7 @@ export async function measureNavigation(
       await Promise.all(alive().map(work));
     }
   } finally {
-    await context.close().catch(() => undefined);
+    await withCap(context.close(), 10_000, undefined);
   }
   if (!opened) throw new Error(`no page of ${url} could be opened (${last})`);
   const none = alive().length
