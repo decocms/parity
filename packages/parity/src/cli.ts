@@ -3534,7 +3534,11 @@ program
   .option("--cand <url>", "Candidate base URL")
   .option("--prod <url>", "Production base URL (live)")
   .option("--golden <dir>", "A --record recording: prod's side comes from it when every asked mode can be answered from it (not --sections / --select / --text-anchor / --click)")
-  .option("--page <path>", "Path (+ query) to read", "/")
+  .option(
+    "--page <path>",
+    "Path (+ query) to read; repeat it for several pages in ONE call (one browser, one short answer per page). Default: /",
+    (v: string, prev: string[] = []) => [...prev, v],
+  )
   .option("--viewports <list>", "mobile,tablet,desktop", "mobile,desktop")
   .option("--scroll <mode>", "none | depth:<viewports> | full (default: the gate's fixed depth; full with --golden, which was recorded scrolled to the end)")
   .option("--sections", "Top-level sections per side: name, top, height, placeholder; pairing, per-section delta, page height", false)
@@ -3545,7 +3549,11 @@ program
   .option("--console", "Console errors and warnings per side, classified; lists only what is NEW on cand, counted by class (hydration, section-crash, csp, not-found, request-failed, generic): no grep needed. --match narrows by message text", false)
   .option("--requests", "Network responses matching --match: counts by status, first ones, the diff", false)
   .option("--match <regex>", "Pattern for --console (message text) and --requests (URL); substring when not a valid regex")
-  .option("--select <css>", "An element's box, computed style, text and links per side, and the diff")
+  .option(
+    "--select <css>",
+    "An element's box, computed style, text and links per side, and the diff; repeat it to read several elements on the SAME load (never loop the command over selectors)",
+    (v: string, prev: string[] = []) => [...prev, v],
+  )
   .option("--text-anchor <text>", "Same as --select, finding the deepest element that contains this visible text")
   .option("--ancestors <n>", "With --select / --text-anchor: also the boxes of n ancestors")
   .option(
@@ -3611,6 +3619,7 @@ Question -> flag (one example each; every call reads both viewports unless --vie
   Does this console message appear?          probe --cand $C --golden $G --console --match 'hydrat|script tag'
   Which requests matched, with what status?  probe --cand $C --golden $G --requests --match '/api/'
   Where is this element, what style?         probe --cand $C --prod $P --text-anchor 'Frete gratis' --ancestors 3
+  Several elements / pages, one load each?   probe --cand $C --prod $P --select '.a' --select '.b' --page / --page /c/x
   Does this click work, what blocks it?      probe --cand $C --prod $P --click 'text:Add to cart'
   Type, then read (autocomplete)?            probe --cand $C --prod $P --type 'input[name=q]=rel' --requests --match autocomplete
   Choose an option, then read?               probe --cand $C --prod $P --select-option 'select.sort=price asc' --links --ordered
@@ -3621,7 +3630,16 @@ Output: short by default, and the full JSON is always written to the file named 
 rather than measuring again, and never cut the output with head/tail (it is already bounded and says what it left out).`,
   )
   .action(async (opts) => {
-    process.exit(await probeCommand({ ...opts, steps: probeSteps.steps }));
+    process.exit(
+      await probeCommand({
+        ...opts,
+        page: undefined,
+        pages: opts.page,
+        select: undefined,
+        selects: opts.select,
+        steps: probeSteps.steps,
+      }),
+    );
   });
 
 program
