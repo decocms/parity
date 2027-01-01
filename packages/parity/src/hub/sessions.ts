@@ -45,6 +45,8 @@ export interface SessionEntry {
   stoppedAt?: string;
   ageMin: number;
   ok?: boolean;
+  /** Someone stopped it (a pause, the hub closing): not a failure, and its task runs again. */
+  aborted?: true;
   /**
    * Orchestrator only: the hub's own code runs this migration's loop (`run-loop-start`), so the entry is the migration
    * itself, not an agent anyone can talk to. Its task is then empty: the screen says the current step, in the overview's
@@ -182,6 +184,7 @@ export function sessionsView(
       stoppedAt: r.stopMs !== undefined ? iso(r.stopMs) : undefined,
       ageMin: Math.max(0, Math.round((now - r.startMs) / 60000)),
       ok: r.ok,
+      ...(stop?.status === "aborted" ? { aborted: true as const } : {}),
       ...(r.ok === false && str(stop?.reason) ? { reason: str(stop?.reason) } : {}),
       transcript: str(stop?.agentTranscript),
       timeline: mine.slice(-TIMELINE),
