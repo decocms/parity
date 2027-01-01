@@ -27,6 +27,11 @@ import { captureKey } from "./lib/pairing.ts";
  * read cannot say whether cand regressed. Single-site runs (`parity e2e` / sweep: no prod pages
  * at all) keep the absolute verdict — there is no baseline to be relative to.
  *
+ * The finding is about `<picture>`, the baseline is every `<img>`: a prod that uses no `<picture>`
+ * and ships hundreds of bare `<img>` without dimensions read as 0, and the candidate was blamed
+ * for its 11. So "more than prod" has to hold for the `<picture>` images AND for all the images
+ * of the page.
+ *
  * Tier 0 of the issue #54 epic. Other Tier 0 checks
  * (hydration-mutation, pre-hydration MutationObserver, CLS attribution)
  * need browser-side instrumentation and ship as separate PRs.
@@ -47,11 +52,13 @@ export function pictureMissingDims(ctx: CheckContext): CheckResult {
   for (const [pairKey, cand] of candByKey) {
     const offenders = scanOffenders(cand);
     if (offenders.length === 0) continue;
+    // `key` stays in the id and the text (baselines and accept rules match the id); `page` is the
+    // `path::viewport` every other check files under. The URL form matched no page of the report.
     const key = `${cand.viewport}:${cand.url}`;
     const base = {
       id: `picture-missing-dims:${key}`,
       category: "performance" as const,
-      page: key,
+      page: pairKey,
       check: "picture-missing-dims",
       suggestedFix: FIX,
     };
@@ -76,12 +83,14 @@ export function pictureMissingDims(ctx: CheckContext): CheckResult {
       continue;
     }
     const prodOffenders = scanOffenders(prod);
-    const delta = offenders.length - prodOffenders.length;
+    const prodAll = scanOffenders(prod, SHOWN_IMAGES).length;
+    const candAll = scanOffenders(cand, "img").length;
+    const delta = Math.min(offenders.length - prodOffenders.length, candAll - prodAll);
     if (delta > 0) {
       // Name the images prod does not share by file name — hosts and resize params differ
       // between the two stacks' CDNs, the file name survives. Fall back to the whole list when
       // every name matches (cand repeats an image prod has once).
-      const prodFiles = new Set(prodOffenders.map((o) => o.file));
+      const prodFiles = new Set(scanOffenders(prod, "img").map((o) => o.file));
       const fresh = offenders.filter((o) => !prodFiles.has(o.file));
       issues.push({
         ...base,
@@ -93,7 +102,7 @@ export function pictureMissingDims(ctx: CheckContext): CheckResult {
       issues.push({
         ...base,
         severity: "low",
-        summary: `${offenders.length} <Picture><img/> sem width/height em ${key} — pré-existente em prod (prod ${prodOffenders.length}), vale corrigir`,
+        summary: `${offenders.length} <Picture><img/> sem width/height em ${key} — pré-existente em prod (prod ${prodOffenders.length}${prodAll > prodOffenders.length ? `; <img> sem dimensões na página toda: prod ${prodAll}, cand ${candAll}` : ""}), vale corrigir`,
         details: `${list("Elementos afetados", offenders)}\n\nProd ships the same gap: not a cand regression, but a CLS source worth fixing on both.`,
       });
     }
@@ -143,23 +152,24 @@ export function scanForPictureMissingDims(page: PageCapture): string[] {
   return scanOffenders(page).map((o) => o.desc);
 }
 
-function scanOffenders(page: PageCapture): Offender[] {
+const IN_PICTURE = "picture img";
+/** Prod's baseline leaves out what takes no space (a tracking pixel, a closed panel): it would hide a real gap on cand. */
+const SHOWN_IMAGES =
+  "img:not([hidden], [hidden] *, [style*='display:none'], [style*='display:none'] *, [style*='display: none'], [style*='display: none'] *)";
+
+function scanOffenders(page: PageCapture, which = IN_PICTURE): Offender[] {
   if (!page.html) return [];
   const $ = loadHtml(page.html);
   const offenders: Offender[] = [];
-  $("picture").each((_, pic) => {
-    $(pic)
-      .find("img")
-      .each((_imgIdx, img) => {
-        const $img = $(img);
-        if (hasReservedSpace($img)) return;
-        const src = $img.attr("src") ?? $img.attr("data-src") ?? "(no src)";
-        const cls = $img.attr("class");
-        const desc = cls
-          ? `<img class="${cls.slice(0, 40)}"… src="${src.slice(0, 80)}">`
-          : `<img src="${src.slice(0, 80)}">`;
-        offenders.push({ desc, file: src.split(/[?#]/)[0]?.split("/").pop() || src });
-      });
+  $(which).each((_, img) => {
+    const $img = $(img);
+    if (hasReservedSpace($img)) return;
+    const src = $img.attr("src") ?? $img.attr("data-src") ?? "(no src)";
+    const cls = $img.attr("class");
+    const desc = cls
+      ? `<img class="${cls.slice(0, 40)}"… src="${src.slice(0, 80)}">`
+      : `<img src="${src.slice(0, 80)}">`;
+    offenders.push({ desc, file: src.split(/[?#]/)[0]?.split("/").pop() || src });
   });
   return offenders;
 }

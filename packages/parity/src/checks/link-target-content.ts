@@ -31,7 +31,9 @@ export interface TargetMeasure {
  */
 export function measureTarget(html: string): TargetMeasure {
   const $ = loadHtml(html);
-  $("script,style,noscript,template,header,footer,nav,[role=navigation],[role=banner],[role=contentinfo]").remove();
+  // `svg`: the shapes of a drawing are same-shaped siblings too. An inlined icon sprite (89 `<g>`) read
+  // as 89 cards, and a candidate that ships its icons another way as a listing that lost them.
+  $("script,style,noscript,template,svg,header,footer,nav,[role=navigation],[role=banner],[role=contentinfo]").remove();
   const main = $("main,[role=main]").first();
   const scope = main.length ? main : $("body");
   const textChars = scope.text().replace(/\s+/g, " ").trim().length;

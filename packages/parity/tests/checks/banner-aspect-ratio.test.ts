@@ -146,3 +146,66 @@ describe("pairBanners: same image, not same position", () => {
     expect(bannerKey("https://cdn/x/hero.webp?v=2")).toBe("hero");
   });
 });
+
+describe("banner census of 0 on a side with large images", () => {
+  const banners = (n: number) =>
+    Array.from({ length: n }, (_, i) => banner({ src: `/b${i}.jpg`, width: 1920, height: 600 })).join("");
+  const run = (
+    prodHtml: string,
+    candHtml: string,
+    boxes: { prod?: [number, number][]; cand?: [number, number][] } = {},
+    pageWidth = 1440,
+  ) => {
+    const { prod, cand } = makePairedPages({
+      prodHtml: html(prodHtml),
+      candHtml: html(candHtml),
+      prodOver: { screenshotPath: "/p.png" },
+      candOver: { screenshotPath: "/c.png" },
+    });
+    const node = (tag: string, width: number, height: number) => ({
+      key: tag, tag, depth: 0, label: null, text: null, styles: {}, rect: { x: 0, y: 0, width, height },
+    });
+    const visualProbes: NonNullable<Parameters<typeof bannerAspectRatio>[0]["visualProbes"]> = new Map();
+    for (const s of ["prod", "cand"] as const) {
+      if (!boxes[s]) continue;
+      const nodes = [node("body", pageWidth, 5000), ...boxes[s].map(([w, h]) => node("img", w, h))];
+      visualProbes.set(s === "prod" ? "/p.png" : "/c.png", {
+        side: {} as never,
+        repeatScreenshot: null,
+        boxTree: { found: true, truncated: false, nodes },
+      });
+    }
+    return bannerAspectRatio(makeContext({ prodPages: [prod], candPages: [cand], visualProbes }));
+  };
+  const unjudged = (r: ReturnType<typeof run>) => {
+    expect(r.issues.map((i) => i.id.split(":")[1])).toEqual(["count-unjudged"]);
+    expect(r.issues[0]).toMatchObject({ severity: "low", inconclusive: true });
+    expect(r).toMatchObject({ status: "warn", compared: 0, passed: 0, inconclusive: 1 });
+  };
+  const counted = (r: ReturnType<typeof run>) => {
+    expect(r.issues.map((i) => i.id.split(":")[1])).toEqual(["count"]);
+    expect(r.issues[0]?.severity).toBe("medium");
+    expect(r.issues[0]?.inconclusive).toBeUndefined();
+  };
+  const plain = '<img src="/hero.jpg">';
+
+  it("FALSE POSITIVE: prod rendered a 1440px image it declares no width for → inconclusive", () =>
+    unjudged(run(plain, banners(21), { prod: [[1440, 480]] })));
+  it("FALSE POSITIVE: on a phone the full width of the page is large", () =>
+    unjudged(run(plain, banners(3), { prod: [[390, 200]] }, 390)));
+  it.each([
+    ["srcset", '<img src="/h.jpg" srcset="/h-400.jpg 400w, /h-1920.jpg 1920w">'],
+    ["a width param", '<img src="https://cdn.example.com/h.jpg?width=1920&aspect=true">'],
+    ["a VTEX size", '<img src="https://cdn.example.com/arquivos/ids/155400-1920-600/h.jpg">'],
+  ])("FALSE POSITIVE: no visual pass, but the image asks for a banner's width by %s", (_n, img) =>
+    unjudged(run(img, banners(21))));
+
+  it("prod whose images are all small really has no banner: counted", () =>
+    counted(run(plain, banners(21), { prod: [[200, 200], [1440, 2]] })));
+  it("unknown is not evidence: an image that says nothing of its width is counted as today", () =>
+    counted(run(plain, banners(21))));
+  it("cand lost the banners: counted, also when fewer large images are left than prod had banners", () => {
+    counted(run(banners(5), plain, { cand: [[200, 200]] }));
+    counted(run(banners(5), plain, { cand: [[1440, 480]] }));
+  });
+});

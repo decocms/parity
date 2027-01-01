@@ -54,7 +54,7 @@ import { pdpBreadcrumbs as pdpBreadcrumbsRaw } from "./pdp-breadcrumbs.ts";
 import { pdpGalleryRelated as pdpGalleryRelatedRaw } from "./pdp-gallery-related.ts";
 import { pictureMissingDims as pictureMissingDimsRaw } from "./picture-missing-dims.ts";
 import { plpControls } from "./plp-controls.ts";
-import { plpPagination } from "./plp-pagination.ts";
+import { foldMissingListing, plpPagination } from "./plp-pagination.ts";
 import { plpSorting } from "./plp-sorting.ts";
 import { purchaseJourneyFlow } from "./purchase-journey-flow.ts";
 import { redirectsParity as redirectsParityRaw } from "./redirects-parity.ts";
@@ -476,6 +476,7 @@ export async function runAllChecks(
   );
   // Same array reference (callers hold it); entries a caller pre-seeded have no rank and stay first.
   results.sort((a, b) => (rank.get(a) ?? -1) - (rank.get(b) ?? -1));
+  foldMissingListing(results);
   return results;
 }
 
