@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type CheckContext, runAllChecks } from "../../src/checks/index.ts";
@@ -678,4 +686,20 @@ describe("goldenPages: what `parity gate --golden` reads of prod", () => {
       expect(refused[k], k).toEqual({});
     expect(refused.pages).toContain("/");
   });
+});
+
+describe("makeRelocator and a read-only recording", () => {
+  it.skipIf(process.getuid?.() === 0)(
+    "gives the run a copy it can change, of a file a joined worker keeps read-only",
+    () => {
+      const src = join(tmp(), "golden-file.png");
+      writeFileSync(src, PNG);
+      chmodSync(src, 0o444);
+      const out = makeRelocator(join(tmp(), "run"))(src);
+      expect(out).not.toBe(src);
+      writeFileSync(out, "changed");
+      expect(readFileSync(out, "utf8")).toBe("changed");
+      expect(readFileSync(src)).toEqual(PNG);
+    },
+  );
 });

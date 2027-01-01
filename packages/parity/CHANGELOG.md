@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A joined computer keeps one copy of production's recording.** A joined worker used to get the recording inside
+  each task, held in memory on both ends and capped at 512 MB: a large store's recording passed it, and the agents on
+  that computer read live production instead, which changes between two reads. The worker now downloads the recording
+  once, when the hub's is another one, through a new door (`POST /m/<id>/api/worker/golden`) that streams it from disk,
+  and gives each task a read-only view of its copy. A download that was cut is never used; a task without the
+  recording reads live production as before, and `worker-golden-missing` says so in the migration's log. The copy goes
+  when the worker leaves. Byte-equal images of one recording are stored once (hard links). Containers on the hub's
+  own machine are unchanged. See "Workers that join" in docs/hub.md.
 * **Each computer has a mode and a maximum, changed while a migration runs (#1071).** Configurações → Máquinas shows
   every computer: what it has and has free, how many tasks it runs, how many more fit and what holds the number. "Uso
   compartilhado" (the default for the hub's own) keeps memory and processor for the person who works on it and takes

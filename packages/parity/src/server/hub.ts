@@ -820,7 +820,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const mr = /^\/api\/claude-accounts\/(lease|report)$/.exec(path);
     const chatDoor = /^(?:\/m\/[^/]+)?\/api\/chat\/bot$/.test(path);
     // A worker on another machine (#1071): its credential, or its lease's relay token, is checked behind these.
-    const wr = /^\/m\/([^/]+)\/api\/worker\/(join|poll|renew|deliver|leave)$/.exec(path);
+    const wr = /^\/m\/([^/]+)\/api\/worker\/(join|poll|renew|deliver|leave|golden)$/.exec(path);
     const rr = /^\/api\/worker\/relay\/([0-9a-f]{32})(\/.*)$/.exec(path);
     if (!hostOk(req) && !(signIn && (mr || chatDoor || wr || rr))) {
       // `localhost` for `127.0.0.1`, or the LAN address: a page goes to the one address, anything else is refused.

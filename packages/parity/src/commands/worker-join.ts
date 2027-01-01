@@ -26,6 +26,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { localCredentialFile } from "../agent-runtime/hub-lease.mjs";
 import { CREDENTIAL, type DispatchInput, type DispatchResult } from "../hub/dispatch.ts";
+import { goldenStore } from "../hub/golden-copy.ts";
 import { MAX_AGENTS } from "../hub/machines.ts";
 import { type TaskInput, type TaskOutput, runWorkerTask } from "../hub/worker-task.ts";
 import { getPackageVersion } from "../util/version.ts";
@@ -190,6 +191,11 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
     }
     return r;
   };
+  /** Production's recording, once for every task that names it, as long as this worker is joined. */
+  const golden = goldenStore(root, (id, signal) =>
+    // Its own long wait: hundreds of MB through a tunnel. Leaving ends it.
+    post("golden", { worker, golden: id }, signal, 3_600_000),
+  );
   const said = async (r: Response) => {
     const j = (await r.json().catch(() => ({}))) as { error?: unknown };
     return typeof j.error === "string" ? j.error : `HTTP ${r.status}`;
@@ -253,13 +259,18 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
     };
     const timer = setInterval(renew, Math.max(1_000, leaseMs / 4));
     let out: TaskOutput;
+    let copy: Awaited<ReturnType<typeof golden.take>> | undefined;
     try {
+      copy = input.goldenCopy ? await golden.take(input.goldenCopy) : undefined;
+      if (copy && "missing" in copy)
+        log(`worker: no recording for ${input.task.id}: ${copy.missing}`);
       out = await runWorkerTask(raw, {
         root: dir,
         signal: stop.signal,
         say: () => {},
         dispatch: o.dispatch,
         ownAccount,
+        golden: copy && ("at" in copy ? copy.at : copy),
       });
     } catch (e) {
       out = { result: { status: "failed", reason: `worker: ${(e as Error).message}` }, files: {} };
@@ -286,6 +297,7 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
       }
     } finally {
       rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+      if (copy && "at" in copy) copy.release();
     }
   };
 
@@ -361,6 +373,8 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
     if (worker && !stopping.now) await post("leave", { worker }).catch(() => undefined);
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
+    // Read-only inside, so the root's own removal could not take it: removed by the store, as its tasks' folders are.
+    await golden.clear();
     if (made) rmSync(root, { recursive: true, force: true, maxRetries: 3 });
   }
   return code;

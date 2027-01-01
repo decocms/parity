@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { ALL_CHECKS_BY_NAME } from "../checks/index.ts";
 import { type CapabilitiesOff, offOwner } from "../scope/capabilities.ts";
@@ -262,6 +262,9 @@ export function makeRelocator(destDir: string): (path: string) => string {
       taken.add(candidate);
       out = join(destDir, candidate);
       copyFileSync(p, out);
+      // A copy keeps its source's mode, and a joined worker's recording is read-only (`golden-copy.ts`): the run's
+      // own file is its to change and delete.
+      chmodSync(out, statSync(out).mode | 0o200);
     }
     done.set(p, out);
     return out;

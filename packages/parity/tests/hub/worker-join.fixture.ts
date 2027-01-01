@@ -8,10 +8,11 @@
  * worker-own-account.drive.test.ts sets more: `DRIVE_OWN_ACCOUNT` joins with `--own-account`, `DRIVE_MIGRATION` names
  * the migration, `DRIVE_LIMITED` makes every agent end on its account's usage limit. The agent writes, for the test,
  * how it was given its model (`how-<id>-<name>`: a hash of the login it got, never the login), and a usage line.
+ * Every agent writes what it saw of the recording (`saw-<id>-<name>`), for golden-copy.drive.test.ts.
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { joinWorker } from "../../src/commands/worker-join.ts";
 import { emitEvent } from "../../src/events.ts";
@@ -30,6 +31,15 @@ async function agent(i: DispatchInput): Promise<DispatchResult> {
   });
   emitEvent(i.dir, "agent-start", { id: i.id, agent: `parity:${i.agent}` });
   writeFileSync(join(state, `started-${i.id}-${name}`), String(process.pid));
+  // golden-copy.drive.test.ts: which recording its task's `.parity/golden` holds, and whether its brief still names it.
+  const marker = join(i.dir, "golden", "marker.txt");
+  writeFileSync(
+    join(state, `saw-${i.id}-${name}`),
+    JSON.stringify({
+      marker: existsSync(marker) ? readFileSync(marker, "utf8") : null,
+      line: /^golden_dir: /m.test(i.prompt),
+    }),
+  );
   const got = i.credential?.();
   const login = got && "env" in got ? (got.env.CLAUDE_CODE_OAUTH_TOKEN ?? "") : "";
   writeFileSync(
