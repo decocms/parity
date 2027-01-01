@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **"Onde a migração está" says where the migration is.** Its ten bars were the ceiling of fix rounds and read as "3 of 10
+  done". It now shows the big step, each group of pages with how many are ready, what is being done on every page in hand
+  (score, problems solved) and what comes next; with nothing in hand, why, or that no record says. `GET /api/hub` and
+  `RUN_OVERVIEW` carry it as `where`.
 * **The hub works up to three pages side by side.** One page at a time left most of the run's agents idle while a single
   fix went on. The next page now starts while the run has an agent free. The limit of agents holds over every page,
   merges and measurements go one at a time, no merge changes the candidate another page is being read on, and a phase, a

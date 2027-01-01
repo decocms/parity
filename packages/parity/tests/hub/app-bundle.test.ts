@@ -249,6 +249,24 @@ describe("the App in a host", () => {
     }
   }, 60_000);
 
+  it("says where the migration is of a hub with no such field: the pages in hand, and no count", async () => {
+    const loop = {
+      ...{ setup: { done: true, phases: [] }, budget: 10, finished: false, current: null },
+      rounds: [],
+    };
+    const state = { phase: "fix", round: 3, currentPages: ["/", "/shoes"] };
+    const { browser, view } = await open({ ...good, RUN_OVERVIEW: { ...overview, state, loop } });
+    try {
+      await view.getByRole("button", { name: "Rodadas" }).click();
+      await view.getByText(S.where.old).waitFor();
+      expect(await view.getByText("Agora: /, /shoes").count()).toBe(1);
+      await view.getByRole("button", { name: S.where.details }).click();
+      await view.getByRole("button", { name: S.where.hideDetails }).waitFor();
+    } finally {
+      await browser.close();
+    }
+  }, 60_000);
+
   it("leaves when the hub refuses, when the session moved to another organization, and when nothing was ever read", async () => {
     const { browser, page, view, answer } = await open(good);
     try {
