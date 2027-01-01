@@ -1906,10 +1906,7 @@ export function runRoute(state: RunState): RunDecision {
       return {
         kind: "no-gain",
         reason: `rounds ${two.map((x) => `${x.round} (${x.status}${x.gain === null ? "" : `, ${x.gain.toFixed(1)}`})`).join(" and ")} kept nothing: no gain beyond the noise, or one that changed the page`,
-        numbers: {
-          rounds: two.map((x) => x.round).join(","),
-          gains: two.map((x) => (x.gain === null ? "-" : x.gain.toFixed(1))).join(","),
-        },
+        numbers: { rounds: two.map((x) => x.round).join(","), gains: two.map((x) => (x.gain === null ? "-" : x.gain.toFixed(1))).join(",") },
       };
     if (ended.length >= b.rounds)
       return {
