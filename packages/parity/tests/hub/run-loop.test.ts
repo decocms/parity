@@ -1342,10 +1342,7 @@ describe("production's recording beside the setup (#908)", () => {
   it("the template, conventions, workflows and porting run while it records", async () => {
     s = site({ phase: "reconcile" }, ["/"]);
     const out = await run({
-      // Until porting is asked for and told to wait, which is after the setup's last step.
-      steps: setup(() =>
-        routed().some((d) => d.do === "wait" && d.reason.startsWith("porting reads")),
-      ),
+      steps: setup(() => portingAt.length > 0),
       input: (d, o) => loadRunInput(d, { ...o, capacity: () => decideCapacity(ROOMY) }),
     });
     expect(out.decisions.slice(0, 10)).toEqual([
@@ -1390,7 +1387,7 @@ describe("production's recording beside the setup (#908)", () => {
     spans.clear();
     portingAt.length = 0;
     await run({
-      steps: setup(300),
+      steps: setup(() => portingAt.length > 0),
       input: (d, o) => loadRunInput(d, { ...o, capacity: full, joined: () => 1 }),
     });
     expect(portingAt).toHaveLength(1);
