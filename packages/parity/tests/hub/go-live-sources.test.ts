@@ -1,12 +1,16 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { defaultOutput } from "../../src/hub/data.ts";
 import {
   type GoLiveSourcesDeps,
   nextAfterGoLiveSources,
   runGoLiveSources,
 } from "../../src/hub/go-live-sources.ts";
+import { automatedScenarios, readingsDir } from "../../src/hub/measure-now.ts";
 import { answerQuestion, readQuestions } from "../../src/questions.ts";
+import { discoverRuns } from "../../src/storage/fs.ts";
+import { writeScenarioPass } from "../helpers/scenario-pass.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 let tmp: ReturnType<typeof makeTmpDir>;
@@ -94,7 +98,7 @@ const bench = (cand: object[], prod: object[] = cand.map(() => step("home-to-plp
     ],
   });
 
-type Say = { exit: number; out?: string; writes?: () => void };
+type Say = { exit: number; out?: string; writes?: (args: string[]) => void };
 /** Scripted commands, by verb; every call is recorded. */
 function deps(say: Record<string, Say | Say[]>) {
   const called: string[][] = [];
@@ -109,17 +113,23 @@ function deps(say: Record<string, Say | Say[]>) {
             : (args[0] as string);
       const list = say[verb];
       const s = Array.isArray(list) ? (list.shift() ?? { exit: 2 }) : (list ?? { exit: 2 });
-      s.writes?.();
+      s.writes?.(args);
       return { exit: s.exit, out: s.out ?? "" };
     },
   };
   return {
     d,
+    called,
     verbs: () => called.map((a) => (a[0] === "sweep" && a[1] === "regress" ? "regress" : a[0])),
   };
 }
+const scenarioPass =
+  (issues: object[] = [], over?: (c: Record<string, unknown>) => Record<string, unknown>) =>
+  (args: string[]) =>
+    void writeScenarioPass(args, issues, over);
 const CLEAN = {
   drift: { exit: 0, out: drift() },
+  run: { exit: 0, writes: scenarioPass() },
   benchmark: { exit: 0, writes: () => bench([step("home-to-plp", 1000)]) },
   sweep: { exit: 0, writes: () => run({ mode: "sweep", issues: [] }) },
   qa: { exit: 0, out: "{}" },
@@ -133,6 +143,7 @@ describe("the go-live sources", () => {
       ["drift", "clean"],
       ["benchmark", "clean"],
       ["qa-sweep", "clean"],
+      ["scenarios", "clean"],
     ]);
     expect(r.status).toBe("passed");
     expect(nextAfterGoLiveSources(r).do).toBe("advance");
@@ -283,7 +294,7 @@ describe("the go-live sources", () => {
       },
     });
     const c = await runGoLiveSources({ dir }, next.d);
-    expect(next.verbs()).toEqual(["drift", "benchmark", "regress", "qa"]);
+    expect(next.verbs()).toEqual(["drift", "benchmark", "regress", "qa", "run"]);
     expect(c.sources[2]).toMatchObject({ status: "findings", cards: ["spec:cart"] });
     expect(state().queue.find((q: { id: string }) => q.id === "spec:cart")).toMatchObject({
       from: "sweep",
@@ -332,7 +343,7 @@ describe("the go-live sources", () => {
     put("migration.json", { ...state(), round: 5 });
     const x = deps(CLEAN);
     const five = await runGoLiveSources({ dir }, x.d);
-    expect(x.verbs()).toEqual(["drift", "benchmark", "sweep"]);
+    expect(x.verbs()).toEqual(["drift", "benchmark", "sweep", "run"]);
     expect(five.status).toBe("passed");
   });
 
@@ -396,5 +407,100 @@ describe("the go-live sources", () => {
     expect(r.status).toBe("passed");
     expect(state().source.reconciledTo.sha).toBe("bbbbbbb2222222");
     expect(state().source.snapshot).toEqual(SNAPSHOT);
+  });
+});
+
+describe("the go-live scenarios", () => {
+  const scen = (r: Awaited<ReturnType<typeof runGoLiveSources>>) =>
+    r.sources.find((s) => s.source === "scenarios");
+
+  it("runs every automated scenario on live production, into the readings, never into the output", async () => {
+    const x = deps(CLEAN);
+    const r = await runGoLiveSources({ dir }, x.d);
+    const args = x.called.find((a) => a[0] === "run") as string[];
+    const at = (f: string) => args[args.indexOf(f) + 1];
+    expect(at("--scenario")?.split(",")).toEqual(automatedScenarios());
+    expect(automatedScenarios().length).toBeGreaterThan(5);
+    // No milestone: the pages the plan closed. Production from the record, never a recording.
+    expect(at("--pages")).toBe("/,/c");
+    expect(at("--prod")).toBe("https://shop.example.com");
+    expect(args).not.toContain("--golden");
+    expect(at("--output")).toBe(readingsDir(dir));
+    expect(scen(r)).toMatchObject({ status: "clean", found: 0 });
+    // A `parity run` with a verdict in the output would be read as the loop's own measurement.
+    expect(discoverRuns(dir, defaultOutput(dir)).some((d) => d.id.startsWith("sc-"))).toBe(false);
+  });
+
+  it("files a scenario finding on its plan page, and leaves a base check's finding and an inconclusive one alone", async () => {
+    const issues = [
+      {
+        ...{ id: "inapp-arrival:landed-elsewhere:inapp-instagram:/c::mobile", severity: "high" },
+        ...{ category: "functional", check: "inapp-arrival", page: "/c::mobile::inapp-instagram" },
+        summary:
+          'Link aberto em "Link aberto no navegador do Instagram": a prod fica em /c, a candidata vai para /',
+      },
+      // False positives: a finding of a base check in the same report, and a "both sides fail" note.
+      {
+        id: "web-vitals:x",
+        severity: "high",
+        category: "performance",
+        check: "web-vitals-mobile",
+        page: "/c::mobile",
+        summary: "x",
+      },
+      {
+        ...{
+          id: "scenario-page-health:both:slow-3g",
+          severity: "medium",
+          check: "scenario-page-health",
+        },
+        ...{ page: "/::mobile::slow-3g", summary: "both fail", inconclusive: true },
+      },
+    ];
+    const x = deps({ ...CLEAN, run: { exit: 1, writes: scenarioPass(issues) } });
+    const r = await runGoLiveSources({ dir }, x.d);
+    const filed = JSON.parse(
+      readFileSync(join(dir, "qa", "golive-r4-scenarios", "findings.json"), "utf8"),
+    ).issues;
+    expect(filed).toHaveLength(1);
+    expect(filed[0]).toMatchObject({ page: "/c", check: "inapp-arrival" });
+    expect(filed[0].verify).toContain("--scenario inapp-instagram --pages /c");
+    expect(x.called.find((a) => a[0] === "qa")).toContain("scenarios");
+    expect(scen(r)).toMatchObject({ status: "findings", found: 1 });
+    // A card: the next round works it.
+    expect(nextAfterGoLiveSources(r)).toMatchObject({ do: "round", pages: ["/c"] });
+  });
+
+  it("a pass that could not judge a cell holds the go-live, and never reads as clean", async () => {
+    const torn = scenarioPass([], (c) =>
+      c.scenario === "slow-3g" && c.side === "prod"
+        ? { ...c, status: 0, error: "Timeout 120000ms exceeded" }
+        : c,
+    );
+    const r = await runGoLiveSources({ dir }, deps({ ...CLEAN, run: { exit: 0, writes: torn } }).d);
+    expect(scen(r)?.status).toBe("inconclusive");
+    expect(scen(r)?.reason).toContain("/::mobile slow-3g");
+    expect(r.status).toBe("inconclusive");
+    expect(nextAfterGoLiveSources(r).do).toBe("ask");
+  });
+
+  it("a pass that left no report, or one the golden skipped, is inconclusive with why", async () => {
+    const none = await runGoLiveSources(
+      { dir },
+      deps({ ...CLEAN, run: { exit: 2, out: "boom" } }).d,
+    );
+    expect(scen(none)).toMatchObject({ status: "inconclusive" });
+    expect(scen(none)?.reason).toContain("left no report");
+  });
+
+  it("with no candidate recorded, it judges nothing and says so", async () => {
+    put("migration.json", { ...state(), parity: {} });
+    const x = deps(CLEAN);
+    const r = await runGoLiveSources({ dir }, x.d);
+    expect(scen(r)).toMatchObject({
+      status: "inconclusive",
+      reason: "no candidate URL is recorded",
+    });
+    expect(x.verbs()).not.toContain("run");
   });
 });

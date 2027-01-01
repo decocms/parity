@@ -43,6 +43,7 @@ parity scenarios --json
 | `keyboard` | Só teclado (Tab, Enter, Esc) | automated | keyboard only | Tab order, visible focus, focus trapped in a modal and returned on close. |
 | `a11y-tree` | Árvore de acessibilidade (o que um leitor de tela lê) | automated | accessibility tree | Roles, accessible names and states a screen reader announces, prod against cand. |
 | `voiceover` | VoiceOver no iPhone | manual (device) | — | What VoiceOver actually announces and in what order; no emulator reproduces it. |
+| `inapp-instagram-app` | Link aberto dentro do app do Instagram, num celular de verdade | manual (device) | — | The emulated in-app scenarios reproduce the user agent and the tracking params, not the app's webview; only the real app shows its login, popups and hand-off. |
 | `ios-low-power` | Modo Pouca Energia no iPhone | manual (device) | — | iOS throttles timers and video autoplay in Low Power Mode; only a device shows it. |
 <!-- end generated -->
 
@@ -110,5 +111,6 @@ In place: the scenario list, the scenario fields on captures/steps/flows, the pa
 `scenarios` checks. Not yet: `keyboard` and `a11y-tree` are accepted by `--scenario` but have no
 check yet (their captures are judged only by `scenario-page-health`). Also not yet: `--scenario` on `e2e`
 and `sweep` (single-site), and flows (cart, checkout) under a scenario (the pass captures pages).
-The cockpit's **Cenários** screen shows the matrix (see [hub.md](./hub.md#cenários-vscenarios)).
+The hub's **Cenários** screen tests them on demand and shows production and the new site side by side, and the hub
+runs them once before go-live (see [hub.md](./hub.md#cenários-vscenarios)).
 Device-only scenarios live in the QA checklist (above). Next: the keyboard and accessibility-tree checks.

@@ -17,6 +17,7 @@ import { MAX_LIMIT_TRIES, runRoute } from "../../src/hub/run-router.ts";
 import type { Run } from "../../src/hub/target-repo.ts";
 import { answerQuestion, parkQuestion, readQuestions } from "../../src/questions.ts";
 import { site as rig } from "./page-loop.rig.ts";
+import { isScenarioPass, writeScenarioPass } from "../helpers/scenario-pass.ts";
 
 /** The rig's site with the inventory on record: these tests are about the run after it (its own are at the end). */
 const site = (...a: Parameters<typeof rig>) => {
@@ -891,6 +892,7 @@ describe("the whole run", () => {
           ],
         });
       } else if (verb === "sweep") report({ mode: "sweep", issues: [] });
+      else if (isScenarioPass(args)) writeScenarioPass(args);
       else if (verb === "vitals") report({}, { "vitals.json": { opportunities: [] } });
       else if (verb === "readiness")
         return {

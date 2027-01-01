@@ -2,9 +2,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type CapacityInputs, decideCapacity } from "../../src/commands/capacity.ts";
+import { SCENARIOS } from "../../src/engine/scenarios.ts";
 import { defaultOutput, readEvents } from "../../src/hub/data.ts";
 import {
   type MeasureAsk,
+  askedScenarios,
+  candidateCommit,
   measureArgs,
   measureNow,
   measureRefusal,
@@ -12,6 +15,7 @@ import {
   pagesOf,
   readingRun,
   readingsDir,
+  scenarioArgs,
 } from "../../src/hub/measure-now.ts";
 import { planStep } from "../../src/hub/page-loop-steps.ts";
 import { loadRouterInput } from "../../src/hub/router-input.ts";
@@ -480,6 +484,188 @@ describe("measure now: the hub's gate", () => {
       const shot = Buffer.from("shot").toString("base64");
       expect(await r.text()).toBe(`<img class="x" src="data:image/png;base64,${shot}">${outside}`);
       expect((await get("..%2F..%2F..%2Fmigration.json")).status).toBe(404);
+    } finally {
+      await h.close();
+    }
+  });
+});
+
+describe("measure now: scenarios", () => {
+  it("is a scenario pass on live production, both URLs from the record, at most five pages", () => {
+    put("golden/context.json", {});
+    put("migration.json", { ...STATE, golden: { pages: ["/", "/p"] } });
+    const args = measureArgs(
+      dir,
+      "scenarios",
+      ["/", "/p"],
+      ["inapp-instagram", "slow-3g"],
+    ) as string[];
+    const at = (f: string) => args[args.indexOf(f) + 1];
+    expect(args.slice(0, 1)).toEqual(["run"]);
+    expect(at("--only")).toBe("scenarios");
+    expect(at("--scenario")).toBe("inapp-instagram,slow-3g");
+    expect(at("--pages")).toBe("/,/p");
+    // A golden run skips the scenario pass: production is loaded live even when the recording holds the pages.
+    expect(args).not.toContain("--golden");
+    expect(at("--prod")).toBe("https://shop.example.com");
+    expect(at("--cand")).toBe("https://cand.example.com");
+    expect(at("--output")).toBe(readingsDir(dir));
+    expect(at("--llm")).toBe("none");
+    const seven = ["/a", "/b", "/c", "/d", "/e", "/f", "/g"];
+    const cut = scenarioArgs(STATE, undefined, seven, ["slow-3g"], "/o") as string[];
+    expect(cut[cut.indexOf("--pages") + 1]?.split(",")).toHaveLength(5);
+    expect(scenarioArgs(STATE, undefined, ["/"], [], "/o")).toMatchObject({
+      refused: expect.any(String),
+    });
+    expect(
+      scenarioArgs({ ...STATE, parity: {} }, undefined, ["/"], ["slow-3g"], "/o"),
+    ).toMatchObject({
+      refused: expect.stringContaining("candidata"),
+    });
+  });
+
+  it("checks ids against the registry: none is every automated one; unknown and device-only are refused", () => {
+    const all = askedScenarios(undefined) as string[];
+    expect(all.length).toBeGreaterThan(5);
+    expect(all).toEqual(SCENARIOS.filter((s) => !s.manualOnly).map((s) => s.id));
+    expect(askedScenarios([])).toEqual(all);
+    expect(askedScenarios(["inapp-whatsapp"])).toEqual(["inapp-whatsapp"]);
+    expect(askedScenarios(["nope"])).toMatchObject({
+      refused: expect.stringContaining("unknown scenario"),
+    });
+    expect(askedScenarios(["voiceover"])).toMatchObject({
+      refused: expect.stringContaining("real device"),
+    });
+    expect(askedScenarios(["inapp-instagram-app"])).toMatchObject({
+      refused: expect.stringContaining("real device"),
+    });
+    expect(askedScenarios("slow-3g")).toMatchObject({ refused: expect.any(String) });
+  });
+
+  it("reads the captures, not the verdict: a lone scenario is measured; none readable is inconclusive", async () => {
+    const pass = (captures: object[]) => ({
+      ...report(iso(9), "inconclusive", 0),
+      scenarioRun: { requested: ["slow-3g"], captures },
+    });
+    const args = measureArgs(dir, "scenarios", ["/"], ["slow-3g"]) as string[];
+    const cap = (side: string, o = {}) => ({
+      scenario: "slow-3g",
+      key: "/::mobile::slow-3g",
+      side,
+      status: 200,
+      ...o,
+    });
+    const ok = await measureNow(
+      dir,
+      ask({ kind: "scenarios" }),
+      args,
+      fake(pass([cap("prod"), cap("cand")])),
+      new AbortController().signal,
+    );
+    expect(ok).toMatchObject({ outcome: "measured", runId: "run-new" });
+    expect(ok.score).toBeUndefined();
+    tmp.cleanup();
+    mkdirSync(dir, { recursive: true });
+    put("migration-plan.json", PLAN);
+    put("migration.json", STATE);
+    const torn = await measureNow(
+      dir,
+      ask({ kind: "scenarios", id: "m-2" }),
+      args,
+      fake(pass([cap("prod", { status: 0, error: "Timeout" })])),
+      new AbortController().signal,
+    );
+    expect(torn).toMatchObject({ outcome: "inconclusive", reason: "no capture was readable" });
+  });
+
+  it("knows the candidate's commit only from a preview the hub started on that address", () => {
+    expect(candidateCommit(dir)).toBeUndefined();
+    put("previews.json", {
+      previews: [
+        {
+          key: "branch:x",
+          kind: "branch",
+          sha: "abc1234def",
+          port: 1,
+          url: "https://other.example.com",
+          cwd: "/",
+          log: "",
+          at: iso(0),
+        },
+        {
+          key: "branch:y",
+          kind: "branch",
+          sha: "0123456789",
+          port: 2,
+          url: "https://cand.example.com/",
+          cwd: "/",
+          log: "",
+          at: iso(0),
+        },
+      ],
+    });
+    expect(candidateCommit(dir)).toBe("0123456789");
+  });
+
+  it("the hub's gate: admin only, ids from the registry, a held page refused, the URLs never from the body", async () => {
+    const h = await startHub({
+      port: 0,
+      token: "hub-token",
+      uiDir: "",
+      adminToken: "admin-token",
+      migrations: [{ id: "alpha", dir }],
+      settingsFile: join(tmp.path, "hub-settings.json"),
+    });
+    const post = (body: unknown, admin?: string) =>
+      fetch(`${h.url}/api/measure-now`, {
+        method: "POST",
+        headers: {
+          authorization: "Bearer hub-token",
+          "content-type": "application/json",
+          ...(admin ? { "x-parity-admin": admin } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+    try {
+      expect((await post({ kind: "scenarios", scope: "milestone" })).status).toBe(403);
+      const unknown = await post(
+        { kind: "scenarios", scope: "milestone", scenarios: ["nope"] },
+        "admin-token",
+      );
+      expect(unknown.status).toBe(400);
+      expect((await unknown.json()).error).toMatch(/unknown scenario/);
+      const device = await post(
+        { kind: "scenarios", scope: "milestone", scenarios: ["voiceover"] },
+        "admin-token",
+      );
+      expect(device.status).toBe(400);
+      expect((await device.json()).error).toMatch(/real device/);
+      // Valid ids (or none: every automated one) reach the lease check, and a page its loop holds is refused.
+      put("migration-plan.json", {
+        ...PLAN,
+        pages: [
+          {
+            ...PLAN.pages[0],
+            claim: { token: "t", by: "hub-loop", heartbeatAt: new Date().toISOString() },
+          },
+          PLAN.pages[1],
+        ],
+      });
+      for (const scenarios of [undefined, ["inapp-instagram"]]) {
+        const held = await post(
+          {
+            kind: "scenarios",
+            scope: "milestone",
+            scenarios,
+            prod: "https://evil.example.net",
+            cand: "https://evil.example.net",
+          },
+          "admin-token",
+        );
+        expect(held.status).toBe(409);
+        expect((await held.json()).error).toMatch(/hub-loop/);
+      }
+      expect(readEvents(dir)).toHaveLength(0);
     } finally {
       await h.close();
     }

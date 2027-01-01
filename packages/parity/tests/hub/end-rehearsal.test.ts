@@ -28,6 +28,7 @@ import type { Run } from "../../src/hub/target-repo.ts";
 import { localWorker } from "../../src/hub/worker.ts";
 import { loadPlan, savePlan, setComponentVerified } from "../../src/migrate/plan.ts";
 import { type Question, answerQuestion, readQuestions } from "../../src/questions.ts";
+import { isScenarioPass, writeScenarioPass } from "../helpers/scenario-pass.ts";
 import { INIT, failure, fakeSdk, git, rig, success } from "./dispatch.rig.ts";
 import { LOGIC, roomyInput } from "./page-loop.rig.ts";
 
@@ -172,6 +173,11 @@ const parity: PageLoopDeps["parity"] = async (args) => {
       : args[0];
   switch (verb) {
     case "run": {
+      // The go-live's scenario pass: every cell captured and judged, nothing found.
+      if (isScenarioPass(args)) {
+        writeScenarioPass(args);
+        return { exit: 0, out: "" };
+      }
       const pages = after(args, "--pages").split(",") as Page[];
       const flows = after(args, "--flows").split(",");
       const closing = flows[0] !== "none";

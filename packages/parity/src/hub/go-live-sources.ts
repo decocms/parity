@@ -1,6 +1,7 @@
 /**
  * The finding sources that run before go-live (#965 g), as steps the run loop calls: source drift, the
- * benchmark and the QA sweep. They replace "Source: benchmark", "Source: qa-sweep" and "Source: source-drift"
+ * benchmark, the QA sweep and the automated scenarios (a scenario pass on the milestone's pages). The first three
+ * replace "Source: benchmark", "Source: qa-sweep" and "Source: source-drift"
  * of `skills/migration-orchestrator/phases/parity.md` (with `phases/source-drift.md`) that an LLM ran in a chat.
  *
  * What holds, as in the round's verification (`round-verify.ts`):
@@ -27,14 +28,16 @@ import { emitEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { type MigrationPlan, loadPlan, key as nameKey } from "../migrate/plan.ts";
 import { parkQuestion, readQuestions } from "../questions.ts";
-import { discoverRuns } from "../storage/fs.ts";
+import { discoverRuns, listRuns } from "../storage/fs.ts";
 import type { Issue } from "../types/schema.ts";
 import { defaultOutput, readEvents, readJson } from "./data.ts";
+import { automatedScenarios, pagesOf, readingsDir, scenarioArgs } from "./measure-now.ts";
 import { type Json, addCards, patchState } from "./page-loop-record.ts";
 import { candidateOf } from "./page-loop-steps.ts";
 import type { PageLoopDeps } from "./page-loop.ts";
+import { SCENARIO_CHECKS, scenarioMatrix } from "./scenarios.ts";
 
-export type GoLiveSource = "drift" | "benchmark" | "qa-sweep";
+export type GoLiveSource = "drift" | "benchmark" | "qa-sweep" | "scenarios";
 type Said = { what: string; reason: string };
 
 export interface SourceReading {
@@ -299,6 +302,81 @@ export async function runGoLiveSources(
       return reading("qa-sweep", {
         ...{ status: issues.length ? "findings" : "clean", found: issues.length, ref },
         ...{ cards: filed.cards, cardPages: filed.cardPages, unfiled },
+      });
+    },
+
+    // ---- the automated scenarios, once per round, on the pages the migration closed ---------------------------
+    scenarios: async () => {
+      if (!prod || !cand)
+        return reading("scenarios", {
+          reason: `no ${prod ? "candidate" : "production"} URL is recorded`,
+        });
+      // The milestone's pages, as "Testar agora" takes them; with no milestone, the pages the plan closed.
+      const ms = pagesOf(dir, "milestone");
+      const pages = Array.isArray(ms)
+        ? ms
+        : (plan?.pages ?? []).filter((p) => p.status === "done").map((p) => p.path);
+      const ids = automatedScenarios();
+      // Into `readings/`, as a reading asked by hand: it is a `parity run` with a verdict, and in the output the score
+      // of record and round-verify's "newest run" would take it for the loop's own measurement.
+      const out = readingsDir(dir);
+      const args = scenarioArgs(state, plan?.url, pages, ids, out);
+      if (!Array.isArray(args))
+        return reading("scenarios", { reason: `nothing to test: ${args.refused}` });
+      const before = new Set(listRuns(out).map((x) => x.id));
+      const r = await deps.parity(args, signal);
+      const run = listRuns(out).find((x) => !before.has(x.id));
+      const report = run && readJson<Json>(run.reportPath);
+      if (!run || !report?.scenarioRun)
+        return reading("scenarios", {
+          ...(run ? { ref: run.id } : {}),
+          reason: `the scenario pass left no report (exit ${r.exit}): ${tail(r)}`,
+        });
+      if (report.scenarioRun.skippedReason)
+        return reading("scenarios", {
+          ref: run.id,
+          reason: `scenarios skipped: ${report.scenarioRun.skippedReason}`,
+        });
+      // What could not be judged comes from the same cells the Cenários screen draws: one rule, one reading.
+      const m = scenarioMatrix(dir, output, run.id);
+      const unjudged = m.pages.flatMap((p) =>
+        m.scenarios.flatMap((x) => {
+          const c = m.cells[p]?.[x.id];
+          return c && (c.state === "inconclusive" || c.state === "not-measured")
+            ? [`${p} ${x.id}`]
+            : [];
+        }),
+      );
+      if (!m.pages.length) unjudged.push("no page was captured");
+      const issues: Issue[] = [];
+      const unfiled: Said[] = [];
+      for (const i of (report.issues ?? []) as Issue[]) {
+        if (!SCENARIO_CHECKS.has(i.check ?? "") || i.inconclusive || i.accepted) continue;
+        // `/p/x::mobile::slow-3g`: the page, then the viewport and the scenario.
+        const [path, , scenario] = String(i.page ?? "").split("::");
+        const page = onPlan(plan, path);
+        if (!page) {
+          unfiled.push({ what: i.id, reason: `on no plan page (${i.page ?? "no page"})` });
+          continue;
+        }
+        issues.push({
+          ...i,
+          page,
+          verify:
+            i.verify ??
+            `parity run --prod ${prod} --cand ${cand} --only scenarios --scenario ${scenario} --pages ${path}`,
+        });
+      }
+      if (unjudged.length && !issues.length && !unfiled.length)
+        return reading("scenarios", { ref: run.id, reason: `not judged: ${unjudged.join(", ")}` });
+      const filed = issues.length ? await file("scenarios", issues) : { cards: [], cardPages: [] };
+      if ("reason" in filed)
+        return reading("scenarios", { ref: run.id, reason: filed.reason, unfiled });
+      const found = issues.length + unfiled.length;
+      return reading("scenarios", {
+        ...{ status: found ? "findings" : "clean", found, ref: run.id },
+        ...{ cards: filed.cards, cardPages: filed.cardPages, unfiled },
+        ...(unjudged.length ? { reason: `not judged: ${unjudged.join(", ")}` } : {}),
       });
     },
   };

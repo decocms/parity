@@ -162,6 +162,15 @@ export const SCENARIOS: readonly Scenario[] = [
     manualOnly: true,
   },
   {
+    // The `inapp-*` presets above carry the app's user agent and arrival params, not its webview: the app's own
+    // cookie jar, popup and login handling, the "open in browser" hand-off. Those exist only inside the real app.
+    id: "inapp-instagram-app",
+    label: "Link aberto dentro do app do Instagram, num celular de verdade",
+    kind: "in-app",
+    why: "The emulated in-app scenarios reproduce the user agent and the tracking params, not the app's webview; only the real app shows its login, popups and hand-off.",
+    manualOnly: true,
+  },
+  {
     id: "ios-low-power",
     label: "Modo Pouca Energia no iPhone",
     kind: "power",
@@ -169,6 +178,12 @@ export const SCENARIOS: readonly Scenario[] = [
     manualOnly: true,
   },
 ];
+
+/**
+ * Pages a scenario pass visits. Bounded: every page costs scenarios × viewports × 2 loads. Here, not in the pass,
+ * so the hub can say the bound without loading a browser module.
+ */
+export const SCENARIO_MAX_PAGES = 5;
 
 const BY_ID = new Map(SCENARIOS.map((s) => [s.id, s]));
 
