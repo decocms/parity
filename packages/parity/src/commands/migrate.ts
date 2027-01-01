@@ -741,6 +741,13 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
 /** Global cap on content images downloaded across all captured pages. */
 const CONTENT_IMAGE_BUDGET = 200;
 
+/**
+ * Pages open at once, the one being cut included. On a real store a page took 35 s, 30 of them waiting for it to
+ * load and settle, so three are enough to keep the cut busy.
+ * ponytail: a constant; size it by `parity capacity` if three tabs are ever too many for a machine.
+ */
+const PAGES_AHEAD = 3;
+
 interface PartialCapture {
   key: string;
   pages: MigratedPage[];
@@ -833,8 +840,8 @@ async function capturePages(
   }
   const held = new Set(pages.map((p) => p.path));
 
-  for (const target of resolvedPages) {
-    if (held.has(target.path)) continue;
+  /** Open the page, wait for it and name its sections: nine tenths of a page's time, nearly all of it waiting. */
+  const prepare = async (target: ResolvedPage) => {
     const ctx = await newContext(browser, { viewport, keepMotion: true, ...cfg.auth });
     const page = await ctx.newPage();
     const fetchImage: FetchBytesOrReason = async (url) => {
@@ -851,10 +858,10 @@ async function capturePages(
         return { error: String((e as Error).message ?? e).split("\n")[0]! };
       }
     };
-    const pageComponents: MigratedComponent[] = [];
-    // Everything captured on THIS page, globals included (they are captured on
-    // the first page they appear on, so that is where their variants come from).
-    const capturedHere: { migrated: MigratedComponent; componentDir: string }[] = [];
+    const close = async () => {
+      await page.close().catch(() => undefined);
+      await ctx.close().catch(() => undefined);
+    };
     let deferral: DeferralReport | undefined;
     try {
       // Before the first byte, so sections the page's own loader swaps in early are labelled too.
@@ -866,7 +873,8 @@ async function capturePages(
         // One page of the list that does not load must not cost the others; it is said, and is no row of the plan.
         lastFailure = (e as Error).message.split("\n")[0];
         console.warn(chalk.yellow(`  ⚠ ${target.path}: did not load, NOT captured (${lastFailure})`));
-        continue;
+        await close();
+        return null;
       }
       await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
       // Deferred sections are resolved BEFORE anything is inventoried: an
@@ -889,7 +897,36 @@ async function capturePages(
         );
       }
 
-      let detected = await detectComponents(page, { llm: cfg.llm });
+      const detected = await detectComponents(page, { llm: cfg.llm });
+      return { page, close, fetchImage, response, deferral, detected };
+    } catch (e) {
+      await close();
+      throw e;
+    }
+  };
+
+  // The next pages are prepared while this one is cut. The cut itself stays one page at a time and in the list's
+  // order: a component's folder is its position, and a global is taken from the first page that has it.
+  const todo = resolvedPages.filter((p) => !held.has(p.path));
+  const ready: Array<Promise<{ of: Awaited<ReturnType<typeof prepare>> } | { error: unknown }>> = [];
+  for (const [i, target] of todo.entries()) {
+    while (ready.length < Math.min(i + PAGES_AHEAD, todo.length))
+      ready.push(
+        prepare(todo[ready.length]!).then(
+          (of) => ({ of }),
+          (error) => ({ error }),
+        ),
+      );
+    const got = await ready[i]!;
+    if ("error" in got) throw got.error;
+    if (!got.of) continue;
+    const { page, close, fetchImage, response, deferral } = got.of;
+    let detected = got.of.detected;
+    const pageComponents: MigratedComponent[] = [];
+    // Everything captured on THIS page, globals included (they are captured on
+    // the first page they appear on, so that is where their variants come from).
+    const capturedHere: { migrated: MigratedComponent; componentDir: string }[] = [];
+    try {
       const inChrome = await menusInChrome(page, detected, seenGlobalRoles);
       detected = detected.filter((c) => !inChrome.has(c.selector));
       if (cfg.allowlist) detected = detected.filter((c) => matchesAllowlist(c.role, cfg.allowlist!));
@@ -998,8 +1035,7 @@ async function capturePages(
         }
       }
     } finally {
-      await page.close().catch(() => undefined);
-      await ctx.close().catch(() => undefined);
+      await close();
     }
     if (cfg.extraViewports.length && capturedHere.length) {
       await captureViewportVariants(
