@@ -4,6 +4,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { type CapacityReport, capacityExitCode } from "../commands/capacity.ts";
 import { loadMilestones } from "../commands/milestones.ts";
 import { openHalts } from "../halts.ts";
 import { normPath } from "../migrate/coverage.ts";
@@ -20,6 +21,7 @@ import { lastPerfOptimization, perfOptEnds } from "./go-live-perf.ts";
 import { driftNowOf } from "./drift-now.ts";
 import { type GoLiveSourcesRecord, nextAfterGoLiveSources } from "./go-live-sources.ts";
 import type { Json } from "./page-loop-record.ts";
+import { machineCapacity } from "./milestones.ts";
 import { OPTIMIZE_VIEWPORTS, lastBaseline, optimizeBudget } from "./optimize.ts";
 import { AGENT_LIMITS, candidateOf } from "./page-loop-steps.ts";
 import { lastHunt } from "./round-hunt.ts";
@@ -54,7 +56,13 @@ const ENDS = new Set(["stop", "waiting", "paused", "stuck", "failed"]);
 /** Throws when migration.json cannot be read: an unreadable state is not an empty one. */
 export function loadRunInput(
   dirIn: string,
-  o: { now: number; self?: string; running?: RunState["running"] },
+  o: {
+    now: number;
+    self?: string;
+    running?: RunState["running"];
+    /** The machine's capacity now; tests hand one in. */
+    capacity?: () => CapacityReport;
+  },
 ): RunState {
   const dir = resolve(dirIn);
   // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
@@ -167,6 +175,17 @@ export function loadRunInput(
     steps,
     slices: slicesOf(events),
     running: o.running ?? [],
+    stepStarts: Object.fromEntries(
+      events
+        .filter((e) => e.type === "run-step-start" && typeof e.step === "string")
+        .map((e) => [e.step, Date.parse(e.ts)] as const)
+        .filter(([, at]) => Number.isFinite(at)),
+    ),
+    // Read only while the recording runs: it is asked before a heavy step starts beside it, and the reading counts
+    // the recording's browsers already, as memory in use.
+    ...(o.running?.includes("golden")
+      ? { room: roomOf((o.capacity ?? (() => machineCapacity(dir, state.budget?.maxParallel)))()) }
+      : {}),
     porting,
     kind: typeof state.kind === "string" && state.kind ? state.kind : null,
     round,
@@ -200,6 +219,18 @@ export function loadRunInput(
     inherited: inheritedOf(events, readQuestions(dir)),
     goLive: goLiveOf(events, round, state),
     ...(state.kind === "optimize" ? { optimize: optimizeOf(events, state) } : {}),
+  };
+}
+
+/** Room for one more heavy process: an input that could not be read is never room (`capacityExitCode` 2). */
+function roomOf(c: CapacityReport): NonNullable<RunState["room"]> {
+  const code = capacityExitCode(c);
+  return {
+    ok: code === 0,
+    why:
+      code === 2
+        ? `the machine's ${c.unknown.join(", ")} could not be read`
+        : `${c.slots} slot(s), limited by ${c.limitedBy}`,
   };
 }
 

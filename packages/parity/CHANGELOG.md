@@ -78,6 +78,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   changed its file, else "not known". `--drafts` writes a scrubbed draft lesson per group for a person. Read-only, no model call.
   See docs/lessons.md.
 
+### Changed
+
+* **Production is recorded beside the rest of the setup (#908).** The recording (`golden`), 20 minutes or more on a
+  large store, no longer holds up the template, the conventions, the workflows, the transpiler and the scaffold: none
+  of them reads it, and porting, the green build and everything after still wait for its end. The transpiler's install
+  and the scaffold's build start beside it only when the machine has room, else after it, and say so. See "Production,
+  recorded once" in docs/hub.md.
+
 ### Fixed
 
 * **Time in a run-loop step is work.** "Custo e tempo" and `parity time` read a plan that captured routes for 30
