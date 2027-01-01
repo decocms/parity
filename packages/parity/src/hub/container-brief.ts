@@ -76,18 +76,22 @@ const onThisMachine = (p: string) =>
 export const withoutHubPaths = (text: string) =>
   text.replace(HUB_PATH, (p) => (onThisMachine(p) ? "<hub path>" : p));
 
-/** The brief and what goes with it, or why it cannot go to a container. */
+/**
+ * The brief and what goes with it, or why it cannot go to a container. `maxGolden`: the recording's cap, for a task
+ * that carries it; a joined worker keeps its own copy (`golden-copy.ts`), and its task carries none.
+ */
 export function shipBrief(
   brief: string,
   agent: string,
   dirIn: string,
+  maxGolden = MAX_GOLDEN,
 ): Shipment | { refused: string } {
   const dir = resolve(dirIn);
   const recording = join(dir, GOLDEN_AT);
   // The run records every page of the plan, which can pass what a container is sent: its agent then reads production
   // itself (`prod_url`), where a refusal would stop every agent of the migration.
   const prompt =
-    existsSync(recording) && sizeOf(recording) > MAX_GOLDEN
+    existsSync(recording) && maxGolden < Number.POSITIVE_INFINITY && sizeOf(recording) > maxGolden
       ? brief.replace(/^golden_dir: .*\n?/m, "")
       : brief;
   const state = readJson<{ source?: { repo?: unknown; snapshot?: { sha?: unknown } } }>(
@@ -172,8 +176,8 @@ export function shipBrief(
     }
     files[join(r.at, relative(r.hub, path))] = bytes.toString("base64");
   }
-  if (golden && sizeOf(recording) > MAX_GOLDEN)
-    return { refused: `the golden recording (${recording}) is over ${MAX_GOLDEN >> 20} MB` };
+  if (golden && maxGolden < Number.POSITIVE_INFINITY && sizeOf(recording) > maxGolden)
+    return { refused: `the golden recording (${recording}) is over ${maxGolden >> 20} MB` };
   if (source && !(repo && typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha)))
     return {
       refused:

@@ -1,4 +1,12 @@
-import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runAllChecks } from "../../src/checks/index.ts";
@@ -238,6 +246,33 @@ describe("save → load", () => {
     expect(JSON.parse(JSON.stringify(got))).toEqual(
       JSON.parse(JSON.stringify({ ...expected, outDir: undefined })),
     );
+  });
+
+  it("stores byte-equal images once, under every name, and keeps each visualProbes key its own", () => {
+    const src = tmp();
+    const dir = join(tmp(), "rec");
+    const ctx = build(src);
+    // One image unlike the others: it keeps a file of its own.
+    const other = ctx.candPages.find((p) => p.url.endsWith("/b")) as (typeof ctx.candPages)[number];
+    writeFileSync(other.screenshotPath, Buffer.concat([PNG, Buffer.from("other")]));
+    saveCheckContext(dir, ctx, META);
+    saveFetchLog(dir, { formatVersion: 1, entries: [] });
+    const { ctx: back } = loadCheckContext(dir);
+    const shots = [...back.prodPages, ...back.candPages].map((p) => p.screenshotPath);
+    expect(shots).toHaveLength(4);
+    expect(new Set(shots).size).toBe(4);
+    const keys = [...(back.visualProbes?.keys() ?? [])];
+    expect(keys).toHaveLength(2);
+    expect(new Set(keys).size).toBe(2);
+    const inode = (p: string) => statSync(p).ino;
+    const unlike = back.candPages.find((p) => p.url.endsWith("/b"))?.screenshotPath as string;
+    const equal = shots.filter((p) => p !== unlike);
+    expect(equal).toHaveLength(3);
+    expect(new Set(equal.map(inode)).size).toBe(1);
+    expect(statSync(equal[0] as string).nlink).toBeGreaterThanOrEqual(3);
+    expect(inode(unlike)).not.toBe(inode(equal[0] as string));
+    expect(readFileSync(unlike).toString()).toMatch(/other$/);
+    for (const p of equal) expect(readFileSync(p)).toEqual(PNG);
   });
 
   it("keeps checkNames present vs absent distinct", () => {

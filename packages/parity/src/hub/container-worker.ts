@@ -34,6 +34,7 @@ import { readJson } from "./data.ts";
 import { alive, claimLock, newRec, releaseLock, startOf } from "./dir-lock.ts";
 import { git, remoteDefault, targetBranch } from "./dispatch-git.ts";
 import { loadAgent } from "./dispatch.ts";
+import { goldenId } from "./golden-copy.ts";
 import {
   ANTHROPIC_API,
   type GrantLimits,
@@ -484,11 +485,19 @@ export async function taskInput(
   if (key && "error" in key) throw new Error(key.error);
   const limits = grantLimits(t.job);
   // Before any credential is read: a brief the container cannot follow is refused, not sent half-blind.
-  const ship = shipBrief(t.job.prompt, t.job.agent, dir);
+  // A joined worker fetches the recording itself, once, by its identity (`golden-copy.ts`): no cap, no tar here.
+  const ship = shipBrief(
+    t.job.prompt,
+    t.job.agent,
+    dir,
+    joined ? Number.POSITIVE_INFINITY : undefined,
+  );
   if ("refused" in ship) throw new Error(`not sent to a container: ${ship.refused}`);
-  const golden = ship.golden
-    ? await bytesOf("tar", ["-c", "-C", join(dir, GOLDEN_AT), "."])
-    : undefined;
+  const goldenCopy = joined && ship.golden ? (goldenId(dir) ?? undefined) : undefined;
+  const golden =
+    ship.golden && !joined
+      ? await bytesOf("tar", ["-c", "-C", join(dir, GOLDEN_AT), "."])
+      : undefined;
   const tools = o.tools?.(t.job.agent);
   if (tools && "error" in tools) throw new Error(tools.error);
   // `gate-baseline.json` (`BASELINE_FILE` of commands/gate.ts, which this module does not load) though no brief
@@ -529,6 +538,7 @@ export async function taskInput(
       ship: ship.files,
       back: ship.back,
       golden: golden?.length,
+      ...(goldenCopy ? { goldenCopy } : {}),
       source: ship.source?.sha,
       ...(ownAccount ? { ownAccount: true as const } : {}),
     },

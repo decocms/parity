@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A joined computer keeps one copy of production's recording.** A joined worker used to get the recording inside
+  each task, held in memory on both ends and capped at 512 MB: a large store's recording passed it, and the agents on
+  that computer read live production instead, which changes between two reads. The worker now downloads the recording
+  once, when the hub's is another one, through a new door (`POST /m/<id>/api/worker/golden`) that streams it from disk,
+  and gives each task a read-only view of its copy. A download that was cut is never used; a task without the
+  recording reads live production as before, and `worker-golden-missing` says so in the migration's log. The copy goes
+  when the worker leaves. Byte-equal images of one recording are stored once (hard links). Containers on the hub's
+  own machine are unchanged. See "Workers that join" in docs/hub.md.
 * **A question the run asks reads like a person wrote it.** The hub says what stopped (the step by its screen name),
   why in one sentence, what to do or that it is nothing of yours, and each answer by what it does ("Tentar de novo",
   "Parar a migração", which asks to confirm); one click answers a fixed option. A cause that is parity's own (out of

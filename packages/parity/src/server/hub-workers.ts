@@ -6,9 +6,10 @@
  *   POST /m/<migration>/api/worker/renew    { worker, lease }    -> 200 | 410 (the lease ended: stop)
  *   POST /m/<migration>/api/worker/deliver  { worker, lease, output } -> 200 | 409 (a late answer: refused)
  *   POST /m/<migration>/api/worker/leave    { worker }           -> 200
+ *   POST /m/<migration>/api/worker/golden   { worker, golden }   -> production's recording, a tar streamed from disk
  *   *    /api/worker/relay/<lease>/v1/...   the model relay of one lease, for the agent it runs
  *
- * Each of the first five takes a machine credential (`Authorization: Bearer pmt_…`) whose organization is the
+ * Each of the first six takes a machine credential (`Authorization: Bearer pmt_…`) whose organization is the
  * migration's. A credential that is missing, wrong, revoked, expired or another organization's, and a migration that
  * does not exist, get the same 401 bytes: nothing says the migration is there. Every body has a cap, read as it
  * arrives. The relay's door takes no machine credential: its lease is 128 random bits, and the relay checks its own
@@ -16,6 +17,8 @@
  */
 import { type IncomingMessage, type ServerResponse, request } from "node:http";
 import type { CapacityInputs } from "../commands/capacity.ts";
+import { emitEvent } from "../events.ts";
+import { sendGolden } from "../hub/golden-copy.ts";
 import {
   DELIVER_BODY,
   JOIN_BODY,
@@ -161,8 +164,12 @@ export function workerDoor(o: WorkerDoorOptions) {
       const r = await o.board.deliver(machine.id, worker, lease, out, mig.dir);
       return sendJson(res, r.accepted ? 200 : 409, r);
     }
-    // A worker of another migration, or one the hub forgot (a restart): it joins again.
-    if (!worker || !o.board.view(mig.dir).workers.some((w) => w.id === worker))
+    // A worker of another migration, or one the hub forgot (a restart): it joins again. Its machine too: an id is
+    // not a secret the recording may be had for.
+    if (
+      !worker ||
+      !o.board.view(mig.dir).workers.some((w) => w.id === worker && w.machine === machine.id)
+    )
       return sendJson(res, 410, {
         gone: true,
         error: "this worker is not joined to this migration: join again",
@@ -202,6 +209,10 @@ export function workerDoor(o: WorkerDoorOptions) {
         return sendJson(res, 410, { gone: true, error: "this lease has ended: stop the task" });
       return sendJson(res, 200, { ok: true });
     }
+    if (op === "golden")
+      return sendGolden(mig.dir, b.golden, res, (e) =>
+        emitEvent(mig.dir, "worker-golden-sent", { worker: `joined-${worker}`, ...e }),
+      );
     if (op === "leave") {
       o.board.leave(machine.id, worker);
       return sendJson(res, 200, { ok: true });
