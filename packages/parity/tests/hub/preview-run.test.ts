@@ -132,7 +132,12 @@ if (cmd === "build") {
 const port = Number(a[a.indexOf("--port") + 1]);
 const host = a[a.indexOf("--hostname") + 1];
 if (fs.existsSync("NEVER")) setInterval(() => {}, 1000);
-else require("node:http").createServer((q, r) => r.end(fs.readFileSync("VERSION", "utf8"))).listen(port, host);
+else {
+  // Slow after its first answer: up, and behind on a loaded machine.
+  let n = 0;
+  const slow = fs.existsSync("SLOW");
+  require("node:http").createServer((q, r) => setTimeout(() => r.end(fs.readFileSync("VERSION", "utf8")), slow && n++ ? 4000 : 0)).listen(port, host);
+}
 `;
 const hasNpm = (() => {
   try {
@@ -336,6 +341,24 @@ describe.skipIf(!hasNpm)("a preview of one commit", () => {
     other("branch");
     // It went as far as the build, which this commit breaks.
     expect(await full()).toMatchObject({ failed: expect.any(String) });
+  }, 90_000);
+
+  it("a preview that runs is refreshed on a full machine, and one that is slow to answer is not built again", async () => {
+    const first = await ensure(commit({ SLOW: "1" }));
+    if (!("url" in first)) throw new Error(JSON.stringify(first));
+    const mine = readPreviews(dir)[0];
+    const other = { key: "other", kind: "task", pid: 1, cwd: join(dir, "nowhere") };
+    writeFileSync(join(dir, "previews.json"), JSON.stringify({ previews: [mine, other] }));
+    const full = (sha: string) =>
+      ensurePreview(dir, { ...{ key, kind: "task", sha, repoDir: repo, admits: () => false } });
+    expect(await full(first.sha)).toMatchObject({ url: first.url, reused: true });
+    expect(readPreviews(dir).find((p) => p.key === key)?.pid).toBe(mine?.pid);
+    const two = commit({ VERSION: "two" });
+    expect(await full(two)).toMatchObject({ url: first.url, sha: two, reused: false });
+    // Stopped, it holds no place any more, and asks for one like the others.
+    await stopPreview(dir, key);
+    writeFileSync(join(dir, "previews.json"), JSON.stringify({ previews: [other] }));
+    expect(await full(two)).toMatchObject({ full: true });
   }, 90_000);
 
   it("an agent's preview with no room takes the place of a person's live one, and says so", async () => {

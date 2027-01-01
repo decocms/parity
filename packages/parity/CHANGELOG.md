@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **`parity preview up` waits for its place by itself.** With the machine full it waits up to `--wait` seconds (60 by
+  default), says so on one line and, with no place at the end, exits 2 with what to do. Agents wrote that loop by hand in
+  some 150 commands of one run. `--no-wait` answers at once.
 * **"Onde a migração está" says where the migration is.** Its ten bars were the ceiling of fix rounds and read as "3 of 10
   done". It now shows the big step, each group of pages with how many are ready, what is being done on every page in hand
   (score, problems solved) and what comes next; with nothing in hand, why, or that no record says. `GET /api/hub` and
@@ -20,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A task's own preview no longer needs room twice.** One that runs is refreshed on a full machine (its old server goes
+  first), and one that is slow to answer under load is reused, not built again.
 * **Checks no longer charge the candidate for what they could not read.** Each of these is now said as inconclusive, and the
   real defect beside it is still found. `html-structural-diff`: more `<script>` tags (they count the bundler, not the page).
   `banner-aspect-ratio`: no banner recognised on a side that plainly has large images. `meta-seo-parity`: a JSON-LD type

@@ -2109,7 +2109,8 @@ agent in bubblewrap: `.git/worktrees` and `node_modules/.bin` are read-only, and
 with it. So the local worker installs the packages before it starts an agent that writes
 (`conventions.packageManager`), and the agent's `parity preview up` asks the hub's process to build and serve its
 commit (`src/hub/preview-ask.ts`, `PARITY_PREVIEW_ASK`), for its own task's preview only. It is the same on macOS, so
-there is one way. The empty files bubblewrap leaves in the worktree (`package-lock.json`, `.yarnrc`, `.env`) are
+there is one way. The command waits up to `--wait` seconds for a place, outside every lock; the hub's own steps ask
+without it and keep their own wait. A task whose preview runs keeps its place when it refreshes it. The empty files bubblewrap leaves in the worktree (`package-lock.json`, `.yarnrc`, `.env`) are
 removed when the agent ends. A lock file names its process namespace: a pid of another one is not read as dead.
 
 A loop (the page loop, porting, the go-live's perf optimization; from the hub or from `parity loop page|run --run`) hands
