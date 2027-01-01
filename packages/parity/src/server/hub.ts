@@ -1838,10 +1838,10 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
         for (const l of loops.values()) l.abort(new Error("the hub stopped"));
         for (const r of runs.values()) r.abort(new Error("the hub stopped"));
         signIn?.close();
-        // The live previews a person opened are this process's; nobody else would stop them.
-        void liveStopAll();
         server.closeAllConnections();
-        server.close(() => done());
+        // The live previews a person opened are this process's; nobody else would stop them. Awaited: the
+        // process exits right after, and a record left behind would point at a checkout nobody removes.
+        server.close(() => void liveStopAll().finally(done));
       }),
   };
 }

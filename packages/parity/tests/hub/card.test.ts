@@ -146,6 +146,22 @@ describe("component card detail", () => {
     expect(c?.timeline.some((t) => t.type === "component-shot-start")).toBe(false);
   });
 
+  it("what a person said on the live preview is history, with who; its starts and stops are not", () => {
+    writeFileSync(
+      join(dir, "events.jsonl"),
+      `${[
+        line(30, "component-live", { component: "Header", state: "starting", by: "ana" }),
+        line(29, "component-live", { component: "Header", state: "up", by: "ana" }),
+        line(28, "component-live-said", { component: "Header", verdict: "problem", by: "ana", width: 390, text: "o menu não abre" }),
+        line(27, "component-live-said", { component: "Header", verdict: "ok", by: "bia" }),
+      ].join("\n")}\n`,
+    );
+    const t = (componentCard(dir, output, "Header", NOW)?.timeline ?? []).filter((x) => x.type !== "verification");
+    expect(t).toHaveLength(2);
+    expect(t[0]).toMatchObject({ type: "component-live-said", outcome: "problem", by: "ana", text: "component-live-said problem at 390px: o menu não abre" });
+    expect(t[1]).toMatchObject({ outcome: "ok", by: "bia" });
+  });
+
   it("history rows carry what the web app words them from, and keep the raw line", () => {
     writeFileSync(
       join(dir, "events.jsonl"),
