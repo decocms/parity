@@ -1319,6 +1319,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     authenticate: (c) => accounts.authenticate(c),
     board,
     migrations: () => chatMigrations,
+    subscriptionOrg: opts.subscriptionOrg,
   });
   const relayRoute = relayDoor(board);
 

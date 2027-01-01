@@ -2,7 +2,7 @@
  * The hub's doors for workers on other machines (#1071, `hub/joined-workers.ts`):
  *
  *   POST /m/<migration>/api/worker/join     what it has          -> { worker, leaseMs }
- *   POST /m/<migration>/api/worker/poll     { worker, waitMs }   -> a task (bytes) | 204 | { leave } | 410
+ *   POST /m/<migration>/api/worker/poll     { worker, waitMs, room } -> a task (bytes) | 204 | { leave } | 410
  *   POST /m/<migration>/api/worker/renew    { worker, lease }    -> 200 | 410 (the lease ended: stop)
  *   POST /m/<migration>/api/worker/deliver  { worker, lease, output } -> 200 | 409 (a late answer: refused)
  *   POST /m/<migration>/api/worker/leave    { worker }           -> 200
@@ -21,6 +21,7 @@ import {
   type JoinBoard,
   type JoinCaps,
   SMALL_BODY,
+  type WorkerRoom,
 } from "../hub/joined-workers.ts";
 import type { TaskOutput } from "../hub/worker-task.ts";
 import { getPackageVersion } from "../util/version.ts";
@@ -32,6 +33,8 @@ export interface WorkerDoorOptions {
   board: JoinBoard;
   /** The migrations whose tasks run in this process, with their organization. */
   migrations(): Array<{ id: string; dir: string; orgId?: string }>;
+  /** The one organization that may work on a Claude subscription (`--subscription-org`), a worker's own included. */
+  subscriptionOrg?: string;
 }
 
 /** The body, or null past `max` (the rest is not read). */
@@ -51,6 +54,23 @@ async function readCapped(req: IncomingMessage, max: number): Promise<Buffer | n
 const num = (v: unknown, max: number) =>
   typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= max ? v : undefined;
 const id = (v: unknown) => (typeof v === "string" && /^[0-9a-f]{12,32}$/.test(v) ? v : undefined);
+
+/** A worker's own capacity; undefined when it did not say how many more tasks fit, which is never "plenty". */
+export function roomOf(v: unknown): WorkerRoom | undefined {
+  const r = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const slots = num(r.slots, 1024);
+  if (slots === undefined) return undefined;
+  return {
+    slots: Math.floor(slots),
+    limitedBy:
+      typeof r.limitedBy === "string" && /^[a-z]{1,20}$/.test(r.limitedBy)
+        ? r.limitedBy
+        : undefined,
+    availableGB: num(r.availableGB, 1 << 16),
+    load1: num(r.load1, 1 << 16),
+    freeDiskGB: num(r.freeDiskGB, 1 << 24),
+  };
+}
 
 /** What a worker says of itself, bounded; null when it is not that. */
 export function capsOf(b: Record<string, unknown>): JoinCaps | string {
@@ -72,6 +92,7 @@ export function capsOf(b: Record<string, unknown>): JoinCaps | string {
     parallel: parallel && Number.isInteger(parallel) && parallel >= 1 ? parallel : 1,
     version: typeof b.version === "string" ? b.version.slice(0, 40) : undefined,
     ownAccount: b.ownAccount === true,
+    room: roomOf(b.room),
   };
 }
 
@@ -117,11 +138,13 @@ export function workerDoor(o: WorkerDoorOptions) {
           error: `this worker has parity ${caps.version ?? "(unknown)"} and the hub ${getPackageVersion()}: install the hub's version on the worker`,
         });
       try {
-        // The migration's organization, not the credential's: the board keeps a worker's own account only on none.
+        // The migration's organization, which the credential's equals (checked above): the board keeps a worker's own
+        // account on none, and on the one the operator lets work on a subscription.
+        const subscription = !!mig.orgId && mig.orgId === o.subscriptionOrg;
         return sendJson(
           res,
           200,
-          o.board.join({ ...machine, org: mig.orgId ?? null }, mig.dir, caps),
+          o.board.join({ ...machine, org: mig.orgId ?? null, subscription }, mig.dir, caps),
         );
       } catch (e) {
         return sendJson(res, 409, { error: (e as Error).message });
@@ -147,7 +170,13 @@ export function workerDoor(o: WorkerDoorOptions) {
     if (op === "poll") {
       const stop = new AbortController();
       res.once("close", () => stop.abort());
-      const got = await o.board.poll(machine.id, worker, num(b.waitMs, 60_000) ?? 0, stop.signal);
+      const got = await o.board.poll(
+        machine.id,
+        worker,
+        num(b.waitMs, 60_000) ?? 0,
+        stop.signal,
+        roomOf(b.room),
+      );
       if (res.destroyed) {
         // Nobody to hand it to: the offer's lease runs out, and the task goes back as `lost`.
         return;

@@ -159,6 +159,40 @@ describe("the hub's doors for joined workers", () => {
     board.remove(other, said.worker, "now");
   });
 
+  it("takes it for the one organization the operator lets work on a subscription, and for no other", async () => {
+    const own = createJoinBoard();
+    const two = await startHub({
+      ...{ port: 0, uiDir: "", accountsDir, joinBoard: own, subscriptionOrg: "org_example" },
+      migrations: [
+        { id: "mine", dir: other, orgId: "org_example" },
+        { id: "theirs", dir: acme, orgId: "org_other" },
+      ],
+    });
+    const ask = async (mig: string, credential?: string) => {
+      const r = await fetch(`${two.url}/m/${mig}/api/worker/join`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${credential}` },
+        body: JSON.stringify({
+          ...{ ...caps, ownAccount: true },
+          room: { slots: 2, limitedBy: "<b>", availableGB: 13, load1: -1 },
+        }),
+      });
+      return { status: r.status, body: await r.json() };
+    };
+    try {
+      expect((await ask("mine", cred.orgA)).body.ownAccount).toEqual({ accepted: true });
+      // Its capacity is kept as far as it can be read: a name, and numbers that are none, are not.
+      expect(own.view(other).workers[0]?.room).toEqual({ slots: 1, availableGB: 13 });
+      // Allowed for the first one only, and another organization's machine is not let in at all.
+      expect((await ask("theirs", cred.orgB)).body.ownAccount).toMatchObject({ accepted: false });
+      expect((await ask("mine", cred.orgB)).status).toBe(401);
+      expect((await ask("mine", cred.plain)).status).toBe(401);
+    } finally {
+      own.close();
+      await two.close();
+    }
+  });
+
   it("caps every body, and refuses a worker of another version", async () => {
     const big = (n: number) => JSON.stringify({ name: "x".repeat(n) });
     expect((await call("/m/acme/api/worker/join", null, cred.plain, big(20 << 10))).status).toBe(

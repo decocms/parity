@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Each computer of a migration is a sandbox of its own (#1071).** With a second computer joined (`parity worker
+  join`), one more agent starts when any computer that can take it has room, not only the hub's own, and goes to the
+  one with more; the most at once is the sum of their ceilings, and the run's spending limits stay one for all. A
+  worker takes as many tasks as its capacity allows by default, says its room with every poll, and joins again by
+  itself after the hub restarts or a tunnel drops. `--own-account` is accepted for the migrations of the hub's
+  `--subscription-org` too, and for no other organization. A writer on a joined computer builds its preview there; a
+  judge of a page the hub serves on its own loopback stays on the hub, where it used to be sent to a computer that
+  could not open it. See "Workers that join" in docs/hub.md.
 * **A setup step says what it does now, and what it found.** On a migration's first screen each step has a second
   line: "página 3 de 24 · /smartphones" while the plan captures, the page or sitemap the inventory reads, the capture
   the recording is at, the command an install or a build runs; once done, what it found ("733 rotas, 42 modelos de

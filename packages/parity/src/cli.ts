@@ -1782,17 +1782,17 @@ program
   .addCommand(
     new Command("join")
       .description(
-        "Sign in to the hub with a machine credential (PARITY_MACHINE_TOKEN or --credential-file, never an argument), say what this machine has and take its tasks one at a time, each in a folder of its own that is removed after it. Only outgoing connections. Ctrl-C once: finish the current task and leave; twice: give it back and leave.",
+        "Sign in to the hub with a machine credential (PARITY_MACHINE_TOKEN or --credential-file, never an argument), say what this machine has and take as many tasks as it has room for, each in a folder of its own that is removed after it. Only outgoing connections. Ctrl-C once: finish the current task and leave; twice: give it back and leave.",
       )
       .requiredOption("--hub <url>", "The hub: https, plain http only to loopback, or to a private network address with --private-http")
       .requiredOption("--migration <id>", "The migration to work for, as the hub names it (/m/<id>/)")
-      .option("--parallel <n>", "Tasks at once, at most what `parity capacity` gives room for", (v) => Number(v), 1)
+      .option("--parallel <n>", "Tasks at once (default: what `parity capacity` gives room for as it starts); each still waits for room", (v) => Number(v))
       .option("--roles <list>", "Only these roles (comma-separated: fixer,porter,command…); default any the credential allows")
       .option("--name <name>", "How the hub's screen names this worker")
       .option("--no-browser", "Take no task that needs a browser")
       .option("--private-http", "Allow plain http to a private network address (a home or office network you trust)")
       .option("--credential-file <path>", "A file holding the machine credential")
-      .option("--own-account", "Run agents on this computer's own Claude login, kept here and never sent; only for a migration with no organization")
+      .option("--own-account", "Run agents on this computer's own Claude login, kept here and never sent; only for a migration with no organization, or the one the hub runs with --subscription-org")
       .option("--root <dir>", "Where the tasks' folders go (default: a new folder in the system's temp dir, removed at the end)")
       .action(async (opts) => {
         const { joinWorker } = await import("./commands/worker-join.ts");
