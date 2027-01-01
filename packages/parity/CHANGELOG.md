@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A step that ended hours ago no longer reads "na fila".** The screens hold the newest 3000 events; in a long run the
+  records of the first steps had left that window, and the overview listed the whole setup as still to come.
 * **A joined computer keeps being given ports as a migration goes on.** Every port measured into one folder, which went
   along with each task: some dozens of components later it was over what a task may carry.
 * **The pages of a store with no repository are composed from the components that were ported.** On a real run 26 of 42
