@@ -4,6 +4,7 @@ import { isStop } from "../halts.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { listBenchResults } from "../server/cockpit-api.ts";
 import { listDir, listTasks, readEvents, readJson, readQuestions, runningAgents } from "./data.ts";
+import { SHOT_FILE, type ShotEvent } from "./component-shot.ts";
 import { gateEntries } from "./loop.ts";
 import { type PrInfo, peekPr, prCtx, warmPrs } from "./pr-state.ts";
 import { type QueueCard, parseQueue, prNumbers } from "./queue.ts";
@@ -38,7 +39,29 @@ export interface CardDetail {
     motion: Array<{ kind: string; detail: string }>;
   }>;
   related: Array<{ source: "hunter" | "qa" | "queue"; id?: string; severity?: string; title: string; detail?: string }>;
-  timeline: Array<{ ts: string; kind: "status" | "agent" | "decision" | "commit" | "event"; text: string; by?: string; ok?: boolean }>;
+  /**
+   * `text` is the raw line (what the MCP App shows, and the web app's "Detalhes técnicos"); the rest is what the web app
+   * words it from: the event's type, and the few fields a sentence needs.
+   */
+  timeline: Array<{
+    ts: string;
+    kind: "status" | "agent" | "decision" | "commit" | "event";
+    text: string;
+    by?: string;
+    ok?: boolean;
+    type?: string;
+    step?: string;
+    outcome?: string;
+    attempt?: number;
+    reason?: string;
+    count?: number;
+    /** An agent row: it has ended. */
+    ended?: boolean;
+  }>;
+  /** Every picture the hub took of it at the end of an agent's task, oldest first (`component-shot.ts`). */
+  shots: CardShot[];
+  /** A picture asked by hand ("Fotografar agora") is being taken. */
+  shooting: boolean;
   questions: Array<{ id: string; question?: string; options?: string[]; blocks?: string; untrusted_client_note?: string }>;
   /** Comments on the card, oldest first, each with how it was delivered. */
   thread: Array<{
@@ -55,6 +78,28 @@ export interface CardDetail {
   hasShot: boolean;
   /** Only on a queue card (a kind of its own: the panel switches layout on it). */
   queue?: QueueDetail;
+}
+
+export type CardShot = Pick<
+  ShotEvent,
+  "id" | "agent" | "attempt" | "sha" | "page" | "viewport" | "side" | "target" | "from" | "file" | "why" | "detail"
+> & { ts: string };
+
+const SHOT_KEYS = ["id", "agent", "attempt", "sha", "page", "viewport", "side", "target", "from", "file", "why", "detail"] as const;
+/** The pictures of the dispatches `ofMine` names (or of the component), and whether one asked by hand is still being taken. */
+function shotsOf(events: ReturnType<typeof readEvents>, ofMine: (e: Record<string, unknown>) => boolean): Pick<CardDetail, "shots" | "shooting"> {
+  const shots: CardShot[] = [];
+  const asked = new Set<string>();
+  for (const e of events) {
+    const m = e as unknown as Record<string, unknown>;
+    if (e.type === "component-shot-start" && ofMine(m) && typeof e.id === "string") asked.add(e.id);
+    if (e.type !== "component-shot" || !ofMine(m)) continue;
+    if (typeof e.id === "string") asked.delete(e.id);
+    // Only a file the hub writes: an event naming anything else is shown without its picture.
+    const file = typeof m.file === "string" && SHOT_FILE.test(m.file.replace(/^hub-shots\//, "")) ? m.file : undefined;
+    shots.push({ ...(Object.fromEntries(SHOT_KEYS.filter((k) => m[k] !== undefined).map((k) => [k, m[k]])) as CardShot), file, ts: e.ts });
+  }
+  return { shots, shooting: asked.size > 0 };
 }
 
 export interface QueueDetail {
@@ -136,6 +181,22 @@ function readThread(dir: string, events: ReturnType<typeof readEvents>, name: st
   return [...thread.values()].sort((a, b) => a.ts.localeCompare(b.ts));
 }
 
+const str = (v: unknown, n: number) => (typeof v === "string" && v ? v.slice(0, n) : undefined);
+/** What a history line is worded from: the type and the few fields a sentence needs, all bounded. */
+function facts(e: Record<string, unknown>): Partial<CardDetail["timeline"][number]> {
+  const n = typeof e.attempt === "number" ? e.attempt : undefined;
+  const ids = Array.isArray(e.ids) ? e.ids.length : undefined;
+  const out = {
+    type: str(e.type, 60),
+    step: str(e.step, 40),
+    outcome: str(e.outcome, 40) ?? str(e.verdict, 40) ?? str(e.why, 40),
+    attempt: n,
+    reason: str(e.reason, 300),
+    count: ids,
+  };
+  return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined));
+}
+
 export function componentCard(dir: string, output: string, name: string, now = Date.now()): CardDetail | null {
   const plan = loadPlan(dir);
   const c = plan?.components.find((x) => x.name === name);
@@ -161,13 +222,15 @@ export function componentCard(dir: string, output: string, name: string, now = D
         text: `${e.agent ?? "agent"} ${stop ? "finished" : "started"}${typeof e.task === "string" ? `: ${e.task.slice(0, 120)}` : ""}`,
         by: typeof e.agent === "string" ? e.agent : undefined,
         ok: stop && typeof stop.ok === "boolean" ? stop.ok : undefined,
+        ended: Boolean(stop),
+        ...facts(e),
       });
     } else if (e.type === "decision" && mentions(e.text)) {
       timeline.push({ ts: e.ts, kind: "decision", text: String(e.text).slice(0, 240) });
     } else if (e.type === "commit" && (e.component === name || mentions(e.message, e.cmd))) {
       timeline.push({ ts: e.ts, kind: "commit", text: String(e.message ?? e.cmd ?? "commit").slice(0, 160) });
-    } else if (e.component === name && !isStop(e)) {
-      timeline.push({ ts: e.ts, kind: "event", text: e.type });
+    } else if (e.component === name && !isStop(e) && e.type !== "component-shot-start") {
+      timeline.push({ ts: e.ts, kind: "event", text: e.type, ...facts(e) });
     }
   }
   if (c.verified) {
@@ -266,6 +329,7 @@ export function componentCard(dir: string, output: string, name: string, now = D
     questions,
     thread,
     hasShot: Boolean(host) && existsSync(join(dir, host)),
+    ...shotsOf(events, (e) => e.component === name),
   };
 }
 
@@ -347,12 +411,14 @@ export function queueCard(dir: string, name: string, now = Date.now()): CardDeta
   let routeEvent: QueueCard["route"];
   let check: QueueDetail["route"]["check"] = null;
   const pr = q.pr;
+  const dispatches = new Set<string>();
   for (const e of events) {
     const m = e as unknown as Record<string, unknown>;
     if (e.type === "agent-start" && mine(m)) {
       const stop = typeof e.id === "string" ? stops.get(e.id) : undefined;
       const agent = typeof e.agent === "string" ? e.agent : "agent";
-      timeline.push({ ts: e.ts, kind: "agent", text: `${agent} ${stop ? "finished" : "started"}`, by: agent, ok: stop && typeof stop.ok === "boolean" ? stop.ok : undefined });
+      timeline.push({ ts: e.ts, kind: "agent", text: `${agent} ${stop ? "finished" : "started"}`, by: agent, ok: stop && typeof stop.ok === "boolean" ? stop.ok : undefined, ended: Boolean(stop), ...facts(m) });
+      if (typeof e.id === "string") dispatches.add(e.id);
       if (!stop) activeAgents.push({ agent, since: e.ts, ageMin: Math.round((now - Date.parse(e.ts)) / 60000) });
       runs.push({
         agent,
@@ -408,6 +474,8 @@ export function queueCard(dir: string, name: string, now = Date.now()): CardDeta
     questions: [],
     thread: readThread(dir, events, q.title),
     hasShot: false,
+    // The pictures its fixers left, and a hand-asked one of its component.
+    ...shotsOf(events, (e) => (typeof e.id === "string" && dispatches.has(e.id)) || (!!q.component && e.type === "component-shot-start" && e.component === q.component)),
     queue: {
       id: q.id,
       kind: q.kind,

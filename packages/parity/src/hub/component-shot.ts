@@ -25,9 +25,20 @@ import { goldenSection } from "../engine/golden-section.ts";
 import { loadGolden } from "../engine/golden.ts";
 import { emitEvent } from "../events.ts";
 import { resolveAliases } from "../migrate/aliases.ts";
+import { loadPlan } from "../migrate/plan.ts";
 import { componentShot } from "../server/cockpit-actions.ts";
+import { readEvents, readJson } from "./data.ts";
 import { goldenDir } from "./page-loop-steps.ts";
-import { type EnsureOptions, type PreviewAnswer, ensurePreview, keyOfTask } from "./preview-run.ts";
+import { portingGit } from "./porting-git.ts";
+import { batchOf } from "./porting-input.ts";
+import {
+  type EnsureOptions,
+  type PreviewAnswer,
+  ensurePreview,
+  keyOfBranch,
+  keyOfTask,
+  stopPreview,
+} from "./preview-run.ts";
 
 /** Under the ~3 minutes a lane may wait for it, preview build included: a preview the agent left at its HEAD is instant. */
 export const SHOT_BUDGET_MS = 170_000;
@@ -45,6 +56,7 @@ type Vp = (typeof SHOT_VIEWPORTS)[number];
  */
 export type ShotWhy =
   | "no-commit"
+  | "no-branch"
   | "no-disk"
   | "no-room"
   | "no-preview"
@@ -72,6 +84,8 @@ export interface ComponentShotTask {
   prodSelector?: string | null;
   /** The pages the plan has it on: the first is where it is looked for when the agent named none. */
   pages: string[];
+  /** The preview it is taken on; a task's own by default. The migration branch's stays up afterwards. */
+  preview?: { key: string; kind: "task" | "branch" };
 }
 
 export interface ShotEvent {
@@ -186,7 +200,8 @@ export async function recordComponentShots(
     }
     // The task's own preview at its commit: the running one when the agent served it there, else built now.
     const got = await (deps.ensure ?? ensurePreview)(dir, {
-      ...{ key: keyOfTask(t.branch), kind: "task", branch: t.branch, sha },
+      ...(t.preview ?? { key: keyOfTask(t.branch), kind: "task" as const }),
+      ...{ branch: t.branch, sha },
       ...{ repoDir: deps.repoDir, signal },
     }).catch((e: Error): PreviewAnswer => ({ refused: e.message }));
     if (!("url" in got)) {
@@ -421,5 +436,74 @@ async function clip(page: Page, box: Box | null): Promise<Buffer> {
   });
 }
 
-/** A test's or a door's unique id for a picture asked by hand ("Fotografar agora"). */
-export const handShotId = () => `h-${randomUUID()}`;
+// ---- "Fotografar agora" -----------------------------------------------------------------------------
+
+/** One hand-asked picture per component at a time, in this process. */
+const asked = new Set<string>();
+
+/**
+ * The same picture, asked by a person for a component that landed before the hub took them: on the branch it is on
+ * now (the open batch's when it landed there, else the migration's), at that branch's current commit. Answers at once;
+ * the picture is taken in the background and its events say how it went.
+ */
+export function shootNow(
+  dir: string,
+  o: { repoDir: string; component: string; by: string },
+  deps: Omit<ShotDeps, "repoDir"> = {},
+): { id: string; done: Promise<unknown> } | { error: string; status: number } {
+  const row = loadPlan(dir)?.components.find((c) => c.name === o.component);
+  if (!row) return { error: `the plan has no component ${o.component}`, status: 404 };
+  if (asked.has(o.component))
+    return { error: "a picture of it is already being taken", status: 409 };
+  const state = readJson<{ target?: { branch?: unknown } }>(join(dir, "migration.json"));
+  const batch = batchOf(readEvents(dir));
+  const branch = batch?.landed.includes(o.component)
+    ? batch.branch
+    : typeof state?.target?.branch === "string"
+      ? state.target.branch
+      : null;
+  const pages =
+    loadPlan(dir)
+      ?.pages.filter((p) => p.components?.includes(o.component))
+      .map((p) => p.path) ?? [];
+  const id = `h-${randomUUID()}`;
+  emitEvent(dir, "component-shot-start", {
+    id,
+    component: o.component,
+    by: o.by,
+    ...(branch ? { branch } : {}),
+  });
+  asked.add(o.component);
+  const done = (async () => {
+    const sha = branch
+      ? await portingGit(o.repoDir)
+          .remote(branch)
+          .catch(() => null)
+      : null;
+    const t: ComponentShotTask = {
+      ...{ id, agent: "hub", component: o.component, branch: branch ?? "", sha },
+      ...{ prodSelector: row.selector, pages },
+      ...(branch && batch?.branch === branch
+        ? {}
+        : branch
+          ? { preview: { key: keyOfBranch(branch), kind: "branch" as const } }
+          : {}),
+    };
+    if (!sha) {
+      for (const viewport of SHOT_VIEWPORTS)
+        emitEvent(dir, "component-shot", {
+          ...{ id, agent: "hub", component: o.component, viewport, side: "cand", why: "no-branch" },
+          detail: branch
+            ? `${branch} cannot be read on the remote`
+            : "no migration branch is recorded",
+        });
+      return;
+    }
+    await recordComponentShots(dir, t, { repoDir: o.repoDir, ...deps });
+    // The batch's task-like preview goes with its picture; the migration branch's stays for the pages.
+    if (!t.preview) await stopPreview(dir, keyOfTask(t.branch)).catch(() => false);
+  })()
+    .catch(() => undefined)
+    .finally(() => asked.delete(o.component));
+  return { id, done };
+}

@@ -54,7 +54,10 @@ const loop = (over: Partial<PageLoopDeps> = {}, signal?: AbortSignal, page = "/"
 const short = (ds: string[]) => ds.map((d) => d.replace(/^(dispatch|run) /, ""));
 
 describe("the picture at the end of a fix", () => {
-  const isFixer = (e: { agent?: unknown }) => String(e.agent).split(":").pop() === "fixer";
+  const isFixer = (e: { type: string }) =>
+    String((e as Record<string, unknown>).agent)
+      .split(":")
+      .pop() === "fixer";
   const fixers = () => s.events("agent-start").filter(isFixer);
   const shotsOf = (id: unknown) => s.events("component-shot").filter((e) => e.id === id);
 
