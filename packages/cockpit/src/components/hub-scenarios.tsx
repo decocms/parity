@@ -83,6 +83,11 @@ export function ScenariosScreen({ admin = "", pages = [] }: { admin?: string; pa
   const shown = page && m.pages.includes(page) ? page : (m.pages[0] ?? null);
   const requested = new Set(m.scenarios.map((s) => s.id));
   const canAsk = Boolean(asks?.canAsk && admin);
+  // Back to the newest pass: a test asked while an older one is on screen must show its own result.
+  const asked = () => {
+    setRunId(undefined);
+    setTick((t) => t + 1);
+  };
 
   return (
     <div className={`${WRAP} space-y-4`}>
@@ -122,7 +127,7 @@ export function ScenariosScreen({ admin = "", pages = [] }: { admin?: string; pa
         <QaChecklist />
       ) : (
         <>
-          <TestNow m={m} pages={pages} admin={admin} canAsk={canAsk} asks={asks?.asks ?? []} running={running} onAsked={() => setTick((t) => t + 1)} onChecklist={() => setTab("checklist")} />
+          <TestNow m={m} pages={pages} admin={admin} canAsk={canAsk} asks={asks?.asks ?? []} running={running} onAsked={asked} onChecklist={() => setTab("checklist")} />
 
           {!m.run ? (
             <Section title="Resultado">
@@ -207,7 +212,7 @@ export function ScenariosScreen({ admin = "", pages = [] }: { admin?: string; pa
                         verdict={verdict}
                         cell={cell}
                         onOpen={cell ? () => setBig({ id: s.id, label: s.label, cell }) : undefined}
-                        test={canAsk && !running ? () => ask({ kind: "scenarios", scope: "milestone", scenarios: [s.id] }, admin).then((e) => { setRowErr(e); setTick((t) => t + 1); }) : undefined}
+                        test={canAsk && !running ? () => ask({ kind: "scenarios", scope: "milestone", scenarios: [s.id] }, admin).then((e) => { setRowErr(e); asked(); }) : undefined}
                       />
                     ))}
                 </ul>
