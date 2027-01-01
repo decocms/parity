@@ -141,6 +141,7 @@ describe("what the screens say", () => {
 
   it("waiting for a person with the question, paused, done and failed, from the loop's end", () => {
     const q = parkQuestion(dir, {
+      code: "agent",
       kind: "hard-stop",
       question: "Which source?",
       untrusted_client_note: "use the new one",

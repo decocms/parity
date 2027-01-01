@@ -11,6 +11,7 @@
  */
 import { budgetVerdict } from "../commands/budget.ts";
 import type { ParkInput, Question } from "../questions.ts";
+import type { QuestionCause, QuestionCode } from "./question-words.ts";
 
 /** Two failures are a question. A lost or stopped dispatch is no attempt: the budget bounds those. */
 const MAX_ATTEMPTS = 2;
@@ -138,9 +139,15 @@ export function spentOf(s: Pick<PortingState, "runs" | "ceiling">, sinceMs = 0):
   };
 }
 
-const ask = (blocks: string, question: string, options: string[]): ParkInput => ({
-  ...{ kind: "hard-stop", phase: "porting", applied: "blocked" },
-  ...{ question, options, blocks },
+const ask = (
+  code: QuestionCode,
+  blocks: string,
+  question: string,
+  options: string[],
+  cause?: QuestionCause,
+): ParkInput => ({
+  ...{ code, kind: "hard-stop", phase: "porting", applied: "blocked" },
+  ...{ question, options, blocks, ...(cause ? { cause } : {}) },
 });
 
 interface Open {
@@ -161,6 +168,7 @@ export function routePorting(s: PortingState): PortingDecision {
   });
   /** Trouble that stops everything: asked, and only "retry" goes on. `trouble` gets the time of that "retry", to count from. */
   const stopper = (
+    code: QuestionCode,
     blocks: string,
     options: string[],
     trouble: (sinceMs: number) => string | null,
@@ -169,7 +177,7 @@ export function routePorting(s: PortingState): PortingDecision {
     const retry = said(q) === "retry";
     const why = trouble(retry ? atMs(q) : 0);
     if (!why) return null;
-    const question = ask(blocks, why, options);
+    const question = ask(code, blocks, why, options);
     if (!q || retry) return { do: "park", question };
     if (q.status === "open") return wait("answer", `${q.id} is open: ${q.question}`);
     const reason = `${q.id} was answered "${q.answer}"`;
@@ -181,18 +189,20 @@ export function routePorting(s: PortingState): PortingDecision {
   /** What is in flight is paid for: it ends before the run does. */
   const settled = (d: PortingDecision | null) => (d && running.length ? busy() : d);
 
-  const scope = settled(stopper("porting: scope", ["retry"], () => s.scope ?? null));
+  const scope = settled(
+    stopper("porting-scope", "porting: scope", ["retry"], () => s.scope ?? null),
+  );
   if (scope) return scope;
 
   /** What forbids one more agent, for what is `left` to do; null = nothing. */
   const funds = (left: string): PortingDecision | null => {
-    const tokens = stopper("porting: tokens", ["retry", "stop"], () =>
+    const tokens = stopper("porting-tokens", "porting: tokens", ["retry", "stop"], () =>
       budgetVerdict(s.tokens.limit, s.tokens.used) === "spent"
         ? `The migration's token budget is spent (${s.tokens.used} of ${s.tokens.limit}) with ${left}. Raise budget.tokens, then answer "retry".`
         : null,
     );
     if (tokens) return tokens;
-    return stopper("porting: budget", ["retry", "stop"], (since) => {
+    return stopper("porting-budget", "porting: budget", ["retry", "stop"], (since) => {
       const used = spentOf(s, since);
       const fits =
         used.usd + s.ceiling.usd <= s.limits.usd &&
@@ -237,14 +247,23 @@ export function routePorting(s: PortingState): PortingDecision {
       const options = ["retry", "from-capture", "skip"];
       return {
         do: "park",
-        question: ask(about(name), `Component ${name}: ${unknown}. ${how}`, options),
+        question: ask(
+          "porting-component-unknown",
+          about(name),
+          `Component ${name}: ${unknown}. ${how}`,
+          options,
+        ),
       };
     }
     if (o.failed.length >= MAX_ATTEMPTS || o.conflicts > MAX_CONFLICTS) {
       const why = (o.failed.at(-1) ?? o.last)?.reason ?? "no reason was given";
       const tries = plural(o.failed.length + o.conflicts, "attempt");
       const what = `Component ${name} was not ported after ${tries}. The last one: ${why.slice(0, 900)}`;
-      return { do: "park", question: ask(about(name), what, ["retry", "skip"]) };
+      const cause = { count: o.failed.length + o.conflicts, reason: why.slice(0, 900) };
+      return {
+        do: "park",
+        question: ask("porting-component-failed", about(name), what, ["retry", "skip"], cause),
+      };
     }
   }
 
@@ -255,7 +274,7 @@ export function routePorting(s: PortingState): PortingDecision {
   const landing = live.filter((o) => o.land && !merging);
   const next = landing.find((o) => o.conflicts) ?? landing[0];
   if (next?.land) {
-    const gate = stopper("porting: gate", ["retry", "stop"], (since) => {
+    const gate = stopper("porting-gate", "porting: gate", ["retry", "stop"], (since) => {
       const lands = s.runs.filter((r) => r.step === "land" && r.startMs > since).reverse();
       const judged = lands.findIndex((r) => r.outcome !== "error");
       const n = judged < 0 ? lands.length : judged;
@@ -312,6 +331,7 @@ export function routePorting(s: PortingState): PortingDecision {
     // owner has not said anything about the second time (the stopper below asks again).
     if (said(q) === "retry" && atMs(q) >= (b.closedMs ?? 0)) return { do: "pr" };
     return stopper(
+      "porting-pr-closed",
       shut,
       ["retry", "stop"],
       () => `${what} was closed without a merge. "retry" opens another one from ${b.branch}.`,
@@ -328,7 +348,7 @@ export function routePorting(s: PortingState): PortingDecision {
     why = r;
   }
   const how = `${what} is ready${why}: merge it, answer "merged", and start the run again.`;
-  return { do: "park", question: ask(merge, how, ["merged"]) };
+  return { do: "park", question: ask("porting-merge", merge, how, ["merged"]) };
 
   /**
    * The reviewer on `head`, once: a judged head is not judged again, only a new one is (a refusal sends its
@@ -356,7 +376,7 @@ export function routePorting(s: PortingState): PortingDecision {
     if (last?.outcome === "ok") return null;
     const green = builds.filter((r) => r.outcome === "ok").at(-1)?.startMs ?? 0;
     let attempt = 1;
-    const stuck = stopper("porting: build", ["retry", "stop"], (retried) => {
+    const stuck = stopper("porting-build", "porting: build", ["retry", "stop"], (retried) => {
       const since = Math.max(green, retried);
       const recent = builds.filter((r) => r.startMs > since).reverse();
       const judged = recent.findIndex((r) => r.outcome !== "error");

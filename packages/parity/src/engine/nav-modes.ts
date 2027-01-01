@@ -17,6 +17,7 @@ import type { Viewport } from "../types/schema.ts";
 import { newContext } from "./browser.ts";
 import { withCap } from "./flows/shared.ts";
 import { classifyNavigationType, markDocument, markerSurvived } from "./flows/spa-navigation.ts";
+import { type NoiseProfile, noise } from "./noise.ts";
 
 export type NavMode = "spa" | "reload";
 type Route = Pick<PlanPage, "path" | "kind" | "template" | "samples">;
@@ -34,6 +35,13 @@ const MAX_CLICKS = 60;
 const MAX_TRIES = 2;
 /** Clicks made at once, a tab each: a click is nearly all waiting for two pages to load. */
 const TABS = 3;
+
+/**
+ * Tabs for this noise profile. The limiter gates `page.goto` only, and the load a click starts is not gated: each tab
+ * can have a document in flight on production, so more tabs than `maxInFlight` is more than `--noise quiet` promises.
+ */
+export const tabsFor = (p: Pick<NoiseProfile, "maxInFlight"> = noise().profile) =>
+  Math.max(1, Math.min(TABS, p.maxInFlight));
 
 /** Whether a link to `path` is a link to this route: the page itself, or one its template stands for. */
 export const leadsTo = (path: string, r: Route) =>
@@ -123,8 +131,25 @@ export async function measureNavigation(
 ): Promise<NavReading[]> {
   const got = new Map<string, Pick<NavReading, "mode" | "reason">>();
   const context = await newContext(browser, { viewport });
-  const tabs = await Promise.all(Array.from({ length: TABS }, () => context.newPage()));
-  const page = tabs[0] as Page;
+  const tabs = await Promise.all(Array.from({ length: tabsFor() }, () => context.newPage()));
+  // A crashed tab fails every click in milliseconds: left working, it would spend the queue's tries and the click
+  // budget on routes it never clicked. It stops; the others take the rest. A call already made on it may never settle,
+  // so every use of a tab is raced against its crash (`on`), or one crash would hold the measurement for ever.
+  const crashed = new Set<Page>();
+  const crash = new Map(
+    tabs.map((t) => {
+      const p = new Promise<never>((_, reject) =>
+        t.on("crash", () => {
+          crashed.add(t);
+          reject(new Error("the browser tab crashed"));
+        }),
+      );
+      p.catch(() => undefined);
+      return [t, p] as const;
+    }),
+  );
+  const on = <T>(t: Page, work: Promise<T>) => Promise.race([work, crash.get(t) as Promise<never>]);
+  const alive = () => tabs.filter((t) => !crashed.has(t));
   let opened = 0;
   let clicks = 0;
   const tries = new Map<string, number>();
@@ -137,10 +162,12 @@ export async function measureNavigation(
         (r) => !got.get(r.path)?.mode && (tries.get(r.path) ?? 0) < MAX_TRIES,
       );
       if (!left.length) break;
+      const page = alive()[0];
+      if (!page) break;
       let links: string[];
       try {
-        await open(page, at(origin), 500);
-        links = await linkPaths(page);
+        await on(page, open(page, at(origin), 500));
+        links = await on(page, linkPaths(page));
         opened++;
       } catch (e) {
         last = `${origin}: ${(e as Error).message.split("\n")[0]}`;
@@ -148,7 +175,8 @@ export async function measureNavigation(
       }
       const queue = [...left];
       const work = async (page: Page) => {
-        for (let r = queue.shift(); r; r = queue.shift()) await measureOne(page, r);
+        for (let r = queue.shift(); r; r = crashed.has(page) ? undefined : queue.shift())
+          await measureOne(page, r);
       };
       const measureOne = async (page: Page, r: Route) => {
         const to = links.find((p) => leadsTo(p, r));
@@ -157,8 +185,8 @@ export async function measureNavigation(
         tries.set(r.path, (tries.get(r.path) ?? 0) + 1);
         const how = `clicking ${to} on ${origin}`;
         try {
-          let mode = await clickTo(page, at(origin), to, 500);
-          if (mode === "reload") mode = await clickTo(page, at(origin), to, 3_000);
+          let mode = await on(page, clickTo(page, at(origin), to, 500));
+          if (mode === "reload") mode = await on(page, clickTo(page, at(origin), to, 3_000));
           got.set(r.path, {
             mode,
             reason:
@@ -175,13 +203,15 @@ export async function measureNavigation(
           });
         }
       };
-      await Promise.all(tabs.map(work));
+      await Promise.all(alive().map(work));
     }
   } finally {
-    await context.close().catch(() => undefined);
+    await withCap(context.close(), 10_000, undefined);
   }
   if (!opened) throw new Error(`no page of ${url} could be opened (${last})`);
-  const none = `no link to it on the ${opened} page(s) opened`;
+  const none = alive().length
+    ? `no link to it on the ${opened} page(s) opened`
+    : `not clicked: every browser tab crashed, after ${opened} page(s) opened`;
   return routes.map((r) => ({
     ...{ path: r.path, kind: r.kind, mode: null, reason: none },
     ...got.get(r.path),

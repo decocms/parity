@@ -90,6 +90,24 @@ describe("scenarioMatrix", () => {
     expect(m.notRun.map((s) => s.id)).not.toContain("slow-3g");
   });
 
+  it("a scenario no check judges reads as not judged when both sides opened clean, and says why", () => {
+    writeRun("2026-12-02T00-00-00Z", {
+      scenarioRun: { requested: ["keyboard", "a11y-tree", "private"], captures: [...both("keyboard"), ...both("a11y-tree"), ...both("private")] },
+      issues: [],
+      checks: [],
+    });
+    const m = scenarioMatrix(dir, output);
+    const row = m.cells["/p/x::mobile"];
+    for (const id of ["keyboard", "a11y-tree"]) {
+      expect(row?.[id]?.state).toBe("inconclusive");
+      expect(row?.[id]?.reason).toMatch(/^só a abertura da página foi verificada/);
+    }
+    // False positive: the clean context's question is the page load itself, and a check answers it.
+    expect(row?.private?.state).toBe("pass");
+    expect(m.counts.pass).toBe(1);
+    expect(m.automated.filter((s) => s.unchecked).map((s) => s.id)).toEqual(["keyboard", "a11y-tree"]);
+  });
+
   it("fails a cell on a high finding and reads the newest run that has scenarios", () => {
     writeRun("2026-12-03T00-00-00Z", {
       scenarioRun: { requested: ["slow-3g"], captures: both("slow-3g", "/::mobile") },
@@ -115,6 +133,15 @@ function asked(id: string, runId: string, o: Record<string, unknown> = {}) {
   const ev = [
     { ts: "2026-12-10T00:00:00Z", type: "measure-now-start", id, kind: "scenarios", pages: ["/p/x"], by: "ana@example.com", scenarios: ["slow-3g"], ...o },
     { ts: "2026-12-10T00:05:00Z", type: "measure-now-end", id, kind: "scenarios", by: "ana@example.com", outcome: "measured", runId },
+  ];
+  writeFileSync(join(dir, "events.jsonl"), `${ev.map((e) => JSON.stringify(e)).join("\n")}\n`, { flag: "a" });
+}
+
+/** The two events of a scenario test, with the end exactly as measureNow records it. */
+function ended(id: string, end: Record<string, unknown>) {
+  const ev = [
+    { ts: "2026-12-10T00:00:00Z", type: "measure-now-start", id, kind: "scenarios", pages: ["/p/x"], by: "ana@example.com", scenarios: ["slow-3g"] },
+    { ts: "2026-12-10T00:05:00Z", type: "measure-now-end", id, kind: "scenarios", by: "ana@example.com", ...end },
   ];
   writeFileSync(join(dir, "events.jsonl"), `${ev.map((e) => JSON.stringify(e)).join("\n")}\n`, { flag: "a" });
 }
@@ -154,7 +181,8 @@ describe("scenarioMatrix over the readings", () => {
     const torn = join(readingsDir(dir), "runs", "2026-12-09T00-00-00Z");
     mkdirSync(torn, { recursive: true });
     writeFileSync(join(torn, "report.json"), '{"timestamp": "2026-12-09T00-00-00Z", "scenarioRun": {');
-    asked("m-1", "2026-12-09T00-00-00Z");
+    // What measureNow records for it: failed, with the run it left.
+    ended("m-1", { outcome: "failed", runId: "2026-12-09T00-00-00Z", reason: "exit 1, no report: boom" });
     const m = scenarioMatrix(dir, output);
     expect(m.run?.id).toBe("2026-12-09T00-00-00Z");
     expect(m.run?.unreadable).toMatch(/não pôde ser lido/);
@@ -163,6 +191,22 @@ describe("scenarioMatrix over the readings", () => {
     // Said as not run, every one of them: nothing of it counts.
     expect(m.notRun).toHaveLength(m.automated.length);
     expect(m.runs).toHaveLength(2);
+  });
+
+  it("a test that crashed before leaving a run is the latest word too; one a person stopped is not", () => {
+    writeRun("2026-12-06T00-00-00Z", { scenarioRun: { requested: ["slow-3g"], captures: both("slow-3g") }, issues: [], checks: [] });
+    // What measureNow records when the command left no folder: failed, no runId.
+    ended("m-1", { outcome: "failed", reason: "exit null, no report: killed" });
+    const m = scenarioMatrix(dir, output);
+    expect(m.runs).toHaveLength(2);
+    expect(m.run).toMatchObject({ id: "m-1", from: "reading", by: "ana@example.com", unreadable: expect.stringMatching(/falhou/) });
+    expect(m.counts.pass).toBe(0);
+    // False positive: a stop says nothing about the candidate, and the pass before it stays the newest.
+    tmp.cleanup();
+    mkdirSync(output, { recursive: true });
+    writeRun("2026-12-06T00-00-00Z", { scenarioRun: { requested: ["slow-3g"], captures: both("slow-3g") }, issues: [], checks: [] });
+    ended("m-2", { outcome: "stopped" });
+    expect(scenarioMatrix(dir, output).run?.id).toBe("2026-12-06T00-00-00Z");
   });
 
   it("false positive: a torn report nobody asked for as a scenario pass is not listed", () => {

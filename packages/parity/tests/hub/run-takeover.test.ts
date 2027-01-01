@@ -224,6 +224,7 @@ describe("taking over a run the plugin started", () => {
           golden: async () => emitEvent(s.dir, "golden-end", { status: "recorded" }),
           "target-repo": async () => {
             const q = parkQuestion(s.dir, {
+              code: "agent",
               ...{
                 kind: "hard-stop",
                 phase: "repo-setup",
@@ -393,6 +394,7 @@ describe("taking over a run the plugin started", () => {
         }),
       );
       parkQuestion(s.dir, {
+        code: "agent",
         ...{ id: "q-go-live-1", kind: "hard-stop", phase: "go-live", question: "Deploy" },
         ...{ options: ["done"], applied: "blocked", blocks: "go-live: deploy", step: "deploy" },
       });
@@ -526,6 +528,7 @@ describe("taking over a run the plugin started", () => {
       const s = pluginSite({ phase: "fix" });
       // One from `parity question add`, and one a model typed with a heredoc before that writer existed.
       parkQuestion(s.dir, {
+        code: "agent",
         ...{ kind: "hard-stop", phase: "workflows", question: "create the site acme?" },
         ...{ options: ["yes", "no"], applied: "blocked", blocks: "create-site:acme" },
       });
@@ -537,6 +540,7 @@ describe("taking over a run the plugin started", () => {
       const page = vi.fn(async () => {
         emitEvent(s.dir, "page-loop-start", { id: "l1", page: "/" });
         parkQuestion(s.dir, {
+          code: "agent",
           ...{ kind: "hard-stop", phase: "fix", question: "merge PR 7", options: ["done"] },
           ...{ applied: "blocked", blocks: "page /: merge of PR 7", step: "merge" },
         });
@@ -641,6 +645,7 @@ describe("taking over a run the plugin started", () => {
       // `phases/parity.md`, hunt step 4: a `contradicts[]` entry against an as-is decision is parked, and the
       // decision stays in force until the owner changes it.
       parkQuestion(s.dir, {
+        code: "agent",
         ...{ kind: "judgement", phase: "parity", options: ["keep", "change"] },
         question:
           "The hunter reports the missing hover on / as a defect; Hover was kept as-is. Keep it?",
@@ -651,6 +656,7 @@ describe("taking over a run the plugin started", () => {
       const page = vi.fn(async () => {
         emitEvent(s.dir, "page-loop-start", { id: "l1", page: "/" });
         parkQuestion(s.dir, {
+          code: "agent",
           ...{ kind: "hard-stop", phase: "fix", question: "merge PR 7", options: ["done"] },
           ...{ applied: "blocked", blocks: "page /: merge of PR 7", step: "merge" },
         });
@@ -728,6 +734,7 @@ describe("taking over a run the plugin started", () => {
     async () => {
       const s = pluginSite({ phase: "fix", round: 2 });
       parkQuestion(s.dir, {
+        code: "agent",
         ...{ kind: "hard-stop", phase: "fix", question: "merge PR 4?", options: ["done"] },
         ...{ applied: "blocked", blocks: "merge PR 4" },
       });

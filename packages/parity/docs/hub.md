@@ -337,10 +337,12 @@ of passes (`runs`, newest first) says when each was measured, who asked, whether
 go-live's own pass or a `parity run --scenario`, and the commit the new site served when the hub started that preview
 (`previews.json`); otherwise it says the commit is not known.
 
-- **Testar agora** (admins; the web app only): the scenarios to test (every automated one by default; each row also
-  has **Testar só este**) and the page (default: the current milestone's pages, the first five, since the pass visits
-  five at most; the ones left out are said). It is a third kind of measure-now, `scenarios`: `parity run --only
-  scenarios --scenario <ids> --pages <pages> --flows none --vitals-pages 0 --llm none --output <.parity>/readings`,
+- **Testar agora** (admins; the web app only): the scenarios to test (by default every automated one that a check
+  judges; `keyboard` and `a11y-tree` have no check yet, start unticked, and asked by name read as `não deu para
+  julgar`: "só a abertura da página foi verificada"; each row also has **Testar só este**) and the page (default:
+  the current milestone's pages, five at most, one of each page kind before a second of any; the ones left out are
+  said). It is a third kind of measure-now, `scenarios`: `parity run --only scenarios --scenario <ids> --pages
+  <pages> --flows none --vitals-pages 0 --llm none --output <.parity>/readings --json -`,
   with production and the candidate from the migration's record, never from the request. Ids are checked against the
   registry on the server: an unknown or device-only id is refused (400). Refused as any measure-now is: a page its
   loop holds, a machine with no room, another measurement running. **Production is live**: a golden run skips the
@@ -352,17 +354,19 @@ go-live's own pass or a `parity run --scenario`, and the commit the new site ser
   every hole (captured on one side, unreadable, left unjudged, only inconclusive findings), with the reason in plain
   Portuguese; `não rodado` for a scenario the pass did not ask for. Nothing of these reads as ok but `igual`. Clicking
   the pair opens it large. Labels are the registry's; the id is secondary text.
-- **A pass the hub asked for whose report cannot be read** stays the latest word, said as unreadable, with every
-  scenario `não rodado`: an older pass that reads is never shown in its place. A torn report nobody asked for as a
-  scenario pass is not listed.
+- **A pass the hub asked for whose report cannot be read**, or a test that failed before leaving one, stays the
+  latest word, said as unreadable, with every scenario `não rodado` (a test a person stopped is not listed): an
+  older pass that reads is never shown in its place. A torn report nobody asked for as a scenario pass is not listed.
 - Images come from `GET /api/scenarios/shot?run=<id>&file=<name>`, which serves only a file that run's `scenarioRun`
   lists, in the output or the readings.
 - **The limit, on the screen:** the in-app scenarios (Instagram, Facebook, WhatsApp) reproduce the app's user agent
   and tracking parameters, not the real app's webview. The real app is the Checklist's "No aparelho" section
   (`inapp-instagram-app`, a device-only scenario).
-- **Before go-live** the hub runs every automated scenario once per round, as a go-live source (`scenarios` in
+- **Before go-live** the hub runs every automated scenario a check judges once per round, as a go-live source (`scenarios` in
   `src/hub/go-live-sources.ts`), on the milestone's pages (with no milestone, the pages the plan closed), into
-  `readings/`. Its findings become cards through `parity qa file --source scenarios`, on the plan page of their pair
+  `readings/`. **Five pages at most** (`SCENARIO_MAX_PAGES`), picked across the plan's page kinds, one of each kind
+  before a second of any; the pages left out are named in the reading's reason, and do not hold the go-live. It reads
+  the run its own command printed (`run --json -`), never a test asked on this screen meanwhile. Its findings become cards through `parity qa file --source scenarios`, on the plan page of their pair
   key, with a `verify` that reruns the one scenario on that page; a cell it could not judge, with nothing found,
   holds the go-live as `inconclusive`, like any source that could not judge.
 - **Só no aparelho** lists the device-only scenarios (VoiceOver, iOS Low Power Mode, the Instagram app on a phone).
@@ -1543,6 +1547,30 @@ for rounds with nobody aware. So the hub tells you in two places:
 ```bash
 parity hub --dir lookbook=~/migrations/lookbook/target/.parity --notify-url "$SLACK_WEBHOOK" --public-url https://hub.example.com
 ```
+
+### How a question reads (#908)
+
+The run writes each question in English, for the routers, the CLI and the agents that read it back; that sentence
+is the record and stays as it was written. The hub says it in Portuguese, the same words on the overview, the
+question list, the chat bot, the alert webhook and the browser notification:
+
+- **what stopped**, with the step by its screen name ("Gravação da loja atual parou"), and **why** in one sentence
+  ("Falhou 2 vezes seguidas. Da última vez, o processo do parity caiu sem dizer por quê.");
+- **what to do**, or "Não é nada do seu lado" when an answer is all it takes. A cause that is parity's own (out of
+  memory, a crash with no message, our own tool's timeout) is said as such, with "Uma atualização do parity
+  costuma resolver";
+- **each answer by what it does**: "Tentar de novo", "Parar a migração", "Refazer a partir da loja no ar", with
+  one line on what it causes. The value sent is still the option (`retry`, `stop`, `from-capture`). A fixed option
+  answers in one click; "Parar a migração" asks to confirm. Free text comes first where it is the real answer (the
+  new site's URL, the source's path, a new ceiling), and is one link away elsewhere;
+- **Detalhes técnicos**: the question as written, its id and what it blocks.
+
+Every writer of `questions.jsonl` names the question's shape (`code`, additive on the line) and, where it has them,
+`cause: {step, count, reason}`. `QUESTIONS` returns the words beside each question (`words`), so the MCP App and an
+agent in the chat get them too. A line written before `code` is read by what it blocks; a shape with no words is
+shown as written. `src/hub/question-words.ts` has one entry per shape, and `tests/hub/question-words.test.ts`
+counts them against the park sites in the source. A setup step that failed says on its line whether the run tries it
+again ("o processo do parity caiu; vai tentar de novo") or waits for an answer.
 
 ### The parity bot in deco.chat
 

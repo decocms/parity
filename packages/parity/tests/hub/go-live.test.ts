@@ -88,6 +88,7 @@ describe("the go-live gate and hand-over", () => {
     expect(await runGoLive({ dir }, held.d)).toMatchObject({ status: "inconclusive" });
     expect(held.parity).toEqual([]);
     const q = parkQuestion(dir, {
+      code: "agent",
       ...{ kind: "hard-stop", phase: "run", question: "held", options: ["retry", "advance"] },
       ...{ applied: "blocked", blocks: "run: go-live r4" },
     });
@@ -201,6 +202,7 @@ describe("the go-live gate and hand-over", () => {
     };
     const keepOn = () => {
       const q = parkQuestion(dir, {
+        code: "agent",
         ...{
           kind: "hard-stop",
           phase: "repo-setup",

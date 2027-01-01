@@ -13,9 +13,15 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
+import { SCENARIO_OWNERS, isJudged } from "../checks/lib/scenario-owners.ts";
 import { type CapacityReport, capacityExitCode } from "../commands/capacity.ts";
 import { loadMilestones } from "../commands/milestones.ts";
-import { SCENARIOS, SCENARIO_MAX_PAGES, resolveScenarios } from "../engine/scenarios.ts";
+import {
+  SCENARIOS,
+  SCENARIO_MAX_PAGES,
+  resolveScenarios,
+  scenarioById,
+} from "../engine/scenarios.ts";
 import { emitEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { isExpired, loadPlan } from "../migrate/plan.ts";
@@ -91,7 +97,68 @@ export function measureArgs(
     const why = "person" in step ? step.person : "inconclusive" in step ? step.inconclusive : "";
     return { refused: `a medição não tem como rodar: ${why}` };
   }
-  return [...step.parity[0], ...out];
+  return [...step.parity[0], ...out, ...OWN_RUN];
+}
+
+/**
+ * `run --json -` prints its run id on stdout (the JSON-Lines metadata line, and the closing one). The hub asks for it
+ * so each caller reads the run it started: measure-now and the go-live's scenario pass write into the same
+ * `readings/runs/`, and "the first folder that was not there before" is the other one's whenever they overlap.
+ */
+const OWN_RUN = ["--json", "-"];
+
+/**
+ * The run this command left, by the id it printed (`run --json -`, `cache probe --json`), and only if that folder is
+ * in `output`: never the newest folder, which may be another caller's. None printed is no run, not a guess.
+ */
+export function ownRun(
+  stdout: string,
+  output: string,
+): ReturnType<typeof listRuns>[number] | undefined {
+  let id: string | undefined;
+  for (const line of stdout.split("\n")) {
+    // From the first brace: a spinner's frame left on the line without a newline must not hide the record.
+    const at = line.indexOf("{");
+    if (at < 0) continue;
+    try {
+      const j = JSON.parse(line.slice(at));
+      if (typeof j?.runId === "string" && /^[\w.:-]+$/.test(j.runId)) {
+        id = j.runId;
+        break;
+      }
+    } catch {
+      /* a line of the pretty output with a brace in it */
+    }
+  }
+  return id ? listRuns(output).find((r) => r.id === id) : undefined;
+}
+
+/**
+ * The pages a scenario pass visits, at most `SCENARIO_MAX_PAGES`, and the ones left out (said, never dropped). Taken
+ * across the plan's page kinds, a first page of each kind before a second of any: the first five in plan order are
+ * often one template five times, and a pass that read clean on those says nothing about a PDP. Plan order within.
+ */
+export function scenarioPages(
+  dir: string,
+  pages: string[],
+  max = SCENARIO_MAX_PAGES,
+): { pages: string[]; left: string[] } {
+  const kindOf = new Map((loadPlan(dir)?.pages ?? []).map((p) => [normPath(p.path), p.kind]));
+  const byKind = new Map<string, number[]>();
+  pages.forEach((p, i) => {
+    const k = kindOf.get(normPath(p)) ?? "other";
+    byKind.set(k, [...(byKind.get(k) ?? []), i]);
+  });
+  const picked = new Set<number>();
+  for (let round = 0; picked.size < Math.min(max, pages.length); round++)
+    for (const list of byKind.values()) {
+      const i = list[round];
+      if (i !== undefined && picked.size < max) picked.add(i);
+    }
+  return {
+    pages: pages.filter((_, i) => picked.has(i)),
+    left: pages.filter((_, i) => !picked.has(i)),
+  };
 }
 
 /**
@@ -134,12 +201,17 @@ export function scenarioArgs(
       "--vitals-pages",
       "0",
     ],
-    ...["--llm", "none", "--output", output],
+    ...["--llm", "none", "--output", output, ...OWN_RUN],
   ];
 }
 
-/** Every scenario a browser reproduces, in the registry's order: what "all" means. */
-export const automatedScenarios = () => SCENARIOS.filter((s) => !s.manualOnly).map((s) => s.id);
+/**
+ * What "all" means, in the registry's order: every scenario a browser reproduces AND some check judges. One nothing
+ * judges (`keyboard`, `a11y-tree` today) would be a cell that only says the page opened, read as "igual" and counted
+ * as judged by the go-live; it stays askable by name, where it reads as not judged.
+ */
+export const automatedScenarios = (owners = SCENARIO_OWNERS) =>
+  SCENARIOS.filter((s) => !s.manualOnly && isJudged(s, owners)).map((s) => s.id);
 
 /**
  * The scenarios of an ask, checked against the registry: none named is every automated one; an unknown or
@@ -210,19 +282,22 @@ export async function measureNow(
 ): Promise<Json> {
   const { id, kind, by } = ask;
   emitEvent(dir, "measure-now-start", { ...ask });
-  const out = readingsDir(dir);
-  const before = new Set(listRuns(out).map((r) => r.id));
   let end: Json;
   try {
     const r = await parity(args, signal);
-    // By id, not by time: the run this command left, and no other.
-    const run = listRuns(out).find((x) => !before.has(x.id));
+    // By the id it printed, not by time nor by "new since": the go-live's scenario pass writes here too.
+    const run = ownRun(r.out, readingsDir(dir));
     const report = run && readJson<Json>(run.reportPath);
     const tail = `${r.out}\n${r.err ?? ""}`.trim().slice(-300);
     const findings = Array.isArray(report?.issues) ? report.issues.length : undefined;
     if (signal.aborted) end = { outcome: "stopped" };
     else if (!run || !report)
-      end = { outcome: "failed", reason: `exit ${r.exit}, no report: ${tail}` };
+      // The run it left, when it left one: the screen lists a torn one as the latest word, never the older pass.
+      end = {
+        outcome: "failed",
+        ...(run ? { runId: run.id } : {}),
+        reason: `exit ${r.exit}, no report: ${tail}`,
+      };
     else if (kind === "cache")
       // 2: could not probe; 3: the request ceiling cut it short; 4: a deploy changed the candidate mid-probe.
       // Its `verdict.score` is not a parity score (`commands/cache-gap.md`): never shown as one.
@@ -236,15 +311,24 @@ export async function measureNow(
       const read = Array.isArray(sr?.captures)
         ? sr.captures.filter((c: Json) => c?.status && !c.error)
         : [];
+      // A capture of a scenario no check judges proves the page opened, nothing about the scenario.
+      const judged = read.filter((c: Json) => {
+        const s = scenarioById(String(c.scenario));
+        return !!s && isJudged(s);
+      });
       end =
-        !sr || sr.skippedReason || !read.length
+        !sr || sr.skippedReason || !judged.length
           ? {
               outcome: "inconclusive",
               runId: run.id,
               findings,
               reason:
                 sr?.skippedReason ??
-                (sr ? "no capture was readable" : `run ${run.id} has no scenarioRun`),
+                (!sr
+                  ? `run ${run.id} has no scenarioRun`
+                  : read.length
+                    ? "no check judges these scenarios yet: only the page load was checked"
+                    : "no capture was readable"),
             }
           : { outcome: "measured", runId: run.id, findings };
     } else {

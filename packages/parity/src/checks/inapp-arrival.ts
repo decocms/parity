@@ -1,5 +1,6 @@
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { ownedBy } from "./lib/scenario-owners.ts";
 import { NO_SCENARIO, finish, noPairs, scenarioPairs, skipped, unread } from "./lib/scenario-pairs.ts";
 
 const NAME = "inapp-arrival";
@@ -13,7 +14,7 @@ const NAME = "inapp-arrival";
  */
 export function inappArrival(ctx: CheckContext): CheckResult {
   const start = Date.now();
-  const { pairs, captured, requested } = scenarioPairs(ctx, (s) => s.kind === "in-app");
+  const { pairs, captured, requested } = scenarioPairs(ctx, ownedBy(NAME));
   if (!captured && requested.length === 0) return skipped(NAME, start, NO_SCENARIO);
   if (pairs.length === 0) return noPairs(NAME, start, requested, "nothing compared: no in-app scenario requested (inapp-instagram, inapp-facebook, inapp-whatsapp)");
   const issues: Issue[] = [];

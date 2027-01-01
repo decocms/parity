@@ -8,6 +8,7 @@
  */
 import type { ApprovalItem, ApprovalsView } from "../../../parity/src/hub/approvals.ts";
 import type { ContractItem, ContractView } from "../../../parity/src/hub/contract.ts";
+import type { QuestionWords } from "../../../parity/src/hub/question-words.ts";
 import type { RunView } from "../../../parity/src/hub/run-start.ts";
 import { type StreamStatus, httpBase, source } from "./api.ts";
 import { mergeWords } from "./home.ts";
@@ -276,6 +277,10 @@ export interface Question {
   untrusted_client_note?: string;
   /** Names the content on screen: sent back with the answer, which is refused when the question changed since. */
   revision?: string;
+  kind?: string;
+  phase?: string;
+  /** How the hub says it (`hub/question-words.ts`), attached by `QUESTIONS`. An older hub's have none. */
+  words?: QuestionWords;
 }
 
 /** `GET /api/approvals` (packages/parity/src/hub/approvals.ts). */

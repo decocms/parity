@@ -1,6 +1,6 @@
 import type { StepProgressRead } from "../../../parity/src/step-progress.ts";
 import { SETUP_STEPS, type SetupStep } from "./home.ts";
-import type { HubEvent } from "./hub.ts";
+import type { HubEvent, Question } from "./hub.ts";
 import { STEP as W } from "./strings.ts";
 
 /** `GET /api/step-progress`: by step, only what a live process wrote. */
@@ -12,6 +12,8 @@ const mins = (ms: number) => {
   return m < 1 ? "menos de 1 min" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
 };
 const WHY: Array<[RegExp, string]> = [
+  [/heap out of memory|out of memory|ENOMEM/i, "o parity ficou sem memória"],
+  [/exit null|SIGKILL|SIGSEGV|node::|core dumped/i, "o processo do parity caiu"],
   [/too long|timed? ?out|timeout/i, "passou do tempo"],
   [/usage limit|rate limit|limit reached/i, "a conta chegou ao limite de uso"],
   [/github|credential|permission|403|401/i, "faltou acesso ao GitHub"],
@@ -90,6 +92,24 @@ export function stepLine(
   const type = SETUP_STEPS.find((x) => x.id === s.id)?.end;
   const end = type && (events ?? []).filter((e) => e.type === type).at(-1);
   return end ? found(s.id, end) : null;
+}
+
+/**
+ * A step that failed: why, and what happens next. The run tries a failed step again by itself until it failed twice in
+ * a row; then it asks (`run: <step>`), and the line says the answer is what it waits on, not a retry. The row's note
+ * (as `stepRetry`): it wraps, where the second line is cut to its box on a phone. Null for a step that did not fail.
+ */
+export function stepFailed(s: SetupStep, events: HubEvent[] | null, questions: Question[] = []): string | null {
+  if (s.state !== "failed") return null;
+  const type = SETUP_STEPS.find((x) => x.id === s.id)?.end;
+  const end = type ? (events ?? []).filter((e) => e.type === type).at(-1) : undefined;
+  const hit =
+    typeof end?.reason === "string"
+      ? WHY.find(([re]) => re.test(end.reason as string))?.[1]
+      : undefined;
+  const why = hit ?? "falhou";
+  const asks = questions.some((q) => q.status === "open" && q.blocks === `run: ${s.id}`);
+  return asks ? `${why}; espera a sua resposta` : `${why}; vai tentar de novo`;
 }
 
 const text = (v: unknown) => (typeof v === "string" && v ? v : null);
