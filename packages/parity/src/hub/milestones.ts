@@ -9,7 +9,7 @@ import { computeTime } from "../timeline/time.ts";
 import { type Estimate, estimateMilestone } from "./estimate.ts";
 import { memoizeBySignature } from "../server/hub-util.ts";
 import { readJson } from "./data.ts";
-import { type MachineState, hubLimits, machineState } from "./machines.ts";
+import { type MachineState, agentsOnHub, hubLimits, machineState } from "./machines.ts";
 import { parseQueue } from "./queue.ts";
 import { queueOf } from "./queue-overlay.ts";
 import { readiness } from "./readiness.ts";
@@ -34,6 +34,11 @@ export function milestonesReport(dir: string, o: { output?: string; outputIsDefa
   // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
   const state = readJson<Record<string, any>>(join(d, "migration.json"));
   const capacity = o.capacity ?? machineCapacity(d, state?.budget?.maxParallel);
+  // `slots` is what may START now: a full computer says 0, and its agents are who the work is divided by.
+  const atOnce = Math.min(
+    Math.max(capacity.slots, hubLimits(d, state?.budget?.maxParallel).max),
+    capacity.slots + agentsOnHub(d),
+  );
   const queue = parseQueue(queueOf(d, state));
   const evFile = join(d, "events.jsonl");
   const t = existsSync(evFile) ? computeTime(parseEvents(readFileSync(evFile, "utf8")).events) : null;
@@ -60,7 +65,7 @@ export function milestonesReport(dir: string, o: { output?: string; outputIsDefa
         remaining: { port: seg?.notStarted ?? 0, fix: (seg?.differs ?? 0) + cards, verify: seg?.unmeasured ?? 0 },
         work,
         rounds,
-        slots: capacity.slots,
+        slots: atOnce,
       });
       return {
         id: m.id,
@@ -100,13 +105,15 @@ const limitsFor = (dir: string) =>
  * The slice of the capacity report the screens show. `inputs`, `terms` and `params` are what the
  * header's machine chips judge by: the SAME numbers `decideCapacity` used, so the screen can never
  * disagree with `parity capacity` about what counts as "short" (an unreadable input is `null`, never 0).
+ * No `dir`: the computer as a whole, not as one migration may use it.
  * `limits`: its mode, its ceiling and the rule that holds it; a change of them is read at once, not after the TTL.
  */
-export function capacityView(dir: string) {
-  const key = resolve(dir);
+export function capacityView(dir?: string) {
+  const key = dir ? resolve(dir) : "";
   let get = views.get(key);
   if (!get) {
-    get = memoizeBySignature(() => JSON.stringify(limitsFor(key)), () => machineState(limitsFor(key), measure(key)), CAPACITY_TTL_MS);
+    const limits = () => (key ? limitsFor(key) : hubLimits(undefined));
+    get = memoizeBySignature(() => JSON.stringify(limits()), () => machineState(limits(), measure(key || process.cwd())), CAPACITY_TTL_MS);
     views.set(key, get);
   }
   return get();

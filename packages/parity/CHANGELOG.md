@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The machine's limit and the forecast count the agents that run.** With six of six running, the settings said "6 de
+  1 tarefa" and the overview forecast the rest "1 agente por vez", up to 27 hours.
 * **Side menus, the minicart and filters are ported side by side.** What only opens on a click was held to the rule of
   the header and the footer, one at a time with nothing beside it, so a computer with room for five agents ran one.
 * **Uncommitted files are the newest agent's, not every agent's.** The sessions screen repeated "19 arquivos não
