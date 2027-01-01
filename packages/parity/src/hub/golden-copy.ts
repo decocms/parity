@@ -99,7 +99,12 @@ export function sendGolden(
     "x-parity-golden-files": String(files),
     "x-parity-golden-bytes": String(bytes),
   });
-  const tar = spawn("tar", ["-c", "-C", root, "."], { stdio: ["ignore", "pipe", "ignore"] });
+  const tar = spawn("tar", ["-c", "-C", root, "."], {
+    stdio: ["ignore", "pipe", "ignore"],
+    // A Mac's tar adds a `._` file beside each one that has attributes, which every file there has: on a Linux worker
+    // they land as files, and the count would never match what was announced.
+    env: { ...process.env, COPYFILE_DISABLE: "1" },
+  });
   // `end: false`: the response ends only when `tar` ended well. Otherwise it is cut, and the worker sees a body that
   // did not end, never a short archive that reads as whole.
   tar.stdout.pipe(res, { end: false });
