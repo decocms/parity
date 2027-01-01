@@ -11,6 +11,7 @@ import { confirmContract, contractView } from "../hub/contract.ts";
 import { componentCard, warmCardPr, warmQueuePrs } from "../hub/card.ts";
 import { defaultOutput, hubOverview, newSince, readEventsOrThrow, readJsonl, requestBudget, roundText } from "../hub/data.ts";
 import { sessionsView } from "../hub/sessions.ts";
+import { overviewWithWhere } from "../hub/where.ts";
 import { unpublishedRead } from "../hub/unpublished.ts";
 import { BadCursor, sessionCall, sessionChat } from "../hub/chat.ts";
 import { collectAgentUsage } from "../llm/agent-usage.ts";
@@ -695,7 +696,7 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
           : { status: 404, body: { error: `no component "${params.get("name")}"` } };
       }
       case "/api/hub":
-        return { status: 200, body: hubOverview(opts.dir, output) };
+        return { status: 200, body: overviewWithWhere(opts.dir, output) };
       case "/api/events":
         return { status: 200, body: newSince(opts.dir).items };
       case "/api/sessions":

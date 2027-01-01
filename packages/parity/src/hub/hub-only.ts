@@ -9,7 +9,7 @@
  */
 import { readEvents } from "./data.ts";
 import { leaseHolder } from "./run-router-input.ts";
-import { ENDS } from "./run-steps.ts";
+import { ENDS } from "./run-router.ts";
 
 /** The steps the overview calls the setup ("a preparação"). */
 const SETUP = new Set([
@@ -27,8 +27,8 @@ const SETUP = new Set([
 /** Steps that give tasks to other computers while they run. */
 const HANDS_OUT = new Set(["porting", "perf-optimization"]);
 
-/** Null = something running may hand out work, or nothing runs: the usual words hold. */
-export function hubOnlyNow(dir: string): { steps: string[]; setup: boolean } | null {
+/** What the live run loop started and has not ended (`porting` among the steps); null = no loop runs. */
+export function openRunSteps(dir: string): { steps: string[]; pages: string[] } | null {
   if (!leaseHolder(dir)) return null;
   const events = readEvents(dir);
   let from = -1;
@@ -56,7 +56,13 @@ export function hubOnlyNow(dir: string): { steps: string[]; setup: boolean } | n
       if (step) open.delete(step);
     }
   }
-  if (porting || pages.size || [...open].some((s) => HANDS_OUT.has(s)) || !open.size) return null;
-  const steps = [...open];
+  if (porting) open.add("porting");
+  return { steps: [...open], pages: [...pages] };
+}
+
+/** Null = something running may hand out work, or nothing runs: the usual words hold. */
+export function hubOnlyNow(dir: string): { steps: string[]; setup: boolean } | null {
+  const { steps, pages } = openRunSteps(dir) ?? { steps: [], pages: [] };
+  if (pages.length || steps.some((s) => HANDS_OUT.has(s)) || !steps.length) return null;
   return { steps, setup: steps.every((s) => SETUP.has(s)) };
 }
