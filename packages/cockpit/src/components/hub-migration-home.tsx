@@ -16,6 +16,7 @@ import {
   homeState,
   itemWord,
   pageRows,
+  refusalWords,
   runningWorkers,
   valueWords,
 } from "../lib/home.ts";
@@ -72,9 +73,12 @@ export interface RunControl {
   /** The server's refusal, in its words: shown behind "motivo técnico", with a sentence in Portuguese. */
   error: string | null;
   fix: "accounts" | null;
+  /** The refused start was the one an answer asked for: the card says the answer still counts. */
+  answered: boolean;
   admin: string;
   setAdmin: (s: string) => void;
-  start: () => Promise<void>;
+  /** `answer`: started because an answer meant "go on" (`goOn`): it confirms no contract on the way. */
+  start: (o?: { answer?: boolean }) => Promise<void>;
   pause: () => Promise<void>;
   reload: () => void;
 }
@@ -86,6 +90,7 @@ export function useRunControl(onChanged: () => void, beat: unknown): RunControl 
   const [busy, setBusy] = useState<RunControl["busy"]>(null);
   const [error, setError] = useState<string | null>(null);
   const [fix, setFix] = useState<"accounts" | null>(null);
+  const [answered, setAnswered] = useState(false);
   const [admin, setAdmin] = useState(() => adminSeed());
   const reload = useCallback(() => {
     // An MCP host has neither route: the card falls back to the event log's status (homeState), never to "idle".
@@ -99,11 +104,11 @@ export function useRunControl(onChanged: () => void, beat: unknown): RunControl 
   }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `beat` is the screen's poll, on purpose
   useEffect(reload, [reload, beat]);
-  const start = async () => {
+  const start = async (o: { answer?: boolean } = {}) => {
     setBusy("start");
     setError(null);
     // The same two calls the form's one click makes (`start: true`), with their own checks on the server.
-    if (contract?.state === "unconfirmed") {
+    if (!o.answer && contract?.state === "unconfirmed") {
       const c = await confirmContract(admin, contract.revision);
       if ("error" in c) {
         setBusy(null);
@@ -112,8 +117,11 @@ export function useRunControl(onChanged: () => void, beat: unknown): RunControl 
       }
     }
     const r = await runAction("start", admin);
+    // After an answer, a run someone else started meanwhile is what the answer asked for, not a refusal.
+    const error = o.answer && r.error && /already runs in this hub/.test(r.error) ? null : (r.error ?? null);
     setBusy(null);
-    setError(r.error ?? null);
+    setError(error);
+    setAnswered(Boolean(o.answer && error));
     setFix(r.fix ?? null);
     reload();
     onChanged();
@@ -123,10 +131,11 @@ export function useRunControl(onChanged: () => void, beat: unknown): RunControl 
     const r = await runAction("pause", admin);
     setBusy(null);
     setError(r.error ?? null);
+    setAnswered(false);
     reload();
     onChanged();
   };
-  return { run, contract, busy, error, fix, admin, setAdmin, start, pause, reload };
+  return { run, contract, busy, error, fix, answered, admin, setAdmin, start, pause, reload };
 }
 
 /** Pausar / Retomar in the header: pause while it runs here; resume only where the card's own action is to resume. */
@@ -399,7 +408,10 @@ function StateCard({
             <p role="alert" className="mt-2 text-sm text-tone-bad">
               {ctl.fix === "accounts"
                 ? "Falta uma conta conectada para começar."
-                : "Não deu certo agora."}
+                : ctl.answered
+                  ? // The button's own note already says why, when the run's record knew it before the click.
+                    M.answeredNotResumed(a && "disabled" in a && a.disabled ? undefined : refusalWords(ctl.error))
+                  : "Não deu certo agora."}
             </p>
           )}
           {technical && (

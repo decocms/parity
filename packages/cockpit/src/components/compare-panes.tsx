@@ -326,7 +326,8 @@ function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef
                 {sublabel}
               </Badge>
             )}
-            <span className="ml-auto text-xs uppercase tracking-wide text-muted-foreground">{side}</span>
+            {/* Above the frame, never in it: "prod" / "cand" left a person asking which site this was. */}
+            <span className="ml-auto shrink-0 text-xs text-muted-foreground">{side === "prod" ? "Site atual" : "Site novo"}</span>
           </div>
           <div style={{ width: w * scale, height: (frameH || h) * scale }} className="overflow-hidden">
             <iframe

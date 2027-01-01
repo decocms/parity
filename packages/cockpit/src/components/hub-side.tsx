@@ -141,8 +141,8 @@ export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onResca
               <p className="text-sm font-medium">{S.side.signedIn}</p>
               <p className="mt-1 text-sm text-muted-foreground">{S.side.signedInWhy}</p>
               <p className="mt-4 flex justify-center gap-2">
-                {prodAt && <Button variant="outline" asChild><a href={prodAt} target="_blank" rel="noreferrer">Produção</a></Button>}
-                {candAt && <Button variant="outline" asChild><a href={candAt} target="_blank" rel="noreferrer">Candidato</a></Button>}
+                {prodAt && <Button variant="outline" asChild><a href={prodAt} target="_blank" rel="noreferrer">Site atual</a></Button>}
+                {candAt && <Button variant="outline" asChild><a href={candAt} target="_blank" rel="noreferrer">Site novo</a></Button>}
               </p>
             </div>
           ) : panesApart() && !paneOrigin ? (

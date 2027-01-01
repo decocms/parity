@@ -24,6 +24,7 @@ import { emptyNotes } from "./components/hub-empty.tsx";
 import { eventLabel, eventWords } from "./lib/event-words.ts";
 import { HeaderRunButton, MigrationHome, useHome } from "./components/hub-migration-home.tsx";
 import { openOverview } from "./components/hub-open-overview.tsx";
+import { homeDot } from "./lib/open-overview.ts";
 import { routeWords } from "./lib/home.ts";
 import { StepLine } from "./components/hub-step-line.tsx";
 import { AskCard } from "./components/hub-question.tsx";
@@ -91,6 +92,8 @@ const SCREEN = oneOf(NAV.map((n) => n.id) as Screen[], "overview");
 const screenFromUrl = (): Screen => readParam(location.search, "v", SCREEN);
 
 // A personal preference, not part of a link. Applied before the first paint: index.html ships dark.
+/** "Ver site": the site now on the air and the migrated one, said as the overview says them (web only). */
+const SITE = { prod: "Site atual (no ar)", cand: "Site novo", none: "Site novo: ainda não existe", down: "Site novo: nenhum está no ar agora" };
 const THEME_KEY = "parity.theme";
 const THEME = oneOf(["dark", "light"] as const, "dark");
 document.documentElement.classList.toggle("dark", THEME.parse(readStored(THEME_KEY)) === "dark");
@@ -276,9 +279,11 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
   const askCard = useCallback(
     (id: string, done: () => void, big?: boolean) => {
       const q = questions.find((x) => x.id === id);
-      return q ? <AskCard key={id} q={q} done={done} big={big} /> : null;
+      // Whoever may start the run: an answer that means "go on" starts it, as "Retomar" would (the same route).
+      const goOn = !readOnly() && ctl.admin ? () => void ctl.start({ answer: true }) : undefined;
+      return q ? <AskCard key={id} q={q} done={done} big={big} goOn={goOn} /> : null;
     },
-    [questions],
+    [questions, ctl],
   );
   const openPage = (p: string) => {
     setPage(p);
@@ -303,7 +308,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
             {!migrations && <span className="max-w-[40vw] shrink-0 truncate font-semibold tracking-tight" data-testid="store-name">{store}</span>}
             {/* The route gives way first, whole in its title: the store's name and the machine's measures are what a person reads. */}
             {route && <span className="hidden min-w-0 truncate whitespace-nowrap text-xs text-muted-foreground lg:inline" title={route} data-testid="store-route">{route}</span>}
-            <StatusChip tone={home.tone} dot={<StatusDot status={home.kind === "working" || home.kind === "setting-up" ? "running" : home.kind === "waiting" ? "waiting" : home.kind === "stopped" ? (home.tone === "bad" ? "stopped" : "paused") : "no-events"} size="size-1.5" />}>
+            <StatusChip tone={home.tone} dot={<StatusDot status={homeDot(home)} size="size-1.5" />}>
               {home.chip}
             </StatusChip>
             <HeaderRunButton ctl={ctl} home={home} />
@@ -314,14 +319,14 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
               <button type="button" onClick={() => setSiteOpen(!siteOpen)} aria-expanded={siteOpen} className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground"><span className="sm:hidden">Site ▾</span><span className="hidden sm:inline">Ver site ▾</span></button>
               {siteOpen && (
                 <div className="site-menu absolute right-0 top-8 z-40 w-72 rounded-xl border border-border bg-popover p-1 text-foreground shadow-xl" onMouseLeave={() => setSiteOpen(false)}>
-                  {urls.prodUrl && <a className="block rounded-md px-2 py-1.5 hover:bg-accent" href={siteLink(urls.prodUrl)} target="_blank" rel="noreferrer">Produção <span className="font-mono text-xs text-muted-foreground">{new URL(urls.prodUrl).host}</span></a>}
-                  {previews.length === 0 && <p className="px-2 py-1.5 text-muted-foreground">{S.side.noPreview}</p>}
+                  {/* Both open at the hub's address: each row, and the tab's title, says which site it is. */}
+                  {urls.prodUrl && <a className="block rounded-md px-2 py-1.5 hover:bg-accent" href={siteLink(urls.prodUrl)} target="_blank" rel="noreferrer">{SITE.prod} <span className="font-mono text-xs text-muted-foreground">{new URL(urls.prodUrl).host}</span></a>}
+                  {!defaultPreview(previews) && <p className="px-2 py-1.5 text-muted-foreground" data-testid="no-candidate">{previews.length ? SITE.down : SITE.none}</p>}
                   {previews.map((p) => p.up ? (
-                    <a key={p.id} className="block rounded-md px-2 py-1.5 hover:bg-accent" href={siteLink(p.url)} target="_blank" rel="noreferrer">{p.label} <span className="font-mono text-xs text-muted-foreground">:{new URL(p.url).port}</span></a>
+                    <a key={p.id} className="block rounded-md px-2 py-1.5 hover:bg-accent" href={siteLink(p.url)} target="_blank" rel="noreferrer">{SITE.cand} · {p.label} <span className="font-mono text-xs text-muted-foreground">:{new URL(p.url).port}</span></a>
                   ) : (
-                    <span key={p.id} className="block cursor-not-allowed rounded-md px-2 py-1.5 text-muted-foreground line-through">{p.label} <span className="no-underline">· parado</span></span>
+                    <span key={p.id} className="block cursor-not-allowed rounded-md px-2 py-1.5 text-muted-foreground line-through">{SITE.cand} · {p.label} <span className="no-underline">· parado</span></span>
                   ))}
-                  {previews.length > 0 && !defaultPreview(previews) && <p className="px-2 py-1.5 text-muted-foreground">{S.side.noPreview}</p>}
                 </div>
               )}
             </div>
@@ -391,7 +396,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
         </nav>
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">
           <AskedCard.Provider value={askCard}>
-          {screen === "overview" && <MigrationHome home={home} ctl={ctl} hub={hub} plan={plan} library={library} events={events} eventsRead={eventsRead} questions={questions} onRefresh={refresh} onOpen={openLink} lineOf={(s) => <StepLine text={stepLine(s, events, progress)} left={stepLeft(s, progress)} note={stepRetry(s, events) ?? stepFailed(s, events, questions)} />} measure={<><MeasureNow pages={pages} admin={readOnly() ? "" : ctl.admin} /><DriftNow admin={readOnly() ? "" : ctl.admin} /></>} open={hub ? (ms) => openOverview({ hub, home, plan, library, events, questions, usage, onRefresh: refresh, onOpen: openLink, onComponents: () => openLink("components"), onUsage: () => setScreen("usage") }, ms) : undefined} />}
+          {screen === "overview" && <MigrationHome home={home} ctl={ctl} hub={hub} plan={plan} library={library} events={events} eventsRead={eventsRead} questions={questions} onRefresh={refresh} onOpen={openLink} lineOf={(s) => <StepLine text={stepLine(s, events, progress)} left={stepLeft(s, progress)} note={stepRetry(s, events) ?? stepFailed(s, events, questions)} />} measure={<><MeasureNow pages={pages} admin={readOnly() ? "" : ctl.admin} /><DriftNow admin={readOnly() ? "" : ctl.admin} /></>} open={hub ? (ms) => openOverview({ hub, home, plan, library, events, questions, usage, onRefresh: refresh, onOpen: openLink, onComponents: () => openLink("components"), onUsage: () => setScreen("usage"), resume: readOnly() ? undefined : { go: () => (ctl.admin ? void ctl.start() : document.getElementById("waiting-on-you")?.scrollIntoView({ behavior: "smooth", block: "center" })), busy: ctl.busy !== null } }, ms) : undefined} />}
           {screen === "board" && (
             <BoardScreen
               hub={hub}
