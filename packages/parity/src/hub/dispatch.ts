@@ -153,6 +153,8 @@ export interface DispatchDeps {
   agentsDir?: string;
   /** How long an aborted query may take to end before it is left behind. */
   abortGraceMs?: number;
+  /** How long an agent that gave its `PARITY_RESULT` may keep its query open before it is closed. */
+  reportedGraceMs?: number;
 }
 
 // ---- the agent's definition -----------------------------------------------------------------------
@@ -877,6 +879,8 @@ async function consume(
 
   // An abort that the query ignores must not hold the shutdown: past the grace it is left behind.
   let grace: NodeJS.Timeout | undefined;
+  let leftover: NodeJS.Timeout | undefined;
+  let reported = false;
   const hung = new Promise<never>((_, reject) => {
     controller.signal.addEventListener(
       "abort",
@@ -893,11 +897,22 @@ async function consume(
   try {
     const messages = stream[Symbol.asyncIterator]();
     for (;;) {
-      const next = await Promise.race([messages.next(), hung]);
-      if (next.done) break;
+      // The query stays open while a command the agent left in the background runs, up to its 30-minute limit, and
+      // the landing waits. One that reported is done. One that did not may be waiting for that command: it is left.
+      const said = reported
+        ? new Promise<null>((ok) => {
+            leftover = setTimeout(() => ok(null), deps.reportedGraceMs ?? 30_000);
+          })
+        : hung;
+      const next = await Promise.race([messages.next(), hung, said]);
+      clearTimeout(leftover);
+      if (!next || next.done) break;
       const message = o.hide(next.value);
       steps.message(message);
       listen(message, heard);
+      // Any word from the model after it reopens the question: a command that ended brought another turn.
+      if (message.type === "result") reported = "ok" in parityResult(heard.text);
+      else if (message.type === "assistant") reported = false;
       if (message.type === "system" && message.subtype === "init")
         for (const name of Object.keys(servers)) {
           // `pending`: it did not answer within the wait. It may still come, and that is not known here.
@@ -911,6 +926,7 @@ async function consume(
     throw new Error(`${(e as Error).message}${tail ? ` — ${tail}` : ""}`);
   } finally {
     clearTimeout(grace);
+    clearTimeout(leftover);
     stream.close?.();
   }
 }
