@@ -41,6 +41,19 @@ const state = (dir: string) => JSON.parse(readFileSync(join(dir, "migration.json
 const item = (dir: string, name: string) => contractView(dir).items.find((i) => i.item === name);
 
 describe("the run contract", () => {
+  it("shows the score a page is done at, which no form asks for: the default, or the recorded one", () => {
+    const at = (state: object) => {
+      const t = makeTmpDir();
+      writeFileSync(join(t.path, "migration.json"), JSON.stringify(state));
+      const got = item(t.path, "target-score");
+      t.cleanup();
+      return got;
+    };
+    expect(at({})).toMatchObject({ value: 95, from: "default" });
+    expect(at({ parity: { target: 97 } })).toMatchObject({ value: 97, from: "state" });
+    expect(at({ kind: "optimize" })).toBeUndefined();
+  });
+
   it("shows scope, budget and autonomy from the intake, with the documented defaults where it is silent", () => {
     const dir = setup();
     const v = contractView(dir);
@@ -340,7 +353,10 @@ describe("the run contract", () => {
     confirmContract(set, { revision: contractView(set).revision, by: "ana@example.com" });
     expect(state(set).budget).toMatchObject({ fixRounds: 4, maxUsd: 80 });
     // A ceiling the owner moved since (an answer, by hand) is the contract's: the form does not take it back.
-    const moved = setup({ phase: "discovery", budget: { maxUsd: 120 } }, { ...INTAKE, budget: { maxUsd: 80 } });
+    const moved = setup(
+      { phase: "discovery", budget: { maxUsd: 120 } },
+      { ...INTAKE, budget: { maxUsd: 80 } },
+    );
     expect(item(moved, "max-usd")).toMatchObject({ value: 120, from: "state" });
   });
 

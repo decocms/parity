@@ -2542,7 +2542,7 @@ session like `parity task add`. The Overview shows "Round N de M" (last round hi
 request as `requested` until `budget.fixRounds` reaches it, then `applied`.
 
 **Go-live readiness** (`parity readiness --dir <.parity> [--json]`, `GET /api/readiness`, MCP tool
-`READINESS`) lists eleven items read from disk, each `pass | fail | unknown`: the score of record (below) vs `parity.target`,
+`READINESS`) lists eleven items read from disk, each `pass | fail | unknown`: the score of record (below) vs `parity.target` (95 when none is recorded; the contract shows it),
 open high/critical cards, login and checkout-to-Pix on the candidate, components measured identical
 (default 90% of in-use), site index complete with legacy candidates decided, **coverage**, qa-sweep
 with no open finding, no open perf regression, no parked question, drift report newer than the last

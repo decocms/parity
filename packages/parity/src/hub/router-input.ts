@@ -7,6 +7,7 @@ import { judgedNothing } from "../agent-runtime/parity-result.mjs";
 import type { CapacityReport } from "../commands/capacity.ts";
 import { stagnation } from "../commands/loop.ts";
 import { loadMilestones } from "../commands/milestones.ts";
+import { targetScoreOf } from "../migrate/milestones.ts";
 import { findGate, recorded } from "../commands/route.ts";
 import { oneLine } from "../commands/summary.ts";
 import type { MigrationEvent } from "../events.ts";
@@ -232,7 +233,7 @@ export function targetOf(
   );
   const milestone = gated.find((m) => m.id === state.activeMilestone) ?? gated[0];
   // A milestone target that is not a score is the owner's typo to fix, not a gate to fall back from.
-  return milestone ? (milestone.attainment?.target ?? null) : num(state.parity?.target);
+  return milestone ? (milestone.attainment?.target ?? null) : targetScoreOf(state);
 }
 
 /** Throws when the migration, its plan or the page cannot be read: an unreadable state is not an empty one. */

@@ -16,6 +16,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { loadMilestones } from "../commands/milestones.ts";
+import { targetScoreOf } from "../migrate/milestones.ts";
 import { emitEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { pageScoresOfRecord } from "../migrate/page-score.ts";
@@ -360,7 +361,7 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
   }
   // Before readiness, which reads the declared run. One with no perf reading is the round's only if the round fails:
   // on a page below target or, over the whole site, on its own score (readiness then says `score`).
-  const low = !m && rec.score < Number(state.parity?.target);
+  const low = !m && rec.score < (targetScoreOf(state) ?? 0);
   if (!measured.noPerf || off.perf || rec.fell.length || low) declare();
 
   // ---- 2. the plan audit, on the components of these pages ----------------------------------------

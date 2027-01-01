@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A page is done at 95 when nobody recorded another score.** No form and no contract ever wrote `parity.target`, so a
+  run stopped at its first page to ask for it. The contract now shows the number.
 * **A migration whose contract keeps its cards off Studio files them without it.** `parity qa file` always asked for a
   Studio login, so the navigation step, the round's verification and the hunt failed on a hub with none, with the
   findings in hand. They now go to the migration's own queue, and the JSON says `board: "queue"`.
