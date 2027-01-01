@@ -37,6 +37,9 @@ import { readEvents, readJson } from "./data.ts";
 import { targetFile } from "./porting-input.ts";
 import { toPort } from "./slices.ts";
 
+/** Said at every run. It does not reopen a closed page: a section may need no content. */
+const ALONE = "the page names it with no content";
+
 type Entry = { __resolveType?: unknown };
 type Block = Entry & { path?: unknown; sections?: unknown };
 
@@ -193,6 +196,10 @@ function composePages(o: ComposeInput): {
         r.mine.push(r.entry);
         added++;
       }
+      const bare = r.mine.find(
+        (e) => Object.keys(e).length === 1 && sectionOf(e) === e.__resolveType,
+      );
+      if (bare) say(at, `${ALONE}: ${bare.__resolveType} shows only what it has by default`);
       if (r.mine.length < r.times)
         say(
           at,
@@ -266,7 +273,7 @@ export function writeComposedPages(a: LiveContentInput): Promise<DecofileOutcome
       head: (p) => seen.find((s) => normPath(s.path) === normPath(p.path))?.head,
       incomplete: new Set(
         (readJson<{ items?: OpenItem[] }>(join(dir, CONTENT_OPEN))?.items ?? []).flatMap((i) =>
-          typeof i.page === "string" ? [normPath(i.page)] : [],
+          typeof i.page === "string" && !i.what.startsWith(ALONE) ? [normPath(i.page)] : [],
         ),
       ),
     });

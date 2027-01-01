@@ -987,7 +987,8 @@ describe("a live-only VTEX IO store into decofiles (faststore-deco-file)", () =>
       JSON.parse(remoteFile(`.deco/blocks/${f}.json`)).sections.map(
         (s: { __resolveType: string }) => s.__resolveType,
       );
-    const items = () => json("content-open.json").items as Array<{ page: string; at: string }>;
+    const items = () =>
+      json("content-open.json").items as Array<{ page: string; at: string; what: string }>;
 
     it("writes each page in the plan's order, over the template's sample, and a second run commits nothing", async () => {
       ported({ "Hero-about.json": { __resolveType: "site/sections/Hero.tsx" } });
@@ -1026,9 +1027,18 @@ describe("a live-only VTEX IO store into decofiles (faststore-deco-file)", () =>
       expect(types("pages-about")).toEqual(["Hero-about"]);
       expect(JSON.parse(remoteFile(".deco/blocks/pages-slug-p.json")).path).toBe("/:slug/p");
       expect(types("pages-slug-p")).toEqual(["site/sections/Promo.tsx"]);
+      const alone = (i: { what: string }) => i.what.startsWith("the page names it with no content");
+      // No saved content: said, or the section shows its defaults and nobody knows why.
+      const bare = [
+        ["/", "component questions"],
+        ["/", "component promo"],
+        ["/shoe/p", "component promo"],
+      ];
+      const said = () => items().filter((i) => alone(i) && i.page !== "/hat/p");
+      expect(said().map((i) => [i.page, i.at])).toEqual(bare);
       expect(
         items()
-          .filter((i) => i.page)
+          .filter((i) => i.page && !alone(i))
           .map((i) => [i.page, i.at]),
       ).toEqual([
         ["/", "component later"],
@@ -1038,6 +1048,7 @@ describe("a live-only VTEX IO store into decofiles (faststore-deco-file)", () =>
       const head = git(r.remote, "rev-parse", "trunk");
       expect(await run2(cms())).toMatchObject({ status: "written", commit: null });
       expect(git(r.remote, "rev-parse", "trunk")).toBe(head);
+      expect(said().map((i) => [i.page, i.at])).toEqual(bare);
     });
 
     it("only inserts into a page that exists: what it has stays as it is, in its order", async () => {
