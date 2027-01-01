@@ -28,6 +28,48 @@ const answer = (id: string, a: string) =>
   expect(answerQuestion(s.dir, id, a, { by: "owner" }).ok).toBe(true);
 const DONE = { Header: "done", Hero: "done", Card: "done", Shelf: "done" };
 
+describe("the picture at the end of a port", () => {
+  const shotsOf = (id: unknown) => s.events("component-shot").filter((e) => e.id === id);
+  const ports = () => s.ends("port");
+
+  it("each port that committed leaves its component's picture, both viewports, at its commit", async () => {
+    s.only("Hero");
+    await s.run(({ cwd, file, component }) => {
+      commit(cwd, { [file]: `export const x = "${component}";\n` });
+      return 'PARITY_RESULT: {"ok": true, "provenance": "built", "component": {"selector": "[data-section=hero]", "page": "/"}}';
+    });
+    expect(ports()).toHaveLength(1);
+    const port = ports()[0] as Record<string, unknown>;
+    const cand = shotsOf(port.id).filter((e) => e.side === "cand");
+    expect(cand.map((e) => e.viewport)).toEqual(["mobile", "desktop"]);
+    for (const e of cand) {
+      expect(e).toMatchObject({
+        agent: "porter",
+        component: "Hero",
+        attempt: 1,
+        target: "component",
+      });
+      expect(git(s.remote, "cat-file", "-t", String(e.sha))).toBe("commit");
+      expect(existsSync(join(s.dir, String(e.file)))).toBe(true);
+    }
+    // What the porter named, and production's selector from the plan.
+    expect(s.shots[0]).toMatchObject({
+      said: { selector: "[data-section=hero]", page: "/" },
+      prodSelector: ".Hero",
+    });
+  });
+
+  it("a port that committed nothing says so, and photographs nothing", async () => {
+    s.only("Hero");
+    await s.run(() => OK);
+    const ids = new Set(ports().map((e) => e.id));
+    expect(ids.size).toBeGreaterThan(0);
+    const shots = s.events("component-shot").filter((e) => ids.has(e.id));
+    expect(shots.length).toBe(ids.size * 2);
+    for (const e of shots) expect(e).toMatchObject({ side: "cand", why: "no-commit" });
+  });
+});
+
 describe("a page from zero", () => {
   it("ports the shared one first, then the imported before its importer, and opens one PR", async () => {
     const out = await s.run(async (o) => {

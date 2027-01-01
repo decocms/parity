@@ -3,7 +3,7 @@ import { checklistEvidence, checklistView } from "../qa/checklist.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { NODE_ID, clampScale, designOf, renderCached } from "../design/open.ts";
 import type { ApprovalSeal } from "../hub/approval-seal.ts";
 import { approvalsView } from "../hub/approvals.ts";
@@ -35,6 +35,7 @@ import { agentsAtWork } from "../migrate/plan-redo.ts";
 import { liveProgress } from "../step-progress.ts";
 import { readTasks } from "../task/inbox.ts";
 import { wakeSession } from "../task/wake.ts";
+import { shootNow } from "../hub/component-shot.ts";
 import { SHOT_VIEWPORTS, type ShotViewport, shootPair } from "../hub/shot.ts";
 import { HUB_UI_MIME, HUB_UI_URI, hubTools } from "../hub/tools.ts";
 import { hubAppHtml } from "../hub/app.ts";
@@ -414,14 +415,33 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
       }
     }
 
-    // A saved shot, by the name `/api/shot` returned. Nothing else under hub-shots is reachable.
-    const shotName = /^\/hub-shots\/(s-[\w-]+\.png)$/.exec(path)?.[1];
+    // A saved shot, by the name `/api/shot` returned, or a component's picture at the end of a task (`c-*.jpg`, a
+    // `component-shot` event's file). Nothing else under hub-shots is reachable.
+    const shotName = /^\/hub-shots\/(s-[\w-]+\.png|c-[\w-]+\.jpg)$/.exec(path)?.[1];
     if (shotName && (req.method === "GET" || req.method === "HEAD")) {
       const f = join(opts.dir, "hub-shots", shotName);
       if (!existsSync(f)) return sendJson(res, 404, { error: "no such shot" });
+      const type = shotName.endsWith(".jpg") ? "image/jpeg" : "image/png";
       return void res
-        .writeHead(200, { "content-type": "image/png", "cache-control": "no-store" })
+        .writeHead(200, { "content-type": type, "cache-control": "no-store", "x-content-type-options": "nosniff" })
         .end(readFileSync(f));
+    }
+    // "Fotografar agora": the picture a task leaves, of a component that landed before the hub took them. It starts
+    // work (a preview build, a browser), so it is the owner's, like the other doors that do.
+    if (path === "/api/component-shot" && req.method === "POST") {
+      if (!admin) return sendJson(res, 403, { error: "the admin token is required to take a picture (x-parity-admin)" });
+      if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) {
+        return sendJson(res, 415, { error: "content-type must be application/json" });
+      }
+      let body: Record<string, unknown>;
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        return sendJson(res, 400, { error: "invalid JSON" });
+      }
+      if (typeof body.component !== "string" || !body.component) return sendJson(res, 400, { error: "component is required" });
+      const r = shootNow(opts.dir, { repoDir: dirname(opts.dir), component: body.component, by: by === "hub" ? "hub admin token" : by });
+      return "error" in r ? sendJson(res, r.status, { error: r.error }) : sendJson(res, 202, { id: r.id });
     }
 
     if (path === "/api/shot" && req.method === "POST") return shot(req, res);
@@ -720,7 +740,7 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
 }
 
 /** What a remote hub may be asked, by this hub, on a browser's behalf. Anything else is a 404 here. */
-const REMOTE_GET = /^\/(?:api\/[\w./%-]+|events|proxy|p\/https?\/[\w.:-]+(?:\/.*)?|hub-shots\/s-[\w-]+\.png)$/;
+const REMOTE_GET = /^\/(?:api\/[\w./%-]+|events|proxy|p\/https?\/[\w.:-]+(?:\/.*)?|hub-shots\/(?:s-[\w-]+\.png|c-[\w-]+\.jpg))$/;
 
 /** Tells a remote hub that the reader is behind this one, where only `write` below gets through. */
 const VIA_HUB = "x-parity-via-hub";

@@ -39,6 +39,8 @@ export const EVENT_WORDS: Record<string, string> = {
   "context-drain": "sessão esvaziou o contexto",
   "context-restart": "sessão reiniciada (contexto cheio)",
   "context-restart-skipped": "reinício de sessão pulado",
+  "component-shot": "foto do componente no fim de uma tarefa",
+  "component-shot-start": "foto de um componente pedida no hub",
   "conventions-end": "regras do projeto lidas",
   "conventions-start": "lendo as regras do projeto",
   "credential-scope": "escopo da credencial",

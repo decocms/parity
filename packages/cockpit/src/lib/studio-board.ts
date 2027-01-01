@@ -121,6 +121,10 @@ const TASK_LANE: Record<string, Lane | null> = {
   dropped: null,
 };
 
+/** A task's and a finding's status as the one chip vocabulary's key (`statusWord`); any other is "queued". */
+const TASK_STATUS: Record<string, string> = { done: "resolved", "in-progress": "in-progress", deferred: "deferred", dropped: "skipped" };
+const HUNTER_STATUS: Record<string, string> = { done: "resolved", deferred: "deferred", in_progress: "in-progress", in_review: "in_review" };
+
 const CLOSED = new Set(["done", "closed", "resolved", "fixed"]);
 const SEVERITY: Record<string, Priority> = { critical: "urgent", high: "high", medium: "medium", low: "low" };
 
@@ -174,7 +178,7 @@ export function buildCards(input: BoardInput): BoardCard[] {
       title: t.text,
       ref: t.text,
       lane: lane ?? "done",
-      status: t.status === "done" ? "resolved" : t.status === "in-progress" ? "in-progress" : t.status === "deferred" ? "deferred" : t.status === "dropped" ? "skipped" : "queued",
+      status: TASK_STATUS[t.status] ?? "queued",
       hidden: lane === null,
       badge: t.pr ? "PR" : t.status === "deferred" ? "deferred" : undefined,
       badgeText: t.pr ? `#${t.pr}` : t.reason,
@@ -196,7 +200,7 @@ export function buildCards(input: BoardInput): BoardCard[] {
       title: h.title.slice(0, 160),
       ref: h.id ?? h.title,
       lane: QUEUE_LANE[String(h.status)] ?? "triage",
-      status: h.status === "done" ? "resolved" : h.status === "deferred" ? "deferred" : h.status === "in_progress" ? "in-progress" : h.status === "in_review" ? "in_review" : "queued",
+      status: HUNTER_STATUS[String(h.status)] ?? "queued",
       badge: h.pr ? "PR" : undefined,
       badgeText: h.pr ? `#${h.pr}` : undefined,
       prState: h.pr ? (h.prState ?? "unknown") : undefined,
@@ -270,9 +274,9 @@ export const PR_CLS: Record<PrState, string> = {
   closed: "border-tone-bad/40 text-tone-bad",
   unknown: "border-dashed border-border text-muted-foreground",
 };
-/** On the chip itself: the colour alone read as "merged" (GitHub's purple is merged, ours is open). */
-export const PR_SHORT: Record<PrState, string> = { open: "aberto", draft: "rascunho", merged: "mergeado", closed: "fechado", unknown: "" };
 export const PR_WORD: Record<PrState, string> = { open: "aberto", draft: "rascunho", merged: "mergeado", closed: "fechado sem merge", unknown: "estado desconhecido (GitHub inacessível)" };
+/** On the chip itself: the colour alone read as "merged" (GitHub's purple is merged, ours is open). */
+export const PR_SHORT: Record<PrState, string> = { ...PR_WORD, closed: "fechado", unknown: "" };
 
 /** The PR badge: colour by state, and a tooltip that says what the colour means ("PR #58 · merged 31m ago"). */
 export function prBadge(c: Pick<BoardCard, "prState" | "prUrl" | "prAt" | "badgeText">, now = Date.now()) {

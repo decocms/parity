@@ -796,7 +796,7 @@ describe("what a brief names reaches the container", () => {
 
   it("sends a recording of any real size whole: every page-loop brief names it", async () => {
     const m = migration();
-    // Over the 64 MB that travel in the line. Random bytes: a hole in the file travels as a hole in a Mac's tar.
+    // A tar of its own, not the line's. Random bytes: a hole in the file travels as a hole in a Mac's tar.
     const shot = join(r.dir, "golden", "files", "home.png");
     mkdirSync(dirname(shot), { recursive: true });
     writeFileSync(shot, randomBytes(65 << 20));
@@ -807,6 +807,16 @@ describe("what a brief names reaches the container", () => {
     expect(readFileSync(join(at, "context.json"), "utf8")).toBe("{}");
     expect(statSync(join(at, "files", "home.png")).size).toBe(65 << 20);
   }, 120_000);
+
+  it("sends the capture of a large store, 80 MB with its images, with the task of each page", () => {
+    const at = join(r.dir, "migrate", "www.example.com");
+    mkdirSync(at, { recursive: true });
+    writeFileSync(join(at, "image.png"), Buffer.alloc(80 << 20));
+    const ship = shipBrief(`capture: ${at}\n`, "porter", r.dir);
+    expect("refused" in ship ? ship.refused : Object.keys(ship.files)).toEqual([
+      ".parity/migrate/www.example.com/image.png",
+    ]);
+  });
 
   it("sends the brief without a recording past the cap, so its agent reads production itself", () => {
     const m = migration();

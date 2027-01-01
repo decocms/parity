@@ -197,20 +197,21 @@ export function goldenStore(
         tar.once("error", () => done(-1));
         tar.once("close", done);
       });
-      try {
-        await pipeline(
-          Readable.fromWeb(r.body as import("node:stream/web").ReadableStream),
-          tar.stdin,
-        );
-      } catch {
-        tar.kill();
-        await exited;
-        return { missing: "the download was cut" };
-      }
+      // An error here is not yet a cut download: GNU tar ends at the archive's own end and leaves the padding after
+      // it unread, so the last write fails on a copy that is whole. `tar` and the count say which one it was.
+      const cut = await pipeline(
+        Readable.fromWeb(r.body as import("node:stream/web").ReadableStream),
+        tar.stdin,
+      ).then(
+        () => false,
+        () => true,
+      );
       const code = await exited;
-      if (code !== 0) return { missing: `tar -x exited ${code}: ${err.trim()}` };
       const got = tally(part);
-      if (got.files !== files || got.bytes !== bytes)
+      const whole = got.files === files && got.bytes === bytes;
+      if (cut && (code !== 0 || !whole)) return { missing: "the download was cut" };
+      if (code !== 0) return { missing: `tar -x exited ${code}: ${err.trim()}` };
+      if (!whole)
         return {
           missing: `the download is incomplete: ${got.files} files and ${got.bytes} bytes of ${files} and ${bytes}`,
         };

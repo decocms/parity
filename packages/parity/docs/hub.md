@@ -115,10 +115,23 @@ One server, two faces:
   `/api/hub`, the record's or the form's ids), the state in two words and Pausar / Retomar. The machine's memory,
   processor and disk, each with its unit and, where one is measured, its total ("RAM 7.7 GB livres", "CPU 40% de 12
   núcleos", "disco 49 GB livres"); swap only when it alerts ("swap 7.5 GB de 8.0 GB em uso"). Below 1280 px only a
-  measure that alerts stays ("sem folga · CPU" when no agent fits and none does), and the route ("VTEX IO → FastStore") gives way before the store's name. The MCP App draws the same screen. The **Board** shows work only (queue and hunter cards, owner
-  tasks, components with an agent, an open task or finding, or a failed check); the whole plan
-  inventory is the **Components** lens. On a phone the board is one lane per screen, swiped with
-  scroll-snap. Motion is CSS only and off under `prefers-reduced-motion`.
+  measure that alerts stays ("sem folga · CPU" when no agent fits and none does), and the route ("VTEX IO → FastStore") gives way before the store's name. The MCP App draws the same screen. The browser's **Board** is the whole plan: every step the run
+  will take, in the order it takes them, from the routers' own code (`src/hub/plan-board.ts`, served at
+  `GET /m/<id>/api/loop/run?view=board`): the setup's steps (`runOutline`, over the tables `runRoute` walks), each
+  component in porting's scope order, the batch's review and merge, install and build, then each page in
+  `pageOrderOf`'s order as four cards (measure, QA's judgement, its fixes, closed at its target), then the
+  verification and the go-live steps. Lanes: A fazer (in the run's order; "próximo" on the card `runRoute`, or in
+  porting `routePorting`, would run next on this record), Fazendo, Em revisão, Feito; a card that waits says what
+  for ("espera: cabeçalho, menu"), a landed component what it misses ("falta o merge do lote", "falta o QA da
+  página"), and each says which agent will do it. What no record says yet (how many fix rounds) is not invented. Cards
+  are grouped by page or by kind, filtered by kind of task (Preparar, Componente, Página / QA, Correção, Publicação),
+  page, agent and text, counted per lane, and a lane shows 40 before "mais N". Titles are the plan's own words (a
+  component's role, a page's kind); the raw id is under "detalhes". An empty plan says it is empty, never "all done".
+  Owner tasks and the queue's findings join as Correção. While porting runs, the overview says how many components
+  are written of how many and which is being written. The MCP App, and a migration this hub reads from another one,
+  keep the older board: work only (queue and hunter cards, owner tasks, components with an agent, an open task or
+  finding, or a failed check). The whole plan inventory is also the **Components** lens. On a phone the board is one
+  lane at a time. Motion is CSS only and off under `prefers-reduced-motion`.
 - **What a setup step does now** (`GET /api/step-progress`, `src/step-progress.ts`): `{<step>: {what, label?, done?,
   total?, at, since?, from?}}` (`since`/`from`: when the current count began and its `done` then, the pace the
   estimate reads), read every 3 s while a step runs on the open first screen. The inventory, the plan's capture, the
@@ -1206,6 +1219,35 @@ per component.
 **The A/B switch:** `"selfCheck": false` in `migration.json` turns it off for porters and fixers (no task preview,
 and the brief says not to run it), so the same components can be ported both ways. The hub reads it; no form offers
 it. QA, the gate and the deterministic step run either way.
+
+### The picture at the end of each task
+
+When a `porter` or a `fixer` ends with a commit, the hub itself (not the agent) photographs the component on the new
+site at that commit, mobile and desktop, before the task's preview stops (`src/hub/component-shot.ts`). The preview
+is the task's own, reused when the agent already serves that commit, else built there (`ensurePreview`); a run whose
+previews are deployed elsewhere is photographed on the commit's deploy. Production's side is cut from the recording
+by the plan's selector; with no recording yet, the card shows the capture's picture and says so. Live production is
+never loaded for it.
+
+Which element: the agent names it in its `PARITY_RESULT` (`"component": {"selector", "page"}`; the page may be the
+bench route). When absent or it matches nothing, production's selector, then `parity locate`'s finder by the
+component's name (one element, never the first of several); still nothing, the whole page, with `target: "page"` and
+`why: "not-found"`, never shown as the component.
+
+Each attempt keeps its pictures: `<dir>/hub-shots/c-<dispatch>-<attempt>-<side>-<viewport>.jpg` (JPEG, one pixel per
+CSS pixel, at most 2,400 px tall) and one `component-shot` event per side and viewport
+(`{id, agent, component, attempt?, sha?, page, viewport, side, target?, from?, file?, why?, detail?}`, `id` = the
+dispatch). A side with no picture says why in a code the web app words: `no-commit`, `no-branch`, `no-disk`,
+`no-room`, `no-preview`, `build-failed`, `timeout`, `page-failed`, `no-recording`, `not-in-recording`, `no-selector`,
+`error`. It waits at most about three minutes, build included, and failing to photograph never fails the task.
+
+The board's card shows "Site atual" and "Site novo" (side by side on a phone's picture, one above the other on a
+computer's), a Celular/Computador switch, when it was taken, by which agent and attempt, click to enlarge, and every
+earlier attempt. With no picture, one sentence says why. The agent's session shows the same pair. "Fotografar agora"
+(`POST /api/component-shot {component}`, **admin token**) takes it for a component that landed before this existed,
+on the branch it is on now (the open batch's, else the migration's), answered at once with a `component-shot-start`
+event. The pictures stay in `.parity`, served by `/hub-shots/c-*.jpg` behind the same gate and name check as the
+saved shots. The MCP App loads no image and shows the card as before.
 
 ### The transpiler
 
@@ -2348,6 +2390,7 @@ Two appends, one screenshot and (behind the admin token) a launch or a design up
 | --- | --- | --- |
 | owner task (page form, `TASK_ADD`) | `<dir>/inbox.jsonl` | `{"id":"t-<ulid>","ts","text","from":"owner","via":"web\|mcp"}` plus optional `component`, `page`, `selector`, `side`, `viewport`, `screenshot` (`hub-shots/<name>.png` only) |
 | screenshot for a task (`POST /api/shot`) | `<dir>/hub-shots/s-<id>.png` | a PNG, prod and cand side by side |
+| a component's picture, now (`POST /api/component-shot`, **admin token**) | `<dir>/hub-shots/c-<id>-*.jpg` + `component-shot-start` and `component-shot` events | body `{"component"}`: a component the plan has (404 otherwise), one at a time (409); see "The picture at the end of each task" |
 | upload a Figma file (`POST /api/intake/design`, **admin token**) | `<drafts>/<slug>-<sha256:12>.fig` | the raw `.fig`, streamed, capped |
 | answer a parked question (`ANSWER_QUESTION`) | `<dir>/questions.jsonl` + a `question-answered` event | the line `/parity:decide` writes: `{"id","ts","status":"answered","answer","by":"user"}`, with the signed-in person as `by`; `revision` (from `QUESTIONS`) refuses the answer when the question changed, and an approval requires it. With sign-in, an approval is answered only by a signed-in admin, and the line carries the hub's `seal` (see Aprovações). The reply carries `goOn: true` when the answer means "go on" (`retry`, `done`, `merged`, `seen`, `advance`), the run ended on a person and no other blocking question is open: the web app then starts the run by the same route and checks as "Retomar", for someone who may |
 

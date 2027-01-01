@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Merger } from "../../src/hub/auto-merge.ts";
+import { type ComponentShotTask, recordComponentShots } from "../../src/hub/component-shot.ts";
 import { type DispatchInput, dispatch } from "../../src/hub/dispatch.ts";
 import { type PortingGitHub, runPorting } from "../../src/hub/porting.ts";
 import { localWorker } from "../../src/hub/worker.ts";
@@ -118,6 +119,17 @@ export function store(state: Record<string, unknown> = {}) {
     },
     open: async (p) => prs.push({ ...p, pr: prs.length + 1, state: "open" }),
   };
+  /** Each port's picture, as the hub asked for it: the real record, with a preview and a browser that are scripted. */
+  const shots: ComponentShotTask[] = [];
+  const shoot = (dir: string, t: ComponentShotTask) => {
+    shots.push(t);
+    return recordComponentShots(dir, t, {
+      repoDir: r.work,
+      freeBytes: () => 2 ** 40,
+      ensure: async (_, o) => ({ url: "http://127.0.0.1:1/", sha: o.sha, log: "", reused: true }),
+      shoot: async () => ({ jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), target: "component" }),
+    });
+  };
   const run = (
     porter: Porter,
     o: {
@@ -130,7 +142,7 @@ export function store(state: Record<string, unknown> = {}) {
     runPorting(
       { dir: r.dir, signal: o.signal },
       {
-        ...{ github, repoDir: r.work, admits: o.admits ?? (() => true), pollMs: 20 },
+        ...{ github, repoDir: r.work, admits: o.admits ?? (() => true), pollMs: 20, shots: shoot },
         merger: o.merger,
         worker: localWorker({
           ...{ dir: r.dir, repoDir: r.work, pollMs: 20 },
@@ -151,7 +163,7 @@ export function store(state: Record<string, unknown> = {}) {
       },
     );
   return {
-    ...{ ...r, source, plan, only, row, seen, load, prs, run, tipOf },
+    ...{ ...r, source, plan, only, row, seen, load, prs, run, tipOf, shots },
     put: (name: string, v: unknown) => put(r.dir, name, v),
     status: () =>
       Object.fromEntries((loadPlan(r.dir)?.components ?? []).map((c) => [c.name, c.status])),
