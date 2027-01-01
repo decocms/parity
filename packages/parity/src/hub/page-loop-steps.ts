@@ -360,7 +360,6 @@ const BY_HAND: Record<string, string> = {
   // A merge with a PR is the hub's own (`page-loop.ts`, `auto-merge.ts`); one without is nothing it can merge.
   merge: "there is no PR of these cards to merge",
   "login-test": "the hub does not sign in with a test account yet",
-  "checkout-test": "the hub does not go through a checkout yet",
   "security-test": "the hub does not run the break-it probes yet",
   benchmark: "the hub does not run the benchmark yet",
 };
@@ -429,6 +428,25 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
           ...(base ? ["--base", at(base, d.page)] : []),
           ...["--selector", s, "--out-dir", join(dir, "qa", "heatmap"), "--json"],
         ]),
+      };
+    }
+    case "checkout-test": {
+      if (!x.preview || !cand)
+        return { person: x.preview ? "no candidate to compare with is recorded" : noPreview };
+      const on = x.plan.pages.find((p) => normPath(p.path) === normPath(d.page));
+      // The card's own product page; anywhere else its shelf, and the plan's product page when it has none.
+      const product = on?.kind === "pdp" ? on : x.plan.pages.find((p) => p.kind === "pdp");
+      return {
+        json: true,
+        parity: [
+          [
+            // The base candidate, never production: a fix loop would hit the store's own cart on every try.
+            ...["buy", "--cand", x.preview, "--base", cand],
+            ...(on?.kind === "pdp" ? [] : ["--page", d.page]),
+            ...(product ? ["--product", product.path] : []),
+            "--json",
+          ],
+        ],
       };
     }
     case "route-check":
@@ -541,6 +559,16 @@ export function verdictOfExit(
     }
   }
   return r.exit === 0 ? { outcome: "ok" } : { outcome: "changes", reason: tail };
+}
+
+/** What `buy --json` saw, in words: a pass says the checkout was not walked, and a person is asked with the rest. */
+export function buyBrief(out: string): string | undefined {
+  try {
+    const r = JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1));
+    return typeof r.reason === "string" ? r.reason : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // ---- the author's own check (#1078 gap 6) ---------------------------------------------------------

@@ -1,4 +1,4 @@
-import type { PageSectionAdapter } from "./index.ts";
+import type { CartAdapter, PageSectionAdapter } from "./index.ts";
 
 /**
  * FastStore UI component names that wrap a whole page rather than one part of it. Taking one as a
@@ -28,4 +28,16 @@ export const faststorePageSections: PageSectionAdapter = {
       .find((n) => !WRAPPER.test(n));
     return fs ?? null;
   },
+};
+
+/**
+ * FastStore keeps the cart in the browser and sends all of it to one GraphQL operation, whose path says nothing of a
+ * cart. An empty cart is sent too (on load), so the offers have to hold an item.
+ */
+export const faststoreCart: CartAdapter = {
+  platform: "vtex-fs",
+  addedSku: ({ method, body }) =>
+    method === "POST"
+      ? (/"acceptedOffer"\s*:\s*\[\s*\{.*?"sku"\s*:\s*"([\w-]+)"/s.exec(body)?.[1] ?? null)
+      : null,
 };

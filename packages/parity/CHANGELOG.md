@@ -83,6 +83,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The hub tests the buy button of a PR itself.** Every PR that touched a shelf or a product page waited for a person
+  to click through it. The `checkout-test` step now runs the new `parity buy` on the PR's preview and on the candidate
+  without it, on mobile and desktop, up to the cart: a PR that still adds the product passes, one that stopped goes
+  back to its writer with the button's name, and what it cannot judge (out of stock, no button, both fail) is still
+  asked, with what was seen. It never opens the checkout, and its answer says so.
 * **A card says when its author did not test it, and shows a side menu open.** A component handed over without a
   measurement has a warning on its card and in its history. What only shows after a click (a side menu, the minicart)
   is photographed open on both sides: production's picture from the recording, the new site's from the same click.

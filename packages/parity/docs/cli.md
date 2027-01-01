@@ -3361,6 +3361,33 @@ recording ~7-8 s on a home page; ~23 s on a listing walked to the end with `--sc
 A cold dev server answers its first request late: warm it first (probe does not prime).
 
 
+## `parity buy` — does the buy button still reach the cart
+
+```
+parity buy --cand <preview> --base <the site without the change> [--page /shoes] [--product /shoe/p]
+           [--viewports mobile,desktop] [--json]
+```
+
+Clicks what a visitor clicks, in an anonymous session per side and viewport, with no model: the buy button of
+`--page`'s shelf, then the product page's, and waits for the SKU to be added to the cart. That is a cart request the
+server accepted, or a navigation to the platform's add-to-cart link with a SKU in it (`CART_ADAPTERS` in
+`src/engine/platforms/`). Give `--page`, `--product` or both; with both, `--product` is walked when the page has no
+shelf button. The button is found by `buyButton` (`.parityrc.json` can override it) or by its whole label, and only
+one that is on top at its own centre after an instant scroll is clicked: a closed drawer's, an inert one and a
+carousel's hidden slide match "buy" and come first. A size is chosen when the store asks for one.
+
+It stops at the cart. No document of the cart or the checkout is loaded, no form is filled, and no order is possible;
+every answer says `checkoutWalked: false` and, in words, that the checkout was not walked.
+
+| Exit | Verdict | When |
+| --- | --- | --- |
+| 0 | `ok` | the candidate adds to the cart as the base does, or the base's button was clicked and did nothing |
+| 1 | `changes` | the base adds and the candidate, tried twice, does not (viewport, step and element are named); or its shelf lost its button |
+| 2 | `inconclusive` | neither side adds, no button, out of stock, a page did not load, another way to the cart, another SKU of the same product, an error of the site's own scripts that only the candidate throws. Never a pass |
+
+A cart kept only in the browser, or written through a server function whose address says nothing of a cart, is not
+recognised: that is `inconclusive`, not a failure.
+
 ## One home per datum
 
 A migration's data lives in exactly one place and is read through exactly one command. The registry is

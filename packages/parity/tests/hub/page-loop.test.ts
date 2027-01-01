@@ -370,6 +370,35 @@ describe("a PR merged by a person while its fixer works", () => {
   });
 });
 
+describe("how the buy path is walked for a card", () => {
+  const plan = (page: string, over: object = {}, pages = ["/", "/shoes", "/shoe/p", "/boot/p"]) =>
+    planStep(
+      { do: "run", step: "checkout-test", page, round: 0 } as never,
+      {
+        ...{ dir: "/x/.parity", state: { parity: { preview: "http://main.localhost:1" } } },
+        ...{ preview: "http://pr.localhost:1", rows: [], cards: [], pr: 7 },
+        plan: {
+          url: "https://example.com",
+          pages: pages.map((path) => ({ path, kind: path.endsWith("/p") ? "pdp" : "other" })),
+        },
+        ...over,
+      } as never,
+    ) as { parity?: string[][]; person?: string };
+  const sides = "buy --cand http://pr.localhost:1 --base http://main.localhost:1";
+
+  it("a product page is walked itself, another page by its shelf with the plan's product to fall back on", () => {
+    expect(plan("/boot/p").parity?.[0]?.join(" ")).toBe(`${sides} --product /boot/p --json`);
+    expect(plan("/shoes").parity?.[0]?.join(" ")).toBe(`${sides} --page /shoes --product /shoe/p --json`);
+    expect(plan("/", {}, ["/"]).parity?.[0]?.join(" ")).toBe(`${sides} --page / --json`);
+    expect(JSON.stringify(plan("/"))).not.toContain("https://example.com");
+  });
+
+  it("with no preview, or nothing to compare it with, a person does it", () => {
+    expect(plan("/", { preview: null }).person).toMatch(/no deploy of the current head of PR 7/);
+    expect(plan("/", { state: {} }).person).toMatch(/no candidate to compare with/);
+  });
+});
+
 describe("what the deterministic step holds a card to", () => {
   const argv = (kinds: Array<string | undefined>, state: object, id?: string) => {
     const d = { do: "run", step: "deterministic", page: "/", round: 0 } as never;
@@ -1323,21 +1352,68 @@ describe("the hub's own merge (#1078)", () => {
     expect(stop).toMatchObject({ outcome: "changes", reason: expect.stringMatching(/conflicts with trunk.*Merge origin\//) });
   });
 
-  it("merges after a step a person did by hand: their question names the commit they judged", async () => {
+  const buyRoute = () => {
     const c = card("C-1");
-    const route = [...c.route, { step: "checkout-test", agent: "person" }];
-    s = site({ ...hubMerges, queue: [{ ...c, route }] });
+    s = site({
+      ...hubMerges,
+      queue: [{ ...c, route: [...c.route, { step: "checkout-test", agent: "person" }] }],
+    });
     s.scores.splice(0, 1, 100);
+  };
+  const askedFor = (step: string) => readQuestions(s.dir).filter((x) => x.step === step);
+
+  it("walks the buy path itself on the PR's preview against the base, merges, and asks nobody", async () => {
+    buyRoute();
+    const reason = "The checkout itself was not walked: this stops at the cart. mobile: SKU 12";
+    s.commands.buy = [() => ({ exit: 0, out: JSON.stringify({ verdict: "ok", reason }) })];
+    const { m, merged } = merger();
+    expect(await loop({ merger: m })).toMatchObject({ end: "stop", why: "target" });
+    expect(s.called.filter((a) => a[0] === "buy")).toEqual([
+      [
+        ...["buy", "--cand", "https://pr-7.example.com", "--base", "https://cand.example.com"],
+        ...["--page", "/", "--json"],
+      ],
+    ]);
+    expect(merged).toEqual([["acme/store", 7, SHA]]);
+    expect(readQuestions(s.dir)).toEqual([]);
+    const stop = s.events("step-stop").find((e) => e.step === "checkout-test");
+    expect(stop).toMatchObject({ outcome: "ok", reason });
+  });
+
+  it("sends a PR that no longer adds to the cart back to its writer, with the element", async () => {
+    buyRoute();
+    const reason = 'mobile: product page /p, <button.buy> "Comprar": the click does nothing';
+    s.commands.buy = [
+      () => ({ exit: 1, out: JSON.stringify({ verdict: "changes", reason }) }),
+      () => ({ exit: 0, out: '{"reason":"x"}' }),
+    ];
+    const { m, merged } = merger();
+    const out = await loop({ merger: m });
+    expect(short(out.decisions).filter((d) => d.startsWith("fixer"))).toHaveLength(2);
+    const again = s.tasks.filter((t) => t.write)[1];
+    expect(again?.job).toMatchObject({ prompt: expect.stringContaining(reason) });
+    expect(merged).toHaveLength(1);
+    expect(askedFor("checkout-test")).toEqual([]);
+  });
+
+  it.each([
+    ["it could not tell", { exit: 2, out: '{"verdict":"inconclusive","reason":"mobile: page says esgotado"}' }, /esgotado/],
+    ["it broke", { exit: null, out: "no browser" }, /no browser/],
+  ])("asks a person once when %s, and merges on their answer: the question names the commit", async (_, got, saw) => {
+    buyRoute();
+    s.commands.buy = [() => got];
     const { m, merged } = merger();
     expect(await loop({ merger: m })).toMatchObject({ end: "waiting", why: "answer" });
-    const q = readQuestions(s.dir).filter((x) => x.step === "checkout-test");
+    const q = askedFor("checkout-test");
     expect(q).toHaveLength(1);
     expect(q[0]?.sha).toBe(SHA);
+    expect(q[0]?.question).toMatch(saw);
     expect(merged).toEqual([]);
     answerQuestion(s.dir, q[0]?.id as string, "done", { by: "user" });
     expect(await loop({ merger: m })).toMatchObject({ end: "stop", why: "target" });
     expect(merged).toEqual([["acme/store", 7, SHA]]);
-    expect(readQuestions(s.dir).filter((x) => x.step === "merge")).toEqual([]);
+    expect(s.called.filter((a) => a[0] === "buy")).toHaveLength(1);
+    expect(askedFor("merge")).toEqual([]);
   });
 
   it("asks a person, with the reason, when the head moved after the review", async () => {

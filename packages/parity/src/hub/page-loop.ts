@@ -73,6 +73,7 @@ import {
   type StepContext,
   baselineArgs,
   branchFor,
+  buyBrief,
   candidateOf,
   hasBaseline,
   heatmapBrief,
@@ -192,7 +193,10 @@ const MAX_DECISIONS = 400;
 /** How long a deploy may take before a person is asked: 15 minutes at the default poll. */
 export const PREVIEW_POLLS = 60;
 /** The steps that read the migration branch's candidate (`candidateOf`): its preview is made fresh before them. */
-const CAND_STEPS = /^(measure|file-findings|triager|card-reviewer|qa|deterministic)$/;
+const CAND_STEPS =
+  /^(measure|file-findings|triager|card-reviewer|qa|deterministic|checkout-test)$/;
+/** The steps that read the PR's own preview. */
+const PREVIEW_STEPS = /^(gate|deterministic|qa|checkout-test)$/;
 /** The writers that check their own work on a preview before handing it over (#1078 gap 6). */
 const SELF_CHECKERS = new Set(["fixer"]);
 /** The judges whose brief names the candidate's own page (`promptFor`). */
@@ -568,7 +572,7 @@ export async function runPageLoop(
           const r = await deps.parity(args, signal);
           said = verdictOfExit(r, plan.json);
           // What this head measured, for the card's QA and its next fixer: named to them, never measured again.
-          if (x.sha && /^(gate|deterministic)$/.test(d.step) && r.out.trim())
+          if (x.sha && /^(gate|deterministic|checkout-test)$/.test(d.step) && r.out.trim())
             try {
               keepMeasurement(dir, d.cards, x.sha, { step: d.step, id, exit: r.exit, n }, r.out);
             } catch (e) {
@@ -577,6 +581,7 @@ export async function runPageLoop(
           // The fixer this sends back starts from these findings, not from a new search.
           if (d.step === "deterministic" && said.outcome === "changes")
             said.reason = heatmapBrief(r.out, args[args.indexOf("--selector") + 1]) ?? said.reason;
+          if (d.step === "checkout-test") said.reason = buyBrief(r.out) ?? said.reason;
           if (said.outcome !== "ok") break;
         }
       if (d.step === "measure") {
@@ -600,6 +605,9 @@ export async function runPageLoop(
         ...said,
         ...(signal.aborted ? { outcome: "aborted" as const } : {}),
       });
+      // It could not tell, and trying again would see the same page: the person who did this step by hand does.
+      if (d.step === "checkout-test" && !signal.aborted && !/^(ok|changes)$/.test(said.outcome))
+        handOver(d, x.pr, `the hub could not judge it: ${said.reason || "no result"}`, x.sha);
     } catch (e) {
       stopStep(dir, {
         ...step,
@@ -727,7 +735,7 @@ export async function runPageLoop(
           );
       }
       if (WRITERS.has(step) || step === "gate") await baseline(raw);
-      if (head && /^(gate|deterministic|qa)$/.test(step) && !hosted) {
+      if (head && PREVIEW_STEPS.test(step) && !hosted) {
         // The task's own preview at the PR's head: the one its author measured on, when the head did not move.
         previewKey = keyOfTask(head.branch);
         used.add(previewKey);
@@ -750,7 +758,7 @@ export async function runPageLoop(
         if ("url" in got) preview = { url: got.url };
         else if ("failed" in got) preview = { failed: got.failed, logUrl: got.log };
         else previewWhy = `the hub serves no preview of ${head.sha.slice(0, 8)}: ${got.refused}`;
-      } else if (head && /^(gate|deterministic|qa)$/.test(step)) {
+      } else if (head && PREVIEW_STEPS.test(step)) {
         // The deploy of a commit pushed a moment ago is still being made.
         const t0 = performance.now();
         for (let i = 0; !preview && i < PREVIEW_POLLS && !signal.aborted; i++) {

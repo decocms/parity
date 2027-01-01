@@ -6,8 +6,8 @@ import type { CheerioAPI } from "cheerio";
 import type { Platform } from "../../learned/platform.ts";
 import type { PageKind } from "../sitemap-discover.ts";
 import { decoAssetHosts, decoPageSections, decoSections, decoStructure } from "./deco.ts";
-import { faststorePageSections } from "./faststore.ts";
-import { vtexAssetHosts, vtexIoPageSections, vtexLogin, vtexStructure } from "./vtex.ts";
+import { faststoreCart, faststorePageSections } from "./faststore.ts";
+import { vtexAssetHosts, vtexCart, vtexIoPageSections, vtexLogin, vtexStructure } from "./vtex.ts";
 
 /** The signals that a login is served by the platform, not by the storefront's own code. */
 export interface LoginAdapter {
@@ -35,6 +35,16 @@ export interface LoginAdapter {
  * evidence picks the adapter: the one whose signals the page shows.
  */
 export const LOGIN_ADAPTERS: readonly LoginAdapter[] = [vtexLogin];
+
+/** How a platform's storefront puts an item in the cart, where its request does not say so by the path alone. */
+export interface CartAdapter {
+  platform: Platform;
+  /** The SKU this request adds; null when it adds none, a link built with no SKU included. */
+  addedSku: (r: { method: string; url: string; body: string }) => string | null;
+}
+
+/** All of them, always, as `LOGIN_ADAPTERS`: the backend sits behind other platforms' storefronts. */
+export const CART_ADAPTERS: readonly CartAdapter[] = [vtexCart, faststoreCart];
 
 /** The signals that a response or a DOM node is one CMS section, and which. */
 export interface SectionAdapter {
