@@ -1307,6 +1307,8 @@ export interface AccountView {
   lastMachine: string | null;
   usage: AccountUsage;
   live: AccountLive | null;
+  /** An organization's: why the hub passes over it now (`whyNot` in accounts.mjs); null = it may serve. */
+  blocked?: string | null;
 }
 export interface MachineView {
   id: string;

@@ -1486,10 +1486,10 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     }
     const subscription = org === opts.subscriptionOrg;
     if (!tool && !subscription && (kind === "login" || kind === "import")) return sendJson(res, 403, { error: SUBSCRIPTION_REFUSED });
-    const allowed = !kind || (!tool && kind === "import" && !id) ? "POST" : kind === "accounts" && id ? "DELETE" : kind === "probe" && id ? "POST" : null;
-    if (req.method !== allowed) return sendJson(res, 405, { error: "method not allowed" });
+    const allowed = !kind || (!tool && kind === "import" && !id) ? ["POST"] : kind === "accounts" && id ? (tool ? ["DELETE"] : ["DELETE", "PUT"]) : kind === "probe" && id ? ["POST"] : [];
+    if (!allowed.includes(req.method ?? "")) return sendJson(res, 405, { error: "method not allowed" });
     let r: ReturnType<typeof store.view>;
-    if (kind === "accounts") r = store.removeAccount(id as string);
+    if (req.method === "DELETE") r = store.removeAccount(id as string);
     else if (kind === "probe") r = await store.probe(id as string);
     else {
       let body: unknown;
@@ -1498,7 +1498,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       } catch {
         return sendJson(res, 400, { error: "the body must be JSON" });
       }
-      r = kind === "import" ? store.importLocal(body) : store.addAccount(body);
+      r = kind === "import" ? store.importLocal(body) : kind === "accounts" ? store.patchAccount(id as string, body) : store.addAccount(body);
     }
     return sendJson(res, r.status, r.status === 200 ? { ...view(), ...r.body } : r.body);
   }

@@ -142,7 +142,7 @@ const ZONES: string[] = (() => {
 })();
 
 /** Editing one account, in a side sheet. The token is optional, replaces the old one and is cleared after sending. */
-function EditSheet({ a, plans, tiers, onClose, run }: { a: AccountView; plans: string[]; tiers: string[]; onClose: () => void; run: (body: Record<string, unknown>) => Promise<boolean> }) {
+function EditSheet({ a, plans, tiers, org, onClose, run }: { /** An organization's: judged by Anthropic's reading, so its plan is not asked. */ org?: boolean; a: AccountView; plans: string[]; tiers: string[]; onClose: () => void; run: (body: Record<string, unknown>) => Promise<boolean> }) {
   const [type, setType] = useState(a.type);
   const [cap5h, setCap5h] = useState(String(a.cap5h));
   const [capWeek, setCapWeek] = useState(String(a.capWeek));
@@ -155,6 +155,8 @@ function EditSheet({ a, plans, tiers, onClose, run }: { a: AccountView; plans: s
   const [models, setModels] = useState<string[]>(a.models);
   const [token, setToken] = useState("");
   const [err, setErr] = useState("");
+  // Anthropic gives a key no 5-hour or weekly window to take a share of.
+  const capped = !org || a.source !== "apiKey";
   const always = preset === "always";
   const choosePreset = (v: string) => {
     setPreset(v);
@@ -165,7 +167,7 @@ function EditSheet({ a, plans, tiers, onClose, run }: { a: AccountView; plans: s
     const window = always ? null : buildWindow({ days, from, to, tz });
     if (typeof window === "string") return setErr(window);
     setErr("");
-    const ok = await run({ type, cap5h: Number(cap5h), capWeek: Number(capWeek), window, roles, models, ...(token.trim() ? { token: token.trim() } : {}) });
+    const ok = await run({ ...(org ? {} : { type }), ...(capped ? { cap5h: Number(cap5h), capWeek: Number(capWeek) } : {}), window, roles, models, ...(token.trim() ? { token: token.trim() } : {}) });
     setToken("");
     if (ok) onClose();
   };
@@ -178,16 +180,16 @@ function EditSheet({ a, plans, tiers, onClose, run }: { a: AccountView; plans: s
           <SheetTitle>{a.label}</SheetTitle>
         </SheetHeader>
         <form className="grid gap-6 px-4 pb-6" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-          <Field label="Plano">
+          {!org && <Field label="Plano">
             <Pick label="Plano" value={type} onChange={setType} options={planOptions(plans)} />
-          </Field>
-          <div className="grid gap-1.5">
+          </Field>}
+          {capped && <div className="grid gap-1.5">
             <div className="grid grid-cols-2 gap-3">
               <Field label="Limite da sessão de 5h"><Pick label="Limite da sessão de 5h" value={cap5h} onChange={setCap5h} options={capOptions(a.cap5h)} /></Field>
               <Field label="Limite semanal"><Pick label="Limite semanal" value={capWeek} onChange={setCapWeek} options={capOptions(a.capWeek)} /></Field>
             </div>
-            <p className="text-meta">Quanto da franquia estimada a conta pode gastar antes de sair da rotação.</p>
-          </div>
+            <p className="text-meta">{org ? "Ao chegar nesse uso, o hub passa para a próxima conta. Conta todo o uso dela medido pela Anthropic, inclusive o seu. Um agente já em andamento termina nela." : "Quanto da franquia estimada a conta pode gastar antes de sair da rotação."}</p>
+          </div>}
           <Field label="Quando pode ser usada">
             <Pick label="Quando pode ser usada" value={preset} onChange={choosePreset} options={[...DAY_PRESETS, { value: "custom", label: "Escolher os dias…" }]} />
             {preset === "custom" && (
@@ -373,10 +375,13 @@ const hm = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2
  * from the last "Verificar", and only while fresh: this screen never shows an estimate in its place. Who reads it is
  * who may check it, the organization's admins; a member sees which one runs, as the list below already told them.
  */
+/** Reasons that end by themselves. */
+const RESTING = new Set<string>(["limited", "outside-window", "cap-5h", "cap-week"]);
+
 function ClaudeNow({ view, canWrite, run, org }: { view: AccountsView; canWrite: boolean; run: Run; org: string }) {
   const use = orgInUse(view);
   const a = view.accounts.find((x) => x.label === use.current);
-  if (!a) return <p className="surface p-4 text-sm text-tone-warn" data-testid="org-in-use">{`Nenhuma conta serve agora: as migrações de ${org} não começam até um admin adicionar uma.`}</p>;
+  if (!a) return <p className="surface p-4 text-sm text-tone-warn" data-testid="org-in-use">{use.skipped.some((x) => RESTING.has(x.why)) ? `Nenhuma conta pode trabalhar agora: as migrações de ${org} esperam a primeira que voltar.` : `Nenhuma conta serve agora: as migrações de ${org} não começam até um admin adicionar ou reativar uma.`}</p>;
   const sub = isSubscriptionSource(a.source);
   const live = a.live?.fresh && !a.live.invalid ? a.live : null;
   return (
@@ -389,8 +394,8 @@ function ClaudeNow({ view, canWrite, run, org }: { view: AccountsView; canWrite:
       ) : canWrite && live ? (
         <>
           <div className="grid gap-3 sm:grid-cols-2 sm:gap-6">
-            <Meter label="Semana" pct={null} cap={100} used={0} real={live.d7} />
-            <Meter label="Sessão de 5 horas" pct={null} cap={100} used={0} real={live.h5} />
+            <Meter label="Semana" pct={null} cap={a.capWeek} used={0} real={live.d7} />
+            <Meter label="Sessão de 5 horas" pct={null} cap={a.cap5h} used={0} real={live.h5} />
           </div>
           <p className="text-meta">lido na Anthropic às {hm(live.at)}</p>
         </>
@@ -400,7 +405,7 @@ function ClaudeNow({ view, canWrite, run, org }: { view: AccountsView; canWrite:
           <Button size="sm" variant="outline" onClick={() => void run("POST", `/probe/${a.label}`, undefined, "Uso lido na Anthropic.")}>Ler agora</Button>
         </div>
       ) : null}
-      {use.next && <p className="text-meta">Se ela for recusada ou expirar, o hub passa para {use.next}.</p>}
+      {use.next ? <p className="text-meta">Quando ela não puder mais, o hub passa para {use.next}.</p> : <p className="text-meta">Não há outra conta para continuar quando ela chegar ao limite.</p>}
     </div>
   );
 }
@@ -414,8 +419,10 @@ export function OrgAccounts({ admin, text: given }: { admin: string; text: OrgCr
   const text = view?.subscription ? OWN_CLAUDE : given;
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   if (view === undefined) return <RowsSkeleton />;
   if (!view?.configured) return <Unavailable view={view} />;
+  const edited = view.accounts.find((a) => a.label === editing);
   const add = canWrite && <Button onClick={() => setAdding(true)}><Plus className="size-4" />Adicionar {text.unit}</Button>;
   // The Claude credential is the one a person asks about ("which one does the migration spend?"): said first, above the list.
   const claude = given.base === "/api/org-accounts";
@@ -441,11 +448,17 @@ export function OrgAccounts({ admin, text: given }: { admin: string; text: OrgCr
                   <StatusChip tone={a.live ? (a.live.invalid ? "bad" : "ok") : "neutral"}>{keyText(a, undefined, text.by)}</StatusChip>
                   {use?.current === a.label && <StatusChip tone="info">em uso</StatusChip>}
                 </div>
-                <p className="text-meta mt-0.5 sm:truncate">{[claude ? (isSubscriptionSource(a.source) ? "assinatura" : "API key") : text.unit, lastUsedText({ ...a, lastMachine: null }), expiresText(a.expiresAt), skipped.get(a.label) && `não usada: ${skipped.get(a.label)}`].filter(Boolean).join(" · ")}</p>
+                <p className="text-meta mt-0.5 sm:truncate">{[claude ? (isSubscriptionSource(a.source) ? "assinatura" : "API key") : text.unit, lastUsedText({ ...a, lastMachine: null }), expiresText(a.expiresAt), ...(claude ? [capText(a), ...rulesText(a), a.roles.length > 0 && `só para ${a.roles.map(roleName).join(", ")}`] : []), skipped.get(a.label) && `não usada: ${skipped.get(a.label)}`].filter(Boolean).join(" · ")}</p>
               </div>
               {canWrite && (
                 <div className="flex shrink-0 items-center gap-0.5">
                   <IconAction label="Verificar" onClick={() => void run("POST", `/probe/${a.label}`, undefined, view.subscription ? "Credencial verificada." : "Credencial verificada, sem custo.")}><RefreshCw01 className="size-4" /></IconAction>
+                  {claude && <>
+                    <IconAction label={a.parked ? "Reativar" : "Pausar"} onClick={() => void run("PUT", `/accounts/${a.label}`, { parked: !a.parked }, a.parked ? "Conta reativada." : "Conta pausada.")}>
+                      {a.parked ? <PlayCircle className="size-4" /> : <PauseCircle className="size-4" />}
+                    </IconAction>
+                    <IconAction label="Editar limite e horário" onClick={() => setEditing(a.label)}><Edit05 className="size-4" /></IconAction>
+                  </>}
                   <IconAction label="Remover" onClick={() => setRemoving(a.label)}><Trash01 className="size-4" /></IconAction>
                 </div>
               )}
@@ -453,7 +466,8 @@ export function OrgAccounts({ admin, text: given }: { admin: string; text: OrgCr
           ))}
         </ul>
       )}
-      {claude && view.accounts.length > 0 && <p className="text-meta">{canWrite ? "Para trocar, adicione a nova e remova a atual." : `Quem troca é um admin de ${me()?.org.name}.`} Com várias, vale a primeira em ordem de nome que a Anthropic não recusou.</p>}
+      {claude && view.accounts.length > 0 && <p className="text-meta">{!canWrite && `Quem muda é um admin de ${me()?.org.name}. `}Com várias, o hub usa primeiro a que tem horário próprio, enquanto ele está aberto, e depois as outras em ordem de nome. Quando uma chega ao limite, ele passa para a próxima sozinho.</p>}
+      {edited && <EditSheet org key={edited.label} a={edited} plans={view.plans} tiers={view.tiers} onClose={() => setEditing(null)} run={(body) => run("PUT", `/accounts/${edited.label}`, body, "Conta atualizada.")} />}
       {text.note && <p className="text-meta">{text.note}</p>}
       <AddAccountDialog org={text} open={adding} onOpenChange={setAdding} admin={admin} plans={view.plans} onAdded={(v, label) => { setView(v); setMsg({ ok: true, text: `Credencial “${label}” adicionada.` }); setAdding(false); }} />
       <Confirm

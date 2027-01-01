@@ -459,6 +459,14 @@ describe("hub: an organization's Claude credentials", () => {
     const no = await add(b, "mine", POOL, { source: "apiKey" });
     expect([no.status, (await no.json()).error]).toEqual([403, SUBSCRIPTION_REFUSED]);
     expect((await a.write("/api/org-accounts/accounts/key", "DELETE")).status).toBe(200);
+    // Its share and its hours are this organization's admins' to set: a member reads, another finds no such name.
+    const rules = { cap5h: 40, window: { days: [1], from: "00:00", to: "06:00", tz: "UTC" } };
+    const member = await as(A, "member", "user_member");
+    const put = (x: Browser) => x.write("/api/org-accounts/accounts/mine", "PUT", rules);
+    expect([(await put(member)).status, (await put(b)).status]).toEqual([403, 404]);
+    const set = await put(a);
+    expect([set.status, (await set.json()).accounts[0]]).toMatchObject([200, rules]);
+    expect((await a.write("/api/org-accounts/accounts/mine", "PUT", { cap5h: 100, window: null })).status).toBe(200);
 
     const given = (subscriptionOrg?: string) =>
       createOrgAccounts({

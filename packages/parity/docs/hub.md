@@ -2811,7 +2811,15 @@ admin of the active organization adds, checks and removes; a member sees the nam
 - **"Verificar" costs nothing** for an API key: it lists models (`GET /v1/models`) and runs none. A subscription is
   asked for one token, which also brings its limits. `401` marks the key as refused
   and it is not handed out again until a check passes. Any other failure decides nothing. A key nobody checked is used.
-- To change a key, remove it and add the new one. With several, the first in name order that is not refused is used.
+- **Several accounts take turns.** The pencil of each sets its share of the 5-hour session and of the week, the hours it
+  may work (an overnight window is fine: 00:00 to 06:00) and, if wanted, the agents and models it is kept for; the pause
+  button takes it out. Before each agent starts, the hub passes over an account that is paused, outside its hours, at its
+  share, at its limit, refused or expired, and uses the first of the others: one with hours of its own while they last,
+  then name order. The share is judged by what Anthropic says the whole account has used, its person's own use included,
+  read again at most every two minutes while a share is set; an agent already running ends on the account it started
+  with. An API key has no such windows, so it takes hours and no share.
+- **At a usage limit the work goes on.** The account rests until the reset Anthropic gave, and a minute later the same
+  work starts on the next. Only when none may work does the run wait, until the first is back.
 - **The screen says which one runs** ("Quem roda as migrações de Acme"): the credential in use now, marked "em uso" in
   the list, and the next one if it is refused or expires, read the way the server picks (`orgInUse` in
   `packages/cockpit/src/lib/accounts.ts`, held to `credentialFor` by a test). A credential passed over says why. For a
@@ -2821,6 +2829,7 @@ admin of the active organization adds, checks and removes; a member sees the nam
   only), saying what they serve; what does not use the organization's credential yet is said once, at the end.
 
 Routes: `GET` / `POST /api/org-accounts` (`{label, token}`), `POST /api/org-accounts/probe/<label>`,
+`PUT /api/org-accounts/accounts/<label>` (`{cap5h, capWeek, window, roles, models, parked, token}`, each optional),
 `DELETE /api/org-accounts/accounts/<label>`. They are 404 on a hub without sign-in.
 
 **What runs on it.** Launching a migration and the general chat, the two agents the hub starts today. Without a
