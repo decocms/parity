@@ -32,6 +32,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { capacityExitCode } from "../commands/capacity.ts";
+import { emitEvent } from "../events.ts";
 import { writeStateAtomic } from "../migrate/state-file.ts";
 import { getTarget } from "../migrate/targets/index.ts";
 import { readJson } from "./data.ts";
@@ -45,9 +46,10 @@ import { commandEnv, runProcess, slugOf } from "./worker.ts";
 type State = Record<string, any>;
 
 export interface PreviewRecord {
-  /** `branch:<name>` for the migration's branch, `task:<branch>` for a port's or a fix's. */
+  /** `branch:<name>` for the migration's branch, `task:<branch>` for a port's or a fix's, `live` for a person's. */
   key: string;
-  kind: "branch" | "task";
+  /** `live`: the one a person opened to try a component (component-live.ts); an agent's preview takes its place. */
+  kind: "branch" | "task" | "live";
   branch?: string;
   /** The commit it serves; absent = reserved, nothing built yet. */
   sha?: string;
@@ -164,7 +166,7 @@ export async function stopPreview(dir: string, key: string, cwdOf = processCwd):
   if (ours) await killGroup(rec.pid as number);
   // A task's checkout (its modules and its build) goes with it: one per component would fill the disk. The branch's
   // is kept, the next page needs it again; `git worktree prune` clears the entry on the next build.
-  if (rec.kind === "task" && resolve(rec.cwd).startsWith(resolve(dir, "worktrees", "preview-")))
+  if (rec.kind !== "branch" && resolve(rec.cwd).startsWith(resolve(dir, "worktrees", "preview-")))
     rmSync(rec.cwd, { recursive: true, force: true });
   drop(dir, key);
   return ours;
@@ -176,11 +178,11 @@ export async function stopPreview(dir: string, key: string, cwdOf = processCwd):
  */
 export async function stopPreviews(
   dir: string,
-  o: { kind?: PreviewRecord["kind"]; cwdOf?: typeof processCwd } = {},
+  o: { kind?: PreviewRecord["kind"]; skip?: PreviewRecord["kind"]; cwdOf?: typeof processCwd } = {},
 ): Promise<string[]> {
   const stopped: string[] = [];
   for (const rec of readPreviews(dir))
-    if (!o.kind || rec.kind === o.kind)
+    if ((!o.kind || rec.kind === o.kind) && rec.kind !== o.skip)
       if (await stopPreview(dir, rec.key, o.cwdOf)) stopped.push(rec.key);
   return stopped;
 }
@@ -289,14 +291,23 @@ export async function ensurePreview(dir: string, o: EnsureOptions): Promise<Prev
     let rec = readPreviews(dir).find((p) => p.key === o.key);
     if (rec?.sha === o.sha && isOurs(rec, cwdOf) && (await answers(rec.url)))
       return { url: rec.url, sha: o.sha, log: rec.log, reused: true };
-    const others = readPreviews(dir).filter((p) => p.key !== o.key && p.pid);
+    let others = readPreviews(dir).filter((p) => p.key !== o.key && p.pid);
     const max = Number(state.budget?.maxPreviews) || MAX_PREVIEWS;
-    if (others.length >= max)
+    // A person's live preview never holds an agent's place: it goes, and their screen says why.
+    const evict = async () => {
+      const live = o.kind === "live" ? undefined : others.find((p) => p.kind === "live");
+      if (!live) return false;
+      emitEvent(dir, "component-live", { state: "stopped", why: "agent-needed", for: o.key });
+      await stopPreview(dir, live.key, cwdOf);
+      others = others.filter((p) => p !== live);
+      return true;
+    };
+    if (others.length >= max && !(await evict()))
       return { refused: `${others.length} previews already run (budget.maxPreviews is ${max})` };
     const room =
       o.admits ?? (() => capacityExitCode(machineCapacity(dir, state.budget?.maxParallel)) === 0);
     // The first task's preview never asks: with no room it would be refused for good, and the task judged without one.
-    if (others.some((p) => p.kind === "task") && !room())
+    if (others.some((p) => p.kind === "task") && !room() && !(await evict()))
       return { refused: "the machine has no room for another preview (parity capacity)" };
     // Refreshed, never doubled: the old server goes before the new one takes its port.
     if (rec?.pid && isOurs(rec, cwdOf)) await killGroup(rec.pid);

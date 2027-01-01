@@ -41,6 +41,8 @@ export const EVENT_WORDS: Record<string, string> = {
   "context-restart-skipped": "reinício de sessão pulado",
   "component-shot": "foto do componente no fim de uma tarefa",
   "component-shot-start": "foto de um componente pedida no hub",
+  "component-live": "prévia ao vivo de um componente",
+  "component-live-said": "opinião sobre um componente ao vivo",
   "conventions-end": "regras do projeto lidas",
   "conventions-start": "lendo as regras do projeto",
   "credential-scope": "escopo da credencial",

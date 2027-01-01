@@ -28,6 +28,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   into its section's row or left as `vanished` with its reason. What it would change is shown first; the hub's
   control is admin only and refused while agents work. Written from the recording, each row's capture is recorded at
   every viewport there, desktop included.
+* **"Ver e testar": a finished component alive on the new site.** On Componentes and the board's card, a component
+  with something built opens a full-screen view of the new site running at its commit (its own port branch before it
+  lands, the batch's, then the migration's), interactive, beside the current store's through the hub's proxy or its
+  recorded picture, at 390, 768, 1440 or any width, alone, side by side or overlaid. It is mounted by the target's
+  bench route when it answers, fed the CMS block the port wrote, else shown on its page, walked to and outlined, and
+  said so. One preview per migration: the build's step and time are shown, two people on one commit share it, it stops
+  five minutes after the last look, asks `parity capacity`, waits for room when asked, and an agent that needs the room
+  takes it back, said on screen. "Tem um problema" becomes the card's comment in the inbox with width and commit;
+  "Está certo" approves nothing. Framed sandboxed on the panes' own origin only; its doors are admin-only.
 * **The board shows the whole plan.** The browser hub's Quadro listed only the one component an agent was on, so a
   plan that mapped 200 tasks read as one. It now lists every step the run will take, in its order, from the routers'
   own code: setup, each component, the batch's review and merge, install and build, each page's measurement, QA, fixes

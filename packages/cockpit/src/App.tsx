@@ -22,6 +22,7 @@ import { UsageHome } from "./components/hub-usage.tsx";
 import { SessionKit, SessionsScreen } from "./components/hub-sessions.tsx";
 import { CardAdmin, CardShots, RawHistory, historyRows } from "./components/hub-card-shots.tsx";
 import { cardParts } from "./components/studio-card-detail.tsx";
+import { LiveButton } from "./components/hub-live.tsx";
 import { askKit } from "./components/hub-session-ask.tsx";
 import { emptyNotes } from "./components/hub-empty.tsx";
 import { PlanBoard, PortingNow } from "./components/plan-board.tsx";
@@ -99,7 +100,7 @@ const screenFromUrl = (): Screen => readParam(location.search, "v", SCREEN);
 /** "Ver site": the site now on the air and the migrated one, said as the overview says them (web only). */
 const SITE = { prod: "Site atual (no ar)", cand: "Site novo", none: "Site novo: ainda não existe", down: "Site novo: nenhum está no ar agora" };
 // The card's pictures and history in words: web only, the MCP App has no room for them (studio-card-detail.tsx).
-Object.assign(cardParts, { Shots: CardShots, rows: historyRows, Raw: RawHistory });
+Object.assign(cardParts, { Shots: CardShots, rows: historyRows, Raw: RawHistory, Live: LiveButton });
 const THEME_KEY = "parity.theme";
 const THEME = oneOf(["dark", "light"] as const, "dark");
 document.documentElement.classList.toggle("dark", THEME.parse(readStored(THEME_KEY)) === "dark");

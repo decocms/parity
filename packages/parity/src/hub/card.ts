@@ -230,9 +230,17 @@ export function componentCard(dir: string, output: string, name: string, now = D
       timeline.push({ ts: e.ts, kind: "decision", text: String(e.text).slice(0, 240) });
     } else if (e.type === "commit" && (e.component === name || mentions(e.message, e.cmd))) {
       timeline.push({ ts: e.ts, kind: "commit", text: String(e.message ?? e.cmd ?? "commit").slice(0, 160) });
-    } else if (e.component === name && !isStop(e) && !e.type.startsWith("component-shot")) {
-      // Its pictures are the card's own section, not history lines.
-      timeline.push({ ts: e.ts, kind: "event", text: e.type, ...facts(e) });
+    } else if (e.component === name && !isStop(e) && !e.type.startsWith("component-shot") && e.type !== "component-live") {
+      // Its pictures are the card's own section, not history lines; a live preview starting and stopping is nobody's
+      // news, what a person said on it is (`component-live-said`, with who and what).
+      const said = e.type === "component-live-said";
+      timeline.push({
+        ts: e.ts,
+        kind: "event",
+        text: said ? `${e.type} ${e.verdict}${e.width ? ` at ${e.width}px` : ""}${e.text ? `: ${String(e.text).slice(0, 240)}` : ""}` : e.type,
+        ...facts(e),
+        ...(said && typeof e.by === "string" ? { by: e.by } : {}),
+      });
     }
   }
   if (c.verified) {

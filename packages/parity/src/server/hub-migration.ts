@@ -35,6 +35,8 @@ import { agentsAtWork } from "../migrate/plan-redo.ts";
 import { liveProgress } from "../step-progress.ts";
 import { readTasks } from "../task/inbox.ts";
 import { wakeSession } from "../task/wake.ts";
+import { liveSay, liveStart, liveStop, liveView } from "../hub/component-live.ts";
+import { readPreviews } from "../hub/preview-run.ts";
 import { shootNow } from "../hub/component-shot.ts";
 import { SHOT_VIEWPORTS, type ShotViewport, shootPair } from "../hub/shot.ts";
 import { HUB_UI_MIME, HUB_UI_URI, hubTools } from "../hub/tools.ts";
@@ -171,8 +173,10 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
     () => discoverPreviews({ planDir: opts.dir, state: readState() as Record<string, unknown> | null, candUrl: opts.candUrl }),
     probePort,
   );
+  // The hub's own previews (preview-run.ts) are on record with their port: the live one opens before any rescan.
   const allowProxy = (h: string) =>
     proxyHosts.has(h) ||
+    readPreviews(opts.dir).some((p) => p.pid && hostOf(p.url) === h) ||
     tracker.origins().some((o) => o === h || o.replace(/^127\.0\.0\.1/, "localhost") === h);
   const rpcOpts = (via: "web" | "mcp", by?: string) => ({
     tools: hubTools(ctx, via, by, seal),
@@ -444,6 +448,40 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
       return "error" in r ? sendJson(res, r.status, { error: r.error }) : sendJson(res, 202, { id: r.id });
     }
 
+    // "Ver e testar": the component alive on the new site (component-live.ts). Reading is for whoever sees the run, and
+    // `looking` keeps it up; starting, stopping and saying what is wrong start or hand work, so they are the owner's.
+    if (path === "/api/live" && req.method === "GET") {
+      return sendJson(res, 200, liveView(opts.dir, url.searchParams.get("component") ?? undefined, { looking: url.searchParams.get("looking") === "1" }));
+    }
+    if (/^\/api\/live\/(start|stop|say)$/.test(path) && req.method === "POST") {
+      if (!admin) return sendJson(res, 403, { error: "the admin token is required to open or stop a live preview (x-parity-admin)" });
+      if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) {
+        return sendJson(res, 415, { error: "content-type must be application/json" });
+      }
+      let body: Record<string, unknown>;
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        return sendJson(res, 400, { error: "invalid JSON" });
+      }
+      const who = by === "hub" ? "hub admin token" : by;
+      if (path === "/api/live/stop") return sendJson(res, 200, { stopped: await liveStop(opts.dir) });
+      if (typeof body.component !== "string" || !body.component) return sendJson(res, 400, { error: "component is required" });
+      if (path === "/api/live/start") {
+        const r = await liveStart(opts.dir, { component: body.component, by: who, wait: body.wait === true }, { repoDir: dirname(opts.dir) });
+        return "error" in r ? sendJson(res, r.status, { error: r.error, code: r.code }) : sendJson(res, 202, r.live);
+      }
+      if (body.verdict !== "ok" && body.verdict !== "problem") return sendJson(res, 400, { error: "verdict is ok or problem" });
+      const r = liveSay(opts.dir, {
+        ...{ component: body.component, verdict: body.verdict, by: who },
+        ...(typeof body.text === "string" ? { text: body.text.slice(0, 4_000) } : {}),
+        ...(typeof body.width === "number" ? { width: body.width } : {}),
+        ...(typeof body.sha === "string" ? { sha: body.sha } : {}),
+        ...(typeof body.page === "string" && body.page.startsWith("/") ? { page: body.page.slice(0, 300) } : {}),
+      });
+      return "error" in r ? sendJson(res, r.status, { error: r.error }) : sendJson(res, 200, r);
+    }
+
     if (path === "/api/shot" && req.method === "POST") return shot(req, res);
 
     // Re-scanned on every call: the list is "what is listening now", plus what just stopped.
@@ -453,7 +491,7 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
 
     // The compare panes. Fetches the allow-listed origins and nothing else. The hub's own
     // credentials (bearer, its auth cookie) never go upstream; the site's own cookies do.
-    const forward = (target: string, assetPrefix: string, forceMobile: boolean) => {
+    const forward = (target: string, assetPrefix: string, forceMobile: boolean, scrollTo?: string) => {
       req.headers.authorization = undefined;
       const kept = (req.headers.cookie ?? "")
         .split(";")
@@ -464,7 +502,7 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
       // (an iframe, whose title nobody sees) is served as the site serves it.
       const tab = req.headers["sec-fetch-dest"] === "document";
       const tabTitle = tab ? (hostOf(target) === hostOf(prodUrl) ? "Site atual · " : "Site novo · ") : undefined;
-      return proxyRequest(req, res, target, { forceMobile, allowHost: allowProxy, proxyBase: scope, assetPrefix, cockpit, tabTitle });
+      return proxyRequest(req, res, target, { forceMobile, allowHost: allowProxy, proxyBase: scope, assetPrefix, cockpit, tabTitle, ...(scrollTo ? { scrollTo: scrollTo.slice(0, 500) } : {}) });
     };
     if (path === "/proxy") {
       const target = url.searchParams.get("url");
@@ -479,7 +517,8 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
       if (t.hostname === "localhost") t.hostname = "127.0.0.1";
       // Refuse before choosing a prefix: the prefix is built from the host.
       if (!allowProxy(t.host)) return send(res, 403, "host not allowed", "text/plain");
-      return forward(target, assetPrefixFor(scope, t), url.searchParams.get("viewport") === "mobile");
+      // `scrollTo`: the live view's component, found and outlined on its page once it loads.
+      return forward(target, assetPrefixFor(scope, t), url.searchParams.get("viewport") === "mobile", url.searchParams.get("scrollTo") ?? undefined);
     }
     // The same origin, addressed by path: `/p/<scheme>/<host>/<path>` — what the page's relative and
     // root-relative URLs resolve to once `<base>` points here.
