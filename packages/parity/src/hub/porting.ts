@@ -286,8 +286,7 @@ export async function runPorting(
     if (q) answerQuestion(dir, q.id, "merged", { by: "porting", note: "GitHub says it is merged" });
     // Everything on them is in the PR. A branch that stays costs nothing but a longer list.
     const done = b.landed.filter((c) => !again.includes(c));
-    for (const branch of [checkBranch(b), ...done.map((c) => componentBranch(b, c))])
-      await g.push("", branch).catch(() => {});
+    await g.remove([checkBranch(b), ...done.map((c) => componentBranch(b, c))]).catch(() => {});
   }
 
   async function openPr(s: PortingInput): Promise<void> {

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A merged batch's branches are deleted in one push.** They went one by one, some 40 of them at two seconds each, and
+  nothing else of the run moved meanwhile.
 * **A step that ended hours ago no longer reads "na fila".** The screens hold the newest 3000 events; in a long run the
   records of the first steps had left that window, and the overview listed the whole setup as still to come.
 * **A joined computer keeps being given ports as a migration goes on.** Every port measured into one folder, which went
