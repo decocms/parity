@@ -4,7 +4,6 @@
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, posix, resolve } from "node:path";
-import { CAPACITY_DEFAULTS } from "../commands/capacity-tolerances.ts";
 import { loadMilestones } from "../commands/milestones.ts";
 import type { MigrationEvent } from "../events.ts";
 import { type UsageLine, summarizeUsage } from "../llm/usage.ts";
@@ -23,6 +22,7 @@ import { readQuestions } from "../questions.ts";
 import { inScope, resolveRoutesScope } from "../scope/routes.ts";
 import { mergeScope } from "./auto-merge.ts";
 import { readEvents, readJson, readJsonl } from "./data.ts";
+import { hubLimits } from "./machines.ts";
 import type { Json } from "./page-loop-record.ts";
 import { AGENT_LIMITS } from "./page-loop-steps.ts";
 import type {
@@ -278,7 +278,7 @@ export function loadPorting(dirIn: string, admits: () => boolean): PortingInput 
     batch: batchOf(events),
     // Only where the hub may merge: a person who merges reviews it as they merge.
     review: "repo" in mergeScope(state, events),
-    maxParallel: num(state.budget?.maxParallel) ?? CAPACITY_DEFAULTS.maxParallel.value,
+    maxParallel: hubLimits(dir, num(state.budget?.maxParallel) ?? undefined).max,
     limits: {
       usd: num(own.usd) ?? PORTING_LIMITS.usd,
       turns: num(own.turns) ?? PORTING_LIMITS.turns,

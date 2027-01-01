@@ -26,14 +26,16 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { localCredentialFile } from "../agent-runtime/hub-lease.mjs";
 import { CREDENTIAL, type DispatchInput, type DispatchResult } from "../hub/dispatch.ts";
+import { MAX_AGENTS } from "../hub/machines.ts";
 import { type TaskInput, type TaskOutput, runWorkerTask } from "../hub/worker-task.ts";
 import { getPackageVersion } from "../util/version.ts";
-import { decideCapacity, measure } from "./capacity.ts";
+import { type CapacityInputs, measure } from "./capacity.ts";
 
 export interface JoinOptions {
   hub: string;
   migration: string;
   name?: string;
+  /** Tasks at once, at most; unless given, the hub decides by this machine's mode and what it measures. */
   parallel?: number;
   roles?: string[];
   /** false = it takes no task that needs a browser, whether one is here or not. */
@@ -43,8 +45,10 @@ export interface JoinOptions {
   /** Where its tasks' folders go; a new folder in the system's temp dir unless given. */
   root?: string;
   credentialFile?: string;
-  /** It offers to run agents on this machine's own Claude login (`--own-account`); the hub accepts it only with no organization. */
+  /** It offers to run agents on this machine's own Claude login (`--own-account`); the hub says at join whether it takes it. */
   ownAccount?: boolean;
+  /** Tests: what this machine measures. */
+  capacity?: () => CapacityInputs;
   /** Tests: the agent, whether a browser is here, and how long a poll waits. */
   dispatch?: (input: DispatchInput) => Promise<DispatchResult>;
   probeBrowser?: () => Promise<boolean>;
@@ -108,6 +112,8 @@ async function hasBrowser(): Promise<boolean> {
 }
 
 class Gone extends Error {}
+/** The hub, or what is between (a tunnel, a proxy), is not there now: asked again, never a reason to leave. */
+class NoAnswer extends Error {}
 
 /** How long a worker stopped now waits for the hub to take its tasks back: well inside a container's stop grace. */
 const LEAVE_NOW_MS = 5_000;
@@ -145,7 +151,9 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
   const made = !o.root;
   const root = o.root ? resolve(o.root) : mkdtempSync(join(tmpdir(), "parity-worker-"));
   mkdirSync(root, { recursive: true });
-  const parallel = Math.max(1, Math.min(16, Math.floor(o.parallel ?? 1)));
+  const parallel = o.parallel
+    ? Math.max(1, Math.min(MAX_AGENTS, Math.floor(o.parallel)))
+    : undefined;
 
   const stopping = { after: false, now: false };
   const polling = new AbortController();
@@ -178,7 +186,7 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
       });
     } catch {
       // Never the error's text: it can carry the address and what was sent.
-      throw new Error("the hub did not answer");
+      throw new NoAnswer("the hub did not answer");
     }
     return r;
   };
@@ -187,19 +195,27 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
     return typeof j.error === "string" ? j.error : `HTTP ${r.status}`;
   };
 
+  /**
+   * What this machine has free now. The hub judges it, by the mode its operator gave this machine, before each start:
+   * the running tasks are already in what it reads.
+   */
+  const roomNow = () => o.capacity?.() ?? measure(root);
+
   let worker = "";
   let leaseMs = 90_000;
   const join_ = async () => {
     const r = await post("join", {
-      name: o.name ?? `worker-${availableParallelism()}c`,
+      name: o.name, // Unset, the hub calls it by the name its credential was registered with.
       memoryGB: Math.round((totalmem() / 2 ** 30) * 10) / 10,
       cpus: availableParallelism(),
       browser: o.browser !== false && (await (o.probeBrowser ?? hasBrowser)()),
       roles: o.roles ?? [],
       parallel,
       version: getPackageVersion(),
+      room: roomNow(),
       ...(mine ? { ownAccount: true } : {}),
     });
+    if (r.status >= 500) throw new NoAnswer("the hub did not answer");
     if (r.status !== 200) throw new Gone(await said(r));
     const j = (await r.json()) as {
       worker: string;
@@ -254,70 +270,74 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
       // Given back: the hub already moved on. A lease that ended at the hub is still answered: the hub refuses it and
       // says so in the migration's log, where a person can see a worker that keeps losing its tasks.
       if (!stopping.now) {
-        for (let i = 0; i < 5; i++) {
+        // For as long as its lease can still live at the hub: a tunnel that dropped comes back with the work in hand.
+        const until = Date.now() + leaseMs;
+        do {
           try {
             const r = await post("deliver", { worker, lease, output: out }, undefined, 300_000);
+            if (r.status >= 500) throw new NoAnswer();
             if (r.status !== 200)
               log(`worker: the hub did not take the answer of ${input.task.id}: ${await said(r)}`);
             break;
           } catch {
             await delay(2_000);
           }
-        }
+        } while (Date.now() < until);
       }
     } finally {
       rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
     }
   };
 
-  const room = () => {
-    if (!tasks.size) return true;
-    if (tasks.size >= parallel) return false;
-    // Re-measured before each start, as `parity capacity` asks: the running tasks are already in what it reads.
-    return decideCapacity(measure(root)).slots >= 1;
-  };
-
   let code = 0;
   try {
     await join_();
     log(
-      `worker: joined ${o.migration} as ${worker}, ${parallel} at a time${mine ? ", agents on this computer's own account" : ""}`,
+      `worker: joined ${o.migration} as ${worker}, ${parallel ? `at most ${parallel} at a time` : "as many at a time as it has room for"}${mine ? ", agents on this computer's own account" : ""}`,
     );
     let failures = 0;
     while (!stopping.after) {
-      if (!room()) {
-        await Promise.race([...tasks.values()].map((t) => t.done));
-        continue;
-      }
+      const waitMs = o.waitMs ?? 20_000;
       let r: Response;
       try {
+        if (!worker) await join_();
         r = await post(
           "poll",
-          { worker, waitMs: o.waitMs ?? 20_000 },
+          { worker, waitMs, room: roomNow() },
           polling.signal,
-          (o.waitMs ?? 20_000) + 15_000,
+          waitMs + 15_000,
         );
+        if (r.status >= 500) throw new NoAnswer("the hub did not answer");
         failures = 0;
-      } catch {
+      } catch (e) {
         if (stopping.after) break;
+        if (!(e instanceof NoAnswer)) throw e;
         if (++failures === 1) log("worker: the hub did not answer; trying again");
-        await delay(Math.min(30_000, 1_000 * 2 ** Math.min(failures, 5)));
+        await delay(Math.min(30_000, 1_000 * 2 ** Math.min(failures, 5)), undefined, {
+          signal: polling.signal,
+        }).catch(() => {});
         continue;
       }
       if (r.status === 204) continue;
       if (r.status === 410) {
         // The hub forgot it (a restart, or it stayed away past its lease): it joins again.
         await r.body?.cancel();
-        await join_();
+        worker = "";
         continue;
       }
       if (r.status !== 200) throw new Gone(await said(r));
       if (!r.headers.get("content-type")?.startsWith("application/octet-stream")) {
-        const j = (await r.json().catch(() => ({}))) as { leave?: boolean };
+        const j = (await r.json().catch(() => ({}))) as { leave?: boolean; full?: boolean };
         if (j.leave) {
           log("worker: removed by the hub");
           stopping.after = true;
         }
+        // No room here, by the hub's reading of it: until a task ends, or the machine frees up by itself.
+        if (j.full)
+          await Promise.race([
+            ...[...tasks.values()].map((t) => t.done),
+            delay(Math.min(10_000, waitMs), undefined, { signal: polling.signal }).catch(() => {}),
+          ]);
         continue;
       }
       const lease = r.headers.get("x-parity-lease") ?? "";

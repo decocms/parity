@@ -58,6 +58,9 @@ import { WhereSection } from "./hub-verdict.tsx";
 import { ClientNote, QuestionCard } from "./hub-waiting.tsx";
 import { LaunchNote } from "./hub-wizard.tsx";
 
+// Set by the one-file App's build (vite.config.mcp.ts): a host has no list of joined computers, so it carries no code for one.
+declare const __MCP__: boolean | undefined;
+
 const M = S.mig;
 
 // ── the run's controls, shared by the header and the card ──────────────────────────────────────
@@ -930,7 +933,7 @@ export function MigrationHome({
           {(home.kind === "working" || home.kind === "setting-up") && (
             <Now hub={hub} events={eventsRead === "failed" ? null : events} />
           )}
-          <JoinedWorkers admin={ctl.admin} />
+          {!(typeof __MCP__ !== "undefined" && __MCP__) && <JoinedWorkers admin={ctl.admin} />}
           <CostTime hub={hub} />
           <Details
             hub={hub}

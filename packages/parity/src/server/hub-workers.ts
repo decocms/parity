@@ -2,7 +2,7 @@
  * The hub's doors for workers on other machines (#1071, `hub/joined-workers.ts`):
  *
  *   POST /m/<migration>/api/worker/join     what it has          -> { worker, leaseMs }
- *   POST /m/<migration>/api/worker/poll     { worker, waitMs }   -> a task (bytes) | 204 | { leave } | 410
+ *   POST /m/<migration>/api/worker/poll     { worker, waitMs, room } -> a task (bytes) | 204 | { full } | { leave } | 410
  *   POST /m/<migration>/api/worker/renew    { worker, lease }    -> 200 | 410 (the lease ended: stop)
  *   POST /m/<migration>/api/worker/deliver  { worker, lease, output } -> 200 | 409 (a late answer: refused)
  *   POST /m/<migration>/api/worker/leave    { worker }           -> 200
@@ -15,6 +15,7 @@
  * token behind it as it does for a container.
  */
 import { type IncomingMessage, type ServerResponse, request } from "node:http";
+import type { CapacityInputs } from "../commands/capacity.ts";
 import {
   DELIVER_BODY,
   JOIN_BODY,
@@ -22,6 +23,7 @@ import {
   type JoinCaps,
   SMALL_BODY,
 } from "../hub/joined-workers.ts";
+import { MAX_AGENTS } from "../hub/machines.ts";
 import type { TaskOutput } from "../hub/worker-task.ts";
 import { getPackageVersion } from "../util/version.ts";
 import type { Machine } from "./hub-accounts.ts";
@@ -32,6 +34,8 @@ export interface WorkerDoorOptions {
   board: JoinBoard;
   /** The migrations whose tasks run in this process, with their organization. */
   migrations(): Array<{ id: string; dir: string; orgId?: string }>;
+  /** The one organization that may work on a Claude subscription (`--subscription-org`), a worker's own included. */
+  subscriptionOrg?: string;
 }
 
 /** The body, or null past `max` (the rest is not read). */
@@ -52,6 +56,22 @@ const num = (v: unknown, max: number) =>
   typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= max ? v : undefined;
 const id = (v: unknown) => (typeof v === "string" && /^[0-9a-f]{12,32}$/.test(v) ? v : undefined);
 
+/** What a worker measured of its machine. A number that is none is `null`, unreadable, which is never room. */
+export function roomOf(v: unknown): CapacityInputs | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const r = v as Record<string, unknown>;
+  const gb = (x: unknown) => num(x, 1 << 24) ?? null;
+  return {
+    cores: num(r.cores, 4096) || null,
+    load1: num(r.load1, 1 << 16) ?? null,
+    availableGB: gb(r.availableGB),
+    swapUsedGB: gb(r.swapUsedGB),
+    swapTotalGB: gb(r.swapTotalGB),
+    freeDiskGB: gb(r.freeDiskGB),
+    totalGB: gb(r.totalGB),
+  };
+}
+
 /** What a worker says of itself, bounded; null when it is not that. */
 export function capsOf(b: Record<string, unknown>): JoinCaps | string {
   const name = typeof b.name === "string" ? b.name.trim().slice(0, 60) : "";
@@ -62,16 +82,17 @@ export function capsOf(b: Record<string, unknown>): JoinCaps | string {
     !roles.every((r) => typeof r === "string" && /^[a-z][\w-]{0,39}$/.test(r))
   )
     return "roles: up to 40 role names (fixer, porter, command…)";
-  const parallel = num(b.parallel, 16);
+  const parallel = num(b.parallel, MAX_AGENTS);
   return {
     name,
     memoryGB: num(b.memoryGB, 1 << 16),
     cpus: num(b.cpus, 4096),
     browser: b.browser === true,
     roles: roles as string[],
-    parallel: parallel && Number.isInteger(parallel) && parallel >= 1 ? parallel : 1,
+    parallel: parallel && Number.isInteger(parallel) ? parallel : undefined,
     version: typeof b.version === "string" ? b.version.slice(0, 40) : undefined,
     ownAccount: b.ownAccount === true,
+    room: roomOf(b.room),
   };
 }
 
@@ -109,7 +130,7 @@ export function workerDoor(o: WorkerDoorOptions) {
       return sendJson(res, 400, { error: "the body must be JSON" });
     }
     if (op === "join") {
-      const caps = capsOf(b);
+      const caps = capsOf({ ...b, name: b.name ?? machine.name });
       if (typeof caps === "string") return sendJson(res, 400, { error: caps });
       // The task line is the hub's internal types: both ends are one build, as a container's image is.
       if (caps.version !== getPackageVersion())
@@ -117,11 +138,13 @@ export function workerDoor(o: WorkerDoorOptions) {
           error: `this worker has parity ${caps.version ?? "(unknown)"} and the hub ${getPackageVersion()}: install the hub's version on the worker`,
         });
       try {
-        // The migration's organization, not the credential's: the board keeps a worker's own account only on none.
+        // The migration's organization, which the credential's equals (checked above): the board keeps a worker's own
+        // account on none, and on the one the operator lets work on a subscription.
+        const subscription = !!mig.orgId && mig.orgId === o.subscriptionOrg;
         return sendJson(
           res,
           200,
-          o.board.join({ ...machine, org: mig.orgId ?? null }, mig.dir, caps),
+          o.board.join({ ...machine, org: mig.orgId ?? null, subscription }, mig.dir, caps),
         );
       } catch (e) {
         return sendJson(res, 409, { error: (e as Error).message });
@@ -147,7 +170,13 @@ export function workerDoor(o: WorkerDoorOptions) {
     if (op === "poll") {
       const stop = new AbortController();
       res.once("close", () => stop.abort());
-      const got = await o.board.poll(machine.id, worker, num(b.waitMs, 60_000) ?? 0, stop.signal);
+      const got = await o.board.poll(
+        machine.id,
+        worker,
+        num(b.waitMs, 60_000) ?? 0,
+        stop.signal,
+        roomOf(b.room),
+      );
       if (res.destroyed) {
         // Nobody to hand it to: the offer's lease runs out, and the task goes back as `lost`.
         return;
@@ -155,7 +184,7 @@ export function workerDoor(o: WorkerDoorOptions) {
       if (!got) return void res.writeHead(204, { "cache-control": "no-store" }).end();
       if ("gone" in got)
         return sendJson(res, 410, { gone: true, error: "this worker is not joined: join again" });
-      if ("leave" in got) return sendJson(res, 200, { leave: true });
+      if ("leave" in got || "full" in got) return sendJson(res, 200, got);
       const { offer } = got;
       return void res
         .writeHead(200, {

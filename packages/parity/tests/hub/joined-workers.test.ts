@@ -2,9 +2,9 @@
  * The joined `Worker` (#1071) in this process: which tasks leave for a joined worker and which stay with the hub's
  * own, what a task carries out (never a token of the hub's), and how its commits come back.
  */
-import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { execFile, execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   type JoinBoard,
@@ -13,9 +13,11 @@ import {
   landCommits,
   needsOf,
 } from "../../src/hub/joined-workers.ts";
+import { readPreviews, reservePreview } from "../../src/hub/preview-run.ts";
 import { type TaskInput, runWorkerTask } from "../../src/hub/worker-task.ts";
 import type { Worker, WorkerTask } from "../../src/hub/worker.ts";
 import { git, rig } from "./dispatch.rig.ts";
+import { reading } from "./two-machines.porter.ts";
 
 const KEY = `sk-ant-api03-${"k".repeat(24)}`;
 const HUB_GH = `ghp_${"H".repeat(36)}`;
@@ -42,11 +44,15 @@ describe("the joined worker", () => {
     for (const b of boards.splice(0)) b.close();
     for (const r of rigs.splice(0)) r.cleanup();
   });
-  const setup = (env: Record<string, string> = { ANTHROPIC_API_KEY: KEY }) => {
+  const setup = (
+    env: Record<string, string> = { ANTHROPIC_API_KEY: KEY },
+    room?: () => { slots: number; max: number },
+    leaseMs = 60_000,
+  ) => {
     const r = rig("trunk", "trunk");
     rigs.push(r);
     // Long: a joined worker that never polls stays joined for the whole test, so a task queued for it waits.
-    const board = createJoinBoard({ leaseMs: 60_000 });
+    const board = createJoinBoard({ leaseMs });
     boards.push(board);
     const own: string[] = [];
     const ownWorker: Worker = {
@@ -63,6 +69,7 @@ describe("the joined worker", () => {
       own: ownWorker,
       board,
       beatMs: 50,
+      room,
     });
     const lease = { signal: new AbortController().signal, beat: () => {} };
     return { r, board, own, w, lease };
@@ -111,6 +118,165 @@ describe("the joined worker", () => {
     expect(await soon(w.run(fixer("a"), lease))).toMatchObject({ output: "own" });
     expect(own).toEqual(["a"]);
   });
+
+  const pc = (slots?: number, parallel = 4) => ({
+    ...{ name: "pc", browser: true, roles: [], parallel },
+    ...(slots === undefined ? {} : { room: reading(slots) }),
+  });
+
+  it("gives a task to the computer with more room, and to a joined one on a tie", async () => {
+    let hub = 3;
+    const { r, board, own, w, lease } = setup(undefined, () => ({ slots: hub, max: 3 }));
+    const { worker } = board.join({ id: "m1" }, r.dir, pc(2));
+    expect(await soon(w.run(fixer("hub-has-more"), lease))).toMatchObject({ output: "own" });
+    hub = 2;
+    void w.run(fixer("tie"), lease);
+    expect((await take(board, "m1", worker)).task).toBe("tie");
+    // One of its two places is taken, by its own count since it last said: the hub has more again.
+    expect(w.elsewhere?.("fixer")).toMatchObject({ free: 1, placed: { hub: 0, joined: 1 } });
+    expect(await soon(w.run(command("c"), lease))).toMatchObject({ output: "own" });
+    expect(own).toEqual(["hub-has-more", "c"]);
+  });
+
+  it("counts a task on its way against the room, none for one whose room is unknown, and nothing when none is joined", async () => {
+    const { r, board, w, lease } = setup(undefined, () => ({ slots: 0, max: 3 }));
+    expect(w.elsewhere?.("fixer")).toBeNull();
+    board.join({ id: "m1" }, r.dir, pc(2, 2));
+    board.join({ id: "m2" }, r.dir, { ...pc(undefined, 2), name: "said-nothing" });
+    const half = { ...reading(4), load1: null };
+    board.join({ id: "m3" }, r.dir, { ...pc(4, 2), name: "half-read", room: half });
+    expect(w.elsewhere?.("fixer")).toMatchObject({ ceiling: 6, free: 2 });
+    const stop = new AbortController();
+    const runs = ["a", "b"].map((id) => w.run(fixer(id), { ...lease, signal: stop.signal }));
+    // At once, before either has a payload, or a burst would start more than fit.
+    expect(w.elsewhere?.("fixer")).toMatchObject({ free: 0, placed: { joined: 2 } });
+    await new Promise((next) => setTimeout(next, 500));
+    stop.abort();
+    expect((await Promise.all(runs)).map((x) => x.status)).toEqual(["aborted", "aborted"]);
+    expect(w.elsewhere?.("fixer")).toMatchObject({ free: 2, placed: { hub: 0, joined: 0 } });
+  });
+
+  it("takes a waiting task back when the hub's machine frees up before any joined one does", async () => {
+    let hub = 0;
+    const { r, board, own, w, lease } = setup(undefined, () => ({ slots: hub, max: 3 }));
+    const { worker } = board.join({ id: "m1" }, r.dir, pc(1, 1));
+    void w.run(fixer("long"), lease);
+    await take(board, "m1", worker);
+    const waits = w.run(command("quick"), lease);
+    await new Promise((next) => setTimeout(next, 400));
+    expect(own).toEqual([]);
+    hub = 1;
+    expect(await soon(waits)).toMatchObject({ output: "own" });
+  });
+
+  it("hands a queued task to the joined computer with room, not to a full one that asks first", async () => {
+    const { r, board, w, lease } = setup(undefined, () => ({ slots: 0, max: 3 }));
+    const full = board.join({ id: "m1" }, r.dir, pc(0)).worker;
+    const free = board.join({ id: "m2" }, r.dir, pc(3)).worker;
+    void w.run(fixer("a"), lease);
+    expect(await board.poll("m1", full, 700, undefined, reading(0))).toBeNull();
+    expect((await take(board, "m2", free)).task).toBe("a");
+  });
+
+  it("keeps the hub's own ceiling for what comes back to it", async () => {
+    const { r, board, w, lease } = setup(undefined, () => ({ slots: 0, max: 1 }));
+    const { worker } = board.join({ id: "m1" }, r.dir, pc(3));
+    let now = 0;
+    let most = 0;
+    const slow: Worker = {
+      run: async (t) => {
+        most = Math.max(most, ++now);
+        await new Promise((next) => setTimeout(next, 150));
+        now--;
+        return { status: "done", output: t.id };
+      },
+      close: async () => [],
+    };
+    const w2 = joinedWorker({
+      ...{ dir: r.dir, repoDir: r.work, own: slow, board, beatMs: 30 },
+      credential: () => ({ label: "acme", env: { ANTHROPIC_API_KEY: KEY } }),
+      room: () => ({ slots: 0, max: 1 }),
+    });
+    const three = ["a", "b", "c"].map((id) => w2.run(fixer(id), lease));
+    await new Promise((next) => setTimeout(next, 500));
+    board.leave("m1", worker);
+    expect((await Promise.all(three)).map((x) => x.output).sort()).toEqual(["a", "b", "c"]);
+    expect(most).toBe(1);
+    expect(w.elsewhere?.("fixer")).toBeNull();
+  });
+
+  it("keeps a judge of a page the hub serves on its own loopback here, and sends one of a deployed page", async () => {
+    const { r, board, own, w, lease } = setup();
+    const { worker } = board.join({ id: "m1" }, r.dir, pc(3));
+    const qa = (id: string, url: string): WorkerTask => ({
+      ...{ id, isolation: id, branch: "trunk", write: false },
+      job: { agent: "qa", prompt: `cand_url: ${url}`, maxTurns: 5, maxBudgetUsd: 1 },
+    });
+    expect(await soon(w.run(qa("local", "http://127.0.0.1:4100"), lease))).toMatchObject({
+      output: "own",
+    });
+    expect(own).toEqual(["local"]);
+    void w.run(qa("deployed", "https://preview.example.com"), lease);
+    expect((await take(board, "m1", worker)).task).toBe("deployed");
+  });
+
+  it("lets a writer build its own preview where it runs, on the URL its brief names, and stops it after", async () => {
+    const { r, board, w, lease } = setup();
+    writeFileSync(
+      join(r.dir, "migration.json"),
+      JSON.stringify({
+        target: { platform: "faststore-deco-file", branch: "trunk" },
+        conventions: { packageManager: "bun" },
+      }),
+    );
+    writeFileSync(
+      join(r.work, "package.json"),
+      JSON.stringify({ name: "s", scripts: { build: "next build", start: "next start" } }),
+    );
+    const next = join(r.work, "node_modules", ".bin", "next");
+    mkdirSync(dirname(next), { recursive: true });
+    writeFileSync(
+      next,
+      '#!/usr/bin/env node\nconst a = process.argv;\nif (a[2] === "start") require("node:http").createServer((_, s) => s.end("up")).listen(Number(a[a.indexOf("--port") + 1]), "127.0.0.1");\n',
+      { mode: 0o755 },
+    );
+    git(r.work, "add", "-Af");
+    git(r.work, "commit", "-qm", "app");
+    git(r.work, "push", "-q", "origin", "trunk");
+    const rec = await reservePreview(r.dir, { key: "task:fix/p", kind: "task", branch: "fix/p" });
+    const { worker } = board.join({ id: "m1" }, r.dir, pc(1));
+    const t = fixer("p");
+    if (!("argv" in t.job)) t.job.prompt = `cand_url: ${rec.url}\npreview_key: ${rec.key}`;
+    void w.run(t, lease);
+    const offer = await take(board, "m1", worker);
+    let served = "";
+    let said = "";
+    const out = await runWorkerTask(offer.body, {
+      ...{ root: r.path, signal: lease.signal, say: () => {} },
+      dispatch: async (i) => {
+        const cli = join(import.meta.dirname, "..", "..", "src", "cli.ts");
+        said = await new Promise((done) =>
+          execFile(
+            "bun",
+            [cli, "preview", "up", "--dir", i.dir, "--key", rec.key],
+            { cwd: i.cwd },
+            (_, a, b) => done(`${a}${b}`),
+          ),
+        );
+        served = await fetch(rec.url)
+          .then((x) => x.text())
+          .catch((e) => String(e));
+        return {
+          ...{ status: "done", dispatchId: "p", sessionId: null, costUsd: null, stepsLost: 0 },
+        };
+      },
+    });
+    expect(served, said).toBe("up");
+    expect(out.result.status).toBe("done");
+    await expect(fetch(rec.url)).rejects.toThrow();
+    // The hub's own record is as it was: reserved, and served by nobody here.
+    expect(readPreviews(r.dir)).toEqual([rec]);
+  }, 60_000);
 
   const caps = { name: "own", browser: true, roles: [], parallel: 1, ownAccount: true };
 
@@ -296,6 +462,53 @@ describe("the joined worker", () => {
     expect(git(r.remote, "log", "--format=%s", "trunk..fix/c")).toBe("the command");
     expect(own).toEqual([]);
   });
+
+  it("lands a task once when its lease ends while its worker still works on it", async () => {
+    const { r, board, own, w, lease } = setup(undefined, undefined, 1_000);
+    const join1 = (id: string) =>
+      board.join({ id }, r.dir, { name: id, browser: false, roles: [], parallel: 1 }).worker;
+    const run = (says: string) => {
+      const script = `echo ${says} > ${says}.txt && git add -A && git commit -qm ${says} && git push -q origin HEAD:refs/heads/fix/c`;
+      return w.run({ ...command("c", ["sh", "-c", script]), branch: "fix/c", write: true }, lease);
+    };
+    const work = (body: Buffer) =>
+      runWorkerTask(body, { root: r.path, signal: new AbortController().signal, say: () => {} });
+    const refused = { accepted: false, reason: expect.stringContaining("has ended") };
+
+    const slow = join1("slow");
+    // Alive all along: its calls get through, only the ones for that lease come too late.
+    const heard = setInterval(() => board.renew("slow", slow, "0".repeat(32)), 100);
+    const first = run("first");
+    const a = await take(board, "slow", slow);
+    const late = await work(a.body);
+    expect(late.commits).toBeDefined();
+    // It never renewed: the hub gives the task up, and the loop runs it again, here on another computer.
+    expect(await first).toMatchObject({ status: "lost" });
+    expect(board.renew("slow", slow, a.lease)).toBe("gone");
+    expect(board.view(r.dir).workers.map((x) => x.name)).toEqual(["slow"]);
+    const second = join1("second");
+    const again = run("second");
+    const b = await take(board, "second", second);
+    const alive = setInterval(() => board.renew("second", second, b.lease), 100);
+    try {
+      // The first one's answer, with its commits, while the second still works: nothing of it lands.
+      expect(await board.deliver("slow", slow, a.lease, late, r.dir)).toEqual(refused);
+      expect(git(r.remote, "branch", "--list", "fix/c")).toBe("");
+      const out = await work(b.body);
+      // The same answer twice at once, as a worker that retries after a broken connection sends it.
+      const twice = await Promise.all(
+        [0, 1].map(() => board.deliver("second", second, b.lease, out, r.dir)),
+      );
+      expect(twice).toEqual([{ accepted: true }, refused]);
+    } finally {
+      clearInterval(alive);
+    }
+    expect(await again).toMatchObject({ status: "done" });
+    expect(await board.deliver("slow", slow, a.lease, late, r.dir)).toEqual(refused);
+    clearInterval(heard);
+    expect(git(r.remote, "log", "--format=%s", "trunk..fix/c")).toBe("second");
+    expect(own).toEqual([]);
+  }, 30_000);
 
   it("hands a task that waits back to the hub's own worker when the only worker that could take it leaves", async () => {
     const { r, board, own, w, lease } = setup();

@@ -245,7 +245,7 @@ export function SettingsPage() {
                 <p className="text-meta">Ainda não: com duas do mesmo tipo o trabalho para, porque nada registra qual delas uma migração usa.</p>
               </TabsContent>
             )}
-            <TabsContent value="maquinas" className="min-w-0"><MachinesTab s={accounts} /></TabsContent>
+            <TabsContent value="maquinas" className="min-w-0"><MachinesTab s={accounts} admin={admin} /></TabsContent>
             <TabsContent value="hub" className="grid min-w-0 gap-3">
               {view.chat?.error && <p role="alert" className="surface p-3 text-sm text-tone-bad" data-testid="chat-error">O parity bot está com erro: o deco.chat recusou o último post (HTTP {view.chat.error.status}, {new Date(view.chat.error.at).toLocaleString("pt-BR")}). Confira a sala, o id e o token do bot; ele tenta de novo a cada 10 minutos.</p>}
               {view.adminConfigured && !view.persisted && <p className="text-sm text-tone-warn">Este hub não guarda configurações em arquivo: nada daqui pode ser salvo.</p>}

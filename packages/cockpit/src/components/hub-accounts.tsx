@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
-import { Terminal, ChevronDown, Copy01, Edit05, PauseCircle, PlayCircle, Plus, RefreshCw01, Trash01 } from "@untitledui/icons";
+import { Terminal, ChevronDown, Edit05, PauseCircle, PlayCircle, Plus, RefreshCw01, Trash01 } from "@untitledui/icons";
 import { Button, buttonVariants } from "@ui/components/button.tsx";
 import {
   AlertDialog,
@@ -17,7 +17,6 @@ import { Input } from "@ui/components/input.tsx";
 import { MultiSelect } from "@ui/components/multi-select.tsx";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@ui/components/sheet.tsx";
 import { Skeleton } from "@ui/components/skeleton.tsx";
-import { useCopy } from "@ui/hooks/use-copy.ts";
 import { type AccountLiveWindow, type AccountsBase, type AccountView, type AccountsView, type MachineView, accountsCall, loadAccounts } from "../lib/hub.ts";
 import {
   type OrgCredentialText,
@@ -53,6 +52,7 @@ import { StatusChip } from "./hub-parts.tsx";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { PERSONAS } from "../lib/personas.ts";
 import { AddAccountDialog, Pick } from "./hub-add-account.tsx";
+import { HubMachine, JoinSteps, MachineCard, useMachines } from "./hub-machines.tsx";
 import { me, mayOperate, signedIn } from "../lib/session.ts";
 
 const TONE = { active: "ok", idle: "neutral", parked: "neutral", limited: "warn" } as const;
@@ -567,68 +567,82 @@ function ScopeSheet({ m, labels, onClose, run }: { m: MachineView; labels: strin
   );
 }
 
-/** Configurações › Máquinas: who may borrow an account from this hub. */
-export function MachinesTab({ s }: { s: AccountsState }) {
+/** Configurações › Máquinas: each computer that works for the hub, and who may borrow an account from it. */
+export function MachinesTab({ s, admin }: { s: AccountsState; admin: string }) {
   const { view, msg, run, canWrite, credential, setCredential } = s;
   const [name, setName] = useState("");
   const [scoping, setScoping] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<MachineView | null>(null);
-  const { copied, handleCopy } = useCopy();
+  const ms = useMachines(admin);
 
   if (!mayOperate()) return OPERATOR_ONLY;
   if (view === undefined) return <RowsSkeleton />;
-  if (!view?.configured) return <Unavailable view={view} />;
+  if (!view?.configured) return <div className="grid gap-4"><ul><HubMachine ms={ms} /></ul><Unavailable view={view} /></div>;
   const live = view.machines.filter((m) => !m.revokedAt);
   const scoped = live.find((m) => m.id === scoping);
+  // The id is the credential's public half (`pmt_<id>.<secret>`).
+  const fresh = credential && ms.joined(credential.slice(4, 12));
   return (
     <div className="flex flex-col gap-4" data-testid="machines">
-      <div className="flex flex-wrap items-center justify-end gap-2">
+      <Outcome msg={msg} />
+      {credential && (
+        <div role="status" className="surface grid gap-2 p-4">
+          {fresh && !fresh.silent ? (
+            <p className="text-sm font-medium text-tone-ok" data-testid="join-done">{live.find((m) => m.id === fresh.machine)?.name ?? fresh.name} está conectado e já pode receber tarefas.</p>
+          ) : (
+            <>
+              <p className="text-sm font-medium text-tone-warn">Copie agora: esta credencial não aparece de novo.</p>
+              <JoinSteps credential={credential} />
+              <p className="text-meta">Esta página avisa aqui quando ele conectar. Só para pedir contas ao hub: <code>PARITY_HUB_URL</code> (https, ou http só no loopback) e <code>PARITY_MACHINE_TOKEN</code>.</p>
+            </>
+          )}
+          <div><Button size="sm" variant="outline" onClick={() => setCredential(null)}>{fresh ? "Fechar" : "Já copiei"}</Button></div>
+        </div>
+      )}
+      <ul className="flex flex-col gap-2">
+        <HubMachine ms={ms} />
+        {live.map((m) => (
+          <MachineCard
+            key={m.id}
+            id={m.id}
+            name={m.name}
+            live={ms.joined(m.id)}
+            ms={ms}
+            actions={canWrite && (
+              <div className="flex shrink-0 items-center gap-0.5">
+                <IconAction label="Escopo" onClick={() => setScoping(m.id)}><Edit05 className="size-4" /></IconAction>
+                <IconAction label="Revogar" onClick={() => setRevoking(m)}><Trash01 className="size-4" /></IconAction>
+              </div>
+            )}
+          >
+            <p className="text-meta mt-0.5 sm:truncate">{ms.joined(m.id) ? "" : `${m.lastSeen ? `visto ${m.lastSeen.slice(0, 16).replace("T", " ")}` : "nunca visto"} · `}{scopeText(m)}</p>
+            {!ms.joined(m.id) && m.name !== "local" && (
+              <details className="mt-1 text-sm">
+                <summary className="cursor-pointer text-muted-foreground">Como conectar</summary>
+                <JoinSteps credential={null} />
+              </details>
+            )}
+          </MachineCard>
+        ))}
+        {view.machines.filter((m) => m.revokedAt).map((m) => (
+          <li key={m.id} className="surface flex items-center gap-2 p-4 opacity-60" data-testid={`machine-${m.id}`}>
+            <span className="truncate text-sm font-medium">{m.name}</span>
+            <StatusChip tone="neutral">revogada</StatusChip>
+          </li>
+        ))}
+      </ul>
+      <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (name.trim()) void run("POST", "/machines", { name: name.trim() }, "Máquina registrada.").then((ok) => ok && setName("")); }}>
+        <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="sandbox-2" aria-label="Nome da máquina" disabled={!canWrite} className="w-56" />
+        <Button type="submit" variant="outline" disabled={!canWrite || !name.trim()}>Registrar outra máquina</Button>
         <Button
+          type="button"
+          variant="ghost"
           disabled={!canWrite || !view.local?.available}
           title="O hub e os hooks rodam neste computador: grava a credencial da máquina `local` (0600), sem copiar nada."
           onClick={() => void run("POST", "/machines/local", undefined, "Este computador está pronto: os hooks e o CLI leem a credencial sozinhos.")}
         >
           {view.local?.registered ? "Renovar credencial deste computador" : "Usar neste computador"}
         </Button>
-      </div>
-      <Outcome msg={msg} />
-      {credential && (
-        <div role="status" className="surface grid gap-2 p-4">
-          <p className="text-sm font-medium text-tone-warn">Copie agora: esta credencial não aparece de novo.</p>
-          <div className="surface-inset flex items-center gap-2 p-2">
-            <span className="min-w-0 flex-1 break-all font-mono text-xs" data-testid="new-credential">{credential}</span>
-            <Button size="icon-sm" variant="ghost" aria-label={copied ? "Copiado" : "Copiar"} onClick={() => void handleCopy(credential)}><Copy01 className="size-4" /></Button>
-          </div>
-          <p className="text-meta">Na máquina: <code>PARITY_HUB_URL</code> (https, ou http só no loopback) e <code>PARITY_MACHINE_TOKEN</code>.</p>
-          <div><Button size="sm" variant="outline" onClick={() => setCredential(null)}>Já copiei</Button></div>
-        </div>
-      )}
-      {view.machines.length === 0 ? (
-        <div className="surface"><EmptyState title="Nenhuma máquina registrada" description="Cada máquina pede uma conta ao hub a cada processo e avisa quando ela chega ao limite." /></div>
-      ) : (
-        <ul className="flex flex-col gap-2">
-          {view.machines.map((m) => (
-            <li key={m.id} className={`surface flex items-center gap-3 p-4 ${m.revokedAt ? "opacity-60" : ""}`} data-testid={`machine-${m.id}`}>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <span className="truncate text-sm font-medium">{m.name}</span>
-                  {m.revokedAt && <StatusChip tone="neutral">revogada</StatusChip>}
-                </div>
-                <p className="text-meta mt-0.5 sm:truncate">{m.lastSeen ? `visto ${m.lastSeen.slice(0, 16).replace("T", " ")}` : "nunca visto"} · {scopeText(m)}</p>
-              </div>
-              {!m.revokedAt && canWrite && (
-                <div className="flex shrink-0 items-center gap-0.5">
-                  <IconAction label="Escopo" disabled={!canWrite} onClick={() => setScoping(m.id)}><Edit05 className="size-4" /></IconAction>
-                  <IconAction label="Revogar" disabled={!canWrite} onClick={() => setRevoking(m)}><Trash01 className="size-4" /></IconAction>
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (name.trim()) void run("POST", "/machines", { name: name.trim() }, "Máquina registrada.").then((ok) => ok && setName("")); }}>
-        <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="sandbox-2" aria-label="Nome da máquina" disabled={!canWrite} className="w-56" />
-        <Button type="submit" variant="outline" disabled={!canWrite || !name.trim()}>Registrar outra máquina</Button>
       </form>
       <p className="text-meta">Máquina comprometida: revogue aqui e troque a credencial da conta. Uma credencial emprestada fica no ambiente do processo enquanto a chamada dura.</p>
       {scoped && <ScopeSheet m={scoped} labels={view.accounts.map((a) => a.label)} onClose={() => setScoping(null)} run={run} />}
