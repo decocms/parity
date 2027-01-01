@@ -53,8 +53,13 @@ export const NOT_THERE = "not-reproduced";
 export const WRITERS = new Set(["fixer", "fallbacker", "perf-optimizer", "cms-writer", "porter"]);
 /** Route steps an agent does; the rest are commands the hub runs itself. */
 const JUDGE_AGENTS = new Set(["reviewer", "qa", "security"]);
-/** What reads the candidate itself, which a merge replaces under it. QA does when it judges a page, not a card's PR. */
-const READS_CANDIDATE = new Set(["measure", "triager", "card-reviewer", "qa"]);
+/**
+ * What reads the candidate itself, which a merge replaces under it. QA does when it judges a page, not a card's PR;
+ * the last two read it as the base of a PR.
+ */
+const READS_CANDIDATE = new Set(
+  "measure triager card-reviewer qa deterministic checkout-test".split(" "),
+);
 /** The full chain for a card with no route: "a default for missing data, not a classification". */
 const DEFAULT_ROUTE = ["fixer", "build", "reviewer", "qa", "merge"];
 /** Cheap before expensive, for the steps a `route-check` adds (it reports a set, not an order). */
