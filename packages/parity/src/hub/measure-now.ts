@@ -292,7 +292,12 @@ export async function measureNow(
     const findings = Array.isArray(report?.issues) ? report.issues.length : undefined;
     if (signal.aborted) end = { outcome: "stopped" };
     else if (!run || !report)
-      end = { outcome: "failed", reason: `exit ${r.exit}, no report: ${tail}` };
+      // The run it left, when it left one: the screen lists a torn one as the latest word, never the older pass.
+      end = {
+        outcome: "failed",
+        ...(run ? { runId: run.id } : {}),
+        reason: `exit ${r.exit}, no report: ${tail}`,
+      };
     else if (kind === "cache")
       // 2: could not probe; 3: the request ceiling cut it short; 4: a deploy changed the candidate mid-probe.
       // Its `verdict.score` is not a parity score (`commands/cache-gap.md`): never shown as one.

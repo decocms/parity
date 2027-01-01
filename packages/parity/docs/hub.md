@@ -354,9 +354,9 @@ go-live's own pass or a `parity run --scenario`, and the commit the new site ser
   every hole (captured on one side, unreadable, left unjudged, only inconclusive findings), with the reason in plain
   Portuguese; `não rodado` for a scenario the pass did not ask for. Nothing of these reads as ok but `igual`. Clicking
   the pair opens it large. Labels are the registry's; the id is secondary text.
-- **A pass the hub asked for whose report cannot be read** stays the latest word, said as unreadable, with every
-  scenario `não rodado`: an older pass that reads is never shown in its place. A torn report nobody asked for as a
-  scenario pass is not listed.
+- **A pass the hub asked for whose report cannot be read**, or a test that failed before leaving one, stays the
+  latest word, said as unreadable, with every scenario `não rodado` (a test a person stopped is not listed): an
+  older pass that reads is never shown in its place. A torn report nobody asked for as a scenario pass is not listed.
 - Images come from `GET /api/scenarios/shot?run=<id>&file=<name>`, which serves only a file that run's `scenarioRun`
   lists, in the output or the readings.
 - **The limit, on the screen:** the in-app scenarios (Instagram, Facebook, WhatsApp) reproduce the app's user agent

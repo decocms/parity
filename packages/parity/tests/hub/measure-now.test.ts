@@ -291,6 +291,23 @@ describe("measure now: the reading", () => {
       new AbortController().signal,
     );
     expect(none).toMatchObject({ outcome: "failed", reason: expect.stringContaining("no report") });
+    expect(none.runId).toBeUndefined();
+    // A torn report it did leave is named: the Cenários screen lists it as the latest word, not the pass before.
+    const torn = await measureNow(
+      dir,
+      ask({ id: "m-3", kind: "scenarios" }),
+      ["run", "--output", readingsDir(dir)],
+      async () => {
+        put("readings/runs/run-torn/report.json", '{"scenarioRun": {');
+        return {
+          exit: 1,
+          out: `${JSON.stringify({ type: "metadata", runId: "run-torn" })}\n`,
+          err: "",
+        };
+      },
+      new AbortController().signal,
+    );
+    expect(torn).toMatchObject({ outcome: "failed", runId: "run-torn" });
   });
 
   it("a cache probe cut short is inconclusive, and its score is never shown as one", async () => {

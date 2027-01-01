@@ -539,6 +539,54 @@ describe("the go-live scenarios", () => {
     );
     expect(scen(none)).toMatchObject({ status: "inconclusive" });
     expect(scen(none)?.reason).toContain("left no report");
+    // The run's own `skippedReason` (a golden run skips the pass): said, never clean.
+    const skipping = (args: string[]) => {
+      const printed = writeScenarioPass(args);
+      const id = JSON.parse(printed).runId;
+      const file = join(readingsDir(dir), "runs", id, "report.json");
+      const r = JSON.parse(readFileSync(file, "utf8"));
+      writeFileSync(
+        file,
+        JSON.stringify({ ...r, scenarioRun: { ...r.scenarioRun, skippedReason: "golden run" } }),
+      );
+      return printed;
+    };
+    const skipped = await runGoLiveSources(
+      { dir },
+      deps({ ...CLEAN, run: { exit: 0, writes: skipping } }).d,
+    );
+    expect(scen(skipped)).toMatchObject({
+      status: "inconclusive",
+      reason: "scenarios skipped: golden run",
+    });
+    expect(skipped.status).toBe("inconclusive");
+  });
+
+  it("tests the current milestone's pages when there is one, not every closed page", async () => {
+    put("migration.json", {
+      ...state(),
+      milestones: [{ id: "m1", name: "Listagem", pages: ["/c"] }],
+      activeMilestone: "m1",
+    });
+    const x = deps(CLEAN);
+    await runGoLiveSources({ dir }, x.d);
+    const args = x.called.find((a) => a[0] === "run") as string[];
+    expect(args[args.indexOf("--pages") + 1]).toBe("/c");
+  });
+
+  it("a finding on no plan page is said as unfiled and counted, never dropped", async () => {
+    const stray = {
+      ...{ id: "inapp-arrival:landed-elsewhere:inapp-facebook:/x::mobile", severity: "high" },
+      ...{ check: "inapp-arrival", page: "/x::mobile::inapp-facebook", summary: "x" },
+    };
+    const x = deps({ ...CLEAN, run: { exit: 1, writes: scenarioPass([stray]) } });
+    const r = await runGoLiveSources({ dir }, x.d);
+    expect(scen(r)).toMatchObject({ status: "findings", found: 1, cards: [] });
+    expect(scen(r)?.unfiled).toEqual([
+      { what: stray.id, reason: "on no plan page (/x::mobile::inapp-facebook)" },
+    ]);
+    // Nothing to file: no `qa file` was run for it.
+    expect(x.called.some((a) => a[0] === "qa")).toBe(false);
   });
 
   it("with no candidate recorded, it judges nothing and says so", async () => {

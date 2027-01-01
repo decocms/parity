@@ -102,21 +102,30 @@ const candidates = (dir: string, output: string) => [
 function scenarioRuns(dir: string, output: string): Array<{ ref: ScenarioRunRef; r?: Raw; path: string }> {
   const asked = new Map<string, Pick<ScenarioRunRef, "from" | "by" | "commit" | "scenarios">>();
   const starts = new Map<unknown, Raw>();
+  // A test that failed before leaving a readable run (`measureNow`'s `failed`, with no `runId` when the command left
+  // no folder): still the latest word, or the older pass under it would read as the newest on a changed candidate.
+  const failed: Array<{ ref: ScenarioRunRef; path: string }> = [];
   for (const e of readEvents(dir) as Raw[]) {
     if (e.type === "measure-now-start") starts.set(e.id, e);
-    if (e.type === "measure-now-end" && e.kind === "scenarios" && typeof e.runId === "string") {
+    if (e.type === "measure-now-end" && e.kind === "scenarios") {
       const s = starts.get(e.id);
-      asked.set(e.runId, {
-        from: "reading",
+      const who = {
+        from: "reading" as const,
         by: String(e.by ?? ""),
         ...(typeof s?.commit === "string" ? { commit: s.commit } : {}),
         scenarios: Array.isArray(s?.scenarios) ? s.scenarios : [],
-      });
+      };
+      if (typeof e.runId === "string") asked.set(e.runId, who);
+      else if (e.outcome === "failed")
+        failed.push({
+          ref: { id: String(e.id), timestamp: String(e.ts ?? ""), ...who, unreadable: "o teste falhou antes de deixar um relatório" },
+          path: "",
+        });
     }
     if (e.type === "golive-source" && e.reading?.source === "scenarios" && typeof e.reading.ref === "string")
       asked.set(e.reading.ref, { from: "go-live", scenarios: [] });
   }
-  const out: Array<{ ref: ScenarioRunRef; r?: Raw; path: string }> = [];
+  const out: Array<{ ref: ScenarioRunRef; r?: Raw; path: string }> = [...failed];
   for (const { id, reportPath, timestamp } of candidates(dir, output)) {
     const known = asked.get(id);
     let r: Raw | undefined;
