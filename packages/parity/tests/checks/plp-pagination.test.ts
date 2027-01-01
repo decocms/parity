@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runAllChecks } from "../../src/checks/index.ts";
 import { looksLikePlpUrl, plpPagination } from "../../src/checks/plp-pagination.ts";
 import type { FlowCapture, StepCapture } from "../../src/types/schema.ts";
 import { makeContext } from "../helpers/make-context.ts";
@@ -631,5 +632,108 @@ describe("plpPagination on a content site", () => {
     expect(r.status).toBe("skipped");
     expect(f).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
+  });
+});
+
+describe("plpPagination: a side that was not read, and a listing that is missing", () => {
+  const PROD = "https://prod.example.com/sale";
+  const CAND = "https://cand.example.com/sale";
+  const page = (side: "prod" | "cand", url: string) =>
+    makePageCapture({ url, finalUrl: url, pairKey: "/sale", side });
+  const ctx = () => makeContext({ prodPages: [page("prod", PROD)], candPages: [page("cand", CAND)] });
+  /** Answers by side and page; `null` = the request fails, a number = that status, a string = that product set. */
+  const serve = (answer: (side: "prod" | "cand", n: string) => string | number | null) => {
+    const f = vi.fn(async (url: string) => {
+      const u = new URL(url);
+      const a = answer(u.hostname.startsWith("prod") ? "prod" : "cand", u.searchParams.get("page") ?? "1");
+      if (a === null) throw new Error("fetch failed");
+      return typeof a === "number"
+        ? new Response("x", { status: a })
+        : new Response(`<a href="/a-${a}/p">x</a><a href="/b-${a}/p">x</a>`);
+    });
+    vi.stubGlobal("fetch", f);
+    return f;
+  };
+  afterEach(() => vi.unstubAllGlobals());
+  const live = (r: { issues: { inconclusive?: boolean; id: string }[] }) =>
+    r.issues.filter((i) => !i.inconclusive).map((i) => i.id);
+
+  it.each([
+    ["never answered", null],
+    ["was blocked", 403],
+    ["failed", 503],
+  ])("FALSE POSITIVE: prod %s, cand repeats page 1 → inconclusive, never a critical nor a pass", async (_n, a) => {
+    serve((side) => (side === "prod" ? a : "same"));
+    const r = await plpPagination(ctx());
+    expect(live(r)).toEqual([]);
+    expect(r.issues.find((i) => i.id === "plp-pagination:cand:page2-identical")?.summary).toContain(
+      "not judged: prod's page 1",
+    );
+    expect(r.status).toBe("skipped");
+  });
+
+  it("prod's page 2 alone unread: page 2 and 3 of cand have no reference", async () => {
+    serve((side, n) => (side === "prod" ? (n === "2" ? null : n) : "same"));
+    const r = await plpPagination(ctx());
+    expect(live(r)).toEqual([]);
+    expect(r.status).toBe("skipped");
+  });
+
+  it("prod read and paginating: the same candidate is still critical", async () => {
+    serve((side, n) => (side === "prod" ? n : "same"));
+    const r = await plpPagination(ctx());
+    expect(live(r)).toContain("plp-pagination:cand:page2-identical");
+    expect(r.status).toBe("fail");
+  });
+
+  it("a real 404 of prod's page 3 is an answer: cand repeating page 2 stays critical", async () => {
+    serve((side, n) => (side === "prod" ? (n === "3" ? 404 : n) : "same"));
+    expect(live(await plpPagination(ctx()))).toContain("plp-pagination:cand:page2-identical");
+  });
+
+  it("a 500 of the candidate needs no reference", async () => {
+    serve((side, n) => (side === "prod" ? null : n === "2" ? 500 : n));
+    expect(live(await plpPagination(ctx()))).toEqual(["plp-pagination:cand:page2:status-500"]);
+  });
+
+  it("the listing is 404 on cand: ONE high finding, and ?page=N is not asked", async () => {
+    const f = serve((side, n) => (side === "prod" ? n : 404));
+    const r = await plpPagination(ctx());
+    expect(live(r)).toEqual(["plp-pagination:cand:page1:status-404"]);
+    expect(r.issues.find((i) => i.id.includes("page1"))).toMatchObject({ severity: "high", page: "/sale::mobile" });
+    expect(r.status).toBe("fail");
+    expect(f.mock.calls.filter(([u]) => u.startsWith(CAND))).toHaveLength(1);
+  });
+
+  it("the listing is 404 on both sides: nothing compared", async () => {
+    serve(() => 404);
+    const r = await plpPagination(ctx());
+    expect(live(r)).toEqual([]);
+    expect(r.status).toBe("skipped");
+  });
+
+  describe("with nav-links-health, in one run", () => {
+    const home = (side: "prod" | "cand", nav: string) =>
+      makePageCapture({ url: `https://${side}.example.com/`, finalUrl: `https://${side}.example.com/`, side, html: `<nav>${nav}</nav>` });
+    const run = (candNav: string) => {
+      serve((side, n) => (side === "prod" ? n : 404));
+      const c = ctx();
+      c.prodPages.unshift(home("prod", '<a href="/sale/">Sale</a>'));
+      c.candPages.unshift(home("cand", candNav));
+      return runAllChecks(c, undefined, new Set(["nav-links-health", "plp-pagination"]));
+    };
+    const all = (rs: Awaited<ReturnType<typeof run>>) => rs.flatMap(live);
+
+    it("the same dead link is counted once, and says where", async () => {
+      const rs = await run('<a href="/sale/">Sale</a>');
+      expect(all(rs)).toEqual(["nav:broken:/sale/"]);
+      const plp = rs.find((r) => r.name === "plp-pagination");
+      expect(plp?.status).toBe("skipped");
+      expect(plp?.summary).toContain("counted once, as nav:broken:/sale/");
+    });
+
+    it("nav did not report it: it stays with plp-pagination", async () => {
+      expect(all(await run(""))).toEqual(["plp-pagination:cand:page1:status-404"]);
+    });
   });
 });
