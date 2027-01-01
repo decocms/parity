@@ -34,6 +34,35 @@ const WRITE_LOCK_STALE_MS = 10_000;
  * start it again.
  */
 export function startOf(pid: number): string {
+  const ticks = startTicks(pid);
+  const known = ticks && starts.get(pid);
+  if (known && known.ticks === ticks) return known.at;
+  const at = psStart(pid);
+  if (ticks && at) {
+    if (starts.size > 500) starts.clear();
+    starts.set(pid, { ticks, at });
+  }
+  return at;
+}
+
+/**
+ * What `ps` said of a process, while the kernel says it is the same one. Every screen read asks who holds the run, and
+ * starting `ps` stops a hub of 1 GB for some 100 ms: on a real run it was a fifth of the hub's time.
+ */
+const starts = new Map<number, { ticks: string; at: string }>();
+
+/** When the kernel says `pid` started, in clock ticks since boot; undefined off Linux, where `ps` is always asked. */
+function startTicks(pid: number): string | undefined {
+  try {
+    // The name, in parentheses, may hold spaces and parentheses: the fields count from after the last one.
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+  } catch {
+    return undefined;
+  }
+}
+
+function psStart(pid: number): string {
   try {
     const r = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], {
       encoding: "utf8",

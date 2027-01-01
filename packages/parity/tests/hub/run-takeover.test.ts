@@ -536,6 +536,8 @@ describe("taking over a run the plugin started", () => {
         join(s.dir, "questions.jsonl"),
         `${readFileSync(join(s.dir, "questions.jsonl"), "utf8")}{"id":"q-fix-3","ts":"2026-01-01T00:00:00Z","status":"open","question":"hover as-is?"}\n`,
       );
+      // Parked before the loop starts, in a clock that counts milliseconds: on a fast machine both fall in one.
+      await new Promise((next) => setTimeout(next, 5));
       // The page's loop ends on a question of its own, as a merge would leave it.
       const page = vi.fn(async () => {
         emitEvent(s.dir, "page-loop-start", { id: "l1", page: "/" });
