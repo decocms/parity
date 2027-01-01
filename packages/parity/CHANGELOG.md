@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 * **An agent on a joined computer is on the screen while it works.** Its events come back with its result, so the
   sessions and "Agentes agora" left it out until it ended. It is now listed with the computer it runs on.
+* **The machine's limit and the forecast count the agents that run.** With six of six running, the settings said "6 de
+  1 tarefa" and the overview forecast the rest "1 agente por vez", up to 27 hours.
 * **An agent that reported is not held by a command it forgot.** Its session stayed open until the last background
   command ended, up to 30 minutes, and the component waited to land. The hub now closes it 30 s after the report.
 * **Side menus, the minicart and filters are ported side by side.** What only opens on a click was held to the rule of
