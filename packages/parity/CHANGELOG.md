@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The overview no longer says "Nada precisa de você agora" before it has read the questions.** While the page loaded,
+  a run with eight open ones read as quiet, and one deep in its pages as still being prepared.
 * **A fix of a label or a head tag is not refused for how the section already looked.** One content card in the PR held
   all of it to production pixel by pixel, so three SEO fixes were sent back for a font the base branch had too.
 * **A card's PR that conflicts goes back to its writer, not to a person.** Two fixes beside each other touch the same
