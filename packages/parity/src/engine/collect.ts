@@ -16,6 +16,7 @@ import type {
   WebVitalsStats,
 } from "../types/schema.ts";
 import { TOLERANCES } from "../checks/tolerances.ts";
+import { packHtml } from "../storage/packed-html.ts";
 import { type ContextOptions, newContext } from "./browser.ts";
 import { stabilizeCarousels } from "./carousel-stabilizer.ts";
 import { INTERACTIVE_SELECTOR, readClickProbe } from "./click-probe.ts";
@@ -1337,43 +1338,45 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
   // of `overallBudgetMs`. If anything inside takes longer than that, the
   // race returns a partial PageCapture built from whatever the collectors
   // managed to gather, so the rest of the crawl can proceed.
-  const buildPartial = (): PageCapture => ({
-    url: opts.url,
-    finalUrl,
-    status: response?.status() ?? 0,
-    viewport: opts.viewport,
-    side: opts.side,
-    durationMs: Date.now() - start,
-    html,
-    // page.content() never returns "" for a document that answered (an empty one serializes to
-    // `<html><head></head><body></body></html>`), so "" with a status means the read failed, not
-    // that the page is empty. Say so, so HTML checks go inconclusive instead of filing the gap.
-    ...(!html && (response?.status() ?? 0) > 0 ? { htmlSnapshotFailed: true } : {}),
-    vitals: vitals ?? { lcp: null, cls: null, fcp: null, ttfb: null, inp: null },
-    vitalsStats,
-    vitalsFullPage: vitalsFullPage ?? undefined,
-    console: state.console,
-    network: state.network,
-    screenshotPath: opts.screenshotPath,
-    harPath: opts.harPath,
-    tracePath: opts.tracePath,
-    xRobotsTag,
-    ...(redirectChain ? { redirectChain } : {}),
-    pairKey: opts.pairKey,
-    ...(clickProbe ? { clickProbe } : {}),
-    ...(fixedElements ? { fixedElements } : {}),
-    ...(fontFaces ? { fontFaces } : {}),
-    ...(firstViewport ? { firstViewport } : {}),
-    ...(serverHtml ? { serverHtml } : {}),
-    ...(gateProbe ? { gateProbe } : {}),
-    ...(scrollGrowth ? { scrollGrowth } : {}),
-    timings: {
-      stages: { ...tm },
-      ...(scrollTimings ? { scroll: scrollTimings } : {}),
-      concurrentAtStart,
-    },
-    ...(response ? { variant: fingerprintVariant(html, response.headers(), cookieNames) } : {}),
-  });
+  const buildPartial = (): PageCapture =>
+    // A run keeps every capture to its end: the two documents are held compressed (`packed-html.ts`).
+    packHtml({
+      url: opts.url,
+      finalUrl,
+      status: response?.status() ?? 0,
+      viewport: opts.viewport,
+      side: opts.side,
+      durationMs: Date.now() - start,
+      html,
+      // page.content() never returns "" for a document that answered (an empty one serializes to
+      // `<html><head></head><body></body></html>`), so "" with a status means the read failed, not
+      // that the page is empty. Say so, so HTML checks go inconclusive instead of filing the gap.
+      ...(!html && (response?.status() ?? 0) > 0 ? { htmlSnapshotFailed: true } : {}),
+      vitals: vitals ?? { lcp: null, cls: null, fcp: null, ttfb: null, inp: null },
+      vitalsStats,
+      vitalsFullPage: vitalsFullPage ?? undefined,
+      console: state.console,
+      network: state.network,
+      screenshotPath: opts.screenshotPath,
+      harPath: opts.harPath,
+      tracePath: opts.tracePath,
+      xRobotsTag,
+      ...(redirectChain ? { redirectChain } : {}),
+      pairKey: opts.pairKey,
+      ...(clickProbe ? { clickProbe } : {}),
+      ...(fixedElements ? { fixedElements } : {}),
+      ...(fontFaces ? { fontFaces } : {}),
+      ...(firstViewport ? { firstViewport } : {}),
+      ...(serverHtml ? { serverHtml } : {}),
+      ...(gateProbe ? { gateProbe } : {}),
+      ...(scrollGrowth ? { scrollGrowth } : {}),
+      timings: {
+        stages: { ...tm },
+        ...(scrollTimings ? { scroll: scrollTimings } : {}),
+        concurrentAtStart,
+      },
+      ...(response ? { variant: fingerprintVariant(html, response.headers(), cookieNames) } : {}),
+    });
 
   /** A/B cookie candidates the variant fingerprint reads; names only (see variant.ts). */
   let cookieNames: string[] = [];
