@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentKitRoot } from "../../src/agent-kit.ts";
 import { agentsCommand } from "../../src/commands/agents.ts";
 import { cacheEnv, dispatch, loadAgent, stopDispatches } from "../../src/hub/dispatch.ts";
+import { askPreview } from "../../src/hub/preview-ask.ts";
 import { readSteps } from "../../src/steps/ledger.ts";
 import { INIT, SESSION, SUCCESS, failure, fakeSdk, git, rig, success } from "./dispatch.rig.ts";
 
@@ -114,6 +115,54 @@ describe("what the SDK is given", () => {
     expect(env).not.toHaveProperty("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB");
     expect(env).toMatchObject(relay().env);
     expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
+  });
+  it("answers the agent's `parity preview up` from outside its shell, for its own task's preview only", async () => {
+    const key = `task:${r.branch}`;
+    const rec = (k: string) => ({
+      key: k,
+      kind: "task",
+      branch: "x",
+      port: 1,
+      url: "http://127.0.0.1:1",
+    });
+    writeFileSync(
+      join(r.dir, "previews.json"),
+      JSON.stringify({ previews: [rec(key), rec("task:fix/other")] }),
+    );
+    writeFileSync(join(r.dir, "migration.json"), "{}");
+    const sha = git(r.work, "rev-parse", "HEAD");
+    const got: unknown[] = [];
+    const sdk = fakeSdk([INIT, success()]);
+    const query = sdk.deps.sdk?.query as (a: unknown) => unknown;
+    const at = (a: unknown) =>
+      String((a as { options: { env: Record<string, string> } }).options.env.PARITY_PREVIEW_ASK);
+    const stream = (a: unknown) => {
+      const inner = query(a) as AsyncIterable<unknown>;
+      return {
+        close() {},
+        async *[Symbol.asyncIterator]() {
+          for (const k of [key, "task:fix/other", "nope"])
+            got.push(await askPreview(at(a), { key: k, sha }, 20));
+          yield* inner;
+        },
+      };
+    };
+    const out = await dispatch(r.input(), {
+      ...sdk.deps,
+      sdk: { ...sdk.deps.sdk, query: stream } as never,
+    });
+    expect(out.status).toBe("done");
+    expect(got).toHaveLength(3);
+    // Its own reaches `ensurePreview`, which here has no target to serve; the others never do.
+    expect(got[0]).toEqual({ refused: expect.stringMatching(/no registered target/) });
+    expect(got.slice(1)).toEqual([
+      { refused: "task:fix/other is not the preview of this task" },
+      { refused: "nope is not the preview of this task" },
+    ]);
+    // Behind the model relay there is no such shell: the container serves its own.
+    const relayed = fakeSdk([INIT, success()]);
+    await dispatch(r.input({ modelRelay: true }), relayed.deps);
+    expect(relayed.seen[0]?.options.env).not.toHaveProperty("PARITY_PREVIEW_ASK");
   });
   it("installs an organization's agent into its migration's cache, wherever it was started from, and yarn 1 apart (#909)", async () => {
     const keys = Object.keys(cacheEnv("/x"));

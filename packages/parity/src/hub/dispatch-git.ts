@@ -12,7 +12,7 @@
  * user or a sandbox for the agent is the wall for those.
  */
 import { execFile } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readJson } from "./data.ts";
 import { NoGitAccess, gitChildEnv } from "./org-git.ts";
@@ -242,6 +242,23 @@ const KEEP_OUT = [
   "**/.envrc",
   "**/.npmrc",
 ];
+
+/**
+ * On Linux the agent's shell runs in bubblewrap, which needs a file to mount over each path it protects, so it makes
+ * an empty one where there is none, and leaves it when the agent is stopped. Committed, an empty `package-lock.json`
+ * or `.yarnrc` changes how the store installs. An empty one of these says nothing, so only an empty one goes.
+ */
+const BOX_FILES =
+  /^(\.env(\..+)?|\.npmrc|\.yarnrc(\.yml)?|bunfig\.toml|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|\.git(modules|config)|\.mcp\.json|\.ripgreprc|\.(bash|z)rc|\.bash_profile|\.z?profile)$/;
+export async function sweepBoxFiles(root: string): Promise<void> {
+  // No exclude rules: the store's .gitignore hides half of them, and an ignored one still changes an install.
+  const loose = await git(root, ["ls-files", "--others", "-z", "--", ":(glob)*"]);
+  for (const f of loose.out.split("\0"))
+    if (BOX_FILES.test(f)) {
+      const s = lstatSync(join(root, f), { throwIfNoEntry: false });
+      if (s?.isFile() && s.size === 0) rmSync(join(root, f), { force: true });
+    }
+}
 
 /** Commit everything but `KEEP_OUT`. Returns why it could not. */
 export async function commitAll(root: string, message: string): Promise<string | null> {

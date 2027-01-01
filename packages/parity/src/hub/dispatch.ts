@@ -39,9 +39,18 @@ import { serversOf } from "./agent-grants.ts";
 import type { ApprovalVerifier } from "./approval-seal.ts";
 import { readJsonl } from "./data.ts";
 import { type ApprovalAnswer, askOwner } from "./dispatch-approval.ts";
-import { type RepoFacts, type Wip, repoFacts, saveWip, targetBranch } from "./dispatch-git.ts";
+import {
+  type RepoFacts,
+  type Wip,
+  repoFacts,
+  saveWip,
+  sweepBoxFiles,
+  targetBranch,
+} from "./dispatch-git.ts";
 import { LAYER, type Policy, type Verdict, judge } from "./dispatch-policy.ts";
 import { dispatchTools } from "./dispatch-tools.ts";
+import { PREVIEW_ASK, type PreviewAsk, answerPreviewAsks } from "./preview-ask.ts";
+import type { PreviewAnswer } from "./preview-run.ts";
 import { admitDispatch, releaseDispatch } from "./run-ceiling.ts";
 
 export interface DispatchInput {
@@ -275,6 +284,7 @@ function agentEnv(
     // What the agent's commands write to events.jsonl carries it (`emitEvent`), so the Sessions view can tell two
     // agents of one type apart. After `input.env`: the hub names the dispatch, not its caller.
     PARITY_DISPATCH_ID: id,
+    ...(input.modelRelay ? {} : { [PREVIEW_ASK]: join(scratch, "preview") }),
     // `gh` would read the machine's login from its own directory: this one has none.
     ...(tools ? { ...tools, GH_CONFIG_DIR: join(scratch, "gh") } : {}),
   };
@@ -459,6 +469,7 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
   };
   let label: string | undefined;
   let hide = hider([]);
+  let endAsks = () => {};
   try {
     emitEvent(dir, "agent-start", {
       agent,
@@ -496,6 +507,10 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
         };
     } else {
       label = account && "label" in account ? account.label : undefined;
+      if (!input.modelRelay)
+        endAsks = answerPreviewAsks(join(scratch, "preview"), (ask) =>
+          servePreview(dir, repo, ask, controller.signal),
+        );
       try {
         await consume(
           input,
@@ -512,6 +527,7 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
       }
       out = { ...out, ...outcome(heard, controller.signal) };
     }
+    await sweepBoxFiles(repo.root);
     if (out.status !== "done")
       out.wip = await saveWip(
         repo,
@@ -589,10 +605,29 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
   } catch (e) {
     console.error(`[dispatch] ${id}: its end was not fully recorded: ${(e as Error).message}`);
   } finally {
+    endAsks();
     rmSync(scratch, { recursive: true, force: true });
     out.stepsLost = (await steps.close()).lost;
   }
   return out;
+}
+
+/** What an agent may have the hub serve (`preview-ask.ts`): a commit of its own clone, as its own task's preview. */
+async function servePreview(
+  dir: string,
+  repo: RepoFacts,
+  ask: PreviewAsk,
+  signal: AbortSignal,
+): Promise<PreviewAnswer> {
+  // Loaded when asked: `preview-run.ts` imports the worker, which imports this file.
+  const { ensurePreview, keyOfTask, readPreviews } = await import("./preview-run.ts");
+  const rec = readPreviews(dir).find((p) => p.key === ask.key);
+  if (!rec || !repo.branch || rec.key !== keyOfTask(repo.branch))
+    return { refused: `${ask.key} is not the preview of this task` };
+  return ensurePreview(dir, {
+    ...{ key: rec.key, kind: rec.kind, branch: rec.branch, sha: ask.sha },
+    ...{ repoDir: repo.root, signal },
+  });
 }
 
 async function consume(
