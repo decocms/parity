@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Configurações says which Claude account runs the organization's migrations.** Signed in, "Contas do Claude"
+  opens with the credential in use now (and the next one if it is refused or expires), read the way the server
+  picks it; for a subscription, its week and 5-hour session as Anthropic measured them, or "Ler agora", never an
+  estimate. The machine's own accounts are apart, for who operates the hub, with what they serve. Credenciais says
+  what its credentials are for first (they were said to be unused, which stopped being true), and its "not yet" last.
+  The settings page no longer runs past a phone's edge. See docs/hub.md.
 * **The header's machine says free or used, and of how much.** "RAM 7.7 GB livres", "CPU 40% de 12 núcleos",
   "disco 49 GB livres"; swap, when it alerts, "7.5 GB de 8.0 GB em uso". "RAM 2.3 GB" did not say which. At
   1280 px the three fit beside the menu; the route text gives way before the store's name.

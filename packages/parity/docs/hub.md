@@ -1605,7 +1605,8 @@ Each account is a label plus a long-lived OAuth token (from `claude setup-token`
 (Configurações): add, edit, park ("Pausar"), unpark, remove with a confirmation. Reads need the hub token,
 every write the admin token (403 without it); a hub with no admin token shows the section read-only.
 
-The page has three tabs: **Contas do Claude**, **Máquinas** and **Hub** (the runtime variables). Editing
+The page has three tabs: **Contas do Claude**, **Máquinas** and **Hub** (the runtime variables); with sign-in a
+fourth, **Credenciais** (below). Editing
 is unlocked once per browser tab with the admin token, from the lock in the header. Each account row shows
 only non-secret facts: name, state, plan, how it was added (`login`, `token`, `API key`, `importada`),
 when and on which machine it was last handed out ("usada há 12 min em sandbox-2", from the lease log),
@@ -2417,6 +2418,13 @@ admin of the active organization adds, checks and removes; a member sees the nam
   asked for one token, which also brings its limits. `401` marks the key as refused
   and it is not handed out again until a check passes. Any other failure decides nothing. A key nobody checked is used.
 - To change a key, remove it and add the new one. With several, the first in name order that is not refused is used.
+- **The screen says which one runs** ("Quem roda as migrações de Acme"): the credential in use now, marked "em uso" in
+  the list, and the next one if it is refused or expires, read the way the server picks (`orgInUse` in
+  `packages/cockpit/src/lib/accounts.ts`, held to `credentialFor` by a test). A credential passed over says why. For a
+  subscription, the organization's admins see its week and its 5-hour session as Anthropic measured them at the last
+  check while that reading is fresh, and "Ler agora" otherwise: never an estimate. An API key says it has no such
+  limit. With sign-in, the machine's own accounts are drawn apart ("Contas desta máquina", for who operates the hub
+  only), saying what they serve; what does not use the organization's credential yet is said once, at the end.
 
 Routes: `GET` / `POST /api/org-accounts` (`{label, token}`), `POST /api/org-accounts/probe/<label>`,
 `DELETE /api/org-accounts/accounts/<label>`. They are 404 on a hub without sign-in.
