@@ -1296,9 +1296,14 @@ describe("production's recording beside the setup (#908)", () => {
   /** A step of known duration that records its own span, then its end. */
   const spans = new Map<string, { from: number; to: number }>();
   const timed =
-    (name: string, event: string, status: string, ms: number) => async (signal: AbortSignal) => {
+    (name: string, event: string, status: string, ms: number | (() => boolean)) =>
+    async (signal: AbortSignal) => {
       const from = performance.now();
-      await delay(ms, undefined, { signal }).catch(() => {});
+      if (typeof ms === "number") await delay(ms, undefined, { signal }).catch(() => {});
+      // Until what must run beside it has run, however slow the machine is; the cap ends a loop that never gets there.
+      else
+        for (let i = 0; i < 1_000 && !signal.aborted && !ms(); i++)
+          await delay(10, undefined, { signal }).catch(() => {});
       spans.set(name, { from, to: performance.now() });
       emitEvent(
         s.dir,
@@ -1312,7 +1317,7 @@ describe("production's recording beside the setup (#908)", () => {
     emitEvent(s.dir, "porting-start", { id: "p1" });
     emitEvent(s.dir, "porting-end", { id: "p1", end: "stop", why: "owner", reason: "no" });
   };
-  const setup = (golden: number) => ({
+  const setup = (golden: number | (() => boolean)) => ({
     plan: timed("plan", "plan-end", "planned", 1),
     golden: timed("golden", "golden-end", "recorded", golden),
     "target-repo": timed("target-repo", "target-repo-end", "ready", 1),
@@ -1335,7 +1340,10 @@ describe("production's recording beside the setup (#908)", () => {
   it("the template, conventions and workflows run while it records; porting only after its end", async () => {
     s = site({ phase: "reconcile" }, ["/"]);
     const out = await run({
-      steps: setup(300),
+      // Until porting is asked for and told to wait, which is after the setup's last step.
+      steps: setup(() =>
+        routed().some((d) => d.do === "wait" && d.reason.startsWith("porting reads")),
+      ),
       input: (d, o) => loadRunInput(d, { ...o, capacity: () => decideCapacity(ROOMY) }),
     });
     expect(out.decisions.slice(0, 10)).toEqual([
@@ -1401,7 +1409,7 @@ describe("production's recording beside the setup (#908)", () => {
       ["/"],
     );
     await run({
-      steps: setup(400),
+      steps: setup(() => spans.has("scaffold")),
       input: (d, o) => loadRunInput(d, { ...o, capacity: () => decideCapacity(ROOMY) }),
     });
     const g = spans.get("golden") as { from: number; to: number };
