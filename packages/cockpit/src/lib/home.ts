@@ -357,20 +357,26 @@ export function homeState(i: HomeInput): HomeState {
     const setup = hub?.loop ? !hub.loop.setup.done : !phase || SETUP_PHASES.has(phase);
     const plugin = run?.plugin ? ["Uma sessão do plugin conduz esta migração; pause por lá."] : [];
     if (setup) {
+      // Does it need me, what now, what next: the three a person opening the screen asks, before the list.
+      const steps = setupSteps(i.events, true, phase);
+      const names = (st: string) => steps.filter((x) => x.state === st).map((x) => x.label.toLowerCase()).join(", ");
+      const now = names("running");
+      const next = names("pending");
       return {
         kind: "setting-up",
         tone: "ok",
         chip: "preparando",
         title: `${n} está sendo preparada.`,
-        lines: [
-          ...plugin,
-          i.events
-            ? "Os passos abaixo rodam lado a lado; nada precisa de você agora."
-            : "Não deu para ler o registro dos passos agora.",
-        ],
+        lines: i.events
+          ? [
+              ...plugin,
+              `Nada precisa de você agora.${now ? ` Agora: ${now}.` : ""}`,
+              `Depois: ${next ? `${next}; então ` : ""}começa a migração das páginas.`,
+            ]
+          : [...plugin, "Não deu para ler o registro dos passos agora."],
         since: run?.since ?? null,
         action: null,
-        steps: setupSteps(i.events, true, phase),
+        steps,
       };
     }
     return {

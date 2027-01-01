@@ -199,6 +199,11 @@ describe("the first screen: one state, one sentence, one action", () => {
     );
     expect(s.kind).toBe("setting-up");
     expect(s.title).toBe("Acme está sendo preparada.");
+    // Does it need me, what now, what next: before the list, in the person's words.
+    expect(s.lines).toEqual([
+      "Nada precisa de você agora. Agora: inventário da loja, template.",
+      "Depois: leitura da loja atual, plano das páginas, gravação da loja atual, regras do projeto, publicação, instalação e build; então começa a migração das páginas.",
+    ]);
     const steps = s.steps ?? [];
     expect(steps.length).toBe(SETUP_STEPS.length + 1);
     const by = Object.fromEntries(steps.map((x) => [x.id, x]));

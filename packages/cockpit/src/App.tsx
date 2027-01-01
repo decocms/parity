@@ -22,7 +22,7 @@ import { SessionsScreen } from "./components/hub-sessions.tsx";
 import { HeaderRunButton, MigrationHome, useHome } from "./components/hub-migration-home.tsx";
 import { routeWords } from "./lib/home.ts";
 import { StepLine } from "./components/hub-step-line.tsx";
-import { stepLine } from "./lib/step-line.ts";
+import { stepLeft, stepLine, stepRetry } from "./lib/step-line.ts";
 import { StatusChip, StatusDot, useDetailsDismiss } from "./components/hub-parts.tsx";
 import { S } from "./lib/strings.ts";
 import { pickRootMigration } from "./lib/migrations.ts";
@@ -366,7 +366,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
           )}
         </nav>
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">
-          {screen === "overview" && <MigrationHome home={home} ctl={ctl} hub={hub} plan={plan} library={library} events={events} eventsRead={eventsRead} questions={questions} onRefresh={refresh} onOpen={openLink} lineOf={(s) => <StepLine text={stepLine(s, events, progress)} />} measure={<><MeasureNow pages={pages} admin={readOnly() ? "" : ctl.admin} /><DriftNow admin={readOnly() ? "" : ctl.admin} /></>} />}
+          {screen === "overview" && <MigrationHome home={home} ctl={ctl} hub={hub} plan={plan} library={library} events={events} eventsRead={eventsRead} questions={questions} onRefresh={refresh} onOpen={openLink} lineOf={(s) => <StepLine text={stepLine(s, events, progress)} left={stepLeft(s, progress)} note={stepRetry(s, events)} />} measure={<><MeasureNow pages={pages} admin={readOnly() ? "" : ctl.admin} /><DriftNow admin={readOnly() ? "" : ctl.admin} /></>} />}
           {screen === "board" && (
             <BoardScreen
               hub={hub}

@@ -33,6 +33,9 @@ export interface StepProgress {
   total?: number;
 }
 
+/** What a reader gets besides: when it was written, and, for a count, when it began (`since`) and at what `from`. */
+export type StepProgressRead = StepProgress & { at: string; since?: string; from?: number };
+
 const LABEL_MAX = 160;
 /** Control and bidirectional marks too: a page's path must not reorder the line it is drawn in. */
 const clean = (s: string) =>
@@ -48,15 +51,29 @@ export function progressTo(file: string, everyMs = 1000) {
   let last = Number.NEGATIVE_INFINITY;
   let timer: NodeJS.Timeout | undefined;
   let next: StepProgress;
+  // Where this count began (`since`, with `from` done then): the pace of "n of m" is read from it, not from the step's
+  // start. A recording walks its flows for minutes before it counts a page, and starts a new count per pass.
+  let count: { what: string; total: number; since: string; from: number } | undefined;
   const write = () => {
     timer = undefined;
     last = performance.now();
     try {
       mkdirSync(dirname(file), { recursive: true });
       const label = next.label && clean(next.label);
+      const at = new Date().toISOString();
+      const { done, total } = next;
+      if (done === undefined || total === undefined) count = undefined;
+      else if (!count || count.what !== next.what || count.total !== total || done < count.from)
+        count = { what: next.what, total, since: at, from: done };
       writeFileSync(
         `${file}.tmp`,
-        JSON.stringify({ ...next, label, pid: process.pid, at: new Date().toISOString() }),
+        JSON.stringify({
+          ...next,
+          label,
+          pid: process.pid,
+          at,
+          ...(count ? { since: count.since, from: count.from } : {}),
+        }),
       );
       renameSync(`${file}.tmp`, file);
     } catch {
@@ -113,8 +130,8 @@ export function stepProgress(p: StepProgress): void {
  * Each step's progress, by step, from a process that still lives. Its pid alone is checked (this is polled, and a
  * start time costs a `ps`): a pid used again is caught by `at`, older than the step's start (the cockpit's `stepLine`).
  */
-export function liveProgress(dir: string): Record<string, StepProgress & { at: string }> {
-  const out: Record<string, StepProgress & { at: string }> = {};
+export function liveProgress(dir: string): Record<string, StepProgressRead> {
+  const out: Record<string, StepProgressRead> = {};
   let files: string[];
   try {
     files = readdirSync(folder(dir)).filter((f) => f.endsWith(".json"));
@@ -133,6 +150,13 @@ export function liveProgress(dir: string): Record<string, StepProgress & { at: s
         at: r.at,
         ...(typeof r.label === "string" && r.label ? { label: clean(r.label) } : {}),
         ...(counted && r.total > 0 ? { done: r.done, total: r.total } : {}),
+        ...(counted &&
+        r.total > 0 &&
+        typeof r.since === "string" &&
+        Number.isInteger(r.from) &&
+        r.from <= r.done
+          ? { since: r.since, from: r.from }
+          : {}),
       };
     } catch {
       /* removed between the listing and the read, or not ours */
