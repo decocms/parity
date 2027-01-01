@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The command policy reads `cd "$TMPDIR"` and a loop over literal words.** Every value is checked as if it were written
+  out; what cannot be proven is refused as before, now with the accepted form. A command that gives `$TMPDIR` another
+  value, or goes through a link that leads out of it, was let through and is refused.
+* **`out=$(parity preview up …)` is no longer refused as a server.**
 * **A task's own preview no longer needs room twice.** One that runs is refreshed on a full machine (its old server goes
   first), and one that is slow to answer under load is reused, not built again.
 * **Checks no longer charge the candidate for what they could not read.** Each of these is now said as inconclusive, and the
