@@ -144,6 +144,24 @@ describe("the input", () => {
       ...over,
     }) as PlanComponent;
 
+  it("has no limit of its own under the contract's total, and keeps one somebody set", () => {
+    put("migration-plan.json", {
+      ...{ url: "https://shop.example.com", timestamp: "x", target: { name: null }, pages: [] },
+      ...{ source: { kind: "deco-fresh", label: "", dir: null, notes: [] }, components: [] },
+    });
+    const limits = (budget: object) => {
+      put("migration.json", { budget });
+      return loadPorting(tmp.path, () => true).limits;
+    };
+    const preset = limits({});
+    expect(preset).toEqual({ usd: 80, turns: 2400, dispatches: 60 });
+    const none = Number.POSITIVE_INFINITY;
+    expect(limits({ maxUsd: 270 })).toEqual({ usd: none, turns: none, dispatches: none });
+    expect(limits({ maxUsd: 270, porting: { turns: 10 } }).turns).toBe(10);
+    // A total that is not a number lifts nothing.
+    expect(limits({ maxUsd: "270 dollars" })).toEqual(preset);
+  });
+
   it("reads the scope, the sources, and says why it cannot", () => {
     put(
       "src/sections/Hero.tsx",

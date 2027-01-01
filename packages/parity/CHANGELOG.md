@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A migration with a total in dollars is not stopped by a second limit nobody set.** Porting had its own (US$ 80, 2400
+  turns, 60 agents) and asked at it with the contract's total half spent. Now it applies only where there is no total,
+  or where `budget.porting` says so.
 * **An agent a pause stopped reads "interrompido", not "falhou".** Its task runs again by itself, and the sessions list
   showed it in red like one that broke.
 * **A fix the reviewer asked for lands when it is in another of the component's files.** The landing wanted the
