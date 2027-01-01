@@ -395,7 +395,8 @@ export function installGoldenFetch(
     try {
       return await replay(input, init);
     } catch (err) {
-      if (err instanceof UnrecordedFetchError) {
+      // `force-cache`: the caller takes the recording's answer when there is one and can do without it.
+      if (err instanceof UnrecordedFetchError && init?.cache !== "force-cache") {
         stale.add(
           err.message
             .replace(/^replay: /, "")

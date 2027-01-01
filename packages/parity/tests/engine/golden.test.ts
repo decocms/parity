@@ -445,6 +445,14 @@ describe("withGoldenFetch", () => {
     expect(globalThis.fetch).toBe(orig);
   });
 
+  it("one the caller can do without (`force-cache`) throws, is never fetched, and is not stale", async () => {
+    const { result, stale } = await withGoldenFetch(log, PROD, () =>
+      fetch(`${PROD}/unseen`, { cache: "force-cache" }).catch((e) => (e as Error).name),
+    );
+    expect(result).toBe("UnrecordedFetchError");
+    expect(stale).toEqual([]);
+  });
+
   it("an unrecorded prod request is reported stale, thrown, and never fetched", async () => {
     const real = vi.fn(async () => new Response("live"));
     globalThis.fetch = real as unknown as typeof fetch;
