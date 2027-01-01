@@ -163,6 +163,11 @@ describe("the input", () => {
     expect(scope().components[0]?.unknown).toMatch(/no source file is recorded/);
     plan([home], [row({ selector: ".hero", origin: "live-only" })]);
     expect(scope().components[0]?.unknown).toBeUndefined();
+    // A side menu is nowhere on the page as it loads: recorded open, it has a source. With neither, a question.
+    plan([home], [row({ selector: null, opens: [{ id: "menu-menu", as: "row" }] })]);
+    expect(scope().components[0]?.unknown).toBeUndefined();
+    plan([home], [row({ selector: null })]);
+    expect(scope().components[0]?.unknown).toMatch(/nor a place on the live page/);
     // None of these is "nothing to port".
     plan([{ path: "/", kind: "home" }], [hero]);
     expect(scope().scope).toMatch(/no component list for \//);

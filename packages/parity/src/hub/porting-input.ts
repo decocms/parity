@@ -127,6 +127,8 @@ function unknownSource(
       ? undefined
       : `its source file ${c.file} is not in the source repo`;
   if (c.reference?.designNode || c.reference?.url) return undefined;
+  // What only shows when opened (a side menu) is nowhere on the page as it loads: its open recording is its source.
+  if (c.opens?.length) return undefined;
   // Read off the page and not found in a repo is a component whose source nobody knows, unless the owner
   // settled that the page is the source, or the plan says that a third party's app renders it.
   if (c.selector && (live || c.origin === "live-only")) return undefined;
