@@ -13,6 +13,7 @@ import {
   landCommits,
   needsOf,
 } from "../../src/hub/joined-workers.ts";
+import { withGitAccess } from "../../src/hub/org-git.ts";
 import { readPreviews, reservePreview } from "../../src/hub/preview-run.ts";
 import { type TaskInput, runWorkerTask } from "../../src/hub/worker-task.ts";
 import type { Worker, WorkerTask } from "../../src/hub/worker.ts";
@@ -462,7 +463,11 @@ describe("the joined worker", () => {
     });
     expect(out.result, JSON.stringify(out.result)).toMatchObject({ status: "done", exit: 0 });
     expect(out.commits).toBeDefined();
-    expect(await board.deliver("m1", worker, offer.lease, out, r.dir)).toEqual({ accepted: true });
+    // As the hub's door calls it: the worker's own request is of no organization, and the work is the run's.
+    const noOrg = Object.assign(() => ({ error: "no organization" }), { org: () => undefined });
+    expect(
+      await withGitAccess(noOrg, () => board.deliver("m1", worker, offer.lease, out, r.dir)),
+    ).toEqual({ accepted: true });
     expect(await run).toMatchObject({ status: "done" });
     expect(git(r.remote, "log", "--format=%s", "trunk..fix/c")).toBe("the command");
     expect(own).toEqual([]);
