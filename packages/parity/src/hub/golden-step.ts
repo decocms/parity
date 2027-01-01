@@ -29,6 +29,7 @@ import { type ProdVaries, measureProdVaries, readProdVaries } from "../migrate/p
 import { loadPlan } from "../migrate/plan.ts";
 import { capabilitiesOff, offOwner } from "../scope/capabilities.ts";
 import { filterInScope, resolveRoutesScope } from "../scope/routes.ts";
+import { stepProgress } from "../step-progress.ts";
 import { CONTEXT_FILE } from "../storage/capture-store.ts";
 import { contractGate } from "./contract.ts";
 import { readJson } from "./data.ts";
@@ -122,6 +123,7 @@ async function measured(
   measure: typeof measureProdVaries,
 ): Promise<string> {
   rmSync(scratch, { recursive: true, force: true });
+  stepProgress({ what: "varies" });
   try {
     return variesSaid(await measure(at, scratch, ab));
   } catch (err) {
@@ -182,6 +184,7 @@ export async function runGolden(
     const from = join(scratch, "recording");
     emitEvent(dir, "golden-start", { pages: asked });
     const first = asked.find((p) => p === "/") ?? (asked[0] as string);
+    stepProgress({ what: "ab-test", label: first });
     const { ab, pin, said: variants } = await abOf(dir, prod, first, signal, deps.parity);
     const ran = await deps.parity(
       [

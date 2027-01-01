@@ -72,6 +72,7 @@ read whole — not with `cat`, not with the Read tool.
 | `capabilities.json` | `parity capabilities --json` | `parity capabilities set|enable|disable` (logs `capabilities-changed`) | a capabilities key in migration.json |
 | `events.jsonl` ⚠ grows | `parity state get events.jsonl --type <type> --since 6h --limit 50 --json` | `parity event`, the hooks |  |
 | `steps/` ⚠ grows | — (not read by agents) | the process that runs a dispatch over the Agent SDK (`openSteps`, src/steps/ledger.ts): <dispatchId>.jsonl, every step of one dispatch, redacted; read by the hub through `readSteps` / `readStep`, never committed | events.jsonl — it keeps the milestones of the run, not the steps of an agent |
+| `step-progress/` | — (not read by agents) | the hub's setup steps and the `parity` commands they start (src/step-progress.ts): <step>.json, what a running step does now, overwritten in place and removed when it ends | events.jsonl — it has each step's start and end, never its progress |
 | `questions.jsonl` | `parity question list --json` | `parity question add|answer` |  |
 | `feedback.jsonl` ⚠ grows | `parity feedback list --json` | `parity feedback record` |  |
 | `feedback-filed.json` | `parity feedback list --json` | `parity feedback file` |  |

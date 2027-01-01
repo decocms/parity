@@ -1,3 +1,5 @@
+import type { StepProgress } from "../../../parity/src/step-progress.ts";
+
 /**
  * Visible labels of the hub, in one place and in one language (pt-BR, the owner's). Flat keys so a
  * second dictionary can be dropped in next to this one later; components import `S`, never a literal.
@@ -1120,6 +1122,34 @@ export const DRIFT = {
   next: "a próxima rodada trabalha neles",
   question: (id: string) => `uma pergunta aguarda o dono (${id})`,
   inconclusive: (why: string) => `não deu para saber: ${why}`,
+} as const;
+
+const count = (one: string, many: string) => (n: number) => `${n} ${n === 1 ? one : many}`;
+/** The second line of a setup step (`step-line.ts`). Outside `S` for the same reason as `DRIFT`. */
+export const STEP = {
+  doing: {
+    theme: "aparência e arquivos da loja",
+    sitemap: "lendo o mapa do site",
+    page: "página",
+    "ab-test": "vendo se há teste A/B",
+    flow: "navegando na loja",
+    capture: "captura",
+    checks: "conferindo as capturas",
+    varies: "vendo o que muda sozinho na loja",
+    command: "rodando",
+  } satisfies Record<StepProgress["what"], string>,
+  of: (done: number, total: number) => `${done} de ${total}`,
+  routes: count("rota", "rotas"),
+  templates: count("modelo de página", "modelos de página"),
+  sections: count("seção", "seções"),
+  partial: "leitura parcial",
+  noStore: "sem loja no ar para ler",
+  planned: count("página no plano", "páginas no plano"),
+  recorded: count("página gravada", "páginas gravadas"),
+  missing: count("ficou de fora", "ficaram de fora"),
+  kept: "a gravação que já existia foi mantida",
+  adopted: "o repositório já tinha código",
+  noTemplate: "sem template nesta migração",
 } as const;
 
 /** PT-BR words for a phase, an event and a stop reason; an unknown one is shown as written, never swallowed. */

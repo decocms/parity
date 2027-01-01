@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { emitEvent } from "../events.ts";
 import { parkQuestion, readQuestions } from "../questions.ts";
 import type { OrgCredential, OrgTools } from "../server/hub-accounts.ts";
+import { inStep, stepProgress } from "../step-progress.ts";
 import type { ApprovalVerifier } from "./approval-seal.ts";
 import { catalogProcess, runCatalog } from "./catalog.ts";
 import { runClientNotes } from "./client-notes.ts";
@@ -45,7 +46,7 @@ import { runScaffold } from "./scaffold.ts";
 import { runTargetRepo, targetPreflight } from "./target-repo.ts";
 import { runTemplateBootstrap } from "./template-bootstrap.ts";
 import { runTranspile } from "./transpile.ts";
-import type { Worker } from "./worker.ts";
+import { type Worker, runProcess } from "./worker.ts";
 import { runWorkflows } from "./workflows.ts";
 
 export interface RunAccess {
@@ -70,6 +71,14 @@ const ENDS: Record<Exclude<RunStep, "porting">, readonly string[]> = {
   "drift-now": ["drift-now-end"],
   "perf-optimization": ["perf-opt-end"],
   "go-live": ["golive-end"],
+};
+
+/** A step's `git` and `gh`, each said while it runs, by its first words: the rest is flags and checkout paths. */
+const saidRun: typeof runProcess = (argv, o) => {
+  const words = argv.slice(argv[0] === "git" ? argv.indexOf("-C") + 2 : 1);
+  const label = [argv[0], ...words.filter((w) => !/^-|=/.test(w)).slice(0, 2)].join(" ");
+  stepProgress({ what: "command", label });
+  return runProcess(argv, o);
 };
 
 export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" | "preflight"> {
@@ -130,7 +139,7 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
       // Production only, over plain HTTP: no GitHub, no model, so none of `guarded`'s credential questions.
       inventory: async (signal) => {
         try {
-          await runInventory({ dir, signal });
+          await inStep(dir, "inventory", () => runInventory({ dir, signal }));
         } catch (e) {
           emitEvent(dir, STEP_ENDS.inventory.event, {
             status: "failed",
@@ -140,12 +149,16 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
       },
       plan: (signal) =>
         guarded("plan", () =>
-          runPlan({ dir, signal }, { parity: parityProcess(dir, a.credential) }),
+          inStep(dir, "plan", () =>
+            runPlan({ dir, signal }, { parity: parityProcess(dir, a.credential) }),
+          ),
         ),
       // Production only, as the inventory: no GitHub and no model.
       golden: async (signal) => {
         try {
-          await runGolden({ dir, signal }, { parity: parityProcess(dir, a.credential) });
+          await inStep(dir, "golden", () =>
+            runGolden({ dir, signal }, { parity: parityProcess(dir, a.credential) }),
+          );
         } catch (e) {
           emitEvent(dir, STEP_ENDS.golden.event, {
             status: "failed",
@@ -179,9 +192,15 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
           runClientNotes({ dir, signal }, { parity: parityProcess(dir, a.credential) }),
         ),
       "target-repo": (signal) =>
-        withEnv("target-repo", (env) => runTargetRepo({ dir, signal }, { env })),
+        withEnv("target-repo", (env) =>
+          inStep(dir, "target-repo", () => runTargetRepo({ dir, signal }, { env, run: saidRun })),
+        ),
       template: (signal) =>
-        withEnv("template", (env) => runTemplateBootstrap({ dir, signal }, { env })),
+        withEnv("template", (env) =>
+          inStep(dir, "template", () =>
+            runTemplateBootstrap({ dir, signal }, { env, run: saidRun }),
+          ),
+        ),
       conventions: (signal) =>
         withEnv("conventions", (env) =>
           runConventions(

@@ -27,6 +27,7 @@ import { loadCoverage } from "../migrate/coverage.ts";
 import { inventoryView } from "../hub/inventory-step.ts";
 import { capabilitiesView, previewCapabilities, writeCapabilities } from "../scope/capabilities.ts";
 import { writeRoutesScope } from "../scope/routes.ts";
+import { liveProgress } from "../step-progress.ts";
 import { readTasks } from "../task/inbox.ts";
 import { wakeSession } from "../task/wake.ts";
 import { SHOT_VIEWPORTS, type ShotViewport, shootPair } from "../hub/shot.ts";
@@ -552,6 +553,9 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
       // The store's inventory and how much of it is migrated (#1066); `inventory: null` = never run, never "empty".
       case "/api/inventory":
         return { status: 200, body: inventoryView(opts.dir, output) };
+      // What each running setup step does now: a few small files, so the first screen may poll it.
+      case "/api/step-progress":
+        return { status: 200, body: liveProgress(opts.dir) };
       case "/api/usage":
         return {
           status: 200,

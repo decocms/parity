@@ -25,6 +25,7 @@ import { politeFetch } from "../engine/noise.ts";
 import { STRUCTURE_ADAPTERS } from "../engine/platforms/index.ts";
 import { classifyPath } from "../engine/sitemap-discover.ts";
 import { type RoutesScope, inScope } from "../scope/routes.ts";
+import { stepProgress } from "../step-progress.ts";
 import {
   type CrawlRecord,
   type Inventory,
@@ -171,6 +172,7 @@ export async function crawlInventory(o: CrawlOptions, deps: CrawlDeps = {}): Pro
       const u = queue.shift() as string;
       if (seenMaps.has(u)) continue;
       seenMaps.add(u);
+      stepProgress({ what: "sitemap", label: toPath(u) ?? u });
       const r = await get(u);
       if (r.status !== 200 || !r.body?.trim().startsWith("<")) {
         // A guessed `/sitemap.xml` that is not there is not a failure; a declared one is.
@@ -304,9 +306,14 @@ export async function crawlInventory(o: CrawlOptions, deps: CrawlDeps = {}): Pro
   /** Reads `paths` within the bounds; how many it left. */
   const readAll = async (paths: string[]): Promise<number> => {
     const q = [...paths];
+    const total = reads.size + paths.length;
     const worker = async () => {
       while (q.length && !stopReason()) {
-        await readOne(q.shift() as string);
+        const path = q.shift() as string;
+        // Of what is known by now: the home alone says nothing of how many pages come after it.
+        const count = paths.length > 1 ? { done: total - q.length, total } : {};
+        stepProgress({ what: "page", label: path, ...count });
+        await readOne(path);
         if (q.length) await sleep(delay);
       }
     };
