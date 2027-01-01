@@ -31,8 +31,10 @@ describe("reading one shell call by name", () => {
     const r = readShell("parity probe --help");
     expect(r.parity).toHaveLength(1);
     expect(r.parity[0]).toMatchObject({ words: ["probe"], help: true });
-    // Its text is parity's all the same, in the output split.
-    expect(r.purpose).toBe("parity");
+    // Its own share of the output: a read of the manual is not a use of the command.
+    expect(r.purpose).toBe("parity-help");
+    // With a real call beside it, the call is what the output was for.
+    expect(readShell("parity probe --help; parity probe --json").purpose).toBe("parity");
     expect(readShell("parity help heatmap").parity[0]).toMatchObject({
       words: ["heatmap"],
       help: true,
@@ -64,6 +66,47 @@ describe("reading one shell call by name", () => {
     expect(readShell("curl -s https://api.github.com/repos/acme/x/pulls").hand).toEqual(["gh"]);
     expect(readShell("gh pr view 3 && git log -3").hand).toEqual(["gh", "git"]);
     expect(readShell("curl -s https://www.example.com/").purpose).toBe("fetch-store");
+  });
+
+  it("tells reading production, measuring and a script whose aim is not read apart", () => {
+    const py = (code: string) => readShell(`python3 - <<'PY'\n${code}\nPY`).purpose;
+    expect(py("import requests\nr = requests.get('https://www.example.com/a.css')")).toBe(
+      "read-production",
+    );
+    expect(
+      py(
+        "from bs4 import BeautifulSoup\nsoup = BeautifulSoup(open('page.html').read(), 'html.parser')",
+      ),
+    ).toBe("read-production");
+    expect(
+      py("import re\ncss = open('theme.css').read()\nprint(re.findall(r'\\.footer[^{]*{', css))"),
+    ).toBe("read-production");
+    expect(py("from PIL import Image\nprint(Image.open('shot.png').size)")).toBe("measure");
+    expect(readShell("node -e \"const {chromium}=require('playwright')\"").purpose).toBe("measure");
+    // Its code is not on record (a file on disk): what it does is not claimed.
+    expect(readShell("python3 measure.py").purpose).toBe("measure-script");
+    expect(py("import json\nprint(len(json.load(open('plan.json'))['components']))")).toBe(
+      "measure-script",
+    );
+    // A script written to a scratch file and run in the same call is read from its heredoc.
+    expect(
+      readShell("cat > /tmp/m.py <<'PY'\nimport urllib.request\nPY\npython3 /tmp/m.py").purpose,
+    ).toBe("read-production");
+  });
+
+  it("false positive: an agent writing the target's file with the shell is not a script made by hand", () => {
+    const w = readShell(
+      "cat > src/sections/Footer.tsx <<'EOF'\nexport default function Footer() { return <footer/> }\nEOF",
+    );
+    expect(w.purpose).toBe("write-code");
+    expect(w.hand).toEqual([]);
+    expect(w.writesFiles).toEqual(["src/sections/Footer.tsx"]);
+    expect(readShell("echo 'export {}' > src/a.ts").purpose).toBe("write-code");
+    expect(readShell("printf '%s' x | tee src/b.css").purpose).toBe("write-code");
+    // Reading is still reading, and a scratch file is not the target's code.
+    expect(readShell("cat src/sections/Footer.tsx").purpose).toBe("read-code");
+    expect(readShell("echo x > /tmp/notes.txt").purpose).toBe("other");
+    expect(readShell("cat a.log 2>/dev/null").purpose).toBe("read-code");
   });
 
   it("says unreadable instead of reading a broken command as nothing", () => {

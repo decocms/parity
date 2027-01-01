@@ -918,7 +918,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     // screens believed they were the only one and dropped every way back to the others.
     if (/^(?:\/m\/[^/]+)?\/api\/migrations$/.test(path) && req.method === "GET") return sendJson(res, 200, await cards(view, url.searchParams.get("archived") === "1"));
     // Every migration this request may see, added up (`parity tools` over several dirs): with sign-in, only the active organization's.
-    if (path === "/api/tools/all" && req.method === "GET") return sendJson(res, 200, readToolUsage(view.local.map((s) => ({ dir: s.dir, id: s.id }))));
+    if (path === "/api/tools/all" && req.method === "GET") return sendJson(res, 200, readToolUsage(view.local.map((s) => ({ dir: s.dir, id: s.id })), { samples: true }));
     // How many are kept off the list, so the home can say they did not vanish.
     if (/^(?:\/m\/[^/]+)?\/api\/migrations\/archived$/.test(path) && req.method === "GET") return sendJson(res, 200, { count: view.archived.length });
     // The settings page: hub-wide, and reachable from inside a migration's scope (its attention bar asks).

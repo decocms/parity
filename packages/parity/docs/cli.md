@@ -1383,12 +1383,17 @@ command text, URL, path or output is printed; a file or page read again is a sho
   command; a call with two is `shared`. The commands inside `parity exec` (its heredoc, or after `--`) count as
   themselves. The shell is read with the dispatch policy's own parser, so a `.parity/` in a path, a `parity probe`
   inside a quoted text and a `--help` are not calls.
-- **By hand instead**, per kind: `browser-script`, `own-parser` (python/node inline), `script-file`, `fetch` (curl or
+- **By hand instead** (`work`): the calls whose purpose is `read-production`, `measure`, `measure-script` or
+  `fetch-store`, by purpose, with calls, dispatches and roles. And per kind (`hand`): `browser-script`, `own-parser` (python/node inline), `script-file`, `fetch` (curl or
   wget on the store), `gh`, `git`, `grep`; with the parity command that answers the same question where one does
   (`fetch` → `html`, `browser-script` → `probe`). Failed calls that share one error are grouped by a hash of its first
   line: one cause behind many calls.
-- **Where the text agents read came from**: the output split by source, the shell by purpose (`parity`, `read-code`,
-  `git-gh`, `fetch-store`, `measure-script`, `build-test`, `other`) and every other tool by name; the largest calls,
+- **Where the text agents read came from**: the output split by source, the shell by purpose (`parity`,
+  `parity-help` (a `--help` read: the manual, not a use), `read-code`, `write-code` (a file the shell writes,
+  `cat > src/x.tsx <<EOF`: the agent writing the target's code, not a script of its own), `git-gh`, `fetch-store`
+  (curl/wget), a script of its own split by what its code does: `read-production` (it fetches, or parses HTML or CSS),
+  `measure` (boxes, computed styles, image sizes, a browser), `measure-script` (its code is not on record, or does
+  neither), then `build-test`, `other`) and every other tool by name; the largest calls,
   the targets read most often, and per card the files read and the pages fetched by more than one of its agents
   (`sameCard[].files`, `.pages`; `targets` is both). Reading code is work:
   it is its own line, not waste.
@@ -1410,7 +1415,11 @@ command text, URL, path or output is printed; a file or page read again is a sho
 An unread or missing ledger, or one that lost steps, is listed with its count, and the notes say every count is a
 floor; no ledger read at all is exit 2, never a report of zeros. The same JSON is the hub route `GET /api/tools` (one
 migration) and `GET /api/tools/all` (every migration the request may see, added up; with sign-in, the active
-organization's). Exit 0, or 2 with nothing to report.
+organization's), with one thing more: each command row, each `work` row and each output source carries `samples`,
+the newest six calls it counts (the largest six for an output source), each with the dispatch (`task`), the agent,
+the component or card its start names, the time, the first three lines of the command with secrets redacted (240
+characters at most), and the tool call's id, so the hub opens a line on what is behind it and links to that moment of
+the session. The printed report and `--json` carry none. Exit 0, or 2 with nothing to report.
 
 ## `parity timeline` — where did the time and tokens go?
 

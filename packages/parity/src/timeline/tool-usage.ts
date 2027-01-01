@@ -4,8 +4,10 @@
  * (`steps/ledger.ts`), the dispatches and the hub's own steps in `events.jsonl` — so no second store exists.
  *
  * The rules it keeps:
- *  - Names and counts only. No command text, URL, path or output leaves the ledger: a target ("the same page
- *    fetched by two agents") is compared inside, and reported as a count and a short hash.
+ *  - Names and counts, and behind each line a few samples of the calls it counts (`CallSample`): who ran it, on
+ *    which component, when, the first lines of the command, secrets redacted, and the call's id to open it in the
+ *    session. A count nobody can open was the owner's question ("do we know what they did in those scripts?"). No
+ *    output leaves the ledger, and a target ("the same page fetched by two agents") is a count and a short hash.
  *  - A ledger that was not read, or lost steps, is said with its count: its calls are not zero, they are unknown.
  *  - "Not used" is never "unused" without saying over how much: a command never seen says over how many
  *    dispatches, migrations and phases, and under a floor says there were not enough runs to tell.
@@ -20,6 +22,7 @@ import type { ToolSkipped } from "../agent-runtime/parity-result.mjs";
 import type { MigrationEvent } from "../events.ts";
 import { fingerprint } from "../feedback.ts";
 import { readEvents } from "../hub/data.ts";
+import { redactSecrets } from "../hub/redact.ts";
 import { WRITERS } from "../hub/router.ts";
 import { capabilitiesOff } from "../scope/capabilities.ts";
 import { type Step, readWholeSteps } from "../steps/ledger.ts";
@@ -73,6 +76,31 @@ export type SkipReason =
   | "said-no-reason"
   | "not-said";
 
+/** One call behind a line, to open it: the hub links `task` + `call` to that moment of the session. */
+export interface CallSample {
+  /** The dispatch id: the session's key in the hub. */
+  task: string;
+  agent: string;
+  /** The component, card or page the task was about, when its start says. */
+  subject?: string;
+  at: string;
+  /** The first lines of the command (or the tool's file), cut and with secrets redacted. */
+  text: string;
+  /** The tool call's id in the session's transcript. */
+  call?: string;
+  failed?: true;
+}
+
+/** Purposes that are a script of the agent's own, or production read by hand: the "done by hand" lines. */
+export const HAND_WORK: readonly Purpose[] = [
+  "read-production",
+  "measure",
+  "measure-script",
+  "fetch-store",
+];
+const OWN_SCRIPT = new Set<Purpose>(["read-production", "measure", "measure-script"]);
+const SAMPLES = 6;
+
 export interface CommandRow {
   command: string;
   calls: number;
@@ -93,6 +121,8 @@ export interface CommandRow {
   filtered: number;
   hub: { steps: number; failed: number };
   told: { agents: string[]; phases: string[] };
+  /** The newest calls it counts (never a `--help` read); only when asked (`ToolUsageOptions.samples`). */
+  samples?: CallSample[];
 }
 
 export interface ToolUsageReport {
@@ -126,6 +156,14 @@ export interface ToolUsageReport {
     byRole: Record<string, number>;
     answeredBy?: string;
   }>;
+  /** What was done by hand, by what the call did (`HAND_WORK`), with the calls behind each. */
+  work: Array<{
+    purpose: Purpose;
+    calls: number;
+    dispatches: number;
+    byRole: Record<string, number>;
+    samples?: CallSample[];
+  }>;
   refusals: { total: number; byReason: Record<string, number>; withoutCall: number };
   failures: {
     total: number;
@@ -137,7 +175,14 @@ export interface ToolUsageReport {
     totalChars: number;
     /** Calls whose output was cut in the ledger: their size is the original's, from `truncated`. */
     truncated: number;
-    bySource: Array<{ source: string; chars: number; calls: number; share: number }>;
+    bySource: Array<{
+      source: string;
+      chars: number;
+      calls: number;
+      share: number;
+      /** Its largest outputs. */
+      samples?: CallSample[];
+    }>;
     largest: Array<{
       migration: string;
       dispatch: string;
@@ -219,6 +264,8 @@ interface Dispatch {
   id: string;
   role: string;
   card?: string;
+  /** The component, card or page its start names. */
+  subject?: string;
   phase: string;
   startMs: number;
   expects: string[][] | null;
@@ -245,6 +292,9 @@ interface Call {
   durationMs: number | null;
   inputTruncated: boolean;
   targets: string[];
+  /** The first lines of what it ran, redacted; the call's id in the transcript. */
+  text: string;
+  toolUseId?: string;
 }
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
@@ -303,6 +353,8 @@ export interface ToolUsageOptions {
   registry: RegistryEntry[] | null;
   /** Where agents/ and skills/ are (`agentKitRoot()`); null = no "told" map, no fallback expectation. */
   kit: string | null;
+  /** Put `samples` on each line (the hub's screen). Off, no command text leaves the ledger. */
+  samples?: boolean;
 }
 
 export function toolUsage(
@@ -369,6 +421,7 @@ export function toolUsage(
         id: e.id as string,
         role,
         card: str(e.card),
+        subject: str(e.component) ?? str(e.card) ?? str(e.page),
         phase: str(e.phase) ?? phaseAt(changes, startMs),
         startMs,
         expects: ex ? [...words(ex.agent), ...words(ex.brief)] : fromFile,
@@ -437,6 +490,7 @@ export function toolUsage(
     "the hub's direct calls outside a page-loop step (budget, plan, readiness) are not recorded either",
   );
 
+  const keep = opts.samples === true;
   const report: ToolUsageReport = {
     noData: false,
     sources: srcOut,
@@ -449,12 +503,13 @@ export function toolUsage(
       unreadable: calls.filter((c) => c.shell?.unreadable).length,
       truncatedInput: calls.filter((c) => c.inputTruncated).length,
     },
-    commands: commandRows(calls, hubSteps, opts.registry, told),
+    commands: commandRows(calls, hubSteps, opts.registry, told, keep),
     roles: roleRows(read, calls),
     hand: handRows(calls, paths),
+    work: workRows(calls, keep),
     refusals: refusalRows(calls, deniedWithoutCall),
     failures: failureRows(calls),
-    output: outputRows(calls),
+    output: outputRows(calls, keep),
     skipped: skippedRows(read, calls, offByMigration, resolve),
     neverSeen: [],
     candidates: candidateRows(calls),
@@ -513,6 +568,12 @@ function readCalls(
       durationMs: typeof end?.durationMs === "number" ? end.durationMs : null,
       inputTruncated,
       targets: [],
+      text: firstLines(
+        typeof input.command === "string"
+          ? input.command
+          : String(input.file_path ?? input.url ?? input.pattern ?? ""),
+      ),
+      toolUseId: s.toolUseId,
     };
     if (end && !deny) {
       const text = textOf(end.output);
@@ -540,6 +601,51 @@ function readCalls(
   }
   const withoutCall = [...denied.keys()].filter((k) => !starts.has(k)).length;
   return { calls: out, deniedWithoutCall: withoutCall };
+}
+
+/** The first three lines of a command, 240 characters at most, secrets redacted: enough to see what it did. */
+function firstLines(text: string): string {
+  const lines = redactSecrets(text)
+    .split("\n")
+    .filter((l) => l.trim());
+  const head = lines.slice(0, 3).join("\n");
+  const cut = head.length > 240 ? `${head.slice(0, 240)}…` : head;
+  return lines.length > 3 && !cut.endsWith("…") ? `${cut}\n…` : cut;
+}
+
+const sampleOf = (c: Call): CallSample => ({
+  task: c.d.id,
+  agent: c.d.role,
+  ...(c.d.subject ? { subject: c.d.subject } : {}),
+  at: new Date(c.tsMs).toISOString(),
+  text: c.text,
+  ...(c.toolUseId ? { call: c.toolUseId } : {}),
+  ...(c.outcome === "failed" ? { failed: true as const } : {}),
+});
+
+/** The newest `SAMPLES` of `cs`. */
+const newest = (cs: Call[]) =>
+  [...cs]
+    .sort((a, b) => b.tsMs - a.tsMs)
+    .slice(0, SAMPLES)
+    .map(sampleOf);
+
+function workRows(calls: Call[], keep: boolean): ToolUsageReport["work"] {
+  return HAND_WORK.flatMap((purpose) => {
+    const cs = calls.filter((c) => c.shell?.purpose === purpose);
+    if (!cs.length) return [];
+    const byRole: Record<string, number> = {};
+    for (const c of cs) inc(byRole, c.d.role);
+    return [
+      {
+        purpose,
+        calls: cs.length,
+        dispatches: new Set(cs.map((c) => `${c.d.migration}/${c.d.id}`)).size,
+        byRole,
+        ...(keep ? { samples: newest(cs) } : {}),
+      },
+    ];
+  }).sort((a, b) => b.calls - a.calls);
 }
 
 // ---- aggregates ---------------------------------------------------------------------------------
@@ -585,10 +691,17 @@ function commandRows(
   hubSteps: Array<{ commands: string[]; failed: boolean }>,
   registry: RegistryEntry[] | null,
   told: ReturnType<typeof toldMap>,
+  keep: boolean,
 ): CommandRow[] {
   const rows = new Map<
     string,
-    CommandRow & { _d: Set<string>; _m: Set<string>; _ms: number[]; _out: number[] }
+    CommandRow & {
+      _d: Set<string>;
+      _m: Set<string>;
+      _ms: number[];
+      _out: number[];
+      _calls: Call[];
+    }
   >();
   const row = (command: string) => {
     let r = rows.get(command);
@@ -609,6 +722,7 @@ function commandRows(
         filtered: 0,
         hub: { steps: 0, failed: 0 },
         told: toldOf(command, told),
+        _calls: [],
         _d: new Set(),
         _m: new Set(),
         _ms: [],
@@ -624,6 +738,7 @@ function commandRows(
     for (const command of new Set(c.commands)) {
       const r = row(command);
       r.calls++;
+      r._calls.push(c);
       r._d.add(`${c.d.migration}/${c.d.id}`);
       r._m.add(c.d.migration);
       inc(r.byRole, c.d.role);
@@ -646,8 +761,9 @@ function commandRows(
   // Every command of the registry has a row: a zero is a measured zero only next to the dispatches it is over.
   for (const e of registry ?? []) if (!e.hidden) row(e.path);
   return [...rows.values()]
-    .map(({ _d, _m, _ms, _out, ...r }) => ({
+    .map(({ _d, _m, _ms, _out, _calls, ...r }) => ({
       ...r,
+      ...(keep ? { samples: newest(_calls) } : {}),
       dispatches: _d.size,
       migrations: _m.size,
       ms: _ms.length
@@ -755,14 +871,15 @@ function sourceOf(c: Call): string {
   return c.shell ? `shell:${c.shell.purpose}` : `tool:${c.tool}`;
 }
 
-function outputRows(calls: Call[]): ToolUsageReport["output"] {
+function outputRows(calls: Call[], keep: boolean): ToolUsageReport["output"] {
   const measured = calls.filter((c) => c.outputChars !== null);
   const total = measured.reduce((n, c) => n + (c.outputChars as number), 0);
-  const by = new Map<string, { chars: number; calls: number }>();
+  const by = new Map<string, { chars: number; calls: number; cs: Call[] }>();
   for (const c of measured) {
-    const r = by.get(sourceOf(c)) ?? { chars: 0, calls: 0 };
+    const r = by.get(sourceOf(c)) ?? { chars: 0, calls: 0, cs: [] };
     r.chars += c.outputChars as number;
     r.calls++;
+    r.cs.push(c);
     by.set(sourceOf(c), r);
   }
   const reads = new Map<string, { kind: "file" | "url"; reads: number; d: Set<string> }>();
@@ -802,7 +919,19 @@ function outputRows(calls: Call[]): ToolUsageReport["output"] {
     totalChars: total,
     truncated: measured.filter((c) => c.outputTruncated).length,
     bySource: [...by]
-      .map(([source, r]) => ({ source, ...r, share: total ? r.chars / total : 0 }))
+      .map(([source, { cs, ...r }]) => ({
+        source,
+        ...r,
+        share: total ? r.chars / total : 0,
+        ...(keep
+          ? {
+              samples: [...cs]
+                .sort((a, b) => (b.outputChars as number) - (a.outputChars as number))
+                .slice(0, SAMPLES)
+                .map(sampleOf),
+            }
+          : {}),
+      }))
       .sort((a, b) => b.chars - a.chars),
     largest: [...measured]
       .sort((a, b) => (b.outputChars as number) - (a.outputChars as number))
@@ -1005,7 +1134,8 @@ function candidateRows(calls: Call[]): ToolUsageReport["candidates"] {
         .slice(i + 1, i + 1 + SCRIPT_WINDOW)
         .find(
           (n) =>
-            n.shell?.purpose === "measure-script" &&
+            OWN_SCRIPT.has(n.shell?.purpose ?? "other") &&
+            n.shell &&
             n.shell.code.some((code) => [...values].some((v) => code.includes(v))),
         );
       if (script) {

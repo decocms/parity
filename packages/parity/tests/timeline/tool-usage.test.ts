@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type RegistryEntry, resolveCommand } from "../../src/timeline/registry.ts";
@@ -329,6 +329,49 @@ describe("parity tools", () => {
       "TMPDIR",
     ])
       expect(text).not.toContain(leak);
+  });
+
+  it("for the hub, each line opens on the calls behind it: agent, component, time, first lines, the call's id", () => {
+    const m = migration(dir);
+    m.dispatch("d-port-1", "porter", { phase: "porting" })
+      .bash(
+        "python3 - <<'PY'\nimport requests\nr = requests.get('https://www.example.com/a.css')\nprint(len(r.text))\nprint(1)\nPY",
+      )
+      .bash("cat > src/sections/Footer.tsx <<'EOF'\nexport default () => null\nEOF")
+      .bash("parity probe --help")
+      .bash(
+        "parity probe --cand http://127.0.0.1:4100/ --json GH_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+      )
+      .done();
+    // The component the task was about is on its start (`task.component` spread into the event).
+    const events = readFileSync(join(dir, "events.jsonl"), "utf8").replace(
+      '"phase":"porting"',
+      '"phase":"porting","component":"Footer"',
+    );
+    writeFileSync(join(dir, "events.jsonl"), events);
+    const r = toolUsage([{ dir }], { registry: REGISTRY, kit: root, samples: true });
+    if (r.noData) throw new Error(r.reason);
+    expect(r.work.map((w) => w.purpose)).toEqual(["read-production"]);
+    const [s] = r.work[0]?.samples ?? [];
+    expect(s).toMatchObject({
+      task: "d-port-1",
+      agent: "porter",
+      subject: "Footer",
+      call: "d-port-1-t1",
+    });
+    expect(s?.text).toBe(
+      "python3 - <<'PY'\nimport requests\nr = requests.get('https://www.example.com/a.css')\n…",
+    );
+    expect(Date.parse(s?.at ?? "")).toBeGreaterThan(T0);
+    // Writing the target's file is not hand work; a `--help` read is not a sample of the command it reads.
+    expect(r.output.bySource.find((b) => b.source === "shell:write-code")?.calls).toBe(1);
+    const probe = row(r, "probe");
+    expect(probe?.samples).toHaveLength(1);
+    expect(probe?.samples?.[0]?.text).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz");
+    // Off (the CLI's report), no sample at all.
+    const cli = report();
+    expect(cli.work[0]?.samples).toBeUndefined();
+    expect(row(cli, "probe")?.samples).toBeUndefined();
   });
 
   it("gives the reason a told command was left: the code's, else the agent's, else not said", () => {
