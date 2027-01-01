@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type CapacityInputs, decideCapacity } from "../../src/commands/capacity.ts";
 import { emitEvent } from "../../src/events.ts";
 import { readJsonl } from "../../src/hub/data.ts";
 import { claimLock, newRec } from "../../src/hub/dir-lock.ts";
@@ -12,7 +13,7 @@ import { type PageLoopDeps, runPageLoop } from "../../src/hub/page-loop.ts";
 import { loadPorting } from "../../src/hub/porting-input.ts";
 import { verifyKey } from "../../src/hub/round-verify.ts";
 import { type RunLoopDeps, runNameOf, runRunLoop } from "../../src/hub/run-loop.ts";
-import { runLease } from "../../src/hub/run-router-input.ts";
+import { loadRunInput, runLease } from "../../src/hub/run-router-input.ts";
 import { MAX_LIMIT_TRIES, runRoute } from "../../src/hub/run-router.ts";
 import type { Run } from "../../src/hub/target-repo.ts";
 import { answerQuestion, parkQuestion, readQuestions } from "../../src/questions.ts";
@@ -52,6 +53,12 @@ vi.mock("../../src/steps/ledger.ts", async (real) => {
   };
   return { ...steps, openSteps };
 });
+
+/** A machine with room for several more, and one with none: its memory is taken. */
+const ROOMY: CapacityInputs = {
+  ...{ cores: 12, load1: 1, availableGB: 12, swapUsedGB: 0, swapTotalGB: 0, freeDiskGB: 100 },
+};
+const FULL: CapacityInputs = { ...ROOMY, availableGB: 0.5 };
 
 let s: ReturnType<typeof site>;
 beforeEach(() => {
@@ -1282,5 +1289,165 @@ describe("the inventory beside the setup (#1066)", () => {
     });
     await run({ steps: { inventory, "target-repo": target } });
     expect(inventoryEnds()).toMatchObject([{ status: "failed", reason: "boom" }]);
+  });
+});
+
+describe("production's recording beside the setup (#908)", () => {
+  /** A step of known duration that records its own span, then its end. */
+  const spans = new Map<string, { from: number; to: number }>();
+  const timed =
+    (name: string, event: string, status: string, ms: number) => async (signal: AbortSignal) => {
+      const from = performance.now();
+      await delay(ms, undefined, { signal }).catch(() => {});
+      spans.set(name, { from, to: performance.now() });
+      emitEvent(
+        s.dir,
+        event,
+        signal.aborted ? { status: "failed", reason: "stopped" } : { status },
+      );
+    };
+  const portingAt: number[] = [];
+  const porting = async () => {
+    portingAt.push(performance.now());
+    emitEvent(s.dir, "porting-start", { id: "p1" });
+    emitEvent(s.dir, "porting-end", { id: "p1", end: "stop", why: "owner", reason: "no" });
+  };
+  const setup = (golden: number) => ({
+    plan: timed("plan", "plan-end", "planned", 1),
+    golden: timed("golden", "golden-end", "recorded", golden),
+    "target-repo": timed("target-repo", "target-repo-end", "ready", 1),
+    template: timed("template", "template-end", "bootstrapped", 40),
+    conventions: timed("conventions", "conventions-end", "recorded", 40),
+    workflows: timed("workflows", "workflows-end", "done", 40),
+    transpile: timed("transpile", "transpile-end", "transpiled", 40),
+    scaffold: timed("scaffold", "scaffold-end", "done", 40),
+    porting,
+  });
+  const log = () => readJsonl(join(s.dir, "events.jsonl"));
+  /** What the router answered to each input the loop gave it, waits included. */
+  const routed = () => asked.map((line) => runRoute(JSON.parse(line)));
+  const full = () => ({ ...decideCapacity(FULL), advice: "" });
+  beforeEach(() => {
+    spans.clear();
+    portingAt.length = 0;
+  });
+
+  it("the template, conventions and workflows run while it records; porting only after its end", async () => {
+    s = site({ phase: "reconcile" }, ["/"]);
+    const out = await run({
+      steps: setup(300),
+      input: (d, o) => loadRunInput(d, { ...o, capacity: () => decideCapacity(ROOMY) }),
+    });
+    expect(out.decisions.slice(0, 10)).toEqual([
+      ...["plan #1", "golden #1", "phase repo-setup", "target-repo #1"],
+      ...["phase template-bootstrap", "template #1", "conventions #1", "phase workflows"],
+      ...["workflows #1", "phase transpile"],
+    ]);
+    const g = spans.get("golden") as { from: number; to: number };
+    for (const step of ["template", "conventions", "workflows"]) {
+      const x = spans.get(step) as { from: number; to: number };
+      // Side by side: each setup step ran inside the recording's span.
+      expect(x.from, step).toBeGreaterThan(g.from);
+      expect(x.to, step).toBeLessThan(g.to);
+    }
+    expect(portingAt).toHaveLength(1);
+    expect(portingAt[0]).toBeGreaterThanOrEqual(g.to);
+    // The wait before porting is on the ledger's record with why.
+    expect(
+      routed().some(
+        (d) =>
+          d.do === "wait" && d.reason === "porting reads production's recording, which is running",
+      ),
+    ).toBe(true);
+    // Two steps started and neither ended: what the first screen draws as two running.
+    const at = (pred: (e: Record<string, unknown>) => boolean) => log().findIndex(pred);
+    expect(at((e) => e.type === "run-step-start" && e.step === "template")).toBeLessThan(
+      at((e) => e.type === "golden-end"),
+    );
+  });
+
+  it("with no room for both, the transpiler's install and the scaffold's build wait for it, and say why", async () => {
+    s = site(
+      {
+        phase: "reconcile",
+        source: { prodUrl: "https://shop.example.com", kind: "deco-fresh" },
+        target: { repo: "acme/store", branch: "trunk", platform: "tanstack-deco" },
+      },
+      ["/"],
+    );
+    await run({
+      steps: setup(200),
+      input: (d, o) => loadRunInput(d, { ...o, capacity: full }),
+    });
+    const g = spans.get("golden") as { from: number; to: number };
+    expect(spans.get("template")?.to).toBeLessThan(g.to);
+    // In sequence: the install and the build only after the recording.
+    expect(spans.get("transpile")?.from).toBeGreaterThanOrEqual(g.to);
+    expect(spans.get("scaffold")?.from).toBeGreaterThanOrEqual(g.to);
+    const why = routed().filter((d) => d.do === "wait" && d.reason.startsWith("transpile waits"));
+    expect(why.length).toBeGreaterThanOrEqual(1);
+    expect(why[0]?.reason).toContain(
+      "no room on this machine for both (0 slot(s), limited by memory)",
+    );
+  });
+
+  it("with room, they run beside it", async () => {
+    s = site(
+      {
+        phase: "reconcile",
+        source: { prodUrl: "https://shop.example.com", kind: "deco-fresh" },
+        target: { repo: "acme/store", branch: "trunk", platform: "tanstack-deco" },
+      },
+      ["/"],
+    );
+    await run({
+      steps: setup(400),
+      input: (d, o) => loadRunInput(d, { ...o, capacity: () => decideCapacity(ROOMY) }),
+    });
+    const g = spans.get("golden") as { from: number; to: number };
+    expect(spans.get("transpile")?.to).toBeLessThan(g.to);
+  });
+
+  it("paused while it records: the loop ends after its end is on record, and the next one records again", async () => {
+    s = site({ phase: "template-bootstrap" }, ["/"]);
+    emitEvent(s.dir, "plan-end", { status: "planned" });
+    emitEvent(s.dir, "run-step-start", { id: "old", step: "golden", attempt: 1 });
+    const stop = new AbortController();
+    const steps = {
+      ...setup(10_000),
+      template: async () => {
+        stop.abort(new Error("paused"));
+        emitEvent(s.dir, "template-end", { status: "bootstrapped" });
+      },
+    };
+    // A hub killed under the recording left its start and no end: this loop records again.
+    const cut = await run({ steps }, stop.signal);
+    expect(cut).toMatchObject({ end: "paused" });
+    expect(cut.decisions.slice(0, 2)).toEqual(["golden #1", "template #1"]);
+    const ends = log().filter((e) => e.type === "golden-end" || e.type === "run-loop-end");
+    expect(ends.map((e) => e.type)).toEqual(["golden-end", "run-loop-end"]);
+    const again = await run({ steps: { ...setup(5), template: steps.template } });
+    expect(again.decisions[0]).toBe("golden #2");
+  });
+
+  it("at the spending ceiling the loop waits on it, and ends only once the recording is on record", async () => {
+    s = site({ phase: "reconcile" }, ["/"]);
+    let started = false;
+    const out = await run({
+      steps: {
+        ...setup(100),
+        golden: async (signal) => {
+          started = true;
+          await timed("golden", "golden-end", "recorded", 100)(signal);
+        },
+      },
+      input: (d, o) => ({
+        ...loadRunInput(d, o),
+        ...(started ? { ceiling: { question: "At the ceiling.", why: "at the ceiling" } } : {}),
+      }),
+    });
+    expect(out.decisions).toEqual(["plan #1", "golden #1", "park run: budget.maxUsd"]);
+    expect(out.end).toBe("waiting");
+    expect(log().filter((e) => e.type === "golden-end")).toMatchObject([{ status: "recorded" }]);
   });
 });

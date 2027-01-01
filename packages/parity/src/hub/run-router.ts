@@ -161,6 +161,13 @@ export interface RunState {
    * Only the live loop knows: a loop that was killed left none running, and the router starts them again.
    */
   running?: RunStep[];
+  /** Each step's last start by the run loop (`run-step-start`): a start that left no end is still on record here. */
+  stepStarts?: Partial<Record<RunStep, number>>;
+  /**
+   * Whether this machine has room for a heavy step beside production's recording (`machineCapacity`), read only while
+   * the recording runs; absent = not read, which is never room. `why`: what the reading said.
+   */
+  room?: { ok: boolean; why: string };
   /**
    * Each porting, from its `porting-start` / `porting-end`, oldest first; no `end` = it was killed. `questions`:
    * the ones open when it ended, which it may be waiting on although another part of the run parked them.
@@ -432,12 +439,11 @@ const BY_STEPS: Record<
 > = {
   discovery: { steps: ["discovery"], next: () => "reconcile" },
   // The plan is cut from the inventory (`steps` waits for it there). While that is still read, the target repository,
-  // which needs only the contract, is set up. Production is recorded once the plan names its pages.
+  // which needs only the contract, is set up. Production is recorded once the plan names its pages, beside the rest
+  // of the setup (`golden`, below).
   reconcile: {
     steps: (s) =>
-      s.steps.inventory?.at(-1)?.status === "done"
-        ? ["plan", "golden"]
-        : ["target-repo", "plan", "golden"],
+      s.steps.inventory?.at(-1)?.status === "done" ? ["plan"] : ["target-repo", "plan"],
     next: () => "repo-setup",
   },
   // The notes are read and handed to the owner as questions; turning one into a plan change stays theirs.
@@ -562,6 +568,26 @@ const NEEDS_INVENTORY: ReadonlySet<string> = new Set([
   "build-green",
   ...LOOP_PHASES,
 ]);
+/**
+ * The phases production's recording runs beside (#908): none of their steps reads it (`goldenDir` is read by the page
+ * loop, porting, the verification and the card packs only). Leaving them for any other phase waits for it to end.
+ */
+const BESIDE_GOLDEN: ReadonlySet<string> = new Set([
+  "reconcile",
+  "client-notes",
+  "repo-setup",
+  "template-bootstrap",
+  "workflows",
+  "transpile",
+  "migrate-script",
+]);
+/**
+ * The install and the build of the setup: the transpiler's (its commands install the scaffold's dependencies) and the
+ * scaffold's builder. Beside the recording's browsers they can run a small machine out of memory, so each asks the
+ * machine's capacity first. A pair with no transpiler only records that it has none.
+ */
+const heavy = (step: StepId, s: RunState) =>
+  step === "scaffold" || (step === "transpile" && transpiler(s) !== null);
 /** Where a step's own question waits when its end names none (a discovery from before it recorded the id). */
 const PARKS: Partial<Record<StepId, string>> = { discovery: "discovery: source" };
 
@@ -811,6 +837,8 @@ export function runRoute(state: RunState): RunDecision {
     );
   const inv = inventory();
   if (inv) return inv;
+  const gold = golden();
+  if (gold) return gold;
   const coded = BY_CODE[phase];
   if (coded) return coded();
   const hand = BY_HAND[phase];
@@ -849,6 +877,12 @@ export function runRoute(state: RunState): RunDecision {
     const list = typeof spec.steps === "function" ? spec.steps(state) : spec.steps;
     const step = list.find((s) => endsOf(s).at(-1)?.status !== "done");
     if (!step) {
+      // The last phase production's recording runs beside: what comes after may read it.
+      const gold =
+        BESIDE_GOLDEN.has(id) && !BESIDE_GOLDEN.has(spec.next(state))
+          ? golden(true, spec.next(state))
+          : null;
+      if (gold) return gold;
       const notNeeded = spec.notNeeded?.(state) ?? [];
       const went = list.length
         ? `${list.join(", ")} went through`
@@ -913,6 +947,15 @@ export function runRoute(state: RunState): RunDecision {
         });
       why = `${step} hit the usage limit, and ${limit.how} now`;
     }
+    // In sequence when the machine has no room for both: the recording ends, then the install or the build runs.
+    if (heavy(step, state) && state.running?.includes("golden") && !state.room?.ok)
+      return say({
+        do: "wait",
+        for: "step",
+        on: ["golden"],
+        reason: `${step} waits for production's recording to end: no room on this machine for both (${state.room?.why ?? "capacity not read"})`,
+        facts: { ...about, room: state.room?.why ?? null },
+      });
     const ended = ends.map((d) => ({ ...d, failed: d.status === "failed" }));
     return (
       failedTwice(step, ended, about) ??
@@ -960,6 +1003,60 @@ export function runRoute(state: RunState): RunDecision {
     });
   }
 
+  // ---- production's recording ------------------------------------------------------------------
+  /**
+   * Production is recorded once the plan names its pages (#1078), in the background (`BACKGROUND` in `run-loop.ts`):
+   * the template, the conventions, the workflows, the transpiler and the scaffold go on beside it, and nothing after
+   * them starts before it ended (`BESIDE_GOLDEN`). Its failures are counted as before, from the plan on: tried again,
+   * then after two in a row the question is parked at once; the setup goes on beside it, and leaving the setup waits
+   * on its answer. Null = go on.
+   *
+   * It is owed only to a run that started it: in reconcile, or with a start or an end on record since the plan. A run
+   * that left reconcile before there was a recording (cut before #1078) goes on without one, as it did.
+   */
+  function golden(needs = !BESIDE_GOLDEN.has(phase), then = phase): RunDecision | null {
+    if (!state.confirmed || phase === "done") return null;
+    const planned = (state.steps.plan ?? []).filter((d) => d.status === "done").at(-1)?.atMs;
+    // Sent back to reconcile: the plan is cut again first, and the recording follows the new one.
+    if (planned === undefined || (phase === "reconcile" && planned < (state.phaseAtMs ?? 0)))
+      return null;
+    const ends = (state.steps.golden ?? []).filter((d) => d.atMs >= planned);
+    const last = ends.at(-1);
+    if (last?.status === "done") return null;
+    const about = { golden: last ? { at: last.atMs, status: last.status } : null };
+    if (state.running?.includes("golden"))
+      return needs
+        ? say({
+            do: "wait",
+            for: "step",
+            on: ["golden"],
+            reason: `${then} reads production's recording, which is running`,
+            facts: about,
+          })
+        : null;
+    const started = (state.stepStarts?.golden ?? Number.NEGATIVE_INFINITY) >= planned;
+    if (phase !== "reconcile" && !ends.length && !started) return null;
+    const twice = failedTwice(
+      "golden",
+      ends.map((d) => ({ ...d, failed: true })),
+      about,
+      planned,
+    );
+    // Its question is parked as soon as it is due; only waiting on it is left to where the recording is read.
+    if (twice) return needs || twice.do !== "wait" ? twice : null;
+    return say({
+      do: "run",
+      step: "golden",
+      attempt: ends.length + 1,
+      reason: last
+        ? `the last recording of production failed: ${last.reason ?? ""}`
+        : started
+          ? "production's recording was started and left no end: it is started again"
+          : "the plan names its pages: production is recorded beside the rest of the setup",
+      facts: about,
+    });
+  }
+
   // ---- shared by the phases that run code --------------------------------------------------------
   /**
    * A step dispatches or writes on the budget the contract states, and only the owner confirms it: a question
@@ -987,9 +1084,11 @@ export function runRoute(state: RunState): RunDecision {
     step: RunStep,
     ends: Array<{ atMs: number; failed: boolean; reason?: string }>,
     about: Record<string, unknown>,
+    /** Where its questions are read from; absent = this visit of the phase. */
+    from?: number,
   ): RunDecision | null {
     const blocks = `run: ${step}`;
-    const q = asked(blocks);
+    const q = asked(blocks, from);
     // A try that ended before the GitHub credential was answered for is what that question was about, not a failure.
     const since = Math.max(
       q?.status === "answered" && answer(q) === "retry" ? at(q) : 0,

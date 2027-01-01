@@ -87,11 +87,12 @@ const WRITES_TARGET: ReadonlySet<RunStep> = new Set<RunStep>([
 ]);
 const PREFLIGHT = "run: preflight";
 /**
- * Steps the loop starts and does not wait for: the inventory reads production only, and nothing in the setup
- * phases needs it, so they go on beside it. The router is told they are running (`RunState.running`) and waits
- * for them where a phase needs them; a loop that ends waits for them first, so their end is on record.
+ * Steps the loop starts and does not wait for: the inventory and production's recording read production only, and
+ * nothing in the setup phases needs either, so they go on beside it. The router is told they are running
+ * (`RunState.running`) and waits for them where a phase needs them; a loop that ends waits for them first, so their
+ * end is on record.
  */
-const BACKGROUND: ReadonlySet<RunStep> = new Set<RunStep>(["inventory"]);
+const BACKGROUND: ReadonlySet<RunStep> = new Set<RunStep>(["inventory", "golden"]);
 
 /** A run of a dozen pages takes a few dozen; past this, something repeats in a way the check below misses. */
 const MAX_DECISIONS = 500;

@@ -85,6 +85,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   changed its file, else "not known". `--drafts` writes a scrubbed draft lesson per group for a person. Read-only, no model call.
   See docs/lessons.md.
 
+### Changed
+
+* **Production is recorded beside the rest of the setup (#908).** The recording (`golden`), 20 minutes or more on a
+  large store, no longer holds up the template, the conventions, the workflows, the transpiler and the scaffold: none
+  of them reads it, and porting, the green build and everything after still wait for its end. The transpiler's install
+  and the scaffold's build start beside it only when the machine has room, else after it, and say so. See "Production,
+  recorded once" in docs/hub.md.
+
 ### Fixed
 
 * **Time in a run-loop step is work.** "Custo e tempo" and `parity time` read a plan that captured routes for 30
@@ -101,6 +109,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `<script>`, `<iframe>` and `<img>` sources and an inline address only when the script loads it (a file it fetches,
   an address it gives `src`/`url`/`fetch`, or the start of one it builds); a domain with the store's own name is never
   a third party. An inventory written before keeps its rows until the next crawl.
+* **Empty screens give the right advice.** Lado a lado told the person to run `bun run dev` by hand; the hub makes the
+  previews. Quadro, Tarefas and Lado a lado now say what will appear, after which step, and the step the run is on
+  now. Tarefas no longer says "o orquestrador decide quando" in a run that has no orchestrator.
+* **Uso de LLM answers a person first.** It opened on file names and `PARITY_PRICES`. It now leads with the
+  migration's total (the same number as "Custo e tempo"), what was paid apart by key, what is list price and not a
+  bill on a subscription, who used the most, and the Claude accounts' own reading when the hub has it. The
+  technical tables are under a closed disclosure.
+* **Atividade and a session's events speak Portuguese.** They showed `run-step-start golden`, `state-set
+  provenance`, `target-repo-end`, English counts, run ids as the agent and empty Alvo/Resultado columns. Every event
+  type the repo emits now has words (a test fails on one without), each step's end has a result, a failure shows as
+  one with its reason, the hub's own parts read as "o hub", and state writes are behind "incluir ruído".
+* **An agent's task reads as a task.** Sessões showed the start of the agent's prompt ("task: full-discovery ##
+  Discovery Your task is…"). It now says what the agent does and on which component or page; the prompt is one
+  click away.
+* **"terminou · 47 min" read as how long a session took.** It was the time since it ended (it took 20 s). Sessões
+  now says both: "levou 20 s · terminou há 47 min".
+* **Sessões opens on an agent, and the migration reads as itself.** It opened on an empty "orchestrator" that said it
+  had not dispatched any agent, with one already finished in the list. In a run the hub drives, that entry is now
+  "A migração", showing the step it is on and the steps done, in the overview's words; the screen opens on the
+  running agent, or the last one. No "phase: reconcile".
+* **"3 erros" on a session that did its job.** A tool the agent's policy does not grant, a helper it may not call,
+  or a file that does not exist was counted as an error, in red, on sessions that ended well. Sessões now says each
+  in a sentence ("Tentou usar Bash, que este agente não tem; seguiu sem ele.") and counts them as "tentativas sem
+  efeito"; only what failed is an error. A session that failed reads "falhou", with what stopped it.
+* **A message in Sessões is answered, or refused before it is sent.** A question to an agent that had ended, or to
+  "the orchestrator" of a run the hub drives, used to sit in `inbox.jsonl` forever while the screen said "aguardando
+  a sessão". Now a running hub dispatch gets the message after its next tool call and answers in its conversation;
+  anything else is answered by the hub's chat, given the session's steps, and the answer is shown under the
+  question. When the chat cannot answer (off, no admin token, several organizations), the box says so before
+  anything is written. Messages nobody read show "sem resposta", with "Perguntar ao chat do hub". `parity task add
+  --to` and `TASK_ADD` refuse a message nobody would read.
 * **Two ports in parallel no longer conflict on the target's registry files (#1078).** On `faststore-deco-file` and
   `tanstack-deco` every port adds an import and an entry to the same files and regenerates `.deco/schema.gen.json`,
   so nearly every pair of parallel ports ended as a conflict and was ported again. A target now declares those files

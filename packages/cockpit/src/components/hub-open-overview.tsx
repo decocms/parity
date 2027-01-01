@@ -181,7 +181,7 @@ function Tiles({ hub, plan, comps, nQuestions, usage, onComponents, onUsage }: {
       {usage?.calls ? (
         <Tile label={S.tile.llm} tip={S.usage.scope} onClick={onUsage}>
           <Big>{usage.tokens == null ? "—" : fmtTokens(usage.tokens)}</Big>
-          <Sub>{Q.llm(usage.costUsd == null ? S.usage.costUnmeasured : fmtUsd(usage.costUsd), usage.calls)}</Sub>
+          <Sub>{Q.llm(usage.costUsd == null ? Q.costUnmeasured : fmtUsd(usage.costUsd), usage.calls)}</Sub>
         </Tile>
       ) : null}
       <Tile label={S.tile.agents}>

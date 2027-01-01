@@ -78,4 +78,123 @@ describe("hub: the general chat", () => {
     expect(second.items).toHaveLength(4);
     expect(JSON.parse(second.items[3].text).resume).toBe(true);
   });
+
+  describe("a question to a session that can no longer answer", () => {
+    const dir = () => join(tmp.path, "store-a", ".parity");
+    const ask = (body: Record<string, unknown>, admin = ADMIN) =>
+      fetch(`${h.url}/m/store-a/api/sessions/ask`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${TOKEN}`,
+          "content-type": "application/json",
+          ...(admin ? { "x-parity-admin": admin } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+    const conversation = async (key: string) =>
+      (await (
+        await fetch(`${h.url}/m/store-a/api/sessions/chat?key=${key}`, {
+          headers: { authorization: `Bearer ${TOKEN}` },
+        })
+      ).json()) as {
+        items: Array<{
+          text: string;
+          owner?: { state: string; answer?: { state: string; items: Array<{ text: string }> } };
+        }>;
+      };
+    const events = (...e: object[]) =>
+      writeFileSync(join(dir(), "events.jsonl"), `${e.map((x) => JSON.stringify(x)).join("\n")}\n`);
+
+    it("the hub chat answers an ended session's question, and the answer sits under it in that session", async () => {
+      events(
+        {
+          ts: "2027-01-01T01:51:21.000Z",
+          type: "agent-start",
+          agent: "parity:scout",
+          id: "d-1",
+          task: "task: full-discovery",
+          source: "dispatch",
+        },
+        {
+          ts: "2027-01-01T01:51:43.000Z",
+          type: "agent-stop",
+          agent: "parity:scout",
+          id: "d-1",
+          ok: true,
+          status: "done",
+        },
+      );
+      expect((await ask({ key: "d-1", text: "why 3 errors?" }, "")).status).toBe(403);
+      expect((await ask({ key: "d-nobody", text: "x" })).status).toBe(404);
+      const r = await ask({ key: "d-1", text: "why 3 errors?" });
+      expect(r.status).toBe(200);
+      await settle();
+      const c = await conversation("d-1");
+      const mine = c.items.filter((i) => i.owner);
+      expect(mine).toHaveLength(1);
+      expect(mine[0]?.owner?.state).toBe("hub");
+      expect(mine[0]?.owner?.answer?.state).toBe("answered");
+      // The chat was told which session and where its steps are, not only the question.
+      const prompt = JSON.parse(mine[0]?.owner?.answer?.items[0]?.text ?? "{}").prompt as string;
+      expect(prompt).toContain("why 3 errors?");
+      expect(prompt).toContain("parity:scout");
+      // The general chat shows what the person wrote, not the prompt it was given.
+      const general = await settle();
+      expect(general.items[0].text).toMatch(/^why 3 errors\?/);
+      expect(general.items[0].text).not.toContain("steps");
+    });
+
+    it("the migration itself (no orchestrator agent) is answered by the chat too; a running dispatch is not", async () => {
+      events({
+        ts: new Date().toISOString(),
+        type: "agent-start",
+        agent: "parity:fixer",
+        id: "d-2",
+        task: "fix",
+        source: "dispatch",
+      });
+      const busy = await ask({ key: "d-2", text: "how is it going?" });
+      expect(busy.status).toBe(409);
+      expect((await busy.json()).code).toBe("has-reader");
+      expect((await ask({ key: "orchestrator", text: "what is it doing now?" })).status).toBe(200);
+      await settle();
+      expect(
+        (await conversation("orchestrator")).items.find((i) => i.owner)?.owner?.answer?.state,
+      ).toBe("answered");
+    });
+
+    it("an unanswered message is asked again by its id, without a second copy of it", async () => {
+      events(
+        {
+          ts: "2027-01-01T01:51:21.000Z",
+          type: "agent-start",
+          agent: "parity:scout",
+          id: "d-1",
+          task: "t",
+          source: "dispatch",
+        },
+        {
+          ts: "2027-01-01T01:51:43.000Z",
+          type: "agent-stop",
+          agent: "parity:scout",
+          id: "d-1",
+          ok: true,
+          status: "done",
+        },
+      );
+      writeFileSync(
+        join(dir(), "inbox.jsonl"),
+        `${JSON.stringify({ id: "t-old", ts: "2027-01-01T01:54:08.000Z", text: "why 3 errors?", from: "owner", via: "web", kind: "message", to: "d-1" })}\n`,
+      );
+      expect((await conversation("d-1")).items.find((i) => i.owner)?.owner?.state).toBe(
+        "unanswered",
+      );
+      expect((await ask({ retry: "t-nope" })).status).toBe(404);
+      expect((await ask({ retry: "t-old" })).status).toBe(200);
+      await settle();
+      const mine = (await conversation("d-1")).items.filter((i) => i.owner);
+      expect(mine).toHaveLength(1);
+      expect(mine[0]?.owner?.state).toBe("hub");
+    });
+  });
 });

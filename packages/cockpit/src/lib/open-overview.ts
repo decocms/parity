@@ -36,6 +36,7 @@ export const Q = {
   coverage: (p: { covered: number; partial: number; unseen: number }) => `${p.covered} cobertas · ${p.partial} parciais · ${p.unseen} nunca`,
   findings: (f: Record<string, number>) => Object.entries(f).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`).join(" · "),
   llm: (usd: string, calls: number) => `${usd} · ${calls} chamadas`,
+  costUnmeasured: "custo sem medição",
   goLiveEarly: "Ainda não: a lista começa a ser medida depois da preparação.",
 };
 

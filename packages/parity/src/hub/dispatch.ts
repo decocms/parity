@@ -692,6 +692,38 @@ async function consume(
     };
   };
 
+  // The owner's message to THIS session (Sessões, `kind: "message"`, `to` = this id), handed over after the
+  // next tool call. It is the only way a hub dispatch hears anything once started: without it a question sent
+  // while it ran waited for a reader that V1 does not have (session-ask.ts). Only the agent itself, never its
+  // runner: the owner is talking to the session they picked.
+  const told = new Set<string>();
+  const relay: HookCallback = async (call) => {
+    if (call.hook_event_name !== "PostToolUse" || call.agent_id) return {};
+    const fresh = readJsonl<{ id?: unknown; text?: unknown; kind?: unknown; to?: unknown }>(
+      join(dir, "inbox.jsonl"),
+    ).filter(
+      (m): m is { id: string; text: string } =>
+        m.kind === "message" &&
+        m.to === id &&
+        typeof m.id === "string" &&
+        typeof m.text === "string" &&
+        !told.has(m.id),
+    );
+    if (!fresh.length) return {};
+    for (const m of fresh) {
+      told.add(m.id);
+      emitEvent(dir, "chat-delivered", { message: m.id, to: id, via: "dispatch" });
+    }
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PostToolUse",
+        additionalContext: fresh
+          .map((m) => skillPart("dispatch", "owner-message", { text: m.text }))
+          .join("\n\n"),
+      },
+    };
+  };
+
   const canUseTool: Options["canUseTool"] = async (toolName, args, call) => {
     const parentAgent = call.agentID ? { id: call.agentID, type: null, toolUseId: null } : null;
     // Judged again: were the hook not to run, this is still not a yes to everything. A call of a
@@ -789,7 +821,10 @@ async function consume(
       permissionMode: "default",
       canUseTool,
       // Without `block`, a hook that throws lets the call through.
-      hooks: { PreToolUse: [{ hooks: [guard], onFailure: "block", timeout: 60 }] },
+      hooks: {
+        PreToolUse: [{ hooks: [guard], onFailure: "block", timeout: 60 }],
+        PostToolUse: [{ hooks: [relay], timeout: 10 }],
+      },
       // Nobody's settings, hooks, CLAUDE.md or MCP servers: the same dispatch is the same on every machine.
       settingSources: [],
       strictMcpConfig: true,

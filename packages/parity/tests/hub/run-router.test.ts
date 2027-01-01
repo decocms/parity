@@ -454,6 +454,161 @@ describe("the setup steps after discovery", () => {
   });
 });
 
+describe("production's recording beside the setup (#908)", () => {
+  const end = (at: number, status: "done" | "failed", reason = `${status} at ${at}`) => ({
+    atMs: min(at),
+    status,
+    reason,
+  });
+  const planned = { plan: [end(5, "done")] };
+  const running: RunState["running"] = ["golden"];
+  const room = { ok: true, why: "2 slot(s), limited by memory" };
+  const full = { ok: false, why: "0 slot(s), limited by memory" };
+  const deco = { source: "deco-fresh", target: "tanstack-deco" };
+  const setupDone = {
+    ...planned,
+    "target-repo": [end(6, "done")],
+    template: [end(7, "done")],
+    conventions: [end(8, "done")],
+    workflows: [end(9, "done")],
+    transpile: [end(10, "done")],
+  };
+
+  it("starts it after the plan, and the setup goes on while it runs", () => {
+    expect(next({ phase: "reconcile", steps: planned })).toBe("golden #1");
+    // Started: the phase moves on, and each setup step runs beside it.
+    expect(next({ phase: "reconcile", steps: planned, running })).toBe("step phase → repo-setup");
+    const at = { phaseAtMs: min(6), running, room };
+    expect(next({ ...at, phase: "repo-setup", steps: planned })).toBe("target-repo #1");
+    const ready = { ...planned, "target-repo": [end(5, "done")] };
+    expect(next({ ...at, phase: "repo-setup", steps: ready })).toBe(
+      "step phase → template-bootstrap",
+    );
+    expect(next({ ...at, phase: "template-bootstrap", steps: ready })).toBe("template #1");
+    expect(next({ ...at, phase: "workflows", steps: ready })).toBe("workflows #1");
+    expect(next({ ...at, phase: "transpile", steps: ready })).toBe("transpile #1");
+    // The transpiler's install and the scaffold's build too, where the machine has room.
+    expect(next({ ...at, phase: "migrate-script", steps: ready, pair: deco })).toBe("transpile #1");
+    const transpiled = { ...ready, transpile: [end(7, "done")] };
+    expect(next({ ...at, phase: "migrate-script", steps: transpiled, pair: deco })).toBe(
+      "scaffold #1",
+    );
+  });
+
+  it("nothing that reads the recording starts before it ended", () => {
+    const at = { phaseAtMs: min(6), running, room };
+    // Leaving the setup, for porting or the green build: it waits.
+    const d = runRoute(base({ ...at, phase: "transpile", steps: setupDone }));
+    expect(line(d)).toBe("wait step [golden]");
+    expect(d.reason).toContain("porting");
+    const script = { ...setupDone, scaffold: [end(11, "done")] };
+    expect(next({ ...at, phase: "migrate-script", steps: script, pair: deco })).toBe(
+      "wait step [golden]",
+    );
+    // A phase that reads it, set by hand while it runs, waits too.
+    for (const phase of ["porting", "build-green", "fix", "triage"])
+      expect(next({ ...at, phase, steps: setupDone }), phase).toBe("wait step [golden]");
+    // Ended: the setup goes on to porting.
+    const recorded = { ...setupDone, golden: [end(12, "done")] };
+    expect(next({ phaseAtMs: min(6), phase: "transpile", steps: recorded })).toBe(
+      "step phase → porting",
+    );
+    // An optimize run's baseline and an upgrade in place wait for it as well.
+    const ready = { ...planned, "target-repo": [end(7, "done")] };
+    for (const kind of ["optimize", "framework-upgrade"])
+      expect(next({ ...at, phase: "repo-setup", steps: ready, kind }), kind).toBe(
+        "wait step [golden]",
+      );
+  });
+
+  it("with no room for both, the install and the build wait for it, and say why", () => {
+    const at = { phaseAtMs: min(6), running, phase: "migrate-script", pair: deco };
+    const d = runRoute(base({ ...at, room: full, steps: planned }));
+    expect(line(d)).toBe("wait step [golden]");
+    expect(d.reason).toBe(
+      "transpile waits for production's recording to end: no room on this machine for both (0 slot(s), limited by memory)",
+    );
+    const transpiled = { ...planned, transpile: [end(7, "done")] };
+    expect(next({ ...at, room: full, steps: transpiled })).toBe("wait step [golden]");
+    // A capacity nobody read is no room either.
+    expect(next({ ...at, steps: planned })).toBe("wait step [golden]");
+    // The light steps do not ask: they only touch git and GitHub.
+    expect(next({ ...at, phase: "template-bootstrap", room: full, steps: planned })).toBe(
+      "template #1",
+    );
+    // A pair with no transpiler only records that: not heavy.
+    const none = { phaseAtMs: min(6), running, room: full, phase: "transpile", steps: planned };
+    expect(next(none)).toBe("transpile #1");
+    // Once it ended, nothing asks the machine.
+    const recorded = { ...planned, golden: [end(8, "done")] };
+    expect(next({ ...at, running: [], room: full, steps: recorded })).toBe("transpile #1");
+  });
+
+  it("a failure is tried again, then asked, as before; the setup goes on and leaving it waits on the answer", () => {
+    const at = { phaseAtMs: min(6), stepStarts: { golden: min(5) } };
+    const once = { ...planned, golden: [end(7, "failed", "boom")] };
+    expect(next({ ...at, phase: "template-bootstrap", steps: once })).toBe("golden #2");
+    const twice = { ...planned, golden: [end(7, "failed"), end(8, "failed", "boom again")] };
+    const d = runRoute(base({ ...at, phase: "template-bootstrap", steps: twice }));
+    expect(line(d)).toBe("park run: golden");
+    if (d.do === "park") expect(d.question.question).toContain("boom again");
+    // Parked in an earlier phase, it is the same question: never a second one.
+    const open = [q("q-g", "run: golden", 9)];
+    const later = { ...at, phaseAtMs: min(10), questions: open };
+    expect(next({ ...later, phase: "workflows", steps: twice })).toBe("workflows #1");
+    const all = { ...setupDone, golden: twice.golden };
+    expect(next({ ...later, phase: "transpile", steps: all })).toBe("wait answer [q-g]");
+    expect(
+      next({
+        ...later,
+        phase: "transpile",
+        steps: all,
+        questions: [q("q-g", "run: golden", 9, "retry")],
+      }),
+    ).toBe("golden #3");
+    // "stop" stops the run, wherever it is.
+    expect(
+      next({
+        ...later,
+        phase: "workflows",
+        steps: twice,
+        questions: [q("q-g", "run: golden", 9, "stop")],
+      }),
+    ).toBe("stop owner");
+  });
+
+  it("a hub killed under it starts it again; a run from before it, or one that recorded it, goes on as it did", () => {
+    // Its start is on record and no end, and this loop is not running it: it was killed with the hub.
+    const killed = { phaseAtMs: min(8), stepStarts: { golden: min(6) }, steps: planned };
+    const d = runRoute(base({ ...killed, phase: "workflows" }));
+    expect(line(d)).toBe("golden #1");
+    expect(d.reason).toContain("left no end");
+    // A run that left reconcile before there was a recording: no start, no end. It goes on without.
+    expect(next({ phase: "workflows", phaseAtMs: min(8), steps: planned })).toBe("workflows #1");
+    expect(next({ phase: "transpile", phaseAtMs: min(8), steps: setupDone })).toBe(
+      "step phase → porting",
+    );
+    // The old order: recorded in reconcile, before the phase moved. Nothing to wait for.
+    const old = { ...setupDone, golden: [end(5.5, "done")] };
+    expect(next({ phase: "transpile", phaseAtMs: min(8), steps: old })).toBe(
+      "step phase → porting",
+    );
+    // Kept: a recording `parity golden replace` put in place is what the step keeps, and counts as recorded.
+    const kept = { ...setupDone, golden: [{ ...end(6, "done"), said: "kept" }] };
+    expect(next({ phase: "transpile", phaseAtMs: min(8), steps: kept })).toBe(
+      "step phase → porting",
+    );
+  });
+
+  it("at the spending ceiling nothing new starts, the recording included", () => {
+    const ceiling = { question: "The run is at its spending ceiling.", why: "at the ceiling" };
+    expect(next({ phase: "reconcile", steps: planned, ceiling })).toBe("park run: budget.maxUsd");
+    expect(next({ phase: "template-bootstrap", steps: planned, running, ceiling })).toBe(
+      "park run: budget.maxUsd",
+    );
+  });
+});
+
 describe("porting and the green build", () => {
   type Port = RunState["porting"][number];
   const port = (id: string, at: number, end?: Port["end"], extra: Partial<Port> = {}): Port => ({

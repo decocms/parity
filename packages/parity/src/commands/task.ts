@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import chalk from "chalk";
+import { noReader } from "../hub/session-ask.ts";
 import { type TaskContext, appendTask, readTasks } from "../task/inbox.ts";
 import { wakeSession } from "../task/wake.ts";
 
@@ -30,6 +31,13 @@ export function taskAddCommand(text: string, opts: TaskOptions): number {
   }
   if (opts.comment && !opts.component) {
     console.error(chalk.red("--comment needs --component <name> (the card it is on)"));
+    return 1;
+  }
+  // In a run the hub drives, nothing reads a message to an ended session or to `orchestrator`: refused here
+  // rather than written into a file that only the plugin's hooks read (session-ask.ts).
+  const unread = opts.to ? noReader(dir, opts.to) : null;
+  if (unread) {
+    console.error(chalk.red(unread));
     return 1;
   }
   const { component, page, selector, side, viewport, screenshot } = opts;
