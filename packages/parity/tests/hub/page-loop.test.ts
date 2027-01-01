@@ -1294,6 +1294,30 @@ describe("the hub's own merge (#1078)", () => {
     ]);
   });
 
+  it("sends a PR that conflicts back to its writer, judges the new head, and asks nobody", async () => {
+    s = site({ ...hubMerges, queue: [card("C-1")] });
+    s.scores.splice(0, 1, 100);
+    const { m, merged } = merger();
+    let reads = 0;
+    const out = await loop({
+      merger: { ...m, read: async (r, n) => ({ ...(await m.read(r, n)), mergeable: ++reads > 1 }) },
+    });
+    const steps = ["build", "reviewer", "qa", "route-check", "merge"].map((x) => `${x} [C-1] r0 #1`);
+    expect(short(out.decisions)).toEqual([
+      "fixer [C-1] r0 #1",
+      ...steps,
+      "fixer [C-1] r0 #1",
+      ...steps,
+      "measure [] r0 #1",
+    ]);
+    expect(merged).toHaveLength(1);
+    expect(readQuestions(s.dir).filter((q) => q.step === "merge")).toEqual([]);
+    const stop = readJsonl<{ type: string; [k: string]: unknown }>(join(s.dir, "events.jsonl")).find(
+      (e) => e.type === "step-stop" && e.step === "merge",
+    );
+    expect(stop).toMatchObject({ outcome: "changes", reason: expect.stringMatching(/conflicts with trunk.*Merge origin\//) });
+  });
+
   it("asks a person, with the reason, when the head moved after the review", async () => {
     s = site({ ...hubMerges, queue: [card("C-1")] });
     const { m, merged } = merger("b".repeat(40));

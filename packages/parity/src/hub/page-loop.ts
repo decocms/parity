@@ -617,6 +617,11 @@ export async function runPageLoop(
       deps.merger,
     );
     if (r.status === "stopped") return;
+    if (r.status === "refused" && r.conflict) {
+      const reason = `${r.reason}, which moved meanwhile. Merge origin/${x.state.target?.branch ?? "<the base branch>"} into the PR's branch, keep both sides' work, and push`;
+      startStep(dir, { id, step: "merge", cards: d.cards, page: d.page, round: d.round });
+      return stopStep(dir, { id, step: "merge", page: d.page, outcome: "changes", reason });
+    }
     if (r.status !== "merged") return handOver(d, pr, r.reason);
     startStep(dir, { id, step: "merge", cards: d.cards, page: d.page, round: d.round, sha: r.sha });
     stopStep(dir, { id, step: "merge", page: d.page, outcome: "ok" });

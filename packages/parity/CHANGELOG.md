@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A card's PR that conflicts goes back to its writer, not to a person.** Two fixes beside each other touch the same
+  file, and the second asked somebody to resolve it. Now the fixer takes in what was merged and every gate judges again.
 * **A step that ended hours ago no longer reads "na fila".** The screens hold the newest 3000 events; in a long run the
   records of the first steps had left that window, and the overview listed the whole setup as still to come.
 * **A joined computer keeps being given ports as a migration goes on.** Every port measured into one folder, which went
