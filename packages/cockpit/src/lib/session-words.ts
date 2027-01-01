@@ -84,3 +84,38 @@ export const LEAD = {
     unknown: "—",
   } as Record<string, string>,
 };
+
+/** The part of a session these lines read; the list's entries have more. */
+export interface SessionFacts {
+  agent: string;
+  role: string;
+  state: string;
+  task: string;
+  ok?: boolean;
+  loop?: boolean;
+  page?: string;
+  component?: string;
+  round?: number;
+  startedAt: string;
+  stoppedAt?: string;
+}
+
+const span = (ms: number) => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} s`;
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+};
+
+/**
+ * How long it took and when, said apart: "terminou · 47 min" was the time since it ended, and read as how long it
+ * took (it took 20 s). A running one says for how long it has run; one that stopped without an end, when it began.
+ */
+export function whenLine(e: SessionFacts, now = Date.now()): string {
+  const start = Date.parse(e.startedAt);
+  const stop = e.stoppedAt ? Date.parse(e.stoppedAt) : Number.NaN;
+  if (e.state === "running") return `rodando há ${span(now - start)}`;
+  if (Number.isFinite(stop))
+    return `levou ${span(stop - start)} · ${e.ok === false ? "falhou" : "terminou"} há ${span(now - stop)}`;
+  return `começou há ${span(now - start)}`;
+}

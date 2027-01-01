@@ -239,6 +239,9 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
     for a task; its pane shows the step it is on and the setup steps with their state, in the overview's words
     (`setupSteps`), instead of a conversation (`reason: "loop"`). The screen opens on the agent running now, or
     else on the latest one, not on this entry.
+  - **Time, said apart.** A session's line says how long it took and when it ended ("levou 20 s · terminou há 47
+    min"; "rodando há 3 min" while it runs; "começou há …" when it never ended), never one bare number that reads
+    as either.
   - **Errors and refusals are told apart.** A tool result that is a "no" (a tool the agent's policy does not
     grant, a helper it may not call, another rule, an approval answered no) or a file that does not exist is
     tagged `refusal` (`refusalOf` in `src/hub/chat.ts`) and counted as "tentativas sem efeito", not as an
