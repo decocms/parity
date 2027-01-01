@@ -86,8 +86,16 @@ export function gapsOf(
 }
 const round = (n: number) => Math.round(n * 100) / 100;
 
-function crop(src: string, dst: string, r: BoxNode["rect"], dpr: number): string | null {
-  const png = PNG.sync.read(readFileSync(src));
+/** `frames`: decoded frames by path, for a caller cutting many boxes from one frame (a page decodes to tens of MB). */
+export function crop(
+  src: string,
+  dst: string,
+  r: BoxNode["rect"],
+  dpr: number,
+  frames?: Map<string, PNG>,
+): string | null {
+  const png = frames?.get(src) ?? PNG.sync.read(readFileSync(src));
+  frames?.set(src, png);
   const x = Math.round(r.x * dpr);
   const y = Math.round(r.y * dpr);
   const w = Math.round(r.width * dpr);

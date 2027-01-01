@@ -38,6 +38,7 @@ import {
   savePlan,
   withDeclared,
 } from "./plan.ts";
+import { recordRowCaptures } from "./row-captures.ts";
 
 /** What a redo would do, or did. */
 export interface PlanRedo {
@@ -66,6 +67,11 @@ export interface PlanRedo {
   /** Set when an agent works: the redo is shown and not written. */
   blocked?: string;
   written: boolean;
+  /**
+   * Written from the recording: each declared row's capture at every recorded viewport (`row-captures.ts`), rows
+   * given one, and viewports the recording could not place.
+   */
+  captures?: { written: number; skipped: number };
 }
 
 export type PlanRedoResult = PlanRedo | { unavailable: string };
@@ -262,6 +268,7 @@ export function redoPlan(
   const selectors = [
     ...new Set(previous.components.flatMap((c) => (c.selector ? [c.selector] : []))),
   ];
+  let used: LoadedRecording | null = null;
   const read = ():
     | {
         reading: DeclaredPageInput[];
@@ -279,6 +286,7 @@ export function redoPlan(
     }
     if (rec) {
       const r = declaredFromRecording(rec, previous.pages, selectors);
+      used = rec;
       if (r.pages.length) return { reading: r.pages, unread: r.unread, from: "recording" };
     }
     const c = captureDeclared(dir, previous);
@@ -310,6 +318,13 @@ export function redoPlan(
     savePlan(dir, done.plan);
     out = { ...done.redo, written: true };
   });
+  const rec = used as LoadedRecording | null;
+  if (out.written && out.from === "recording" && rec) {
+    const plan = loadPlan(dir);
+    const c = plan ? recordRowCaptures(dir, plan, rec, got.reading) : null;
+    if (c && !("unavailable" in c))
+      out.captures = { written: c.written.length, skipped: c.skipped.length };
+  }
   if (out.written)
     emitEvent(dir, "plan-redone", {
       by: o.by ?? "cli",
