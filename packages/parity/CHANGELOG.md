@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A card's PR that conflicts goes back to its writer, not to a person.** Two fixes beside each other touch the same
+  file, and the second asked somebody to resolve it. Now the fixer takes in what was merged and every gate judges again.
 * **A merged batch's branches are deleted in one push.** They went one by one, some 40 of them at two seconds each, and
   nothing else of the run moved meanwhile.
 * **A step that ended hours ago no longer reads "na fila".** The screens hold the newest 3000 events; in a long run the
