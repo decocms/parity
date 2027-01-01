@@ -274,7 +274,8 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
   (`cockpit/src/lib/usage-words.ts`, from `GET /api/cost?by=role`, the report "Custo e tempo" reads, so the two
   totals are the same number): the total, a floor when something has no price; what was paid apart, by key (the
   provider reported its cost); what is list price, for agents on a Claude account, said not to be a bill on a
-  subscription; machine time, or that it is unknown; who used the most; and each Claude account of the hub,
+  subscription; machine time, or that it is unknown; who used the most; the spending ceiling (below); and, signed in,
+  the organization's credential that runs its migrations, as the settings say it, else each Claude account of the hub,
   Anthropic's own reading with its age when the hub has one, else the hub's estimate, said to be one, and always as
   the whole account's use, not this migration's share. Everything below sits under a closed "Detalhes técnicos".
 - **Uso de LLM, technical** (`GET /api/usage`, `LLM_USAGE`, `summarizeUsage` in `src/llm/usage.ts`): the CLI's
@@ -630,6 +631,15 @@ that says what was spent and on what (by agent type). Answer it with a new ceili
 writes it to `budget.maxUsd` (a `run-ceiling-set` event) and goes on from where it stood. `stop` leaves it stopped
 until the ceiling is raised by hand. A ceiling below what was already spent is accepted and simply parks the run.
 Raised by hand meanwhile, the question is answered for you (`resumed`, by `run-ceiling`).
+
+**"Gasto e teto"**, on the overview and on Uso de LLM (web app only, `GET /api/ceiling`, read every 30 s because it
+parses the event log): what was spent against the ceiling, at list price ("pelo menos" when it is a floor), the
+agents running and the ones with no price said apart, at their maximum, **sem teto** when there is none. A log or a
+state that cannot be read is said so, never shown as zero or as no ceiling. Reading it applies no answer and closes
+no question. **"Mudar o teto"** is the admin's (`POST /api/ceiling {maxUsd}`, the admin token or an admin signed in):
+it takes what the question's answer takes, shows the old and the new value, and logs the same `run-ceiling-set` with
+`by`, who changed it. A value above what is spent closes the open question; one below is accepted, and the screen says
+the run will stop and ask. It does not start a paused run (Retomar does), and it does not remove the ceiling.
 
 Only the owner moves it: answering a question is owner-only for an agent, the dispatch policy refuses
 `parity state … maxUsd`, and `parity state` refuses any change of `budget.maxUsd` with `PARITY_AGENT` set. The
