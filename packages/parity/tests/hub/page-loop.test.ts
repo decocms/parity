@@ -189,6 +189,35 @@ describe("replay", () => {
   });
 });
 
+describe("what the gate compares with", () => {
+  const taken = () => s.called.filter((a) => a[0] === "gate" && a.includes("--update-baseline"));
+
+  it("is recorded by the hub from the candidate, before the page's first change", async () => {
+    s = site({ queue: [card("C-1", { route: LIGHT })] });
+    s.commands.baseline = [
+      () => {
+        expect(s.tasks).toEqual([]);
+        s.put("gate-baseline.json", { entries: { "/::mobile": {}, "/::desktop": {} } });
+        return { exit: 0 };
+      },
+    ];
+    await loop();
+    expect(taken()).toHaveLength(1);
+    expect(taken()[0]).toEqual(
+      expect.arrayContaining(["--cand", "https://cand.example.com", "--pages", "/"]),
+    );
+    expect(s.called.filter((a) => a[0] === "gate" && !taken().includes(a))).toHaveLength(1);
+  });
+
+  it("is taken again with a measurement: that is the page after what merged", async () => {
+    s = site();
+    s.scores.splice(0, 1, 100);
+    s.put("gate-baseline.json", { entries: { "/::mobile": {} } });
+    await loop();
+    expect(taken()).toHaveLength(1);
+  });
+});
+
 describe("a card whose defect is not there", () => {
   const NOTHING =
     'PARITY_RESULT: {"ok": true, "pr_url": null, "files_changed": [], "signal": "the link is client-side already"}';

@@ -129,6 +129,8 @@ export function site(state: object = {}, pages = ["/"]) {
       (args) => ({ exit: 0, out: JSON.stringify({ run: args[1], score: 98, top: [] }, null, 2) }),
     ],
     gate: [() => ({ exit: 0 })],
+    // `gate --update-baseline`: the hub's own, so a scripted gate is not used up by it.
+    baseline: [() => ({ exit: 0 })],
     heatmap: [() => ({ exit: 0 })],
     budget: [() => ({ exit: 0 })],
     build: [() => ({ exit: 0 })],
@@ -195,7 +197,11 @@ export function site(state: object = {}, pages = ["/"]) {
     },
     parity: async (args) => {
       called.push(args);
-      const name = commands[args[0] ?? ""] ? args[0] : args.slice(0, 2).join(" ");
+      const name = args.includes("--update-baseline")
+        ? "baseline"
+        : commands[args[0] ?? ""]
+          ? args[0]
+          : args.slice(0, 2).join(" ");
       const got = next(commands[name ?? ""] ?? [])(args);
       return { exit: got.exit, out: got.out ?? "{}" };
     },
