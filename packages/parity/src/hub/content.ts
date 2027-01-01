@@ -48,6 +48,7 @@ import { type Question, parkQuestion, readQuestions } from "../questions.ts";
 import { capabilitiesOff } from "../scope/capabilities.ts";
 import { inScope, resolveRoutesScope } from "../scope/routes.ts";
 import type { OrgTools } from "../server/hub-accounts.ts";
+import { writeComposedPages } from "./content-compose.ts";
 import { writeLiveDecofiles } from "./content-decofiles.ts";
 import { contractGate, contractView } from "./contract.ts";
 import { type ConventionsDeps, type ConventionsOptions, worktreeOf } from "./conventions.ts";
@@ -312,13 +313,13 @@ export async function runContent(
   const scope = routes.state === "valid" ? routes.scope : null;
   // A page of a later slice has no section in the target yet: its content is written after that slice is ported.
   const slices = slicesOf(readEvents(dir));
-  const pages = plan.pages.filter(
+  const ported = plan.pages.filter(
     (p) =>
       p.status !== "skipped" &&
-      p.status !== "done" &&
       !awaitsSlice(plan, slices, p) &&
       (!scope || inScope(normPath(p.path), scope)),
   );
+  const pages = ported.filter((p) => p.status !== "done");
   const sourceDir = live
     ? undefined
     : [state.source?.repo, plan.source.dir].find(
@@ -347,10 +348,13 @@ export async function runContent(
     });
   };
   if (fromLive) {
-    const out = await writeLiveDecofiles({
+    // With no section key decided before porting, the components are in the target under names of their own, and the
+    // capture's generic sections are not them. A closed page goes too: one of its sections may have been ported since.
+    const own = plan.components.length > 0 && !plan.components.some((c) => c.sectionKeys);
+    const out = await (own ? writeComposedPages : writeLiveDecofiles)({
       dir,
       state,
-      pages,
+      pages: own ? ported : pages,
       env: deps.env,
       ...(deps.run ? { run: deps.run } : {}),
       signal,

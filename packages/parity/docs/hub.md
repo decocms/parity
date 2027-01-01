@@ -1437,6 +1437,10 @@ page names that no row stands for, and that the target does not register, become
 maps keeps its own name (`sectionKeys: []`) and is an open item in `content-open.json`. Any other target or source is
 left as it was.
 
+When no row has `sectionKeys` (the live site's kind was not recorded, or is not VTEX IO), the components are in the
+target under their own names and the step composes the pages from them instead (`src/hub/content-compose.ts`, described
+in [migrate.md](migrate.md)).
+
 Porters run in parallel on this target too: each registers its key in `.deco/index.ts` and `src/sdk/deco/sections.ts`
 and runs `generate`, so any two touch the same three files. The hub lands both by code, keeping both sides' entries
 and making `.deco/schema.gen.json` again on the merged tree before the gates judge it (see "Two ports on one registry"

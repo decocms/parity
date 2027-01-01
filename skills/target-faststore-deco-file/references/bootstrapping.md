@@ -61,3 +61,9 @@ content) and the images it downloaded (`assets/content/`). Pages become
 content, which products a collection id holds — is listed in
 the run's open items (`parity state get content-open.json --json`) with the
 page and block it was seen on, never filled in.
+
+When the components were ported under their own names instead of those keys,
+the step composes each page from what the porters saved: in the plan's order,
+`.deco/blocks/<Section>-<page slug>.json`, else `<Section>.json`, else the
+section alone. It only adds what a page lacks, and replaces the template's
+sample page. Porters never write a `pages-*.json`.
