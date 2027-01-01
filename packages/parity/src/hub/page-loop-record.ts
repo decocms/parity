@@ -2,7 +2,7 @@
  * What a page loop writes down. `router-input.ts` is its reader, and the two have to agree: an ending the
  * reader does not understand is a step that runs for ever, or one that passes without having passed.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { brief } from "../agent-runtime/redact.mjs";
 import { proofGate } from "../commands/qa.ts";
@@ -253,6 +253,15 @@ export function saveRoutes(issues: string, text = ""): void {
   }
 }
 const routesFile = (issues: string) => join(dirname(issues), "routes.json");
+
+/**
+ * The round is triaged again on a newer measurement: what the older triage left would be filed as this one's, and the
+ * review that held its drafts would hold these, by id.
+ */
+export function dropTriage(issues: string): void {
+  const review = join(dirname(issues), "card-review.json");
+  for (const f of [issues, review, routesFile(issues)]) rmSync(f, { force: true });
+}
 
 /** The filed findings as cards of the queue. A finding already there is left alone; one that was done comes back as a new card. */
 export function addCards(

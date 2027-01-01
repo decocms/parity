@@ -59,6 +59,7 @@ import {
   closeAgent,
   closeLost,
   closeNotThere,
+  dropTriage,
   foundNothing,
   linkPr,
   resultOf,
@@ -406,6 +407,7 @@ export async function runPageLoop(
     if (d.agent === "triager") {
       setRound(dir, d.round);
       mkdirSync(dirname(issues), { recursive: true });
+      if (d.facts.startsOver) dropTriage(issues);
     }
     let measured: string | undefined;
     if (d.agent === "triager" || d.agent === "card-reviewer") {

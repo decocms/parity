@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -9,13 +10,13 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { routeCheckCommand } from "../../src/commands/route.ts";
 import { readJsonl } from "../../src/hub/data.ts";
 import { dispatch } from "../../src/hub/dispatch.ts";
 import { setGates } from "../../src/hub/page-loop-record.ts";
-import { planStep, promptFor } from "../../src/hub/page-loop-steps.ts";
+import { issuesFile, planStep, promptFor } from "../../src/hub/page-loop-steps.ts";
 import { type PageLoopDeps, github, nameOf, runPageLoop } from "../../src/hub/page-loop.ts";
 import { setGhRunner } from "../../src/hub/pr-state.ts";
 import { route } from "../../src/hub/router.ts";
@@ -779,6 +780,27 @@ describe("what an agent is told", () => {
     // The page's text cannot close its frame, and a long one does not fill the brief.
     expect(brief.match(/<\/untrusted-data nonce=[0-9a-f]/g)).toHaveLength(1);
     expect(brief.length).toBeLessThan(12_000);
+  });
+
+  it("a triage from before the measurement is done again, and its files hold nothing back", async () => {
+    s = site();
+    const at = { agent: "parity:triager", id: "old", page: "/", round: 0 };
+    s.put("events.jsonl", { ts: "2026-01-02T00:00:00.000Z", type: "agent-start", ...at });
+    appendFileSync(
+      join(s.dir, "events.jsonl"),
+      `\n${JSON.stringify({ ts: "2026-01-02T00:01:00.000Z", type: "agent-stop", ...at, ok: true })}\n`,
+    );
+    const old = dirname(relative(s.dir, issuesFile(s.dir, "/", 0)));
+    s.put(`${old}/card-review.json`, {
+      issues: [],
+      hold: [{ id: "shelf-order", reason: "already fixed" }],
+    });
+    s.github.find = async () => null;
+    const out = await loop();
+    expect(short(out.decisions).slice(0, 5)).toEqual([
+      ...["measure [] r0 #1", "triager [] r0 #1", "card-reviewer [] r0 #1"],
+      ...["file-findings [] r0 #1", "fixer [shelf-order] r0 #1"],
+    ]);
   });
 
   it("the triager is told the target platform the contract recorded, not the deco default", async () => {
