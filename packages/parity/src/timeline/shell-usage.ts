@@ -8,7 +8,8 @@
  * (`echo "…"`, `grep "parity probe"`) and a word after `--help` are not calls, and the parser already knows why.
  *
  * `values` are the call's arguments, kept to compare two calls ("the same target") inside the ledger reader.
- * Nothing here returns them to a report: no command text, URL or path leaves the ledger.
+ * Nothing here returns them to a report: no command text, URL or path leaves the ledger from this file (the hub's
+ * samples of a call, `tool-usage.ts`, are read from the ledger there, redacted).
  */
 import { programName, programWords } from "../hub/dispatch-policy.ts";
 import { type ShellCommand, type Word, parseShell } from "../hub/dispatch-shell.ts";
@@ -23,10 +24,19 @@ export type HandKind =
   | "git"
   | "grep";
 
-/** What the output of a call was for. `read-code` is work, not waste: the report keeps it apart. */
+/**
+ * What the output of a call was for. `read-code` is work, not waste: the report keeps it apart. A script of its own
+ * is split by what its code does: reading production (HTML, CSS, JS, images), measuring, or neither read
+ * (`measure-script`, the older key, kept for the reports that already carry it). A file written by the shell
+ * (`cat > src/x.tsx <<EOF`) is how an agent writes the target's code: `write-code`, not a script made by hand.
+ */
 export type Purpose =
   | "parity"
+  | "parity-help"
+  | "read-production"
+  | "measure"
   | "measure-script"
+  | "write-code"
   | "fetch-store"
   | "git-gh"
   | "build-test"
@@ -56,6 +66,8 @@ export interface ShellRead {
   targets: string[];
   /** Inline code and script operands, to tell whether a script was about a parity call's target. Never reported. */
   code: string[];
+  /** Files the shell itself writes (`cat > f`, `tee f`, `echo … > f`), outside scratch folders. */
+  writesFiles: string[];
 }
 
 const INTERPRETERS = new Set(["node", "bun", "deno", "tsx", "perl", "ruby"]);
@@ -127,6 +139,7 @@ function emptyRead(): ShellRead {
     purpose: "other",
     targets: [],
     code: [],
+    writesFiles: [],
   };
 }
 
@@ -157,6 +170,16 @@ function walk(commands: ShellCommand[], out: ShellRead, viaExec: boolean): void 
     if (name === "parity") {
       parity(args, c, out, viaExec);
       continue;
+    }
+    if (WRITERS.has(name)) {
+      const files = [
+        ...c.writes.map((w) => w.text),
+        ...(name === "tee" ? texts(args).filter((a) => !a.startsWith("-")) : []),
+      ];
+      out.writesFiles.push(...files.filter((f) => f && !SCRATCH.test(f)));
+      // `cat > /tmp/m.py <<EOF … EOF; python3 /tmp/m.py`: the script's text is this heredoc, read for what it does.
+      if (c.stdin && !c.stdin.dynamic && files.some((f) => SCRATCH.test(f)))
+        out.code.push(c.stdin.text);
     }
     hand(name, args, c, out);
   }
@@ -230,12 +253,33 @@ function hand(name: string, args: Word[], c: ShellCommand, out: ShellRead): void
   for (const r of c.reads) if (!r.dynamic) out.targets.push(`file:${r.text}`);
 }
 
+/** Programs that write a file the shell names: an agent writing a file, never a script of its own. */
+const WRITERS = new Set(["cat", "tee", "echo", "printf"]);
+/** Scratch folders: a file written there is a throwaway (often the script run next), not the target's code. */
+const SCRATCH = /^(\/tmp\/|\/dev\/|\/var\/folders\/|\$TMPDIR|\.\.?\/tmp\/)/;
+/**
+ * Code that reads production: it fetches, or parses HTML or CSS, or names a page's files. Matched in the script's
+ * own text, so a script that reads a saved copy of production's HTML counts as reading it, which it is.
+ */
+const READS_PRODUCTION =
+  /https?:\/\/|\brequests\.|urllib|\bfetch\(|axios|beautifulsoup|\bbs4\b|html\.parser|lxml|cheerio|cssutils|tinycss|stylesheet|<link|srcset|\.css\b|\.html?\b|innerhtml|outerhtml|queryselector|\.js['"]/i;
+/** Code that measures: boxes, computed styles, image sizes, pixels, timings. */
+const MEASURES =
+  /getboundingclientrect|getcomputedstyle|offset(width|height)|client(width|height)|naturalwidth|\bpil\b|image\.open|imagesize|screenshot|pixelmatch|performance\.|\.metrics\(|boundingbox|bounding_box/i;
+
 function purposeOf(r: ShellRead): Purpose {
-  // A `--help` read is parity's text too: in the output split it is parity's share, though it is no use.
-  if (r.parity.length) return "parity";
-  if (r.hand.some((k) => k === "browser-script" || k === "own-parser" || k === "script-file"))
+  // A `--help` read is a read of the manual, not a use of the command: its own share of the output.
+  if (r.parity.some((p) => !p.help)) return "parity";
+  if (r.parity.length) return "parity-help";
+  if (r.hand.some((k) => k === "browser-script" || k === "own-parser" || k === "script-file")) {
+    const code = r.code.join("\n");
+    if (READS_PRODUCTION.test(code)) return "read-production";
+    if (MEASURES.test(code) || r.hand.includes("browser-script")) return "measure";
     return "measure-script";
+  }
   if (r.hand.includes("fetch")) return "fetch-store";
+  // `cat > src/Footer.tsx <<EOF`: the agent writing the target's code. Before the readers: `cat` is one of them.
+  if (r.writesFiles.length) return "write-code";
   if (r.hand.includes("gh") || r.hand.includes("git")) return "git-gh";
   if (r.programs.some((p) => BUILDERS.has(p))) return "build-test";
   if (r.programs.some((p) => READERS.has(p))) return "read-code";

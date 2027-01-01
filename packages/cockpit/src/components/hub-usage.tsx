@@ -11,6 +11,7 @@ import { type RoleCost, accountLines, orgAccountLines, usageLead } from "../lib/
 import { agentName } from "./agent-avatar.tsx";
 import { CeilingNow } from "./hub-ceiling.tsx";
 import { UsageScreen } from "./hub-dashboard.tsx";
+import { ToolsPanel } from "./hub-tools.tsx";
 import { Section, Skeleton } from "./hub-parts.tsx";
 
 async function loadRoleCost(): Promise<RoleCost | null> {
@@ -113,7 +114,7 @@ export function UsageHome({
         <summary className="cursor-pointer px-4 py-3 text-sm font-medium">
           Detalhes técnicos: arquivos, tabela de preços, por função e por rodada
         </summary>
-        <UsageScreen usage={usage} agents={agents} />
+        <UsageScreen usage={usage} agents={agents} tools={<ToolsPanel />} />
       </details>
     </div>
   );
