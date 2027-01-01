@@ -2,7 +2,7 @@
  * The hub's doors for workers on other machines (#1071, `hub/joined-workers.ts`):
  *
  *   POST /m/<migration>/api/worker/join     what it has          -> { worker, leaseMs }
- *   POST /m/<migration>/api/worker/poll     { worker, waitMs, room } -> a task (bytes) | 204 | { leave } | 410
+ *   POST /m/<migration>/api/worker/poll     { worker, waitMs, room } -> a task (bytes) | 204 | { full } | { leave } | 410
  *   POST /m/<migration>/api/worker/renew    { worker, lease }    -> 200 | 410 (the lease ended: stop)
  *   POST /m/<migration>/api/worker/deliver  { worker, lease, output } -> 200 | 409 (a late answer: refused)
  *   POST /m/<migration>/api/worker/leave    { worker }           -> 200
@@ -15,14 +15,15 @@
  * token behind it as it does for a container.
  */
 import { type IncomingMessage, type ServerResponse, request } from "node:http";
+import type { CapacityInputs } from "../commands/capacity.ts";
 import {
   DELIVER_BODY,
   JOIN_BODY,
   type JoinBoard,
   type JoinCaps,
   SMALL_BODY,
-  type WorkerRoom,
 } from "../hub/joined-workers.ts";
+import { MAX_AGENTS } from "../hub/machines.ts";
 import type { TaskOutput } from "../hub/worker-task.ts";
 import { getPackageVersion } from "../util/version.ts";
 import type { Machine } from "./hub-accounts.ts";
@@ -55,20 +56,19 @@ const num = (v: unknown, max: number) =>
   typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= max ? v : undefined;
 const id = (v: unknown) => (typeof v === "string" && /^[0-9a-f]{12,32}$/.test(v) ? v : undefined);
 
-/** A worker's own capacity; undefined when it did not say how many more tasks fit, which is never "plenty". */
-export function roomOf(v: unknown): WorkerRoom | undefined {
-  const r = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
-  const slots = num(r.slots, 1024);
-  if (slots === undefined) return undefined;
+/** What a worker measured of its machine. A number that is none is `null`, unreadable, which is never room. */
+export function roomOf(v: unknown): CapacityInputs | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const r = v as Record<string, unknown>;
+  const gb = (x: unknown) => num(x, 1 << 24) ?? null;
   return {
-    slots: Math.floor(slots),
-    limitedBy:
-      typeof r.limitedBy === "string" && /^[a-z]{1,20}$/.test(r.limitedBy)
-        ? r.limitedBy
-        : undefined,
-    availableGB: num(r.availableGB, 1 << 16),
-    load1: num(r.load1, 1 << 16),
-    freeDiskGB: num(r.freeDiskGB, 1 << 24),
+    cores: num(r.cores, 4096) || null,
+    load1: num(r.load1, 1 << 16) ?? null,
+    availableGB: gb(r.availableGB),
+    swapUsedGB: gb(r.swapUsedGB),
+    swapTotalGB: gb(r.swapTotalGB),
+    freeDiskGB: gb(r.freeDiskGB),
+    totalGB: gb(r.totalGB),
   };
 }
 
@@ -82,14 +82,14 @@ export function capsOf(b: Record<string, unknown>): JoinCaps | string {
     !roles.every((r) => typeof r === "string" && /^[a-z][\w-]{0,39}$/.test(r))
   )
     return "roles: up to 40 role names (fixer, porter, command…)";
-  const parallel = num(b.parallel, 16);
+  const parallel = num(b.parallel, MAX_AGENTS);
   return {
     name,
     memoryGB: num(b.memoryGB, 1 << 16),
     cpus: num(b.cpus, 4096),
     browser: b.browser === true,
     roles: roles as string[],
-    parallel: parallel && Number.isInteger(parallel) && parallel >= 1 ? parallel : 1,
+    parallel: parallel && Number.isInteger(parallel) ? parallel : undefined,
     version: typeof b.version === "string" ? b.version.slice(0, 40) : undefined,
     ownAccount: b.ownAccount === true,
     room: roomOf(b.room),
@@ -184,7 +184,7 @@ export function workerDoor(o: WorkerDoorOptions) {
       if (!got) return void res.writeHead(204, { "cache-control": "no-store" }).end();
       if ("gone" in got)
         return sendJson(res, 410, { gone: true, error: "this worker is not joined: join again" });
-      if ("leave" in got) return sendJson(res, 200, { leave: true });
+      if ("leave" in got || "full" in got) return sendJson(res, 200, got);
       const { offer } = got;
       return void res
         .writeHead(200, {

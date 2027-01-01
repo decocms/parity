@@ -838,14 +838,15 @@ export async function bindWorker(o: LocalWorkerOptions): Promise<Worker> {
   // Workers on other machines take what they can beside it (#1071); with none joined it is the hub's own alone.
   // Imported here: that module builds on this one.
   const { joinedWorker } = await import("./joined-workers.ts");
-  const { capacityParams, machineCapacity } = await import("./milestones.ts");
+  const { machineCapacity } = await import("./milestones.ts");
+  const { hubLimits } = await import("./machines.ts");
   const room = () => {
     const max = readJson<{ budget?: { maxParallel?: number } }>(
       join(resolve(o.dir), "migration.json"),
     )?.budget?.maxParallel;
     const c = machineCapacity(o.dir, max);
     // A machine that could not be read is not one with room, as for the loops.
-    return { slots: capacityExitCode(c) === 0 ? c.slots : 0, max: capacityParams(max).maxParallel };
+    return { slots: capacityExitCode(c) === 0 ? c.slots : 0, max: hubLimits(o.dir, max).max };
   };
   return joinedWorker({ ...o, own, room });
 }

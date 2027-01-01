@@ -1,18 +1,15 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { decideCapacity } from "../../src/commands/capacity.ts";
+import type { CapacityInputs } from "../../src/commands/capacity.ts";
 import { emitEvent } from "../../src/events.ts";
 import type { DispatchInput, DispatchResult } from "../../src/hub/dispatch.ts";
 
-/** A machine with room for `slots` more agents, or full. The real formula, on made-up readings. */
-export const report = (slots: number) => {
-  const r = decideCapacity({
-    ...{ cores: 64, load1: 0, availableGB: slots ? 64 : 1 },
-    ...{ swapUsedGB: 0, swapTotalGB: 0, freeDiskGB: 500 },
-  });
-  return { ...r, slots: Math.min(r.slots, slots) };
-};
+/** What a machine reads that has memory for `slots` more agents (2 GB are its reserve, 1.5 GB each), and the rest to spare. */
+export const reading = (slots: number): CapacityInputs => ({
+  ...{ cores: 64, load1: 0, availableGB: 2 + 1.5 * slots, totalGB: 64 },
+  ...{ swapUsedGB: 0, swapTotalGB: 0, freeDiskGB: 500 },
+});
 
 /** One line per porter that ran, on whichever machine: where, which component, from when to when. */
 export interface Ran {

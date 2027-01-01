@@ -275,7 +275,7 @@ describe("the second computer, when the way to the hub goes away", () => {
     });
     const here = (b: typeof first.board) => b.view(s.dir).workers.length === 1;
     expect(await waitFor(() => here(first.board), 20_000)).toBe(true);
-    expect(first.board.view(s.dir).workers[0]?.room).toMatchObject({ slots: 2 });
+    expect(first.board.view(s.dir).workers[0]).toMatchObject({ slots: 2 });
     await first.stop();
     const second = await start();
     expect(await waitFor(() => here(second.board), 30_000)).toBe(true);

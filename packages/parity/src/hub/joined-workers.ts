@@ -25,6 +25,7 @@ import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { DEFAULT_WINDOW_MS } from "../agent-runtime/token-pool.mjs";
+import { type CapacityInputs, capacityExitCode, decideCapacity } from "../commands/capacity.ts";
 import { emitEvent } from "../events.ts";
 import { CLAIM_RENEW_MS, CLAIM_TTL_MS } from "../migrate/plan.ts";
 import { TASK, openSpan, spanLine } from "../timeline/spans.ts";
@@ -37,7 +38,14 @@ import {
 } from "./container-worker.ts";
 import { git, pushableTo, targetBranch } from "./dispatch-git.ts";
 import { loadAgent } from "./dispatch.ts";
-import type { Elsewhere } from "./machines.ts";
+import {
+  type Elsewhere,
+  type MachineState,
+  agentsOnHub,
+  countOnHub,
+  limitsOf,
+  machineState,
+} from "./machines.ts";
 import { type Relay, startRelay } from "./model-relay.ts";
 import { COMMITS_CAP, GIVEN_CAP, type TaskOutput, piecesOf, takeBack } from "./worker-task.ts";
 import {
@@ -59,26 +67,16 @@ export interface JoinCaps {
   browser: boolean;
   /** The roles it takes (`fixer`, `command`…); empty = any its machine credential allows. */
   roles: string[];
-  /** Tasks at once. */
-  parallel: number;
+  /** Tasks at once, when whoever started it said (`--parallel`). */
+  parallel?: number;
   version?: string;
   /**
    * It runs agents on the login of its own machine (`--own-account`). The hub receives that it does, and nothing of
    * the login: it stays on the worker. Kept only where `join` says it may be.
    */
   ownAccount?: boolean;
-  /** What it can take now; sent again with every poll. Absent: its `parallel` is all that is known. */
-  room?: WorkerRoom;
-}
-
-/** A worker's own `parity capacity`, as it last measured it. */
-export interface WorkerRoom {
-  /** How many more tasks may start there now. */
-  slots: number;
-  limitedBy?: string;
-  availableGB?: number;
-  load1?: number;
-  freeDiskGB?: number;
+  /** What it measured, sent again with every poll: the hub judges it, by that machine's mode. Absent = unknown. */
+  room?: CapacityInputs;
 }
 
 /** A task a worker took, as the screen shows it. */
@@ -90,14 +88,22 @@ interface HeldView {
   since: string;
 }
 
-export interface JoinedView {
+export interface JoinedView extends Partial<MachineState> {
   id: string;
+  /** Its machine credential's id: what the Máquinas screen sets a mode for. */
+  machine: string;
   name: string;
   memoryGB?: number;
   cpus?: number;
   browser: boolean;
   roles: string[];
+  /** Tasks at once, by its mode and its maximum. */
   parallel: number;
+  /** Tasks it runs now, for every migration it joined. */
+  running: number;
+  /** It missed its calls: its last reading is old, and nobody counts it. */
+  silent?: true;
+  limits: MachineState["limits"];
   joinedAt: string;
   seenAt: string;
   leaving: "after" | "now" | null;
@@ -106,10 +112,16 @@ export interface JoinedView {
   /** Its own account hit its usage limit: no agent task goes to it until then. */
   limitedUntil?: string;
   tasks: HeldView[];
-  /** Its own capacity as it last said it. */
-  room?: WorkerRoom;
   /** It takes no agent: the hub's credential cannot be lent, and it brought no account of its own. */
   commandsOnly?: true;
+}
+
+/** A computer that stopped answering and was given up on: said until it joins again, never counted. */
+export interface LostView {
+  machine: string;
+  name: string;
+  silent: true;
+  seenAt: string;
 }
 
 interface Joined {
@@ -122,8 +134,8 @@ interface Joined {
   leaving: "after" | "now" | null;
   /** Its own account is out until then (ms): it takes commands, and agent tasks through the relay, meanwhile. */
   restUntil?: number;
-  /** What it last said of its capacity, and how many tasks it took since: those are not in that reading. */
-  room?: WorkerRoom;
+  /** What it last measured, and how many tasks it took since: those are not in that reading. */
+  room?: CapacityInputs;
   takenSince: number;
   /** A poll of it is open: it would take a task at once. */
   polling: number;
@@ -160,7 +172,9 @@ interface Offer {
 /** Why a task waits for a joined worker: every one is busy, or the free ones lack a browser, the role or the account. */
 export type HeldBy = "busy" | "no-browser" | "no-role" | "no-account";
 
+/** `full`: it has no room for one more; it measures again and asks again. */
 export type PollAnswer =
+  | { full: true }
   | { offer: { lease: string; task: string; leaseMs: number; body: Buffer } }
   | { leave: true }
   | { gone: true }
@@ -183,7 +197,7 @@ export interface JoinBoard {
     worker: string,
     waitMs: number,
     signal?: AbortSignal,
-    room?: WorkerRoom,
+    room?: CapacityInputs,
   ): Promise<PollAnswer>;
   renew(machine: string, worker: string, lease: string): "ok" | "gone";
   /** `dir`: the migration the answer came for, where a refused one is said. */
@@ -199,6 +213,8 @@ export interface JoinBoard {
   remove(dir: string, worker: string, when: "after" | "now"): boolean;
   /** `own`: what the hub's own worker runs beside them. */
   view(dir: string): { workers: JoinedView[]; queued: number; own: HeldView[] };
+  /** The computers that serve one migration, or any: each once, with the ones that stopped answering. */
+  machines(dir?: string): Array<JoinedView | LostView>;
   /** Where a relay call of a live lease goes, or null. */
   relayOf(lease: string): string | null;
   setRelay(lease: string, url: string): void;
@@ -221,8 +237,6 @@ export interface JoinBoard {
   reserve(dir: string, needs: Offer["needs"]): () => void;
   /** A task the hub's own worker runs. Returns its release. */
   onHub(dir: string, t: WorkerTask): () => void;
-  /** How many agents the hub's own worker runs. */
-  agentsOnHub(dir: string): number;
   /** Agents given a computer, and what the joined ones run at once together; null when none is joined. */
   load(dir: string): { ceiling: number; placed: Elsewhere["placed"] } | null;
   /** Whether the hub's credential can be lent through the relay: said by the loop's worker, for the screen. */
@@ -242,7 +256,6 @@ export const DELIVER_BODY = 3 * GIVEN_CAP + Math.ceil((COMMITS_CAP * 4) / 3) + (
 /** The longest a poll is held open: under the usual 30 s or 60 s a proxy in between allows an idle answer. */
 export const POLL_WAIT_MAX_MS = 25_000;
 const MAX_WORKERS_PER_DIR = 32;
-const MAX_PARALLEL = 16;
 /** A reset further out than this is not believed: a week and a day, as the account pool caps one. */
 const MAX_REST_MS = 8 * 24 * 3_600_000;
 
@@ -255,6 +268,7 @@ export const OWN_ACCOUNT_REFUSED =
   "this migration belongs to an organization, and a computer's own subscription login never serves an organization's work unless the hub's operator allowed it for that one (--subscription-org): this worker takes commands here, and agents only through the hub's relay";
 
 const now = () => Date.now();
+const SILENT = "it stopped answering";
 
 export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
   const leaseMs = o.leaseMs ?? CLAIM_TTL_MS;
@@ -265,20 +279,37 @@ export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
   const reserved = new Set<Pick<Offer, "dir" | "needs">>();
   const own = new Set<{ dir: string; view: HeldView }>();
   const unlendable = new Set<string>();
+  const lost = new Map<string, LostView & { dir: string }>();
 
-  /** How many more tasks it takes now: under its `--parallel`, and under what it last measured. */
-  const spare = (w: Joined) =>
-    w.leaving
-      ? 0
-      : Math.max(
-          0,
-          Math.min(
-            w.caps.parallel - w.held.size,
-            w.room ? w.room.slots - w.takenSince : Number.POSITIVE_INFINITY,
-          ),
-        );
-  /** An idle one takes a task whatever it measured, as an idle hub does: nothing of ours would end and free it. */
-  const takes = (w: Joined) => spare(w) > 0 || (!w.held.size && !w.leaving);
+  /** One computer may have joined two migrations: it is still one. */
+  const same = (a: Joined, b: Joined) => a.machine === b.machine && a.caps.name === b.caps.name;
+  const running = (w: Joined) =>
+    [...workers.values()].reduce((n, x) => n + (same(x, w) ? x.held.size : 0), 0);
+  const limits = (w: Joined) =>
+    limitsOf(
+      w.machine,
+      { cores: w.room?.cores ?? w.caps.cpus, totalGB: w.room?.totalGB ?? w.caps.memoryGB },
+      w.caps.parallel,
+    );
+  /** It missed its calls (a poll is held well under this, a task renews every quarter of it): it may be gone. */
+  const quiet = (w: Joined) => !w.polling && now() - w.seenAt > leaseMs / 2;
+  const fitsNow = (w: Joined) => (w.room ? decideCapacity(w.room, limits(w).params) : null);
+  /** How many more tasks it takes now: under its ceiling, and under what it last measured. Not read is not room. */
+  const spare = (w: Joined) => {
+    const c = fitsNow(w);
+    if (w.leaving || quiet(w) || !c || capacityExitCode(c) !== 0) return 0;
+    return Math.max(0, Math.min(limits(w).max - running(w), c.slots - w.takenSince));
+  };
+  /**
+   * An idle one takes a task whatever it measured, as an idle hub does: nothing of ours would end and free it. Not one
+   * a person works on: there the new work waits for the room to come back (a reading that is missing holds it at one).
+   */
+  const takes = (w: Joined) =>
+    spare(w) > 0 ||
+    (!running(w) &&
+      !w.leaving &&
+      !quiet(w) &&
+      (limits(w).mode === "dedicated" || (fitsNow(w)?.slots ?? 0) > 0));
   /** One with more room that could take it instead. A full one leaves it to any with room, polling now or about to. */
   const better = (w: Joined, needs: Offer["needs"]) =>
     [...workers.values()].some(
@@ -328,6 +359,15 @@ export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
   const gone = (w: Joined, why: string) => {
     for (const off of [...w.held.values()]) end(off, { status: "lost", reason: why });
     workers.delete(w.id);
+    if (why === SILENT) {
+      const key = `${w.dir}\0${w.machine}\0${w.caps.name}`;
+      lost.delete(key);
+      if (lost.size >= 100) lost.delete(lost.keys().next().value as string);
+      lost.set(key, {
+        ...{ dir: w.dir, machine: w.machine, name: w.caps.name },
+        ...{ silent: true as const, seenAt: new Date(w.seenAt).toISOString() },
+      });
+    }
     for (const f of w.wake) f();
     emitEvent(w.dir, "worker-left", { worker: labelOf(w), why });
     orphans();
@@ -348,11 +388,36 @@ export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
             reason: `the worker ${labelOf(off.holder)} stopped answering`,
           });
       for (const w of [...workers.values()])
-        if (t - w.seenAt > leaseMs && !w.held.size) gone(w, "it stopped answering");
+        if (t - w.seenAt > leaseMs && !w.held.size) gone(w, SILENT);
     },
     Math.max(50, Math.min(5_000, leaseMs / 4)),
   );
   sweep.unref();
+
+  const viewed = (w: Joined): JoinedView => {
+    const iso = (t: number) => new Date(t).toISOString();
+    const l = limits(w);
+    return {
+      id: w.id,
+      machine: w.machine,
+      name: w.caps.name,
+      memoryGB: w.caps.memoryGB,
+      cpus: w.caps.cpus,
+      browser: w.caps.browser,
+      roles: w.caps.roles,
+      ...(w.room ? { ...machineState(l, w.room), slots: spare(w) } : { limits: l }),
+      parallel: l.max,
+      running: running(w),
+      ...(quiet(w) ? { silent: true as const } : {}),
+      joinedAt: iso(w.joinedAt),
+      seenAt: iso(w.seenAt),
+      leaving: w.leaving,
+      account: w.caps.ownAccount ? ("own" as const) : ("hub" as const),
+      ...((w.restUntil ?? 0) > now() ? { limitedUntil: iso(w.restUntil as number) } : {}),
+      tasks: [...w.held.values()].map((off) => heldView(off.task, off.takenAt ?? now())),
+      ...(unlendable.has(w.dir) && !w.caps.ownAccount ? { commandsOnly: true as const } : {}),
+    };
+  };
 
   /** What a poll is answered: a task it can take, or nothing once its wait is over. */
   const next = async (
@@ -370,7 +435,8 @@ export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
         gone(w, `removed (${w.leaving})`);
         return { leave: true };
       }
-      if (w.held.size < w.caps.parallel && takes(w)) {
+      if (!takes(w)) return { full: true };
+      if (running(w) < limits(w).max) {
         const off = offers.find(
           (x) => !x.holder && x.dir === w.dir && fits(w, x.needs) && !better(w, x.needs),
         );
@@ -429,7 +495,6 @@ export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
         caps: {
           ...caps,
           roles,
-          parallel: Math.max(1, Math.min(MAX_PARALLEL, caps.parallel)),
           ownAccount: own,
         },
         joinedAt: now(),
@@ -442,6 +507,8 @@ export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
         wake: new Set(),
       };
       workers.set(w.id, w);
+      for (const [k, x] of lost)
+        if (x.machine === w.machine && x.name === caps.name) lost.delete(k);
       emitEvent(d, "worker-joined", {
         worker: labelOf(w),
         name: caps.name,
@@ -449,7 +516,7 @@ export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
         cpus: caps.cpus,
         browser: caps.browser,
         roles,
-        parallel: w.caps.parallel,
+        parallel: limits(w).max,
         account: own ? "own" : "hub",
         ...(caps.ownAccount && !own ? { ownAccountRefused: OWN_ACCOUNT_REFUSED } : {}),
       });
@@ -544,30 +611,24 @@ export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
 
     view(dir) {
       const d = resolve(dir);
-      const iso = (t: number) => new Date(t).toISOString();
       return {
-        workers: [...workers.values()]
-          .filter((w) => w.dir === d)
-          .map((w) => ({
-            id: w.id,
-            name: w.caps.name,
-            memoryGB: w.caps.memoryGB,
-            cpus: w.caps.cpus,
-            browser: w.caps.browser,
-            roles: w.caps.roles,
-            parallel: w.caps.parallel,
-            joinedAt: iso(w.joinedAt),
-            seenAt: iso(w.seenAt),
-            leaving: w.leaving,
-            account: w.caps.ownAccount ? ("own" as const) : ("hub" as const),
-            ...((w.restUntil ?? 0) > now() ? { limitedUntil: iso(w.restUntil as number) } : {}),
-            tasks: [...w.held.values()].map((off) => heldView(off.task, off.takenAt ?? now())),
-            ...(w.room ? { room: { ...w.room, slots: spare(w) } } : {}),
-            ...(unlendable.has(d) && !w.caps.ownAccount ? { commandsOnly: true as const } : {}),
-          })),
+        workers: [...workers.values()].filter((w) => w.dir === d).map(viewed),
         queued: offers.filter((x) => x.dir === d).length,
         own: [...own].filter((x) => x.dir === d).map((x) => x.view),
       };
+    },
+
+    machines(dirIn) {
+      const dir = dirIn && resolve(dirIn);
+      const each: Joined[] = [];
+      for (const w of workers.values())
+        if ((!dir || w.dir === dir) && !each.some((x) => same(x, w))) each.push(w);
+      const gone = [...lost.values()].filter(
+        (x) =>
+          (!dir || x.dir === dir) &&
+          !each.some((w) => w.machine === x.machine && w.caps.name === x.name),
+      );
+      return [...each.map(viewed), ...gone.map(({ dir: _, ...x }) => x)];
     },
 
     rest(worker, resetAt) {
@@ -596,7 +657,7 @@ export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
     heldBy(dir, needs) {
       const d = resolve(dir);
       const free = [...workers.values()].filter(
-        (w) => w.dir === d && !w.leaving && w.held.size < w.caps.parallel && takes(w),
+        (w) => w.dir === d && !w.leaving && running(w) < limits(w).max && takes(w),
       );
       if (free.some((w) => fits(w, needs))) return undefined;
       if (!free.length) return "busy";
@@ -640,12 +701,10 @@ export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
     onHub(dir, t) {
       const r = { dir: resolve(dir), view: heldView(t, now()) };
       own.add(r);
-      return () => void own.delete(r);
-    },
-
-    agentsOnHub(dirIn) {
-      const dir = resolve(dirIn);
-      return [...own].filter((x) => x.dir === dir && x.view.role !== "command").length;
+      if (r.view.role !== "command") countOnHub(r.dir, 1);
+      return () => {
+        if (own.delete(r) && r.view.role !== "command") countOnHub(r.dir, -1);
+      };
     },
 
     load(dirIn) {
@@ -654,9 +713,9 @@ export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
       if (!here.length) return null;
       const agents = (xs: Array<{ role: string }>) => xs.filter((x) => x.role !== "command").length;
       return {
-        ceiling: here.reduce((n, w) => n + (w.leaving ? w.held.size : w.caps.parallel), 0),
+        ceiling: here.reduce((n, w) => n + (w.leaving ? w.held.size : limits(w).max), 0),
         placed: {
-          hub: board.agentsOnHub(dir),
+          hub: agentsOnHub(dir),
           joined:
             agents(here.flatMap((w) => [...w.held.values()].map((x) => x.needs))) +
             agents([...offers, ...reserved].filter((x) => x.dir === dir).map((x) => x.needs)),
@@ -805,7 +864,7 @@ export interface JoinedWorkerOptions
   beatMs?: number;
   pollMs?: number;
   /**
-   * The hub's own machine, now: how many more agents fit, and how many it runs at once (`budget.maxParallel`). Absent:
+   * The hub's own machine, now: how many more agents fit, and how many it runs at once (`hubLimits`). Absent:
    * it is never preferred to a joined one.
    */
   room?: () => { slots: number; max: number };
@@ -1013,7 +1072,7 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
   function spareHere(agent: boolean): number {
     if (!o.room) return 0;
     const { slots, max } = o.room();
-    return Math.max(0, agent ? Math.min(slots, max - board.agentsOnHub(dir)) : slots);
+    return Math.max(0, agent ? Math.min(slots, max - agentsOnHub(dir)) : slots);
   }
   const here = async (t: WorkerTask, lease: TaskLease) => {
     const release = board.onHub(dir, t);
@@ -1068,7 +1127,7 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
         }
         // Admitted for a joined computer's room and back here (it left, or the brief cannot go): the hub's own ceiling
         // and capacity still hold, and the first one never waits, or it would for ever.
-        if (agent && o.room && board.agentsOnHub(dir) > 0 && spareHere(true) < 1) {
+        if (agent && o.room && agentsOnHub(dir) > 0 && spareHere(true) < 1) {
           if (lease.signal.aborted)
             return { status: "aborted", reason: "stopped while it waited for room on the hub" };
           lease.beat();

@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { fitChip, headerMachine, machineChips } from "../../../cockpit/src/lib/machine.ts";
-import { type CapacityInputs, decideCapacity } from "../../src/commands/capacity.ts";
-import { capacityParams } from "../../src/hub/milestones.ts";
+import { type CapacityInputs, decideCapacity, defaultParams } from "../../src/commands/capacity.ts";
 
 /** The view the hub serves, built with the real `decideCapacity` so a chip and the command cannot drift. */
 const view = (over: Partial<CapacityInputs> = {}) => {
-  const params = capacityParams();
+  const params = defaultParams();
   const inputs: CapacityInputs = { cores: 10, load1: 2, availableGB: 12, swapUsedGB: 0, swapTotalGB: 8, freeDiskGB: 80, ...over };
   const c = decideCapacity(inputs, params);
   return {

@@ -39,6 +39,7 @@ import {
   remoteMigration,
 } from "./hub-migration.ts";
 import { capacityView, machineCapacity } from "../hub/milestones.ts";
+import { agentsOnHub, setMachineRules } from "../hub/machines.ts";
 import { askDrift, driftView, liveOnly, runDriftNow } from "../hub/drift-now.ts";
 import { leaseHolder } from "../hub/run-router-input.ts";
 import { askedScenarios, candidateCommit, inlineImages, measureArgs, measureNow, measureRefusal, measureView, pagesOf, readingRun } from "../hub/measure-now.ts";
@@ -266,12 +267,14 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   // Flag > env > settings file: what the process was given is read-only on the settings page.
   const given: Given = {};
   for (const k of SETTING_KEYS) {
+    if (k === "machineModes") continue; // Only the Máquinas screen sets it.
     const v = opts[k]?.trim();
     if (v) given[k] = { value: v, source: opts.settingsGiven?.[k] ?? "flag" };
   }
   const settings = createSettings({ file: opts.settingsFile, given });
   // Mutable: rotated from the settings page, and every check below must see the new one at once.
   let token = settings.get("token");
+  setMachineRules(settings.get("machineModes"));
   // The cockpit's writes start agents in the client's repo and open PRs, behind no token at all on
   // loopback. A token does not make them safe to expose either: it is shared with every agent-facing
   // surface. So writes and a non-loopback bind are refused together, before the token is even asked.
@@ -920,7 +923,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const ssp = /^\/api\/store-source(?:\/(test|rows))?$/.exec(path);
     if (ssp) return storeSourceRoute(req, res, ssp[1] as "test" | "rows" | undefined);
     // The wizard asks before any migration exists, and the machine is one for all of them.
-    if (path === "/api/capacity" && req.method === "GET" && !view.only) return sendJson(res, 200, capacityView(process.cwd()));
+    if (path === "/api/capacity" && req.method === "GET" && !view.only) return sendJson(res, 200, machinesView());
     if (path.startsWith("/api/intake/")) return intake(req, res, path, url);
     if (path === "/api/chat") return generalChatRoute(req, res);
     if (/^(?:\/m\/[^/]+)?\/api\/chat\/say$/.test(path)) return chatSayRoute(req, res, /^\/m\/([^/]+)\//.exec(path)?.[1]);
@@ -973,6 +976,10 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       return void res.writeHead(302, { location: to, "cache-control": "no-store", "referrer-policy": "no-referrer" }).end();
     }
     if (rest === "/api/workers" || rest === "/api/workers/remove") return workersRoute(req, res, mig, rest);
+    if (rest === "/api/capacity" && req.method === "GET") {
+      const src = view.local.find((s) => s.id === mig.id);
+      if (src) return sendJson(res, 200, machinesView(src.dir));
+    }
     if (rest === "/api/loop/page") return pageLoopRoute(req, res, mig);
     if (rest === "/api/loop/run") return runLoopRoute(req, res, mig, null);
     if (rest === "/api/loop/run/start") return runLoopRoute(req, res, mig, "start");
@@ -1323,6 +1330,13 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   });
   const relayRoute = relayDoor(board);
 
+  /** The hub's own computer, and the joined ones beside it (`others`): of one migration, or of all. */
+  const machinesView = (dir?: string) => ({
+    ...capacityView(dir ?? process.cwd()),
+    running: agentsOnHub(),
+    others: board.machines(dir),
+  });
+
   /** The joined workers of one migration, for its screen, and the button that removes one (an admin's). */
   async function workersRoute(req: IncomingMessage, res: ServerResponse, mig: Migration, rest: string) {
     const src = viewOf(req).local.find((s) => s.id === mig.id);
@@ -1534,6 +1548,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     // Live: the checks above and below read these, so the change holds from the next request on.
     token = settings.get("token");
     adminToken = settings.get("adminToken");
+    setMachineRules(settings.get("machineModes"));
     // The browser that rotated the token keeps its session; every other one needs the new token.
     const cookie = r.changed.includes("token") && token ? { "set-cookie": tokenCookie(token) } : undefined;
     return sendJson(res, 200, { ...settingsView(req), changed: r.changed }, cookie);

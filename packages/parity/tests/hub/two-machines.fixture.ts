@@ -4,7 +4,7 @@
  * then commits the component's file, as a real one does.
  */
 import { joinWorker } from "../../src/commands/worker-join.ts";
-import { port, report } from "./two-machines.porter.ts";
+import { port, reading } from "./two-machines.porter.ts";
 
 const env = process.env;
 process.exit(
@@ -13,8 +13,8 @@ process.exit(
     migration: "acme",
     name: "second",
     root: env.DRIVE_ROOT,
-    parallel: Number(env.DRIVE_PARALLEL),
-    capacity: () => report(Number(env.DRIVE_SLOTS)),
+    parallel: Number(env.DRIVE_PARALLEL) || undefined,
+    capacity: () => reading(Number(env.DRIVE_SLOTS)),
     dispatch: port(
       "second",
       env.DRIVE_STATE as string,

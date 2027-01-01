@@ -26,15 +26,16 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { localCredentialFile } from "../agent-runtime/hub-lease.mjs";
 import { CREDENTIAL, type DispatchInput, type DispatchResult } from "../hub/dispatch.ts";
+import { MAX_AGENTS } from "../hub/machines.ts";
 import { type TaskInput, type TaskOutput, runWorkerTask } from "../hub/worker-task.ts";
 import { getPackageVersion } from "../util/version.ts";
-import { type CapacityReport, decideCapacity, measure, paramsFromFlags } from "./capacity.ts";
+import { type CapacityInputs, measure } from "./capacity.ts";
 
 export interface JoinOptions {
   hub: string;
   migration: string;
   name?: string;
-  /** Tasks at once; what `parity capacity` gives room for as it starts, unless given. */
+  /** Tasks at once, at most; unless given, the hub decides by this machine's mode and what it measures. */
   parallel?: number;
   roles?: string[];
   /** false = it takes no task that needs a browser, whether one is here or not. */
@@ -46,8 +47,8 @@ export interface JoinOptions {
   credentialFile?: string;
   /** It offers to run agents on this machine's own Claude login (`--own-account`); the hub says at join whether it takes it. */
   ownAccount?: boolean;
-  /** Tests: this machine's capacity. */
-  capacity?: () => CapacityReport;
+  /** Tests: what this machine measures. */
+  capacity?: () => CapacityInputs;
   /** Tests: the agent, whether a browser is here, and how long a poll waits. */
   dispatch?: (input: DispatchInput) => Promise<DispatchResult>;
   probeBrowser?: () => Promise<boolean>;
@@ -150,10 +151,9 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
   const made = !o.root;
   const root = o.root ? resolve(o.root) : mkdtempSync(join(tmpdir(), "parity-worker-"));
   mkdirSync(root, { recursive: true });
-  const wanted = Math.floor(o.parallel || (o.capacity?.() ?? decideCapacity(measure(root))).slots);
-  const parallel = Math.max(1, Math.min(16, wanted));
-  const params = paramsFromFlags({ max: String(parallel) });
-  if ("error" in params) throw new Error(params.error);
+  const parallel = o.parallel
+    ? Math.max(1, Math.min(MAX_AGENTS, Math.floor(o.parallel)))
+    : undefined;
 
   const stopping = { after: false, now: false };
   const polling = new AbortController();
@@ -196,21 +196,10 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
   };
 
   /**
-   * What this machine can take now, for the hub to count it as a machine of its own. Re-measured before each start,
-   * as `parity capacity` asks: the running tasks are already in what it reads.
+   * What this machine has free now. The hub judges it, by the mode its operator gave this machine, before each start:
+   * the running tasks are already in what it reads.
    */
-  const roomNow = () => {
-    const c = o.capacity?.() ?? decideCapacity(measure(root), params);
-    const r1 = (n: number | null) =>
-      n === null ? undefined : Math.max(0, Math.round(n * 10) / 10);
-    return {
-      slots: Math.max(0, Math.min(c.slots, parallel - tasks.size)),
-      limitedBy: c.limitedBy,
-      availableGB: r1(c.inputs.availableGB),
-      load1: r1(c.inputs.load1),
-      freeDiskGB: r1(c.inputs.freeDiskGB),
-    };
-  };
+  const roomNow = () => o.capacity?.() ?? measure(root);
 
   let worker = "";
   let leaseMs = 90_000;
@@ -304,18 +293,20 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
   try {
     await join_();
     log(
-      `worker: joined ${o.migration} as ${worker}, ${parallel} at a time${mine ? ", agents on this computer's own account" : ""}`,
+      `worker: joined ${o.migration} as ${worker}, ${parallel ? `at most ${parallel} at a time` : "as many at a time as it has room for"}${mine ? ", agents on this computer's own account" : ""}`,
     );
     let failures = 0;
     while (!stopping.after) {
-      const now = roomNow();
-      const full = tasks.size > 0 && now.slots < 1;
-      // Asked when full too, without waiting: the hub reads there that it is, and sends its next task elsewhere.
-      const waitMs = full ? 0 : (o.waitMs ?? 20_000);
+      const waitMs = o.waitMs ?? 20_000;
       let r: Response;
       try {
         if (!worker) await join_();
-        r = await post("poll", { worker, waitMs, room: now }, polling.signal, waitMs + 15_000);
+        r = await post(
+          "poll",
+          { worker, waitMs, room: roomNow() },
+          polling.signal,
+          waitMs + 15_000,
+        );
         if (r.status >= 500) throw new NoAnswer("the hub did not answer");
         failures = 0;
       } catch (e) {
@@ -327,17 +318,7 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
         }).catch(() => {});
         continue;
       }
-      if (r.status === 204) {
-        // Until a task ends, or the machine frees up by itself.
-        if (full)
-          await Promise.race([
-            ...[...tasks.values()].map((t) => t.done),
-            delay(Math.min(10_000, o.waitMs ?? 10_000), undefined, {
-              signal: polling.signal,
-            }).catch(() => {}),
-          ]);
-        continue;
-      }
+      if (r.status === 204) continue;
       if (r.status === 410) {
         // The hub forgot it (a restart, or it stayed away past its lease): it joins again.
         await r.body?.cancel();
@@ -346,11 +327,17 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
       }
       if (r.status !== 200) throw new Gone(await said(r));
       if (!r.headers.get("content-type")?.startsWith("application/octet-stream")) {
-        const j = (await r.json().catch(() => ({}))) as { leave?: boolean };
+        const j = (await r.json().catch(() => ({}))) as { leave?: boolean; full?: boolean };
         if (j.leave) {
           log("worker: removed by the hub");
           stopping.after = true;
         }
+        // No room here, by the hub's reading of it: until a task ends, or the machine frees up by itself.
+        if (j.full)
+          await Promise.race([
+            ...[...tasks.values()].map((t) => t.done),
+            delay(Math.min(10_000, waitMs), undefined, { signal: polling.signal }).catch(() => {}),
+          ]);
         continue;
       }
       const lease = r.headers.get("x-parity-lease") ?? "";

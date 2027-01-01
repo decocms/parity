@@ -174,15 +174,18 @@ describe("the hub's doors for joined workers", () => {
         headers: { authorization: `Bearer ${credential}` },
         body: JSON.stringify({
           ...{ ...caps, ownAccount: true },
-          room: { slots: 2, limitedBy: "<b>", availableGB: 13, load1: -1 },
+          room: { cores: 4, availableGB: 13, load1: -1, freeDiskGB: "<b>" },
         }),
       });
       return { status: r.status, body: await r.json() };
     };
     try {
       expect((await ask("mine", cred.orgA)).body.ownAccount).toEqual({ accepted: true });
-      // Its capacity is kept as far as it can be read: a name, and numbers that are none, are not.
-      expect(own.view(other).workers[0]?.room).toEqual({ slots: 1, availableGB: 13 });
+      // What it measured is kept as far as it can be read: a number that is none is unknown, and that is not room.
+      expect(own.view(other).workers[0]).toMatchObject({
+        ...{ slots: 0, inputs: { cores: 4, availableGB: 13, load1: null, freeDiskGB: null } },
+        unknown: expect.arrayContaining(["load1", "freeDiskGB"]),
+      });
       // Allowed for the first one only, and another organization's machine is not let in at all.
       expect((await ask("theirs", cred.orgB)).body.ownAccount).toMatchObject({ accepted: false });
       expect((await ask("mine", cred.orgB)).status).toBe(401);
