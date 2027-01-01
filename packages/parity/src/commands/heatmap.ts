@@ -626,7 +626,7 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
   }
 
   if (opts.json) console.log(JSON.stringify(report));
-  else printReport(report);
+  else console.log(reportLines(report).join("\n"));
 
   return exitCodeFor(verdict);
 }
@@ -1639,79 +1639,77 @@ const MARK: Record<HeatmapVerdict, string> = {
   inconclusive: chalk.yellow("?"),
 };
 
-function printReport(report: HeatmapReport): void {
-  console.log("");
-  console.log(chalk.bold(`  parity heatmap — ${report.mode}`));
-  console.log(chalk.dim(`  prod: ${report.prodUrl}`));
-  console.log(chalk.dim(`  cand: ${report.candUrl}`));
-  if (report.baseUrl)
-    console.log(chalk.dim(`  base: ${report.baseUrl} (verdict = what cand introduces over base)`));
-  console.log("");
+/**
+ * The text report. The verdict and what differs in every viewport come first, and the verdict again last: a caller
+ * that cuts it with `head` or `tail` still reads the answer. What only explains it (excluded pixels, production's own
+ * variation, files) follows, per viewport.
+ */
+export function reportLines(report: HeatmapReport): string[] {
+  const verdict = `  ${MARK[report.verdict]} ${chalk.bold(report.verdict)}${report.reason ? ` — ${report.reason}` : ""}`;
+  const lines = [chalk.bold(`  parity heatmap — ${report.mode}`), verdict, ""];
+  const notes: string[] = [];
   for (const v of report.viewports) {
     const detail =
       notHeldToProd(v) ??
       (v.verdict === "identical" ? chalk.dim("0 pixels") : (v.reason ?? chalk.dim("no detail")));
-    console.log(`  ${MARK[v.verdict]} ${v.label.padEnd(12)} ${detail}`);
-    if (v.maskedCoverage != null && v.maskedCoverage > 0) {
-      console.log(
+    lines.push(`  ${MARK[v.verdict]} ${v.label.padEnd(12)} ${detail}`);
+    const causes = groupFindings(v.findings);
+    for (const f of causes.slice(0, 5)) lines.push(chalk.dim(`      [${f.type}] ${f.summary}`));
+    if (causes.length > 5)
+      lines.push(
+        chalk.dim(`      … ${causes.length - 5} more finding(s): --json lists every region`),
+      );
+    for (const line of v.placement?.judged ?? []) lines.push(`      [placement] ${line}`);
+
+    const about: string[] = [];
+    if (v.maskedCoverage != null && v.maskedCoverage > 0)
+      about.push(
         chalk.dim(
           `      ${(v.maskedCoverage * 100).toFixed(1)}% of the frame excluded: prod does not reproduce those pixels`,
         ),
       );
-    }
     // Overflow that is not a cand finding (prod-only, or equal on both) still
-    // explains offset noise in the diff below it, so say it is there.
+    // explains offset noise in the diff above, so say it is there.
     if (!v.findings.some((f) => f.type === "horizontal-overflow")) {
       for (const [name, s] of [
         ["prod", v.prod],
         ["cand", v.cand],
       ] as const) {
         const o = s.horizontalOverflow;
-        if (o) {
-          console.log(
+        if (o)
+          about.push(
             chalk.yellow(
               `      ${name} overflows sideways by ${o.px}px${o.widest ? ` (\`${o.widest.selector}\`)` : ""}`,
             ),
           );
-        }
       }
     }
-    const causes = groupFindings(v.findings);
-    for (const f of causes.slice(0, 5)) {
-      console.log(chalk.dim(`      [${f.type}] ${f.summary}`));
-    }
-    if (causes.length > 5)
-      console.log(
-        chalk.dim(`      … ${causes.length - 5} more finding(s): --json lists every region`),
-      );
     if (v.prodVaries?.setAside.length)
-      console.log(
+      about.push(
         chalk.dim(
           `      production varies by itself here: ${v.prodVaries.setAside.length} finding(s) set aside (--json lists them under prodVaries)`,
         ),
       );
     else if (v.prodVaries && v.prodVaries.state !== "varies" && v.prodVaries.state !== "steady")
-      console.log(
+      about.push(
         chalk.dim(
           `      production's own variation: ${v.prodVaries.state}${v.prodVaries.reason ? ` (${v.prodVaries.reason})` : ""}; nothing set aside`,
         ),
       );
-    for (const line of v.placement?.judged ?? []) console.log(`      [placement] ${line}`);
     for (const line of v.placement?.named ?? [])
-      console.log(chalk.dim(`      [placement, not judged] ${line}`));
-    if (v.heatmapPath && v.verdict === "differs") {
-      console.log(chalk.dim(`      ${v.heatmapPath}`));
-    }
+      about.push(chalk.dim(`      [placement, not judged] ${line}`));
+    if (v.heatmapPath && v.verdict === "differs") about.push(chalk.dim(`      ${v.heatmapPath}`));
     const hosts = imageHostDelta(v.prod.imageHosts, v.cand.imageHosts);
-    if (hosts.onlyProd.length > 0 || hosts.onlyCand.length > 0) {
-      console.log(chalk.yellow(`      image hosts diverge — ${formatHostDelta(hosts)}`));
-    }
+    if (hosts.onlyProd.length > 0 || hosts.onlyCand.length > 0)
+      about.push(chalk.yellow(`      image hosts diverge — ${formatHostDelta(hosts)}`));
+    if (about.length) notes.push(`  ${v.label}:`, ...about);
   }
-  console.log("");
-  console.log(
-    `  ${MARK[report.verdict]} ${chalk.bold(report.verdict)}${report.reason ? ` — ${report.reason}` : ""}`,
-  );
-  console.log("");
+  if (notes.length) lines.push("", ...notes);
+  lines.push("", chalk.dim(`  prod: ${report.prodUrl}`), chalk.dim(`  cand: ${report.candUrl}`));
+  if (report.baseUrl)
+    lines.push(chalk.dim(`  base: ${report.baseUrl} (verdict = what cand introduces over base)`));
+  lines.push(verdict);
+  return lines;
 }
 
 /**

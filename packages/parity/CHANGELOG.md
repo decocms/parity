@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **`parity heatmap` says its verdict and what differs first**, and the verdict again last: the text was cut with `head`
+  or `tail`, and the verdict was only at the end. Nothing left the output; `--json` is the same.
 * **`parity tools` no longer counts an answer as a failure.** `probe`, `heatmap` and the other comparisons exit 1 when they
   find a difference and 2 when they cannot judge: both have their own count now (`differs`, `inconclusive`), and failures
   that share nothing but the exit code are not grouped as one cause.
