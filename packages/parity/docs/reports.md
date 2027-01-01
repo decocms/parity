@@ -42,15 +42,21 @@ input instead, at the seam right before `runAllChecks`:
 
 ```
 <dir>/
-  context.json   formatVersion 1: the four capture arrays in original order WITH html, the
-                 resolved rc, ignore, viewports, candIsProduction, visualProbes as an ordered
-                 [key, probe] list, missingFiles, omittedArtifacts
+  context.json   formatVersion 2: the four capture arrays in original order, the resolved rc,
+                 ignore, viewports, candIsProduction, visualProbes as an ordered [key, probe]
+                 list, missingFiles, omittedArtifacts, and `packed`: where each page's documents
+                 and box tree are (`prodPages.3.html` -> files/0007-html.gz)
+  files/*.gz     each page's rendered and server HTML and its box tree, equal ones once; read
+                 when a check asks for them
   fetch.json     the fetch() calls the live-fetching checks made (method, URL, status, response
                  headers, body as text or base64, thrown network errors); written after the checks
+  fetch/*.gz     the body of each of those answers over 64 KB
   files/NNNN-*   every referenced screenshot, step screenshot, probe image and the prod
                  -repeat.png; every path in context.json is relative to <dir>
 ```
 
+- Format 1, with the documents inside `context.json`, is still read. An older parity refuses format 2 by its number.
+- A recording with a missing `.gz` is refused when it is opened, never judged with a page short.
 - A referenced file that did not exist is listed in `missingFiles`, never dropped silently. The exception is a page whose `pass` is `extra` (the extra-vitals pass captures with
   `skipScreenshot`, so its screenshot path never had a file): it is not listed.
 - `PageCapture.pass` (`extra` | `visual`, absent = captured by a flow) records which capture pass of
