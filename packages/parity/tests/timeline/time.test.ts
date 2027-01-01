@@ -155,6 +155,44 @@ describe("a run-loop step between its start and its end", () => {
   });
 });
 
+// The run loop ends on a question and starts again once someone answers: in between, it did nothing. Each wait
+// here is under the 30-minute silence, so it was read as work, and "tempo corrido" equalled "trabalhando".
+describe("the time between a run loop's end and the next start", () => {
+  const golden = (at: number, id: string, status: string) => [
+    e(at, "run-loop-start", { id }),
+    e(at, "run-step-start", { id, step: "golden", attempt: 1 }),
+    e(at + 18, "golden-end", { status }),
+  ];
+  it("is a stop, waiting for the owner, when the loop ended on a person", () => {
+    const t = computeTime([
+      ...golden(0, "run-1", "failed"),
+      e(18, "run-loop-end", { id: "run-1", end: "waiting", why: "answer" }),
+      e(25, "question-answered", { id: "q-1" }),
+      ...golden(45, "run-2", "failed"),
+      e(63, "run-loop-end", { id: "run-2", end: "paused", why: "stopped" }),
+      ...golden(80, "run-3", "recorded"),
+    ]);
+    if (t.noData) throw new Error("data");
+    expect(t.wallMs).toBe(98 * 60_000);
+    expect(t.haltMs.byReason["waiting-owner"]).toBe((27 + 17) * 60_000);
+    expect(t.activeMs).toBe(54 * 60_000);
+  });
+  it("an agent that worked meanwhile is still work, and a loop that ended done is not a wait", () => {
+    const t = computeTime([
+      ...golden(0, "run-1", "failed"),
+      e(18, "run-loop-end", { id: "run-1", end: "waiting", why: "answer" }),
+      e(20, "agent-start", { agent: "porter", id: "t1" }),
+      e(30, "agent-stop", { agent: "porter", id: "t1", ok: true }),
+      e(38, "run-loop-start", { id: "run-2" }),
+      e(40, "run-loop-end", { id: "run-2", end: "stop", why: "done" }),
+      e(50, "note", {}),
+    ]);
+    if (t.noData) throw new Error("data");
+    expect(t.haltMs.byReason["waiting-owner"]).toBe((2 + 8) * 60_000);
+    expect(t.haltMs.totalMs).toBe(10 * 60_000);
+  });
+});
+
 describe("no data is never a pass", () => {
   it("empty log and a single instant say so", () => {
     expect(computeTime([])).toMatchObject({ noData: true });

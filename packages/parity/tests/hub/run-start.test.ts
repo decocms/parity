@@ -3,8 +3,14 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emitEvent } from "../../src/events.ts";
-import { pluginSession, runStartRefusal, runView } from "../../src/hub/run-start.ts";
-import { parkQuestion } from "../../src/questions.ts";
+import {
+  answerResumesRun,
+  pluginSession,
+  runStartRefusal,
+  runView,
+} from "../../src/hub/run-start.ts";
+import { hubTools } from "../../src/hub/tools.ts";
+import { answerQuestion, parkQuestion } from "../../src/questions.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 let tmp: ReturnType<typeof makeTmpDir>;
@@ -174,5 +180,102 @@ describe("what the screens say", () => {
         untrusted_client_note: "use the new one",
       },
     ]);
+  });
+});
+
+// "Tentar de novo" promises "O passo roda outra vez": a run that ended on that question reads the answer only at
+// its next start, and the person had to find "Retomar" too. The answer says whether a screen should start it.
+describe("an answer that tells the run to go on", () => {
+  const ask = (id: string, code = "run-step-failed") =>
+    parkQuestion(dir, {
+      id,
+      code: code as never,
+      kind: "hard-stop",
+      question: "golden failed twice. Fix what stops it, then answer retry, or stop.",
+      options: ["retry", "stop"],
+      applied: "blocked",
+      blocks: `run: ${id}`,
+      phase: "run",
+    });
+  let n = 0;
+  const ended = (e: object) => {
+    const id = `run-${++n}`;
+    emitEvent(dir, "run-loop-start", { id });
+    emitEvent(dir, "run-loop-end", { id, ...e });
+  };
+  const answer = (id: string, a: string) => {
+    expect(answerQuestion(dir, id, a).ok).toBe(true);
+    return answerResumesRun(dir, id, a);
+  };
+
+  it("starts a run that ended waiting on it, for retry and the answers that mean the same", () => {
+    const goes = ["retry", "Retry", "done", "merged", "seen", "advance"];
+    expect(goes.length).toBe(6);
+    goes.forEach((a, i) => {
+      expect(ask(`q-${i}`).ok).toBe(true);
+      ended({ end: "waiting", why: "answer", reason: "a person" });
+      expect(answer(`q-${i}`, a), a).toBe(true);
+    });
+  });
+
+  it("is what ANSWER_QUESTION tells the screen, which then starts the run as Retomar does", async () => {
+    const call = async (id: string, a: string) => {
+      const t = hubTools({ planDir: dir, output: dir }, "web").find(
+        (x) => x.name === "ANSWER_QUESTION",
+      );
+      const r = await t?.handler({ id, answer: a });
+      const c = r?.content[0];
+      return JSON.parse(c?.type === "text" ? c.text : "{}");
+    };
+    ask("q-1");
+    ask("q-2");
+    ended({ end: "waiting", why: "answer", reason: "a person" });
+    const stop = await call("q-1", "stop");
+    expect(stop).toMatchObject({ ok: true });
+    expect(stop.goOn).toBeUndefined();
+    expect(await call("q-2", "retry")).toMatchObject({ ok: true, goOn: true });
+  });
+
+  it("never for a stop, a refusal or a typed value, nor while another question still holds the run", () => {
+    ask("q-a");
+    ask("q-b");
+    ended({ end: "waiting", why: "answer", reason: "a person" });
+    expect(answer("q-a", "stop")).toBe(false);
+    expect(answer("q-b", "200")).toBe(false);
+    ask("q-c");
+    ask("q-d");
+    // q-d is still open and blocks: answering q-c alone would start a run that stops on q-d at once.
+    expect(answer("q-c", "retry")).toBe(false);
+    // A question whose default was applied holds nothing: the run went on past it.
+    parkQuestion(dir, {
+      id: "q-e",
+      code: "agent",
+      kind: "judgement",
+      question: "Which font?",
+      applied: "as-is",
+      blocks: "font",
+      phase: "run",
+    });
+    expect(answer("q-d", "retry")).toBe(true);
+  });
+
+  it("not over a person's pause or stop, nor a run that runs or never ran", () => {
+    ask("q-1");
+    // Never started: "Começar" is the contract's, not an answer's.
+    expect(answer("q-1", "retry")).toBe(false);
+    ask("q-2");
+    ended({ end: "paused", why: "stopped", reason: "paused in the hub by ana" });
+    expect(answer("q-2", "retry")).toBe(false);
+    ask("q-3");
+    ended({ end: "stop", why: "owner", reason: "q-0 was answered stop" });
+    expect(answer("q-3", "retry")).toBe(false);
+    // ...except the one question that asks to undo that stop.
+    ask("q-4", "run-loop-restarted");
+    expect(answer("q-4", "retry")).toBe(true);
+    ask("q-5");
+    ended({ end: "waiting", why: "answer", reason: "a person" });
+    emitEvent(dir, "run-loop-start", { id: "run-live" });
+    lease(process.pid);
+    expect(answer("q-5", "retry")).toBe(false);
   });
 });

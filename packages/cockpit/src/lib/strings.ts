@@ -773,6 +773,7 @@ export const S = {
     tasks: (n: number) => `${n} ${n > 1 ? "tarefas suas abertas" : "tarefa sua aberta"}`,
     agents: (n: number) => `${n} ${n > 1 ? "agentes trabalhando" : "agente trabalhando"}`,
     ago: (t: string) => (t === "just now" ? "agora" : t === "—" ? t : `há ${t}`),
+    waitingYou: "Esperando você",
     unreachable: "Sem resposta: o hub ou a máquina por trás dele não respondeu.",
   },
   storeSource: {
@@ -982,6 +983,7 @@ export const S = {
     adminToken: "Token de admin",
     starting: "Começando…",
     resuming: "Retomando…",
+    answeredNotResumed: (why?: string) => `Sua resposta foi registrada, mas a migração não voltou a andar${why ? `: ${why}` : "."}`,
     pausing: "Pausando…",
     pause: "Pausar",
     resume: "Retomar",

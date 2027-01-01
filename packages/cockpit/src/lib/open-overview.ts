@@ -22,6 +22,9 @@ export const Q = {
   answer: "Responder",
   start: "Começar é com você",
   resume: "Retomar é com você",
+  /** The "Esperando você" tile with no question, on a run that does not run: never "nada precisa de você". */
+  noQuestion: (a: string | undefined) =>
+    `nenhuma pergunta aberta · ${a === "resume" ? "retomar é com você" : a === "start" ? "começar é com você" : "a execução está parada"}`,
   accounts: "Falta uma conta conectada",
   budget: "As rodadas do orçamento acabaram",
   stoppedSub: "O botão está no quadro logo abaixo.",
@@ -67,3 +70,19 @@ export function blockAnswer(home: Pick<HomeState, "kind" | "title" | "lines" | "
   if (home.kind === "working" || home.kind === "setting-up") return { head: Q.nothing, sub: Q.nothingSub };
   return { head: home.title, sub: home.lines[0] };
 }
+
+/**
+ * The dot beside the state, from the card's own reading: green only while it runs. The event log's status says
+ * "running" for a while after a run that a person or a question stopped, and a green dot beside "Pausada" was one
+ * of the screen's three answers contradicting the other two.
+ */
+export function homeDot(home: Pick<HomeState, "kind" | "tone">): "running" | "waiting" | "paused" | "stopped" | "no-events" {
+  if (home.kind === "working" || home.kind === "setting-up") return "running";
+  if (home.kind === "waiting") return "waiting";
+  if (home.kind === "stopped") return home.tone === "bad" ? "stopped" : "paused";
+  return "no-events";
+}
+
+/** Whether "nada precisa de você" is true of a run with no open question: it runs, is set up, or is done. */
+export const nothingNeeded = (home: Pick<HomeState, "kind">) =>
+  home.kind === "working" || home.kind === "setting-up" || home.kind === "done";

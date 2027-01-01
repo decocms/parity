@@ -7,6 +7,7 @@ import {
   goLivePr,
   homeState,
   pageRows,
+  refusalWords,
   routeWords,
   setupSteps,
   valueWords,
@@ -342,6 +343,31 @@ describe("the first screen: one state, one sentence, one action", () => {
     expect(s.lines.join(" ")).toContain("parou com um erro");
     expect(s.technical).toBe("the porter crashed");
     expect(s.action).toBeNull();
+  });
+
+  it("waiting with every question answered: the one thing left is Retomar, and the card says so", () => {
+    // The live case: "Tentar de novo" answered, the run ended waiting, and the card said "A execução espera uma
+    // pessoa" over no question at all.
+    const s = homeState(
+      input({
+        hub: hub({ phase: "reconcile" }),
+        run: run("waiting", { reason: "q-run-1 is open", since: at(5) }),
+        contract: contract({ state: "confirmed" }),
+        questions: [q("q1", { status: "answered" })],
+      }),
+    );
+    expect(s).toMatchObject({ kind: "stopped", action: { do: "resume", label: "Retomar" } });
+    expect(s.lines[0]).toBe(
+      "Tudo respondido: ela volta a andar quando alguém tocar em Retomar.",
+    );
+    expect(says(s)).not.toMatch(/espera uma pessoa/);
+    expect(says(s)).not.toMatch(NOTHING_NEEDS_YOU);
+  });
+
+  it("a supervised contract's refusal is said as the contract's, not as a plugin session", () => {
+    const why =
+      "the run contract is supervised: every step waits for a person, and the hub runs only an autonomous contract. To hand the run to the hub, the owner sets the mode; or the plugin keeps conducting it";
+    expect(refusalWords(why)).toBe("O contrato é supervisionado: o hub só conduz uma migração autônoma.");
   });
 
   it("stopped: why, since when, and the button that solves it", () => {
