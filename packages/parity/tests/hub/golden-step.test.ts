@@ -47,10 +47,15 @@ function recorder(
 ) {
   const calls: string[][] = [];
   const asked: string[][] = [];
+  const opened: string[][] = [];
   const parity = async (args: string[]) => {
     if (args[0] === "ab-detect") {
       asked.push(args);
       return { exit: 2, out: o.ab ?? "", err: "" };
+    }
+    if (args[0] === "open-states") {
+      opened.push(args);
+      return { exit: 0, out: JSON.stringify({ openings: 3, opened: 2 }), err: "" };
     }
     calls.push(args);
     const to = args[args.indexOf("--record") + 1] as string;
@@ -64,7 +69,7 @@ function recorder(
     }
     return { exit: o.exit ?? 0, out: "", err: "browser crashed" };
   };
-  return { calls, asked, parity };
+  return { calls, asked, opened, parity };
 }
 const last = () => readEvents(dir).at(-1);
 const state = () => readJson<Record<string, never>>(join(dir, "migration.json")) ?? {};
@@ -156,6 +161,42 @@ describe("production recorded once (#1078)", () => {
       recordedAt: "2026-12-01T00:00:00.000Z",
     });
     expect(r.calls).toEqual([]);
+  });
+
+  describe("what opens on a click (#908)", () => {
+    it("records the openings into a new recording before it is adopted", async () => {
+      const r = recorder({ "/": 200 });
+      const out = await runGolden({ dir }, r);
+      expect(out).toMatchObject({ status: "recorded" });
+      expect(out.reason).toContain("3 opening(s) recorded open (2 opened)");
+      expect(r.opened).toHaveLength(1);
+      const at = r.opened[0]?.[r.opened[0].indexOf("--recording") + 1];
+      expect(at).toContain("golden.recording");
+      expect(r.opened[0]).toContain("--plan-dir");
+    });
+
+    it("adds only the openings to a kept recording that has none, and nothing to one that has them", async () => {
+      mkdirSync(join(dir, "golden"));
+      put("golden/context.json", { recordedAt: "2026-12-01T00:00:00.000Z" });
+      const r = recorder({ "/": 200 });
+      const kept = await runGolden({ dir }, r);
+      expect(kept.reason).toContain("3 opening(s) recorded open");
+      expect(r.calls).toEqual([]); // its pages are not recorded again
+      expect(r.opened.map((a) => a[a.indexOf("--recording") + 1])).toEqual([join(dir, "golden")]);
+      put("golden/open-states.json", { version: 1, states: [] });
+      const again = recorder({ "/": 200 });
+      await runGolden({ dir }, again);
+      expect(again.opened).toEqual([]);
+    });
+
+    it("says it when the openings could not be recorded, and keeps the recording", async () => {
+      const r = recorder({ "/": 200 });
+      const parity = async (args: string[]) =>
+        args[0] === "open-states" ? { exit: 1, out: "", err: "browser crashed" } : r.parity(args);
+      const out = await runGolden({ dir }, { parity });
+      expect(out).toMatchObject({ status: "recorded" });
+      expect(out.reason).toContain("the openings were not recorded open");
+    });
   });
 
   describe("where production differs from itself (#908)", () => {

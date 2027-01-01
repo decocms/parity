@@ -5,6 +5,7 @@ import { mayOperate, readOnly } from "./lib/session.ts";
 import { DriftNow } from "./components/hub-drift.tsx";
 import { CeilingNow } from "./components/hub-ceiling.tsx";
 import { PlanNow } from "./components/hub-plan.tsx";
+import { OpeningsNow } from "./components/hub-openings.tsx";
 import { MeasureNow } from "./components/hub-measure.tsx";
 import { ChatDrawer } from "./components/chat-drawer.tsx";
 import { SettingsPage } from "./components/hub-settings.tsx";
@@ -405,7 +406,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
         </nav>
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">
           <AskedCard.Provider value={askCard}>
-          {screen === "overview" && <MigrationHome porting={<PortingNow beat={events} />} home={home} ctl={ctl} hub={hub} plan={plan} library={library} events={events} eventsRead={eventsRead} questions={questions} onRefresh={refresh} onOpen={openLink} lineOf={(s) => <StepLine text={stepLine(s, events, progress)} left={stepLeft(s, progress)} note={stepRetry(s, events) ?? stepFailed(s, events, questions)} />} measure={<><CeilingNow admin={readOnly() ? "" : ctl.admin} /><PlanNow admin={readOnly() ? "" : ctl.admin} /><MeasureNow pages={pages} admin={readOnly() ? "" : ctl.admin} /><DriftNow admin={readOnly() ? "" : ctl.admin} /></>} open={hub ? (ms) => openOverview({ hub, home, plan, library, events, questions, usage, onRefresh: refresh, onOpen: openLink, onComponents: () => openLink("components"), onUsage: () => setScreen("usage"), resume: readOnly() ? undefined : { go: () => (ctl.admin ? void ctl.start() : document.getElementById("waiting-on-you")?.scrollIntoView({ behavior: "smooth", block: "center" })), busy: ctl.busy !== null } }, ms) : undefined} />}
+          {screen === "overview" && <MigrationHome porting={<PortingNow beat={events} />} home={home} ctl={ctl} hub={hub} plan={plan} library={library} events={events} eventsRead={eventsRead} questions={questions} onRefresh={refresh} onOpen={openLink} lineOf={(s) => <StepLine text={stepLine(s, events, progress)} left={stepLeft(s, progress)} note={stepRetry(s, events) ?? stepFailed(s, events, questions)} />} measure={<><CeilingNow admin={readOnly() ? "" : ctl.admin} /><PlanNow admin={readOnly() ? "" : ctl.admin} /><OpeningsNow admin={readOnly() ? "" : ctl.admin} /><MeasureNow pages={pages} admin={readOnly() ? "" : ctl.admin} /><DriftNow admin={readOnly() ? "" : ctl.admin} /></>} open={hub ? (ms) => openOverview({ hub, home, plan, library, events, questions, usage, onRefresh: refresh, onOpen: openLink, onComponents: () => openLink("components"), onUsage: () => setScreen("usage"), resume: readOnly() ? undefined : { go: () => (ctl.admin ? void ctl.start() : document.getElementById("waiting-on-you")?.scrollIntoView({ behavior: "smooth", block: "center" })), busy: ctl.busy !== null } }, ms) : undefined} />}
           {screen === "board" && (
             <BoardScreen
               work={PlanBoard}

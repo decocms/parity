@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **What opens on a click is captured open, ported and compared.** A side menu, the minicart, the search panel, a
+  mega menu, filters on a phone, a size guide and a modal were captured closed: an empty shell with no text and no
+  link, and two closed shells compared as identical, so a ported side menu very different from the store's passed
+  every check. `parity open-states record` opens each one in production once per viewport (found from what the
+  markup declares and the store's own words; never a buy, a submit, a login or a link that leaves) and writes its
+  HTML, box tree, picture, links in order, second levels and how it closes into the recording; the hub's golden
+  step does it, and adds only that to a recording made before. The plan places each opening by a stated rule (the
+  row that is the panel; a row of its own when it covers 40% of the viewport or holds 20 links; else part of the
+  row that holds its trigger) and marks a row empty at load; the porter's capture carries the open state beside the
+  closed one. `parity open-states compare` opens the same trigger on the candidate and compares contents, order,
+  levels, box tree and close behaviour: inconclusive naming the side when it does not open on one, never equal when
+  nothing was compared. The self check, QA and the page's gate use it (the gate blocks only an opening that was the
+  same at its baseline), and the overview shows "O que abre com um clique" with the counts, the pictures closed and
+  open, and what differs in plain words.
 * **"Ferramentas dos agentes" opens on what the agents actually ran.** Each line of the panel (a parity command, a
   kind of hand work, a source of the text they read) opens on its newest calls: which agent, on which component, when,
   the first lines of the command (secrets redacted), and a link to that call in Sessões. Hand work is now named by what

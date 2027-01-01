@@ -2360,6 +2360,45 @@ component directly.
 - Exits 1 when prod has an effect cand lost, or when there is any motion
   finding — so it can gate a loop.
 
+## `parity open-states` — what opens on a click, recorded open and compared
+
+Every other capture reads a page as it loads, and a drawer at load is a closed shell: no text, no link. Two closed
+shells compare as identical. `open-states` finds what opens from what the markup declares (`aria-haspopup`,
+`aria-expanded`, `aria-controls`, a checkbox drawer's `<label for>`, a `<summary>`, a `:hover` rule that shows a
+hidden panel of links) and from the words a store's blocks use (menu, drawer, minicart, search, filter, size guide,
+modal). It never exercises a buy, a submit, a login or a link that leaves; a trigger that leaves the page anyway is
+dropped. Opened, the panel is what became visible that was not, so no selector of it is needed on either side.
+
+```bash
+# production's openings into a recording it has (only open-states.json + open-states/ change)
+parity open-states record --recording <target>/.parity/golden --plan-dir <target>/.parity
+
+# the same openings on a candidate
+parity open-states compare --dir <target>/.parity --cand http://localhost:3000 [--only side-drawer] [--json]
+```
+
+`record` visits the first page of each kind of the plan (four at most), each viewport of the recording, at most
+`--per-page` openings per page and `--budget` seconds per viewport. A global opening (in the header, or on several
+pages) is recorded once per viewport. Each one keeps its HTML, box tree, picture, links in order with their level
+(2 = inside a submenu opened in it), its second levels (six at most) and facts: focus moved into it, Escape
+closes it, a click outside closes it, the keyboard opens a hover panel. A bound that cut something sets
+`truncated`. Exit 0 recorded, 2 nothing found or no recording. With `--plan-dir` the openings are placed in the plan
+(`docs/hub.md`, "What opens on a click").
+
+`compare` finds each trigger on the candidate by kind and name (one of its kind on each side is the same opening
+whatever it is called), opens it the same way and compares: which links (missing, extra), in which order, at which
+level; the panel's size and box tree; the facts. A verdict per opening and viewport:
+
+- `same` only when something was compared and nothing differs;
+- `differs` with each difference (two drawers of the same box with other links differ);
+- `inconclusive` with `side: "cand"` when it has no trigger like production's, does not open or leaves the page
+  there, `side: "prod"` when it did not open in production's recording; two panels with nothing in them are
+  "nothing compared". A recording without `open-states.json` is "open states not recorded", never equal.
+
+Exit 0 every one the same, 1 one differs, 2 nothing compared or one not judged. With `--dir` the result is merged
+into `<dir>/open-states-compare.json` and the candidate's pictures go to `<dir>/open-states/cand/` (the hub shows
+them). `--only` takes opening ids or plan rows (a row's `opens`).
+
 ## `parity overlay` — does opening a drawer move the page?
 
 A drawer, sheet or modal that locks scroll with `overflow: hidden` removes the

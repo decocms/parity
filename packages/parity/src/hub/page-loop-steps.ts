@@ -325,7 +325,7 @@ function fixerSelfCheck(
         goldenDir: goldenDir(x.dir, [(pages[0]?.path ?? d.page) as string]),
         prodUrl: prodOf(x),
       },
-      ...{ component: row?.name ?? d.page, selector: row?.selector },
+      ...{ component: row?.name ?? d.page, selector: row?.selector, opens: row?.opens?.length },
       pages: pages.length ? pages : [{ path: d.page }],
       interactions: row ? captureOf(x.dir, row)?.interactions : undefined,
     }),

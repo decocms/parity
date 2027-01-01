@@ -34,6 +34,16 @@ You receive:
   page, the section order and prop keys. Read your component's entry FIRST — it
   is a map of which files to open, so you are not grepping for them.
 - `capture`: the component's entry from the bundle (HTML, computed styles, Tailwind, interactions)
+- `open_states` (when present): what opens from this component was recorded OPEN
+  (`parity open-states record`). The capture's `openStates` holds each opening beside
+  the closed capture: how it opens (`action` on the trigger `label`), its HTML, its
+  picture, its `links` in order with their `level` (2 = inside a submenu of it), its
+  `levels`, and `closes` (Escape, a click outside). A capture at load of a drawer,
+  a minicart or a modal is an empty shell: port the open state too, with the same
+  links in the same order and the same close behaviour, and compare it with
+  `parity open-states compare` (below). `closedEmpty` with no opening means the
+  row only shows after something opens it and nobody recorded what: find it on
+  the live page before porting a shell.
 - **"Read these first"**: files parity already made for this component, both viewports: its markup as a
   tree, production's CSS for its classes per media query with `@font-face`, its links as data, its images'
   sizes, the store's JS behind its form. Read them before anything else; do not rebuild them with scripts.
