@@ -38,6 +38,17 @@ const read = (f: string) => JSON.parse(readFileSync(f, "utf8"));
 const deadPid = () => spawnSync(process.execPath, ["-e", ""]).pid;
 
 describe("the progress file", () => {
+  it("says another kind of work at once: what follows may hold the thread for minutes", () => {
+    const f = join(tmp.path, "p.json");
+    const w = progressTo(f);
+    w.say({ what: "capture", done: 1, total: 2 });
+    w.say({ what: "capture", done: 2, total: 2 });
+    expect(read(f)).toMatchObject({ what: "capture", done: 1 }); // the same work is still written once a second
+    w.say({ what: "checks" });
+    expect(read(f).what).toBe("checks");
+    w.clear();
+  });
+
   it("is written at once, then at most once a second, and the last one said is not lost", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const file = progressFile(tmp.path, "plan");
@@ -419,6 +430,9 @@ describe("a setup step's second line", () => {
       "parte 3 de 5 · fotografando as páginas: 12 de 42 fotos · /acme",
     );
     expect(golden({ what: "checks", ...at })).toBe("parte 4 de 5 · conferindo as fotos");
+    expect(golden({ what: "checks", done: 12, total: 57, ...at })).toBe(
+      "parte 4 de 5 · conferindo as fotos: 12 de 57 verificações",
+    );
     expect(golden({ what: "varies", ...at })).toBe(
       "parte 5 de 5 · vendo o que muda sozinho na loja",
     );
