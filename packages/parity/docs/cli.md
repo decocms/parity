@@ -1918,6 +1918,10 @@ What a recording can answer, and what it cannot:
 | `heatmap` | prod's full-page frame, its repeat (the noise floor) and box tree, per preset viewport; with `--selector`, the element's crop of that frame and its subtree, placed through the recorded DOM | a selector the recorded page does not place on exactly one element (or whose recorded DOM and frame disagree at that place), a literal `WxH` size, `--prod-cookie` / `--prod-storage-state`, a viewport or page the recording lacks, a recording with no repeat frame or a clipped capture |
 | `section` | the HTML facet (`--output-html` alone) | any of styles, screenshot, `--heatmap`, `--box-tree`, `--css-source`, `--prompt` (no facet flag means all of them), a cookie / login pin, a viewport or page the recording lacks |
 
+With `--selector`, what was fixed to the screen over the element in the recorded frame (a cookie notice, a
+buy bar) is left out of the comparison and named in the reason (`covered` in `--json`). A clean rest is
+`inconclusive`, never `identical`, when more was hidden than the noise ceiling allows.
+
 Anything the recording cannot answer is read live from prod, with a note (stderr for `section` and
 `heatmap`, so `--json` stays one line; the `caveats` of `locate`), never compared against an empty
 side. A recording that does not load exits 2. The JSON says where prod came from: `section` has

@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **`heatmap --selector --golden` no longer charges a component for what floated over it.** A cookie notice or a buy bar
+  fixed to the screen is in production's recorded frame, drawn over the component, and no fix could reproduce it: a card
+  came back twice and stopped for a person. Those areas are left out, named in the reason, and the candidate is photographed
+  without its own. A difference beside them still fails; a clean rest is `inconclusive` when much was hidden.
 * **Five findings that were the check's own, not the page's, cost nothing now.** They held good pages under 100. More links or
   buttons than production is recorded, and only what is missing counts; on a local candidate, widgets that scripts add to
   `<body>` after load (accessibility bar, cookie notice) are set apart and named; a banner count of 0 on a page too long to
