@@ -290,7 +290,10 @@ export async function ensurePreview(dir: string, o: EnsureOptions): Promise<Prev
   try {
     const cwdOf = o.cwdOf ?? processCwd;
     let rec = readPreviews(dir).find((p) => p.key === o.key);
-    if (rec?.sha === o.sha && isOurs(rec, cwdOf) && (await answers(rec.url)))
+    const mine = rec !== undefined && isOurs(rec, cwdOf);
+    // A gone server refuses at once. A slow one (its page renders on a loaded machine) is up: building it again would
+    // cost the caller a minute and the machine the very load that made it slow.
+    if (rec?.sha === o.sha && mine && (await answers(rec.url, 20_000)))
       return { url: rec.url, sha: o.sha, log: rec.log, reused: true };
     let others = readPreviews(dir).filter((p) => p.key !== o.key && p.pid);
     const max =
@@ -313,13 +316,21 @@ export async function ensurePreview(dir: string, o: EnsureOptions): Promise<Prev
     const room =
       o.admits ?? (() => capacityExitCode(machineCapacity(dir, state.budget?.maxParallel)) === 0);
     // The first task's preview never asks: with no room it would be refused for good, and the task judged without one.
-    if (others.some((p) => p.kind === "task") && !room() && !(await evict()))
+    // Nor does one that is running and is only refreshed: its server goes before the new one starts, so it is not
+    // "another". Asked, every task that holds a preview would wait for the others to give up theirs, and none would.
+    // A person's live one still asks: agents come first.
+    if (
+      !(mine && o.kind !== "live") &&
+      others.some((p) => p.kind === "task") &&
+      !room() &&
+      !(await evict())
+    )
       return {
         refused: "the machine has no room for another preview (parity capacity)",
         full: true,
       };
     // Refreshed, never doubled: the old server goes before the new one takes its port.
-    if (rec?.pid && isOurs(rec, cwdOf)) await killGroup(rec.pid);
+    if (mine && rec?.pid) await killGroup(rec.pid);
     rec = rec ?? (await reservePreview(dir, o));
     rec = { ...rec, sha: undefined, pid: undefined, branch: o.branch ?? rec.branch };
     put(dir, rec);
@@ -460,9 +471,9 @@ async function build(
 }
 
 /** Any HTTP answer is a server; what it answers is for the checks to judge. */
-async function answers(url: string): Promise<boolean> {
+async function answers(url: string, withinMs = 3_000): Promise<boolean> {
   try {
-    await fetch(url, { signal: AbortSignal.timeout(3_000), redirect: "manual" });
+    await fetch(url, { signal: AbortSignal.timeout(withinMs), redirect: "manual" });
     return true;
   } catch {
     return false;

@@ -63,7 +63,7 @@
 | `parity inventory --prod <url>` | The STORE's inventory, deterministic and model-free: every route (child sitemaps, header/footer/body links one level from each template, the platform's declared routes) with where it was found, its status and redirect; templates (page kind + ordered sections) from a bounded sample per kind; sections and in how many templates each repeats; apps; and what to look at. Writes `.parity/inventory.json`; `--progress` prints % migrated per template and for the store ([below](#parity-inventory---prod--every-route-and-section-of-the-store)) |
 | `parity inventory --kind plp\|pdp` | What a listing (`--kind plp`) or product page (`--kind pdp`) is made of, per side and viewport, and with `--cand` + `--prod` what differs structurally (not prices): cards, facets, sort, pagination, banner, variants, buy CTAs. The replacement for a throwaway card-counting script ([below](#parity-inventory---kind--what-is-on-the-page-not-what-it-costs)) |
 | `parity capacity` | May one more heavy agent start on this machine now, and how many more? Cores, load, available memory, swap and free disk -> `slots`; exit 0 admit, 1 no headroom, 2 could not measure enough ([below](#parity-capacity--may-one-more-agent-start)) |
-| `parity preview` | The previews the hub serves itself when nothing deploys the target: `up` builds and serves one commit (default the caller's HEAD) for production, on loopback, on the URL the hub reserved for that key, refreshed in place when the commit moves; `down` stops it (by pid and directory); `list` names the commit each serves. Exit 0 served, 1 its install, build or start failed (the log's end is printed), 2 not started ([hub.md](hub.md#previews-the-hub-serves-itself)) |
+| `parity preview` | The previews the hub serves itself when nothing deploys the target: `up` builds and serves one commit (default the caller's HEAD) for production, on loopback, on the URL the hub reserved for that key, refreshed in place when the commit moves; `down` stops it (by pid and directory); `list` names the commit each serves. Exit 0 served, 1 its install, build or start failed (the log's end is printed), 2 not started. With no place on the machine, `up` waits for one by itself for `--wait <seconds>` (default 60, one line says so), then exits 2 and says what to do; `--no-wait` answers at once ([hub.md](hub.md#previews-the-hub-serves-itself)) |
 | `parity exec` | Run ONE command and keep its whole output out of the caller's context: stdout+stderr go to `.parity/logs/<id>.log`; printed are the exit code, the time, every error/warning line with its line number, the last 20 lines and the log path. Deterministic, no LLM; the runner subagent uses it ([below](#parity-exec--a-long-log-never-enters-an-agents-context)) |
 | `parity deco port-page` | Port ONE CMS page block from a v7 source into a v8 target, deterministically: unwrap the `Lazy`/`SingleDeferred`/`Deferred` wrappers, apply the legacy type renames, rejoin strings spread into numeric keys, report `ids: [null]`, copy the saved blocks it references under the same name, remove the keys `deco check` calls `unknown field`. Exit 0 written and checked clean, 1 needs a decision (never a pass), 2 nothing written ([below](#parity-deco-port-page--the-hygiene-a-porter-improvised)) |
 | `parity loop state` | Is the run draining for a context restart? Reads the `loop.json` next to the nearest `.parity/migration.json` (the file the Stop hook writes); exit 0 not draining, 1 draining (dispatch nothing), 2 unreadable |
@@ -1379,17 +1379,18 @@ Read by code from what the hub already stores: every tool call of every dispatch
 target repos holding one) add up; they are numbered `m1`, `m2`… in the order given. **Names and counts only**: no
 command text, URL, path or output is printed; a file or page read again is a short hash.
 
-- **Usage**, per parity command and per agent role: calls, `--help` reads apart, dispatches, failures, refusals by the
-  policy's reason (`unreadable`, `not-granted`…, or `approval-deny` / `approval-parked`), time from start to end, and
+- **Usage**, per parity command and per agent role: calls, `--help` reads apart, dispatches, the calls that found a difference
+  (`differs`) and that could not judge (`inconclusive`), failures, refusals by the policy's reason (`unreadable`, `not-granted`…, or `approval-deny` / `approval-parked`), time from start to end, and
   the size of the output returned to the agent. Time and size are over the calls where it was the only parity
   command; a call with two is `shared`. The commands inside `parity exec` (its heredoc, or after `--`) count as
   themselves. The shell is read with the dispatch policy's own parser, so a `.parity/` in a path, a `parity probe`
-  inside a quoted text and a `--help` are not calls.
+  inside a quoted text and a `--help` are not calls. For a command whose exit code is its answer (`probe`, `heatmap`,
+  `gate`…: 1 = it found something, 2 = it could not judge) neither is a failure; bad arguments and a crash are.
 - **By hand instead** (`work`): the calls whose purpose is `read-production`, `measure`, `measure-script` or
   `fetch-store`, by purpose, with calls, dispatches and roles. And per kind (`hand`): `browser-script`, `own-parser` (python/node inline), `script-file`, `fetch` (curl or
   wget on the store), `gh`, `git`, `grep`; with the parity command that answers the same question where one does
   (`fetch` → `html`, `browser-script` → `probe`). Failed calls that share one error are grouped by a hash of its first
-  line: one cause behind many calls.
+  line after the exit code, which alone is no cause: one cause behind many calls.
 - **Where the text agents read came from**: the output split by source, the shell by purpose (`parity`,
   `parity-help` (a `--help` read: the manual, not a use), `read-code`, `write-code` (a file the shell writes,
   `cat > src/x.tsx <<EOF`: the agent writing the target's code, not a script of its own), `git-gh`, `fetch-store`

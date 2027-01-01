@@ -26,6 +26,9 @@ export function segments(cmd) {
 export function unwrap(words) {
   let w = words;
   for (;;) {
+    // `out=$(parity preview up)`: the program is in this word. Dropped with it, `preview up` read as a server.
+    const into = /^[A-Za-z_]\w*=\$\(([^)]+)$/.exec(w[0] ?? "");
+    if (into) w = [into[1], ...w.slice(1)];
     while (w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0])) w = w.slice(1);
     const head = w[0]?.split("/").pop();
     // `parity exec -- <cmd>` runs <cmd> and only summarizes it: the deploy and server vetoes must

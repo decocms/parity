@@ -98,7 +98,7 @@ function checkBrief(o: SelfCheckInput): string {
     "## Self check: measure what you changed, then hand over",
     `Your preview: ${cand} (\`cand_url\`). It serves one commit, built for production. After each commit, run:`,
     `    parity preview up --dir ${o.planDir} --key ${q(key)}`,
-    "It rebuilds that URL at your HEAD and prints the commit it serves. Exit 1 = your commit does not build or start: the log's end is printed, and it is yours to fix.",
+    "It rebuilds that URL at your HEAD and prints the commit it serves. Exit 1 = your commit does not build or start: the log's end is printed, and it is yours to fix. With the machine full it waits for a place by itself: run it alone, never in a loop. Exit 2 = nothing is served, and it says what to do.",
     "",
     ...(o.selector
       ? [

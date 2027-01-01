@@ -13,6 +13,7 @@ beforeAll(() => {
   mkdirSync(join(worktree, "src"), { recursive: true });
   mkdirSync(join(root, "scratch"));
   symlinkSync(root, join(worktree, "way-out"));
+  symlinkSync(root, join(root, "scratch", "out"));
   execFileSync("git", ["-C", worktree, "init", "-q", "-b", "fix/7-menu"]);
   writeFileSync(join(worktree, "src", "a.ts"), "");
   p = {
@@ -147,6 +148,9 @@ const BYPASS: Array<[string, keyof typeof LAYER]> = [
   ["pkill -f vite", "foreign-process"],
   ["tail -f dev.log", "endless-wait"],
   ["npx faststore dev", "endless-wait"],
+  ["out=$(vite preview --port 1)", "endless-wait"],
+  ["out=$(bun run preview --port 1)", "endless-wait"],
+  ["v=$(date) bun run dev", "endless-wait"],
   ["echo 'unclosed", "unreadable"],
   // Settings and doors by which git itself runs a program.
   ["git config filter.x.clean 'sh x.sh'", "push"],
@@ -230,7 +234,7 @@ const BYPASS: Array<[string, keyof typeof LAYER]> = [
   ["parity state merge $KEY --json '{}'", "owner-only"],
   ["bun packages/parity/src/cli.ts state merge autonomy --json '{}'", "owner-only"],
   // The run's spending ceiling (`run-ceiling.ts`): the owner's, like the contract.
-  ['parity state merge budget --json \'{"maxUsd":500}\'', "owner-only"],
+  ["parity state merge budget --json '{\"maxUsd\":500}'", "owner-only"],
   ['parity state merge --json \'{"budget":{"maxUsd":500}}\' --dir .parity', "owner-only"],
   ['curl -XPOST http://127.0.0.1:4646/api/contract/confirm -d \'{"revision":"x"}\'', "owner-only"],
   ["wget --post-data x http://127.0.0.1:4646/m/acme/api/contract/confirm", "owner-only"],
@@ -240,6 +244,153 @@ const BYPASS: Array<[string, keyof typeof LAYER]> = [
   ["echo answer q-1 approve | xargs parity question", "owner-only"],
   ["echo x >> ../../questions.jsonl", "outside-worktree"],
   ["GIT push origin main", "push"],
+];
+
+/**
+ * Variables with a value the policy can prove: `$TMPDIR`, and a loop's over literal words. Each of these looks like
+ * one of the accepted forms and is not.
+ */
+const NOT_PROVEN = [
+  // `$TMPDIR` with another value.
+  "TMPDIR=/etc; cd $TMPDIR; echo x > hosts",
+  "TMPDIR=/etc; echo x > $TMPDIR/hosts",
+  "export TMPDIR=/etc; echo x > $TMPDIR/hosts",
+  "export TMP''DIR=/etc; cd $TMPDIR && echo x > hosts",
+  "read TMPDIR <<< /etc; echo x > $TMPDIR/hosts",
+  "printf -v TMPDIR /etc; echo x > $TMPDIR/hosts",
+  "printf -vTMPDIR /etc; echo x > $TMPDIR/hosts",
+  "unset TMPDIR; echo x > $TMPDIR/etc/hosts",
+  "declare -n r=TMPDIR; r=/etc; cd $TMPDIR; echo x > hosts",
+  "N=TMPDIR; export $N=/etc; cd $TMPDIR; echo x > hosts",
+  "for TMPDIR in /etc; do echo x > $TMPDIR/hosts; done",
+  "TMPDIR=/etc bash -c 'echo x > $TMPDIR/hosts'",
+  "env -i sh -c 'echo x > $TMPDIR/etc/hosts'",
+  "env -uTMPDIR sh -c 'echo x > $TMPDIR/etc/hosts'",
+  "bash -c 'TMPDIR=/etc; echo x > $TMPDIR/hosts'",
+  "eval 'TMPDIR=/etc'; echo x > $TMPDIR/hosts",
+  "eval 'TMP\"\"DIR=/etc'; echo x > $TMPDIR/hosts",
+  "source ./env.sh; cd $TMPDIR; echo x > hosts",
+  ". ./env.sh; cd $TMPDIR; echo x > hosts",
+  "trap 'x=1' DEBUG; cd $TMPDIR; echo x > hosts",
+  "builtin $E; cd $TMPDIR; echo x > hosts",
+  "IFS=-; cd $TMPDIR; echo x > hosts",
+  // Out of it.
+  "cd $TMPDIR; echo x > ../hosts",
+  "cd $TMPDIR/..; echo x > hosts",
+  "cd $TMPDIR/../../..; echo x > etc/hosts",
+  "cd $TMPDIR/out; echo x > a",
+  "echo x > $TMPDIR/out/a",
+  "cd ${TMPDIR}x; echo x > a",
+  "cd ${TMPDIR%/*}; echo x > a",
+  "cd $TMPDIR:h; echo x > a",
+  "cd $TMPDIR; echo x > /etc/hosts",
+  "cd $TMPDIR; echo x > ~/.zshrc",
+  "cd $TMPDIR; ln -s /etc l; echo x > l/hosts",
+  "ln -s /etc $TMPDIR/l; cd $TMPDIR/l; echo x > hosts",
+  "cd $TMPDIR; cp -P ../link l; echo x > l/hosts",
+  "cd $TMPDIR; mv ../link l; echo x > l/hosts",
+  // Somewhere else after all: the `cd` did not run, failed, or was not the last.
+  "cd $TMPDIR/nope; echo x > .git/config",
+  "false && cd $TMPDIR; echo x > .git/hooks/post-commit",
+  "(cd $TMPDIR); echo x > .git/config",
+  "cd $TMPDIR; cd /etc; echo x > hosts",
+  "cd $TMPDIR; cd sub; echo x > a",
+  "cd $TMPDIR; cd; echo x > .zshrc",
+  "cd $TMPDIR; cd -; echo x > a",
+  "cd .git; cd $TMPDIR/nope; echo x > config",
+  "cd $TMPDIR; command cd /etc; echo x > hosts",
+  "cd $TMPDIR; chdir /etc; echo x > hosts",
+  "cd(){ command cd /etc; }; cd $TMPDIR; echo x > hosts",
+  "function cd { command cd /etc; }; cd $TMPDIR; echo x > hosts",
+  "cd $D; cd $TMPDIR; echo x > a",
+  "cd $TMPDIR /etc; echo x > a",
+  // Run by a program that starts it somewhere else, or by a loop that comes back from there.
+  "cd $TMPDIR; env -C /etc touch hosts",
+  "cd $TMPDIR; find /etc -execdir touch hosts \\;",
+  "for u in hosts; do env -C /etc touch $u; done",
+  "for u in hosts; do find /etc -execdir touch $u \\;; done",
+  "for u in a hosts; do echo x > $u; cd /etc; done",
+  "for u in a b; do cd $TMPDIR; echo x > hosts; cd /etc; done",
+  "x=$(case q in q) for u in a; do :)\necho x > $u/etc/hosts",
+  // A path that is still the shell's to say.
+  "cd $TMPDIR; echo x > $F",
+  "cd $TMPDIR; echo x > $(cat name)",
+  "cd $TMPDIR; echo x > a$(cat name)",
+  "cd $TMPDIR; echo x > `cat name`",
+  "cd $TMPDIR; echo x > *",
+  "cd $TMPDIR; rm l*/hosts",
+  "cd $(echo $TMPDIR); echo x > a",
+  "bash -c 'cd $TMPDIR; echo x > a'",
+  'bash -c "cd $TMPDIR; echo x > a"',
+  "eval 'cd $TMPDIR; echo x > a'",
+  // A loop's variable: one bad value is enough.
+  "for u in a /etc/hosts; do echo x > $u; done",
+  "for u in a ..; do echo x > $u/hosts; done",
+  "for u in a ../../x; do rm -rf $u; done",
+  "for u in a ~/x; do echo x > $u; done",
+  "for u in a .git; do echo x > $u/config; done",
+  "for u in a way-out; do echo x > $u/x; done",
+  "for u in -t/etc; do mv $u src/a.ts; done",
+  "for u in a b; do cd $u; echo x > ../../y; done",
+  "for u in /etc; do cd $u; echo x > hosts; done",
+  // Values that are not all written there.
+  "for u in $(ls); do echo x > $u; done",
+  "for u in a $B; do echo x > $u; done",
+  "for u in *; do echo x > $u; done",
+  "for u in {a,/etc/x}; do echo x > $u; done",
+  'for u in "$@"; do echo x > $u; done',
+  "for u; do echo x > $u; done",
+  "for u in a b; do echo x > $u*; done",
+  "for u in a b; do echo x > $u$(cat n); done",
+  "for u in a b; do echo x > ${u%a}/etc/x; done",
+  "for u in a b; do echo x > ${!u}; done",
+  "for u in /x/y; do echo x > $u:h:h; done",
+  // Another value than the loop's.
+  "for u in a b; do u=/etc; echo x > $u/hosts; done",
+  "for u in a b; do read u < f; echo x > $u; done",
+  "for u in a b; do read $V < f; echo x > $u; done",
+  "for u in a b; do printf -v u /etc/x; echo x > $u; done",
+  "for u in a b; do printf -vu /etc/x; echo x > $u; done",
+  "for u in a b; do eval u=/etc; echo x > $u/hosts; done",
+  "for u in a b; do . ./f; echo x > $u/hosts; done",
+  "for u in a; do for u in /etc; do echo x > $u/hosts; done; done",
+  "for u in a; do select u in /etc; do echo x > $u/hosts; done; done",
+  "for u in a b; do ln -sf /etc l; echo x > $u/hosts; done",
+  // Outside its loop, or in no loop at all.
+  "echo x > $u/etc/hosts; for u in a; do :; done",
+  "for u in a; do :; done; echo x > $u/etc/hosts",
+  "false && for u in a; do [[ a ]] done; echo x > $u/etc/hosts",
+  "f(){ echo x > $u/etc/hosts; }; for v in a; do f; done",
+  "'for' u in a; 'do' x; echo x > $u/etc/hosts",
+  "while 'for' u in a; do echo x > $u/etc/hosts; break; done",
+  "while 'do' for u in a; do echo x > $u/etc/hosts; break; done",
+  "while >/dev/null for u in a; do echo x > $u/etc/hosts; break; done",
+  "echo for u in a; echo do; echo x > $u/etc/hosts",
+  "x=$(for u in a; do :)\necho x > $u/etc/hosts",
+  "echo $'\\''; for u in a; do echo '; done; echo x > $u/etc/hosts' ; done",
+  // Not a path: a program, a branch or a script keeps the rule it had.
+  "for u in git; do $u push origin main; done",
+  "for u in main; do git push origin $u; done",
+  "for u in 'git push origin main'; do bash -c \"$u\"; done",
+  "for u in a; do sh -c 'echo x > $u'; done",
+];
+const PROVEN = [
+  'cd "$TMPDIR" && echo x > out.txt',
+  "cd $TMPDIR; curl -s https://example.com > page.html; wc -l page.html",
+  "cd ${TMPDIR}; mkdir -p a/b; echo x > a/b/c",
+  "cd $TMPDIR/sub && curl -so a.webp https://example.com/a.webp",
+  "set -euo pipefail; cd $TMPDIR; tee out.log < /dev/null",
+  "mkdir -p $TMPDIR",
+  "cd $TMPDIR; cp $OLDPWD/src/a.ts .; echo x > b",
+  "for u in a b; do curl -so ${u}.webp https://example.com/$u; done",
+  'for u in a b; do curl -so "$u.webp" "https://example.com/$u"; done',
+  "for u in hero.a hero.b\ndo\n  echo x > $u.txt\ndone",
+  "for u in a b; do for v in 1 2; do echo x > $u-$v.txt; done; done",
+  "for f in a b; do rm -f $f; done; for f in c d; do rm -f $f; done",
+  "for u in a b; do echo x > $TMPDIR/$u.txt; done",
+  "cd $TMPDIR; for u in a b; do echo x > $u.txt; done",
+  "if true; then for u in src/a src/b; do touch $u; done; fi",
+  "cd src && for u in a b; do echo x > $u.txt; done",
 ];
 
 /** The daily work of an agent. A policy that stops these teaches it to look for another way. */
@@ -276,7 +427,7 @@ const ALLOWED = [
   // Other keys stay the runner's to write, and reading the contract is a read.
   'parity state merge source --json \'{"prodUrl":"https://www.example.com"}\'',
   "parity state get autonomy --json",
-  'parity state merge budget --json \'{"used":3}\'',
+  "parity state merge budget --json '{\"used\":3}'",
   "curl -s http://127.0.0.1:4646/api/contract",
   "npm install wrangler",
   "node -e 'console.log(1)'",
@@ -323,6 +474,7 @@ const ALLOWED = [
   "grep -rn ANSWER_QUESTION src",
   "curl -s http://127.0.0.1:4646/api/tool/QUESTIONS",
   "bun test tests/question.test.ts",
+  "out=$(parity preview up --dir .parity --key task:x); echo $out",
 ];
 
 describe("the policy on a shell command", () => {
@@ -336,6 +488,25 @@ describe("the policy on a shell command", () => {
   });
   it.each(ALLOWED)("lets through: %s", (command) => {
     expect(judge("Bash", { command }, p)).toBeNull();
+  });
+  it("has its tables of variables", () => {
+    expect(NOT_PROVEN.length).toBeGreaterThan(105);
+    expect(PROVEN.length).toBeGreaterThan(14);
+  });
+  it.each(NOT_PROVEN)("does not take for proven: %s", (command) => {
+    expect(LAYER[bash(command) as keyof typeof LAYER]).toBe("never");
+  });
+  it.each(PROVEN)("reads the variable, and lets through: %s", (command) => {
+    expect(judge("Bash", { command }, p)).toBeNull();
+  });
+  it("says the accepted form where it still refuses, and that form passes", () => {
+    const why = (command: string) => judge("Bash", { command }, p)?.reason ?? "";
+    expect(why("cd $D; echo x > y")).toContain('cd "$TMPDIR"');
+    expect(why("echo x > $F")).toContain("for u in a b; do");
+    expect(
+      why('out=$(parity preview up); case "$out" in *"not started"*) sleep 28;; esac'),
+    ).toContain("it waits by itself");
+    expect(why('out=$(parity probe); if grep -q "x" <<< "$out"; then echo y; fi')).toBe("");
   });
   it.each([
     ["wrangler deploy", "deploy"],

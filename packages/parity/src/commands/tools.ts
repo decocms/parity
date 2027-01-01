@@ -34,13 +34,13 @@ export function renderTools(r: ToolUsageReport): string {
 
   L.push(
     "",
-    "Parity commands (calls by agents · dispatches · failed · refused · median time · median output · hub steps)",
+    "Parity commands (calls by agents · dispatches · found a difference · could not judge · failed · refused · median time · median output · hub steps)",
   );
   const used = r.commands.filter((c) => c.calls || c.hub.steps || c.help);
   for (const c of used) {
     const refused = Object.values(c.refused).reduce((a, b) => a + b, 0);
     L.push(
-      `  ${c.command.padEnd(18)} ${String(c.calls).padStart(5)} ${String(c.dispatches).padStart(4)} ${String(c.failed).padStart(4)} ${String(refused).padStart(4)} ${(c.ms ? `${(c.ms.median / 1000).toFixed(1)}s` : "-").padStart(7)} ${(c.outputChars ? k(c.outputChars.median) : "-").padStart(6)} ${String(c.hub.steps).padStart(4)}  ${list(c.byRole)}${c.help ? `  [--help ${c.help}]` : ""}${c.viaExec ? `  [in exec ${c.viaExec}]` : ""}${refused ? `  [refused: ${list(c.refused)}]` : ""}`,
+      `  ${c.command.padEnd(18)} ${String(c.calls).padStart(5)} ${String(c.dispatches).padStart(4)} ${String(c.differs).padStart(4)} ${String(c.inconclusive).padStart(4)} ${String(c.failed).padStart(4)} ${String(refused).padStart(4)} ${(c.ms ? `${(c.ms.median / 1000).toFixed(1)}s` : "-").padStart(7)} ${(c.outputChars ? k(c.outputChars.median) : "-").padStart(6)} ${String(c.hub.steps).padStart(4)}  ${list(c.byRole)}${c.help ? `  [--help ${c.help}]` : ""}${c.viaExec ? `  [in exec ${c.viaExec}]` : ""}${refused ? `  [refused: ${list(c.refused)}]` : ""}`,
     );
   }
   if (!used.length) L.push("  none called");
@@ -63,7 +63,10 @@ export function renderTools(r: ToolUsageReport): string {
     "",
     `Refused: ${r.refusals.total}${r.refusals.total ? ` (${list(r.refusals.byReason)})` : ""}${r.refusals.withoutCall ? `; ${r.refusals.withoutCall} with no call on record` : ""}`,
   );
-  L.push(`Failed: ${r.failures.total}`);
+  const sum = (k: "differs" | "inconclusive") => r.tools.reduce((n, t) => n + t[k], 0);
+  L.push(
+    `Failed: ${r.failures.total} (not counted: ${sum("differs")} found a difference, ${sum("inconclusive")} could not judge)`,
+  );
   for (const f of r.failures.common)
     L.push(
       `  one cause (${f.cause}): ${f.calls} call(s) in ${f.dispatches.length} dispatch(es), ${f.programs.join(", ")}${ids(f.dispatches)}`,

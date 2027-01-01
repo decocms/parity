@@ -459,7 +459,7 @@ export type ToolsReport =
       noData: false;
       dispatches: { total: number; read: number };
       shell: { calls: number };
-      commands: Array<{ command: string; calls: number; failed: number; refused: Record<string, number>; byRole: Record<string, number>; hub: { steps: number }; samples?: ToolSample[] }>;
+      commands: Array<{ command: string; calls: number; failed: number; /** Absent from an older hub, which counts both as failed. */ differs?: number; inconclusive?: number; refused: Record<string, number>; byRole: Record<string, number>; hub: { steps: number }; samples?: ToolSample[] }>;
       hand: Array<{ kind: string; calls: number; dispatches: number; answeredBy?: string }>;
       /** Absent from a hub older than the split by what a call did. */
       work?: Array<{ purpose: string; calls: number; dispatches: number; byRole: Record<string, number>; samples?: ToolSample[] }>;

@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   by one function; a group nothing judged is "não medido" and never ready. Analytics, third parties, web vitals, cache and
   network volume are in no page's score. The screens show the average with the three beside it, and the triager is told each
   finding's group. Old reports and states are read as they are. Pages closed by the old average can come back to work.
+* **`parity preview up` waits for its place by itself.** With the machine full it waits up to `--wait` seconds (60 by
+  default), says so on one line and, with no place at the end, exits 2 with what to do. Agents wrote that loop by hand in
+  some 150 commands of one run. `--no-wait` answers at once.
 * **A page's score counts only its own links.** A link that fails because its page is still `pending` in the plan waits for
   that page: it is out of the score, gets no card, and is named in the report, the hub and the triager's brief. It counts as
   soon as the page is built, and in the final verification nothing waits. Dead header and footer links now cost the home,
@@ -33,6 +36,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **`parity heatmap` says its verdict and what differs first**, and the verdict again last: the text was cut with `head`
+  or `tail`, and the verdict was only at the end. Nothing left the output; `--json` is the same.
+* **`parity tools` no longer counts an answer as a failure.** `probe`, `heatmap` and the other comparisons exit 1 when they
+  find a difference and 2 when they cannot judge: both have their own count now (`differs`, `inconclusive`), and failures
+  that share nothing but the exit code are not grouped as one cause.
+* **The command policy reads `cd "$TMPDIR"` and a loop over literal words.** Every value is checked as if it were written
+  out; what cannot be proven is refused as before, now with the accepted form. A command that gives `$TMPDIR` another
+  value, or goes through a link that leads out of it, was let through and is refused.
+* **`out=$(parity preview up …)` is no longer refused as a server.**
+* **A task's own preview no longer needs room twice.** One that runs is refreshed on a full machine (its old server goes
+  first), and one that is slow to answer under load is reused, not built again.
 * **QA answers when only the heights differ.** Two images of different sizes never compare, so a PR whose findings were
   all measured as fixed got `inconclusive` twice and the run asked a person. QA now measures the positions on prod, on the
   base and on the PR, and refuses only what moved further from prod.
