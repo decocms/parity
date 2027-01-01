@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The picture of each agent task's component, on its card.** When a porter or a fixer ends with a commit, the hub
+  photographs the component on the new site at that commit (mobile and desktop) beside production's from the
+  recording, keeps every attempt under `.parity/hub-shots/` with a `component-shot` event, and says why when there is
+  no picture. The agent names its root in `PARITY_RESULT` (`component: {selector, page}`); without it the hub looks
+  for it by name, then photographs the whole page and says so. The board's card shows the pair with a mobile/desktop
+  switch, when, which agent and attempt, click to enlarge and the earlier attempts; the agent's session shows it too;
+  "Fotografar agora" (admin) takes it for a component that landed before. The card's history now reads in plain
+  Portuguese (raw lines under "Detalhes técnicos"), its status is "Em andamento" while an agent works, and Páginas /
+  Tipo are left out when nothing is recorded.
 * **Pages are ported while production is still being recorded.** Porting and the green build no longer wait for the
   recording: a porter builds from the plan's capture. They start beside it where a computer has room (the hub's own,
   or a joined one); otherwise they wait, and the wait says so. What judges a page against production waits for the
