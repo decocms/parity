@@ -285,13 +285,15 @@ describe("parity probe is mounted", () => {
     const { probeCommand } = await import("../../src/commands/probe.ts");
     const { program } = await import("../../src/cli.ts");
     await program.parseAsync(
-      ["probe", "--cand", "http://localhost:3000", "--links", "--console", "--match", "x", "--text-anchor", "Frete", "--allow-missing"],
+      ["probe", "--cand", "http://localhost:3000", "--links", "--console", "--match", "x", "--text-anchor", "Frete", "--allow-missing", "--page", "/", "--page", "/x", "--select", ".a", "--select", ".b"],
       { from: "user" },
     );
     expect(probeCommand).toHaveBeenCalledWith(
       expect.objectContaining({
         cand: "http://localhost:3000",
-        page: "/",
+        // Both repeat; with no --page the command itself reads "/".
+        pages: ["/", "/x"],
+        selects: [".a", ".b"],
         viewports: "mobile,desktop",
         links: true,
         console: true,
