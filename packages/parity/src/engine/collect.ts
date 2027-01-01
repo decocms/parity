@@ -609,6 +609,8 @@ export interface SettlePageOptions {
   scrollBudgetMs?: number;
   /** Wait for skeletons to resolve. Defaults to whatever `scroll` is. */
   skeletons?: boolean;
+  /** Stop the scroll one viewport past this element (see `scrollFullPage`'s `untilPast`). */
+  scrollUntilPast?: string;
 }
 
 export interface SettlePageResult {
@@ -629,6 +631,7 @@ export async function settlePage(
     scroll = true,
     scrollBudgetMs = 30_000,
     skeletons = scroll,
+    scrollUntilPast,
   } = opts;
 
   const out: SettlePageResult = {};
@@ -653,7 +656,9 @@ export async function settlePage(
   // catch a frame where the candidate still shows its SSR placeholder.
   if (scroll) {
     await Promise.race([
-      scrollFullPage(page, scrollBudgetMs).catch(() => undefined),
+      scrollFullPage(page, scrollBudgetMs, false, undefined, scrollUntilPast).catch(
+        () => undefined,
+      ),
       new Promise<void>((r) => setTimeout(r, scrollBudgetMs + 2_000)),
     ]);
   }
@@ -915,6 +920,14 @@ export async function scrollFullPage(
    * 0 walks to the end of the page (still stopping at the growth cap). Ignored unless `quick`.
    */
   depthViewports?: number,
+  /**
+   * `heatmap` / `section` on one component: stop once the scroll has gone one viewport past this element. What
+   * loads below a component cannot move or repaint it, and walking the rest of a storefront's page was the whole
+   * cost of a component check: the 30 s budget, on a page whose component sat near the top (profiled: 30 of 34 s).
+   * Everything above it is still walked step by step, so a lazy section that pushes it down has landed. An element
+   * that is not found, or has no box, never stops the walk: it goes to the end as before.
+   */
+  untilPast?: string,
 ): Promise<ScrollFullPageResult> {
   const start = Date.now();
   const W = quick
@@ -946,6 +959,7 @@ export async function scrollFullPage(
     interactive: INTERACTIVE_SELECTOR,
     // 0 = no depth limit (the full capture walks to the end of the page).
     depth: quick ? (depthViewports ?? TOLERANCES.scrollGrowth.gateDepthViewports.value) : 0,
+    untilPast: untilPast ?? null,
   };
   // ⚠️ Everything inside `page.evaluate` runs in the BROWSER's JS context —
   // Playwright sends the function as a string. tsx/esbuild inject a `__name`
@@ -1096,6 +1110,20 @@ export async function scrollFullPage(
         if (g.depth > 0 && y + viewport >= g.depth * viewport && y + viewport < height - 50) {
           stoppedBy = "depth";
           break;
+        }
+        // One viewport past the component: its bottom edge is above the top of the viewport.
+        if (g.untilPast && y + viewport < height - 50) {
+          let past = null;
+          try {
+            past = document.querySelector(g.untilPast);
+          } catch {
+            past = null;
+          }
+          const rc = past ? past.getBoundingClientRect() : null;
+          if (rc && rc.height > 0 && rc.bottom < 0) {
+            stoppedBy = "depth";
+            break;
+          }
         }
         if (y + viewport >= height - 50) {
           if (height === prevHeight) {

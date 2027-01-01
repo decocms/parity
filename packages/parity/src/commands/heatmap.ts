@@ -1316,6 +1316,7 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
       waitMs: args.waitMs,
       dismissCookies: true,
       scroll: !(await isAlreadyOnScreen(page, args.selector)),
+      ...(args.selector ? { scrollUntilPast: args.selector } : {}),
     });
 
     if (!args.selector) {
