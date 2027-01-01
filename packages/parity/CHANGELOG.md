@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A route no page links to asks nobody how it navigates.** On a real run 13 of 42 routes had no link on the pages
+  opened, and the run waited for a person who had nothing to answer from. They load as any address does, with that
+  reason on their row. An answer to the question that is left also resumes the run.
 * **The navigation step serves the candidate it needs.** It runs before the first page, and nothing had served the
   migration branch yet: with no deploy of its own, a run stopped there with a question nobody could answer.
 * **The hub answers while agents run.** Each screen read started `ps` and `git`, and every start stopped the whole hub:

@@ -352,6 +352,18 @@ describe("the nav-strategy phase, keeping the source's navigation", () => {
     expect(issues[1].details).toContain("load the document again on production");
   });
 
+  it("a route no page links to loads as any address does, and nobody is asked", async () => {
+    const none = { ...reading("/blog", null), reason: "no link to it on the 2 page(s) opened" };
+    const a = agent(answer({ links: [{ file: CARD, to: ["/"], page: "/blog" }] }), 0, {
+      routes: [reading("/", "spa"), { ...none, unlinked: true }],
+    });
+    expect(await run(a)).toMatchObject({ status: "decided", by: "source", spa: 1, reload: 1 });
+    expect(json("migration-plan.json").pages[1].navigation).toEqual({
+      ...{ mode: "reload", reason: "production: no link to it on the 2 page(s) opened" },
+    });
+    expect(readQuestions(r.dir)).toEqual([]);
+  });
+
   it.each([
     [
       "holds no client-side link",

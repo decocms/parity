@@ -172,11 +172,11 @@ export function runView(dir: string, o: { now?: number; paneAlive?: PaneAlive } 
 
 /**
  * Answers that tell the run to go on: "Tentar de novo" and the ones that mean the same ("Já fiz", "Já fiz o merge",
- * "Entendi", "Aceitar a rodada e seguir"). A run that ended on a person reads an answer only at its next start, so
+ * "Entendi", "Aceitar a rodada e seguir"), and how the source's links navigate, whose two words mean nothing else. A run that ended on a person reads an answer only at its next start, so
  * without one the button's promise ("O passo roda outra vez") was kept only once someone also pressed "Retomar".
  * Anything else (a stop, a refusal, a typed value whose meaning the hub does not know) leaves the start to a person.
  */
-const GOES_ON = new Set(["retry", "done", "merged", "seen", "advance"]);
+const GOES_ON = new Set(["retry", "done", "merged", "seen", "advance", "spa", "reload"]);
 
 /**
  * Whether answering `id` with `answer` should start the run again: it ended waiting on a person (or failed and
