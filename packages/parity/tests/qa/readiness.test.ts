@@ -8,6 +8,7 @@ import { readiness, readinessExit } from "../../src/hub/readiness.ts";
 import { initChecklist, recordItem } from "../../src/qa/checklist.ts";
 import { standaloneGate } from "../../src/qa/readiness.ts";
 import { ITEM_IDS, PROFILES, type QaProfileId } from "../../src/qa/profiles.ts";
+import { JUDGED } from "../helpers/page-groups.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const json = (p: string, v: unknown) => {
@@ -1207,12 +1208,12 @@ describe("standalone readiness (qa.json)", () => {
       scope: { milestones: [{ id: "m1", name: "home", pages: ["/"], flows: [], target: 90 }] },
     });
     // the shared output holds only another store's run, which compared "/" cleanly
-    report("2026-12-10T00:00:00Z", { prodUrl: "https://other.example", candUrl: "https://other-cand.example" });
+    report("2026-12-10T00:00:00Z", { checks: JUDGED, prodUrl: "https://other.example", candUrl: "https://other-cand.example" });
     const m = loadMilestones(dir).milestones[0];
     expect(m?.attainment?.complete.measured).toBe(0);
     expect(m?.attainment?.together.runId).toBeNull();
     // this store's own run does count
-    report("2026-12-11T00:00:00Z");
+    report("2026-12-11T00:00:00Z", { checks: JUDGED });
     expect(loadMilestones(dir).milestones[0]?.attainment?.complete.measured).toBe(1);
   });
 
