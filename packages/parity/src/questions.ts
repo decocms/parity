@@ -70,6 +70,8 @@ const ParkLine = z.object({
   routes: z.array(z.string()).optional(),
   page: z.string().optional(),
   round: z.number().optional(),
+  /** The commit the person is asked to judge: a hand-made verdict that names none never lets the hub merge. */
+  sha: z.string().optional(),
   approval: ApprovalCall.optional(),
   /**
    * The client's own words, when the question is about them. Apart from `question`, which goes out to the chat and
@@ -117,6 +119,7 @@ export interface Question {
   routes?: string[];
   page?: string;
   round?: number;
+  sha?: string;
   approval?: ApprovalCall;
   untrusted_client_note?: string;
   code?: string;
@@ -193,6 +196,7 @@ export interface ParkInput {
   routes?: string[];
   page?: string;
   round?: number;
+  sha?: string;
   approval?: ApprovalCall;
   untrusted_client_note?: string;
 }
