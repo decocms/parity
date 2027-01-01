@@ -31,6 +31,8 @@ export const cardParts: {
   Shots?: (p: { c: CardDetail; onSide: () => void; onChanged: () => void }) => ReactNode;
   rows?: (c: CardDetail) => Array<{ ts: string; node: ReactNode }>;
   Raw?: (p: { c: CardDetail }) => ReactNode;
+  /** "Ver e testar" (hub-live.tsx), also on Componentes' rows. */
+  Live?: (p: { name: string; status: string; verdict?: string | null; primary?: boolean }) => ReactNode;
 } = {};
 /** "Pendente" is not what a card is while an agent works on it. */
 const live = (c: CardDetail, s: string) => (c.activeAgents.length && /^(pending|todo|queued)$/.test(s) ? "in-progress" : s);

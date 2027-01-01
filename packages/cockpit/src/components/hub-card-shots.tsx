@@ -9,7 +9,7 @@ import { agentName } from "./agent-avatar.tsx";
 import { type Attempt, W, attemptsOf, historyLine, whyWords } from "../lib/card-words.ts";
 import { type CardDetail, type SessionsView, ago, base, canShots, componentShotUrl, shotUrl } from "../lib/hub.ts";
 import { hubFetch, readOnly } from "../lib/session.ts";
-import { verdictOf } from "./studio-card-detail.tsx";
+import { cardParts, verdictOf } from "./studio-card-detail.tsx";
 
 type Shot = NonNullable<CardDetail["shots"]>[number];
 type Vp = "mobile" | "desktop";
@@ -159,6 +159,7 @@ export function CardShots({ c, onSide, onChanged }: { c: CardDetail; onSide: () 
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2">
+        {!c.queue && cardParts.Live && <cardParts.Live name={c.name} status={c.status} verdict={v?.label} primary />}
         {!c.queue && admin && !readOnly() && (
           <Button size="xs" variant="outline" disabled={!canAsk || asking.busy} title={W.shootNowHint} onClick={shoot}>{W.shootNow}</Button>
         )}

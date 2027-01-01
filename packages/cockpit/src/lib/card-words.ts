@@ -119,6 +119,13 @@ export function historyLine(t: Row, name: (agent: string) => string = agentWord)
       return "O agente disse quais lições usou";
     case "self-check":
       return t.outcome && W.verdict[t.outcome] ? `O agente conferiu o próprio trabalho: ${W.verdict[t.outcome]}` : "O agente não conferiu o próprio trabalho";
+    case "component-live-said": {
+      const who = !t.by || t.by === "hub admin token" ? "Alguém" : t.by;
+      const said = t.text.replace(/^component-live-said \S+( at \d+px)?:? ?/, "");
+      return t.outcome === "ok"
+        ? `${who} testou ao vivo e disse que está certo (não aprova: quem aprova é o QA)`
+        : `${who} testou ao vivo e apontou um problema${said ? `: “${said.slice(0, 160)}”` : ""}`;
+    }
     case "verification":
       return `Verificação contra a loja atual: ${t.outcome === "pass" ? "passou" : t.outcome === "fail" ? "falhou" : "inconclusiva"}`;
     default:

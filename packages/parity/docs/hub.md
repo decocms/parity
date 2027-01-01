@@ -1225,6 +1225,53 @@ on the branch it is on now (the open batch's, else the migration's), answered at
 event. The pictures stay in `.parity`, served by `/hub-shots/c-*.jpg` behind the same gate and name check as the
 saved shots. The MCP App loads no image and shows the card as before.
 
+### Ver e testar: the component alive
+
+A picture cannot say whether the menu opens or the newsletter takes an e-mail. On Componentes and on the board's card,
+a component with something built (`done`, `partial`, or measured) has one action, "Ver e testar". It opens a
+full-screen view of the new site running at the component's commit, interactive, beside the current store's
+(`src/hub/component-live.ts`, `cockpit/src/components/hub-live.tsx`):
+
+- widths Celular 390, Tablet 768, Computador 1440 and Livre (a number), each a frame of exactly that many CSS pixels
+  scaled to fit; "Só o novo", "Lado a lado" and "Sobrepor" (the new site over the current one, with an opacity bar);
+  Recarregar, "Abrir em outra aba" and, for an admin, Desligar.
+- Which commit: the batch's branch when the component landed there, else its own port branch while it exists, else
+  the migration's branch, at that branch's head on the remote.
+- How it is mounted: when the target answers the bench route (`/__parity/bench`, `skills/knowledge/parity/bench-harness.md`)
+  for this component, fed the props the port saved for it in the checkout's CMS blocks (`.deco/blocks/*.json`, the
+  first section whose `__resolveType` names it), it is shown alone, with a Sozinho / Na página switch. Otherwise, and
+  never with empty props, it is opened on the first page the plan has it on, walked down to the plan's selector and
+  outlined, and the screen says which of the two it is and why. The deco Next template (`faststore-deco-file`) ships no
+  bench route, so there it is the page.
+- The current store's side is the hub's proxy of production (interactive), placed by the same selector, or the
+  recorded picture from the card (`component-shot`, "Gravação"); the screen says which one it is.
+
+It is one preview per migration (`previews.json` key `live`, kind `live`), built by `ensurePreview`. On the migration's
+branch, the page loop's own preview at the same commit is used as is and never stopped from here. Starting it takes
+an install and a build: the screen shows the step (separating the commit, installing, building, starting the server),
+the time so far and how long the last one took, and the person may close it meanwhile. Two people on the same commit
+share it; another commit is refused with who is looking at what, until that person leaves. It stays up while a screen
+polls `GET /api/live?looking=1` and five minutes after the last one, then stops by itself; stopping the hub stops it
+too. The run loop's stop of left-over previews skips it, so it works while the run is paused.
+
+It asks `parity capacity` like the agents' previews. With no room it says so and starts nothing; "Abrir quando houver
+espaço" makes it wait and start when there is. It never takes an agent's place: an agent's preview that finds no
+room (or the `budget.maxPreviews` limit reached) stops it, records `component-live {state:"stopped", why:"agent-needed"}`,
+and the person's screen says an agent needed the room.
+
+"Está certo" / "Tem um problema" sit at the bottom. A problem, with its comment, becomes what a comment on the card
+becomes: a `kind: "comment"` line in `inbox.jsonl` for the component (`side: "cand"`, `viewport: "<width>px"`, the
+plan's selector and page), its text ending with the width and the commit it was seen at. "Está certo" is recorded
+only; neither approves anything in the QA's place. Both are a `component-live-said` event and a line in the card's
+history.
+
+Security: the preview runs code an agent wrote. It is framed only through the panes' own origin (`/api/pane`, signed
+in or with the local admin's `*.localhost` address; see "The side by side with sign-in"), in a sandboxed iframe with
+no top navigation and no referrer, so its scripts never share a window with the hub's session. A hub with neither (a
+typed admin token) says so and does not frame it. `scrollTo` travels through the pane's grant to the proxy, which
+walks the page to the selector. Starting, stopping and saying are admin-only; reading is for whoever sees the run. The
+proxy allows the hub's own previews on record (`previews.json`, with a pid) beside production and the candidate.
+
 ### The transpiler
 
 `runTranspile` (`src/hub/transpile.ts`) runs the pair's mechanical transpiler, where the target adapter
@@ -2367,6 +2414,8 @@ Two appends, one screenshot and (behind the admin token) a launch or a design up
 | owner task (page form, `TASK_ADD`) | `<dir>/inbox.jsonl` | `{"id":"t-<ulid>","ts","text","from":"owner","via":"web\|mcp"}` plus optional `component`, `page`, `selector`, `side`, `viewport`, `screenshot` (`hub-shots/<name>.png` only) |
 | screenshot for a task (`POST /api/shot`) | `<dir>/hub-shots/s-<id>.png` | a PNG, prod and cand side by side |
 | a component's picture, now (`POST /api/component-shot`, **admin token**) | `<dir>/hub-shots/c-<id>-*.jpg` + `component-shot-start` and `component-shot` events | body `{"component"}`: a component the plan has (404 otherwise), one at a time (409); see "The picture at the end of each task" |
+| open a component alive (`POST /api/live/start`, **admin token**) | `previews.json` (key `live`) + `component-live` events | body `{"component", "wait"?}`: 202 with the state, 404 for a component the plan lacks, 409 `busy` (someone looks at another commit) or `no-branch`; `POST /api/live/stop` stops it; see "Ver e testar" |
+| say what is wrong with it (`POST /api/live/say`, **admin token**) | `<dir>/inbox.jsonl` (a problem only) + a `component-live-said` event | body `{"component", "verdict": "ok"\|"problem", "text"?, "width"?, "sha"?, "page"?}`; a problem needs text and is the card's `kind: "comment"` line |
 | upload a Figma file (`POST /api/intake/design`, **admin token**) | `<drafts>/<slug>-<sha256:12>.fig` | the raw `.fig`, streamed, capped |
 | answer a parked question (`ANSWER_QUESTION`) | `<dir>/questions.jsonl` + a `question-answered` event | the line `/parity:decide` writes: `{"id","ts","status":"answered","answer","by":"user"}`, with the signed-in person as `by`; `revision` (from `QUESTIONS`) refuses the answer when the question changed, and an approval requires it. With sign-in, an approval is answered only by a signed-in admin, and the line carries the hub's `seal` (see Aprovações). The reply carries `goOn: true` when the answer means "go on" (`retry`, `done`, `merged`, `seen`, `advance`), the run ended on a person and no other blocking question is open: the web app then starts the run by the same route and checks as "Retomar", for someone who may |
 
