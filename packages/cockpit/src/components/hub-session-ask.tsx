@@ -1,3 +1,4 @@
+import { Button } from "@ui/components/button.tsx";
 /**
  * Who answers a message written in Sessões, and what became of it (parity's src/hub/session-ask.ts). Web only: the
  * MCP bundle has no hub chat to hand a question to, and no room for these words.
@@ -8,14 +9,13 @@
  * before anything is sent.
  */
 import { useEffect, useState } from "react";
-import { Button } from "@ui/components/button.tsx";
 import { type ChatItem, type SessionsView, addTask, base } from "../lib/hub.ts";
 import { Md } from "../lib/md.tsx";
+import { ASK, refusedText } from "../lib/session-words.ts";
 import { adminSeed, asksAdminToken, hubFetch, readOnly } from "../lib/session.ts";
-import { ASK } from "../lib/session-words.ts";
 import { agentName } from "./agent-avatar.tsx";
-import type { Kit } from "./hub-sessions.tsx";
 import { ReadOnlyNote } from "./hub-parts.tsx";
+import type { Kit } from "./hub-sessions.tsx";
 
 type Entry = SessionsView["groups"][number]["entries"][number];
 
@@ -265,5 +265,12 @@ export function askKit(admin: string): Kit {
   return {
     Composer: (p) => <Composer {...p} admin={admin} />,
     OwnerFoot: (p) => <OwnerFoot {...p} admin={admin} />,
+    // What the agent tried and was told no to, or did not find, in a sentence; the raw text is one click away.
+    Refused: ({ call, result, went }) =>
+      result.refusal ? (
+        <div className="whitespace-normal font-sans" data-testid="refused">
+          {refusedText(result.refusal, call?.text, went)}
+        </div>
+      ) : null,
   };
 }

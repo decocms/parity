@@ -43,6 +43,8 @@ export interface SessionEntry {
   stoppedAt?: string;
   ageMin: number;
   ok?: boolean;
+  /** A stop that failed: why, as the stop event said it. What stopped the work, as opposed to what it went around. */
+  reason?: string;
   /** `lost` only: the halt that explains it. Absent when nothing recorded why: then it stays "perdido". */
   halt?: LostCause;
   /** Not running: worktrees it worked in (matched by its card/component) that hold work no remote has. */
@@ -156,6 +158,7 @@ export function sessionsView(
       stoppedAt: r.stopMs !== undefined ? iso(r.stopMs) : undefined,
       ageMin: Math.max(0, Math.round((now - r.startMs) / 60000)),
       ok: r.ok,
+      ...(r.ok === false && str(stop?.reason) ? { reason: str(stop?.reason) } : {}),
       transcript: str(stop?.agentTranscript),
       timeline: mine.slice(-TIMELINE),
     });

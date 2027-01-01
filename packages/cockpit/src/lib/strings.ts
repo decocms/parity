@@ -12,7 +12,7 @@ export const S = {
   stream: { live: "Ao vivo", reconnecting: "Reconectando", polling: "Atualizando sozinho" } as Record<string, string>,
   sessions: {
     role: { orchestrator: "Orquestrador", porter: "Porter", fixer: "Fixer", reviewer: "Revisão", qa: "QA", triager: "Triager", hunter: "Caça", runner: "Runner", other: "Outros", system: "Sistema" } as Record<string, string>,
-    state: { running: "rodando", finished: "terminou", lost: "perdido (sessão encerrada)", halted: "parado" } as Record<string, string>,
+    state: { running: "rodando", finished: "terminou", failed: "falhou", lost: "perdido (sessão encerrada)", halted: "parado" } as Record<string, string>,
     // "Subagente", not "nada": the orchestrator entry can be `rodando` right below this card.
     nothingRunning: "Nenhum subagente rodando agora",
     nothingRunningSub: (status: string) => `migração: ${status}`,
@@ -28,6 +28,7 @@ export const S = {
     runningNow: "Rodando agora",
     tools: (n: number) => (n === 1 ? "1 ferramenta" : `${n} ferramentas`),
     toolErrors: (n: number) => (n === 1 ? "1 erro" : `${n} erros`),
+    refused: (n: number) => (n === 1 ? "1 tentativa sem efeito" : `${n} tentativas sem efeito`),
     showMore: (n: number) => `mostrar mais ${n}`,
     showLess: "mostrar menos",
     chatLoading: "Lendo a transcrição…",
@@ -45,6 +46,8 @@ export const S = {
     callFailed: "Não foi possível ler esta chamada.",
     callOk: "ok",
     callError: "erro",
+    callRefused: "sem efeito",
+    stopped: "O que parou o trabalho:",
     callPending: "aguardando resultado",
     callNoResult: "sem resultado registrado",
     callEmpty: "(saída vazia)",

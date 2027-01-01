@@ -1,3 +1,5 @@
+import type { Refusal } from "../../../parity/src/hub/chat.ts";
+
 /**
  * The Sessões screen's words that only the browser hub shows. Imported by web-only modules, never by the MCP App's
  * (its bundle is at its size budget: see `scenario-verdict.ts` for the same rule).
@@ -40,3 +42,27 @@ export const ASK = {
   answeredBy: "Chat do hub respondeu",
   failed: "O chat do hub não conseguiu responder.",
 };
+
+/**
+ * A call the agent made that was refused or found nothing, in a sentence (parity's `refusalOf`): it is not what went
+ * wrong, and "3 erros" in red said it was. `call` is the call's line (`Bash · cat …`, `→ web-fetch: …`, `Read · /a/b`).
+ * `went`: the session did something after it, so it went on without.
+ */
+export function refusedText(r: Refusal, call: string | undefined, went: boolean): string {
+  const tool = r.tool ?? /^([\w.-]+)/.exec(call ?? "")?.[1] ?? "uma ferramenta";
+  const helper = /^→ ([^:]+):/.exec(call ?? "")?.[1];
+  const file = /([^\s/]+)\s*$/.exec(call ?? "")?.[1];
+  const on = went ? "; seguiu sem isso." : ".";
+  switch (r.why) {
+    case "not-granted":
+      return `Tentou usar ${tool}, que este agente não tem${went ? "; seguiu sem ele." : "."}`;
+    case "delegation":
+      return `Tentou chamar ${helper ? `o ajudante ${helper}` : "outro agente"}, que ele não pode chamar${went ? "; seguiu sozinho." : "."}`;
+    case "denied":
+      return `Pediu aprovação para usar ${tool} e a resposta foi não${on}`;
+    case "not-found":
+      return `Procurou ${file ? `o arquivo ${file}` : "um arquivo"}, que não existe${went ? "; seguiu sem ele." : "."}`;
+    default:
+      return `As regras do hub não deixaram usar ${tool} assim${on}`;
+  }
+}

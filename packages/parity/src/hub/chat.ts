@@ -46,6 +46,8 @@ export interface ChatItem {
   /** `tool`, and the `result` or `error` that answers it: the id they share. The only thing that pairs
    *  them: calls run in parallel, and an answer can be a page away from its call or not exist yet. */
   callId?: string;
+  /** `error` items that did not go wrong so much as were turned away or found nothing (`refusalOf`). */
+  refusal?: Refusal;
   /** Assistant items: the model that wrote it, as the transcript records it (`message.model`). */
   model?: string;
   /** A message the owner sent from the hub chat (inbox.jsonl), not a transcript line: a mid-turn
@@ -57,6 +59,35 @@ export interface ChatItem {
     state?: "waiting" | "delivered" | "unanswered" | "hub";
     answer?: HubAnswer;
   };
+}
+
+/**
+ * An error result that is a "no" or a "not there", not a failure: a tool this agent's policy does not grant, a
+ * helper it may not call, another rule of the policy, or a file that does not exist. A session usually goes on
+ * after one, so counting it as an error made a session that ended well look failed ("3 erros", in red).
+ */
+export interface Refusal {
+  why: "not-granted" | "delegation" | "policy" | "denied" | "not-found";
+  /** The tool the agent tried, when the text names it. */
+  tool?: string;
+}
+
+const POLICY = /parity policy \(([\w-]+)\)/;
+const HOOK_TOOL = /PreToolUse:([\w.-]+) hook error/;
+const NOT_FOUND = /\bFile does not exist\b|\bENOENT\b|No such file or directory|\bPath does not exist\b/i;
+
+/** What kind of "no" an error result is, from its own text; undefined = a real error. */
+export function refusalOf(text: string): Refusal | undefined {
+  const tool = HOOK_TOOL.exec(text)?.[1];
+  const at = tool ? { tool } : {};
+  const action = POLICY.exec(text)?.[1];
+  if (action === "not-granted" || /No such tool available/i.test(text)) return { why: "not-granted", ...at };
+  if (action === "delegation") return { why: "delegation", ...at };
+  if (action) return { why: "policy", ...at };
+  // The owner's "no" to an approval (dispatch.ts's `canUseTool`).
+  if (/^Not approved: /.test(text)) return { why: "denied" };
+  if (NOT_FOUND.test(text)) return { why: "not-found" };
+  return undefined;
 }
 
 /** The hub chat's turn that answers one owner message. `answering` until its text arrives or the turn ends. */
@@ -199,8 +230,12 @@ function stepItems(s: Step): ChatItem[] {
   if (s.type === "prompt" && str(s.text)) return item(s.synthetic ? "meta" : "user", s.text as string);
   if (s.type === "tool-start")
     return item("tool", toolText(String(s.toolName), (typeof s.input === "object" && s.input ? s.input : { description: s.input }) as Record<string, unknown>));
-  if (s.type === "tool-end")
-    return s.isError ? item("error", resultText(s.output) || "tool error") : item("result", "");
+  if (s.type === "tool-end") {
+    if (!s.isError) return item("result", "");
+    const text = resultText(s.output) || "tool error";
+    const refusal = refusalOf(text);
+    return item("error", text).map((i) => (refusal ? { ...i, refusal } : i));
+  }
   return [];
 }
 
@@ -400,7 +435,8 @@ function parseLine(line: string, at: number): ChatItem[] {
       add({ kind: "tool", text: clip(text), ...call(b.id) });
     } else if (b.type === "tool_result" && b.is_error) {
       const text = clip(resultText(b.content) || "tool error");
-      add({ kind: "error", text, ...call(b.tool_use_id) });
+      const refusal = refusalOf(text);
+      add({ kind: "error", text, ...call(b.tool_use_id), ...(refusal ? { refusal } : {}) });
     } else if (b.type === "tool_result" && str(b.tool_use_id)) {
       add({ kind: "result", text: "", ...call(b.tool_use_id) });
     }

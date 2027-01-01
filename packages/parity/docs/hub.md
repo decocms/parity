@@ -234,6 +234,12 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
     (`{retry: <message id>}`) asks it again without a second copy. `TASK_ADD` and `parity task
     add --to` refuse a message nobody will read. A message never becomes a card and is not listed
     in Tarefas.
+  - **Errors and refusals are told apart.** A tool result that is a "no" (a tool the agent's policy does not
+    grant, a helper it may not call, another rule, an approval answered no) or a file that does not exist is
+    tagged `refusal` (`refusalOf` in `src/hub/chat.ts`) and counted as "tentativas sem efeito", not as an
+    error: each reads as a sentence ("Tentou usar Bash, que este agente não tem; seguiu sem ele."), the raw text
+    one click away. Only what really failed is red. A session whose stop says `ok: false` reads "falhou", with
+    the stop's `reason` ("O que parou o trabalho"); one that ended well never does.
   - **The entry's own events** are in a column beside the conversation, newest first: matched by
     dispatch `id`/`agentId`, plus events naming the agent inside its run window.
   - **Inside an MCP host** the conversation is not available, because there is no tool behind the

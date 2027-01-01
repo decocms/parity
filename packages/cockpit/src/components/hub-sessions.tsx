@@ -22,7 +22,9 @@ import { activityRows } from "./hub-activity.tsx";
 import { Empty, ReadOnlyNote, Skeleton, StatusChip, StatusDot } from "./hub-parts.tsx";
 import { lostText, unpublishedText } from "../lib/time.ts";
 
-const DOT: Record<string, string> = { running: "running", halted: "paused", lost: "stopped", finished: "idle" };
+const DOT: Record<string, string> = { running: "running", halted: "paused", lost: "stopped", finished: "idle", failed: "stopped" };
+/** A session that ended and said it failed is not one that ended: it never reads "terminou". */
+const stateOf = (e: { state: string; ok?: boolean }) => (e.state === "finished" && e.ok === false ? "failed" : e.state);
 const age = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)}h ${min % 60}m`);
 /** `claude-opus-5-5` → `Opus 5.5`; anything else as it came. */
 const modelName = (id: string) => {
@@ -124,6 +126,8 @@ type Entry = SessionsView["groups"][number]["entries"][number];
 export interface Kit {
   Composer?: (p: { e: Entry; model?: string; onSent: () => void }) => ReactNode;
   OwnerFoot?: (p: { m: ChatItem; onAsked: () => void }) => ReactNode;
+  /** A refused or not-found call in a sentence; `went`: the session did something after it. */
+  Refused?: (p: { call?: ChatItem; result: ChatItem; went: boolean }) => ReactNode;
 }
 export const SessionKit = createContext<Kit>({});
 
@@ -138,11 +142,11 @@ function Row({ e, sel, onPick, role }: { e: Entry; sel: Entry | undefined; onPic
       aria-current={sel?.key === e.key ? "true" : undefined}
       className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent aria-[current=true]:bg-accent"
     >
-      <span className="mt-1.5"><StatusDot status={DOT[e.state] ?? "idle"} size="size-2" /></span>
+      <span className="mt-1.5"><StatusDot status={DOT[stateOf(e)] ?? "idle"} size="size-2" /></span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm">{agentName(e.agent)}{role ? <span className="text-xs text-muted-foreground"> · {S.sessions.role[e.role] ?? e.role}</span> : null}</span>
         <span className="block truncate text-xs text-muted-foreground">{e.task || "—"}</span>
-        <span className="block text-xs text-muted-foreground">{e.state === "lost" ? lostText(e.halt) : S.sessions.state[e.state]} · {age(e.ageMin)}</span>
+        <span className="block text-xs text-muted-foreground">{e.state === "lost" ? lostText(e.halt) : S.sessions.state[stateOf(e)]} · {age(e.ageMin)}</span>
         {e.unpublished?.map((w) => <span key={w.worktree} className="block text-xs text-tone-warn">{unpublishedText(w)}</span>)}
       </span>
     </button>
@@ -165,7 +169,7 @@ function Detail({ e, beat, step }: { e: Entry; beat?: number; step?: ReactNode }
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-2 font-semibold">
               {agentName(e.agent)}
-              <span className="text-xs font-normal text-muted-foreground">{e.state === "lost" ? lostText(e.halt) : S.sessions.state[e.state]}</span>
+              <span className="text-xs font-normal text-muted-foreground">{e.state === "lost" ? lostText(e.halt) : S.sessions.state[stateOf(e)]}</span>
               {model && (
                 <span className="rounded-full border border-border px-2 py-0.5 font-mono text-xs font-normal text-muted-foreground" title={`${S.sessions.model}: ${models.join(" → ")}`}>
                   {modelName(model)}{models.length > 1 ? ` · ${S.sessions.modelsUsed(models.length)}` : ""}
@@ -179,6 +183,7 @@ function Detail({ e, beat, step }: { e: Entry; beat?: number; step?: ReactNode }
             </div>
           </div>
         </div>
+        {stateOf(e) === "failed" && e.reason && <p className="mt-2 text-sm text-tone-bad" role="status">{S.sessions.stopped} {e.reason}</p>}
         {e.unpublished?.map((w) => (
           <p key={w.worktree} className="mt-2 rounded-md border border-tone-warn/40 px-3 py-2 text-xs text-tone-warn" role="status" data-testid="unpublished">
             Trabalho só nesta máquina em <span className="font-mono">{w.worktree}</span>: {unpublishedText(w)}
@@ -349,7 +354,7 @@ function Chat({ e, chat, failed, retry, newest, loadOlder, olderState, onAsked }
         )}
         {turns(chat.items, chat.breaks).map((t, i, all) =>
           t.kind === "tools" ? (
-            <Tools key={t.key} rows={t.rows} live={running && i === all.length - 1} running={running} load={load} />
+            <Tools key={t.key} rows={t.rows} live={running && i === all.length - 1} last={i === all.length - 1} running={running} load={load} />
           ) : (
             <Said key={t.item.id} m={t.item} switched={t.switched} onAsked={onAsked} />
           ),
@@ -383,7 +388,7 @@ function Chat({ e, chat, failed, retry, newest, loadOlder, olderState, onAsked }
 }
 
 /** @param load reads one call in full; without it a call is only its line */
-export function Tools({ rows, live, running, load }: { rows: ToolRow[]; live: boolean; running: boolean; load?: (id: string) => Promise<SessionCall | null> }) {
+export function Tools({ rows, live, last, running, load }: { rows: ToolRow[]; live: boolean; last?: boolean; running: boolean; load?: (id: string) => Promise<SessionCall | null> }) {
   // Until the reader says otherwise, the last group of a running session is open (it is what the agent is
   // doing right now) and the others are not. A call opened inside keeps the group open when it stops being the last.
   const [chosen, setChosen] = useState<boolean | null>(null);
@@ -391,7 +396,9 @@ export function Tools({ rows, live, running, load }: { rows: ToolRow[]; live: bo
   const keep = useCallback(() => setChosen(true), []);
   const lines = rows.filter((r) => !r.meta);
   const calls = lines.filter((r) => r.call).length;
-  const errors = lines.filter((r) => r.result?.kind === "error").length;
+  // A "no" from the policy or a file that is not there is not what went wrong: apart, and not in red.
+  const errors = lines.filter((r) => r.result?.kind === "error" && !r.result.refusal).length;
+  const refused = lines.filter((r) => r.result?.refusal).length;
   return (
     <li>
       <details open={open} className="group">
@@ -406,10 +413,11 @@ export function Tools({ rows, live, running, load }: { rows: ToolRow[]; live: bo
           <span aria-hidden className="shrink-0 transition-transform group-open:rotate-90">›</span>
           <span className="shrink-0 whitespace-nowrap">{!calls && lines.length ? S.sessions.orphans(lines.length) : S.sessions.tools(calls)}</span>
           {errors > 0 && <span className="shrink-0 whitespace-nowrap text-tone-bad">· {S.sessions.toolErrors(errors)}</span>}
+          {refused > 0 && <span className="shrink-0 whitespace-nowrap">· {S.sessions.refused(refused)}</span>}
           {!open && <span className="truncate font-mono text-xs">{lines.findLast((r) => r.call)?.call?.text}</span>}
         </summary>
         <ul className="mt-2 space-y-1 border-l border-border pl-4">
-          {rows.map((r) =>
+          {rows.map((r, k) =>
             r.meta ? (
               <li key={r.key} data-line className="text-xs text-muted-foreground">
                 <details>
@@ -418,7 +426,7 @@ export function Tools({ rows, live, running, load }: { rows: ToolRow[]; live: bo
                 </details>
               </li>
             ) : (
-              <Call key={r.key} call={r.call} result={r.result} running={running} load={load} onOpen={keep} />
+              <Call key={r.key} call={r.call} result={r.result} running={running} load={load} onOpen={keep} went={k < rows.length - 1 || !last} />
             ),
           )}
         </ul>
@@ -467,16 +475,18 @@ function CallBody({ id, load, pending, answered }: { id: string; load: (id: stri
 }
 
 /** One tool call and its result, together. Opening it reads both in full. */
-function Call({ call, result, running, load, onOpen }: { call?: ChatItem; result?: ChatItem; running: boolean; load?: (id: string) => Promise<SessionCall | null>; onOpen: () => void }) {
+function Call({ call, result, running, load, onOpen, went }: { call?: ChatItem; result?: ChatItem; running: boolean; load?: (id: string) => Promise<SessionCall | null>; onOpen: () => void; went: boolean }) {
   const [open, setOpen] = useState(false);
+  const { Refused } = useContext(SessionKit);
   const id = call?.callId ?? result?.callId;
   const pending = running ? S.sessions.callPending : S.sessions.callNoResult;
-  const error = result?.kind === "error";
+  const no = result?.refusal;
+  const error = result?.kind === "error" && !no;
   const line = (
     <>
       <span className={`min-w-0 truncate ${error ? "text-tone-bad" : ""}`} title={call?.text}>{call ? call.text : S.sessions.orphan}</span>
       {/* A call the transcript gave no id cannot be told answered from not. */}
-      {id && <span className={`ml-auto shrink-0 font-sans ${error ? "text-tone-bad" : result ? "text-tone-ok" : "text-tone-warn"}`}>{error ? S.sessions.callError : result ? S.sessions.callOk : pending}</span>}
+      {id && <span className={`ml-auto shrink-0 font-sans ${error ? "text-tone-bad" : no ? "" : result ? "text-tone-ok" : "text-tone-warn"}`}>{error ? S.sessions.callError : no ? S.sessions.callRefused : result ? S.sessions.callOk : pending}</span>}
     </>
   );
   return (
@@ -490,6 +500,7 @@ function Call({ call, result, running, load, onOpen }: { call?: ChatItem; result
         <div className="flex gap-2">{line}</div>
       )}
       {error && !open && <div className="truncate text-tone-bad" title={result.text}>{result.text}</div>}
+      {no && !open && (Refused ? <Refused call={call} result={result} went={went} /> : <div className="truncate" title={result.text}>{result.text}</div>)}
     </li>
   );
 }

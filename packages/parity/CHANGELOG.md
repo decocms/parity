@@ -94,6 +94,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `<script>`, `<iframe>` and `<img>` sources and an inline address only when the script loads it (a file it fetches,
   an address it gives `src`/`url`/`fetch`, or the start of one it builds); a domain with the store's own name is never
   a third party. An inventory written before keeps its rows until the next crawl.
+* **"3 erros" on a session that did its job.** A tool the agent's policy does not grant, a helper it may not call,
+  or a file that does not exist was counted as an error, in red, on sessions that ended well. Sessões now says each
+  in a sentence ("Tentou usar Bash, que este agente não tem; seguiu sem ele.") and counts them as "tentativas sem
+  efeito"; only what failed is an error. A session that failed reads "falhou", with what stopped it.
 * **A message in Sessões is answered, or refused before it is sent.** A question to an agent that had ended, or to
   "the orchestrator" of a run the hub drives, used to sit in `inbox.jsonl` forever while the screen said "aguardando
   a sessão". Now a running hub dispatch gets the message after its next tool call and answers in its conversation;
