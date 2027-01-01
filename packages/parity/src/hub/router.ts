@@ -941,6 +941,9 @@ export function route(state: RouterState, results: RouterResults): Decision {
   // ---- nothing left to fix: measure, then judge ----------------------------------------------
   const inTriage = (step: string) => runs.filter((r) => r.step === step && onPage(r));
   const filed = inTriage("file-findings").filter((r) => r.outcome === "ok");
+  // `budget.fixRounds` is each page's. The round on record is the whole run's and only grows: read as the budget, the
+  // first pages would spend it, and the rest of the site would stop with its defects found and nobody sent to fix them.
+  const spentRounds = new Set(filed.map((r) => r.round)).size;
   if (liveHere.length) return waitForRuns("work on the page is in flight");
   /** Another page's `step`, in flight in this process: what is read of the candidate now waits for its end. */
   const behind = (step: string, reason: string) => {
@@ -1029,7 +1032,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
     const blocks = `page ${page}: empty triage of round ${lastFiled?.round}`;
     if (empty && empties.length >= MAX_ATTEMPTS && retriedAt(blocks) === NEVER) {
       const why = `${short}, and ${empties.length} triages of the unchanged page filed no card`;
-      const spent = (lastFiled.round ?? round) + 1 >= (state.fixRounds as number);
+      const spent = spentRounds >= (state.fixRounds as number);
       return ask(
         "page-empty-triage",
         blocks,
@@ -1140,7 +1143,6 @@ export function route(state: RouterState, results: RouterResults): Decision {
               : "no recorded verdict",
         });
   };
-  // The plugin's arithmetic: `round < budget.fixRounds` is what lets another triage start.
   // A triage of this measurement that began ends in its own round: a page worked beside this one can move the run's
   // round meanwhile, and the triage would be paid for again.
   const begun = inTriage("triager")
@@ -1152,7 +1154,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
       : filed.some((r) => r.round === round)
         ? round + 1
         : round;
-  const another = next < fixRounds && stagnation.verdict !== "stagnant";
+  const another = spentRounds < fixRounds && stagnation.verdict !== "stagnant";
   // At target with cards the round had no room for: they get their round while there is one.
   if (fresh.score >= target && !(waiting && another)) {
     const owed = pageQa();
@@ -1165,7 +1167,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
       facts: { pageReady: sheet.ready, waiting },
     });
   }
-  if (next >= fixRounds) {
+  if (spentRounds >= fixRounds) {
     leftOpen();
     const why = `the ${fixRounds} fix rounds are spent and the page is at ${fresh.score}`;
     if (state.delegated) return say({ do: "stop", why: "budget", reason: why, facts: { next } });

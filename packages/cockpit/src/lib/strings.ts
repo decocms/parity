@@ -137,7 +137,8 @@ export const S = {
     coverage: "Páginas do plano comparadas nos dois lados, em todos os viewports, num mesmo run. A nota só vale sobre o que foi comparado. Dispensadas não contam como cobertas.",
   },
   sub: {
-    budget: (used: number, total: number) => `orçamento: ${used} de ${total} rodadas`,
+    budget: (used: number, total: number) =>
+      used ? `orçamento: ${used} de ${total} rodadas` : `até ${total} rodadas de correção por página`,
     noBudget: "sem orçamento definido",
     inStep: "na fase",
     lastEvent: "último evento há",
@@ -906,7 +907,7 @@ export const S = {
     flows: "Fluxos do marco",
     pages: "Páginas na ordem de prioridade",
     pagesHint: "Vazio: a descoberta encontra.",
-    rounds: "Rodadas de correção",
+    rounds: "Rodadas de correção por página",
     agents: "Agentes ao mesmo tempo",
     hunt: "Minutos de caça a defeitos por rodada",
     huntHint: "0 desliga.",

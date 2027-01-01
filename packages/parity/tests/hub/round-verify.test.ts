@@ -422,8 +422,27 @@ describe("the round's verification, measured part", () => {
     });
   });
 
+  it("a late round of a long run still sends its pages back: the rounds are each page's", async () => {
+    put("migration.json", { ...state(), round: 40 });
+    const v = await runVerification({ dir }, deps({ run: () => report([vitals()]) }).d);
+    expect(v.budget).toEqual({ fixRounds: 3, left: true });
+    expect(nextAfterVerification(v)).toMatchObject({ do: "round", round: 41, pages: ["/"] });
+  });
+
+  it("does not verify again when the page it sends back has no round left", async () => {
+    for (const round of [0, 1, 2]) {
+      const id = `c-${round}`;
+      emitEvent(dir, "step-start", { id, step: "file-findings", page: "/", round });
+      emitEvent(dir, "step-stop", { id, step: "file-findings", page: "/", outcome: "ok" });
+    }
+    const v = await runVerification({ dir }, deps({ run: () => report([vitals()]) }).d);
+    expect(v.budget).toEqual({ fixRounds: 3, left: false });
+  });
+
   it("does not loop past the fix-round budget: a person decides", async () => {
     put("migration.json", { ...state(), round: 3 });
+    for (const round of [1, 2])
+      emitEvent(dir, "verify-end", { key: `r${round}:m1`, round, milestone: "m1", status: "failed" });
     const v = await runVerification({ dir }, deps({ run: () => report([vitals()]) }).d);
     expect(v.budget).toEqual({ fixRounds: 3, left: false });
     expect(nextAfterVerification(v)).toMatchObject({
