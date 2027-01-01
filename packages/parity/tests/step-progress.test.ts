@@ -1,0 +1,265 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SETUP_STEPS, setupSteps } from "../../cockpit/src/lib/home.ts";
+import type { HubEvent } from "../../cockpit/src/lib/hub.ts";
+import { type StepsProgress, stepLine } from "../../cockpit/src/lib/step-line.ts";
+import { parityProcess } from "../src/hub/page-loop.ts";
+import { crawlInventory } from "../src/migrate/inventory-crawl.ts";
+import { startHub } from "../src/server/hub.ts";
+import {
+  PROGRESS_ENV,
+  inStep,
+  liveProgress,
+  progressFile,
+  progressTo,
+  stepProgress,
+} from "../src/step-progress.ts";
+import { makeTmpDir } from "./helpers/tmp-dir.ts";
+
+let tmp: ReturnType<typeof makeTmpDir>;
+beforeEach(() => {
+  tmp = makeTmpDir();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  tmp.cleanup();
+});
+const read = (f: string) => JSON.parse(readFileSync(f, "utf8"));
+/** A pid that was alive and is not. */
+const deadPid = () => spawnSync(process.execPath, ["-e", ""]).pid;
+
+describe("the progress file", () => {
+  it("is written at once, then at most once a second, and the last one said is not lost", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const file = progressFile(tmp.path, "plan");
+    const w = progressTo(file);
+    for (let done = 1; done <= 9; done++) w.say({ what: "page", done, total: 9 });
+    expect(read(file).done).toBe(1);
+    vi.advanceTimersByTime(900);
+    expect(read(file).done).toBe(1);
+    vi.advanceTimersByTime(200);
+    expect(read(file).done).toBe(9);
+    // Cleared with a write pending: it does not come back.
+    w.say({ what: "checks" });
+    w.clear();
+    vi.advanceTimersByTime(5_000);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it("does nothing outside a step, and never throws where it cannot write", async () => {
+    vi.stubEnv(PROGRESS_ENV, "");
+    stepProgress({ what: "checks" });
+    expect(liveProgress(tmp.path)).toEqual({});
+    writeFileSync(join(tmp.path, "a-file"), "");
+    const w = progressTo(join(tmp.path, "a-file", "plan.json"));
+    expect(() => w.say({ what: "checks" })).not.toThrow();
+    expect(() => w.clear()).not.toThrow();
+    // `.parity/step-progress` is a file: the step still gives its answer.
+    writeFileSync(join(tmp.path, "step-progress"), "");
+    const ran = await inStep(tmp.path, "plan", async () => {
+      stepProgress({ what: "checks" });
+      return "planned";
+    });
+    expect(ran).toBe("planned");
+  });
+
+  it("lives as long as its step, each beside the others, a throw included", async () => {
+    let open = () => {};
+    const held = new Promise<void>((done) => {
+      open = done;
+    });
+    const plan = inStep(tmp.path, "plan", async () => {
+      stepProgress({ what: "page", label: "/a", done: 3, total: 24 });
+      await held;
+      throw new Error("no");
+    });
+    const inventory = inStep(tmp.path, "inventory", async () => {
+      stepProgress({ what: "sitemap" });
+      await held;
+    });
+    expect(liveProgress(tmp.path)).toMatchObject({
+      plan: { what: "page", label: "/a", done: 3, total: 24 },
+      inventory: { what: "sitemap" },
+    });
+    open();
+    await expect(plan).rejects.toThrow("no");
+    await inventory;
+    expect(liveProgress(tmp.path)).toEqual({});
+  });
+
+  it("the inventory says each sitemap and page it reads, counted only once the pages to read are known", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const said: unknown[] = [];
+    const pages = ["/a", "/b"].map((p) => `<url><loc>https://example.com${p}</loc></url>`).join("");
+    await inStep(tmp.path, "inventory", () =>
+      crawlInventory(
+        { prod: "https://example.com", bounds: { concurrency: 1, delayMs: 0 } },
+        {
+          sleep: async () => {},
+          fetch: async (u) => {
+            const now = liveProgress(tmp.path).inventory;
+            if (now) said.push([now.what, now.label, now.done, now.total]);
+            vi.advanceTimersByTime(1_500);
+            return u.endsWith("/sitemap.xml")
+              ? new Response(`<urlset>${pages}</urlset>`)
+              : new Response("no", { status: 404 });
+          },
+        },
+      ),
+    );
+    expect(said).toContainEqual(["sitemap", "/sitemap.xml", undefined, undefined]);
+    expect(said).toContainEqual(["page", "/", undefined, undefined]);
+    expect(said).toContainEqual(["page", "/b", 3, 3]);
+  });
+
+  it("is handed to the command a step starts, and to no command outside one", async () => {
+    const script = join(tmp.path, "says.mjs");
+    writeFileSync(script, `console.log(process.env.${PROGRESS_ENV} ?? "none")`);
+    const argv = process.argv[1] as string;
+    // One a parent left in the hub's own environment is not a step's.
+    vi.stubEnv(PROGRESS_ENV, "/left/behind.json");
+    process.argv[1] = script;
+    try {
+      const run = () => parityProcess(tmp.path)([], new AbortController().signal);
+      expect((await inStep(tmp.path, "plan", run)).out.trim()).toBe(progressFile(tmp.path, "plan"));
+      expect((await run()).out.trim()).toBe("none");
+    } finally {
+      process.argv[1] = argv;
+    }
+  });
+});
+
+describe("what the hub reads of it", () => {
+  const put = (step: string, rec: unknown) => {
+    const f = progressFile(tmp.path, step);
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, typeof rec === "string" ? rec : JSON.stringify(rec));
+  };
+  const at = "2026-12-31T12:00:00.000Z";
+  const pid = process.pid;
+
+  it("drops a dead process's file and a broken one, and keeps a live one", () => {
+    put("plan", { what: "page", pid: deadPid(), at });
+    put("golden", "{");
+    put("template", { what: "constructor", pid, at });
+    put("inventory", { what: "page", pid, at });
+    expect(liveProgress(tmp.path)).toEqual({ inventory: { what: "page", at } });
+  });
+
+  it("says no count without a known total, and cleans a third party's text", () => {
+    put("plan", { what: "page", done: 3, pid, at });
+    put("golden", { what: "capture", done: 13, total: 12, pid, at });
+    put("inventory", { what: "page", label: `/a\u202e\n<b>${"x".repeat(900)}`, pid, at });
+    const live = liveProgress(tmp.path);
+    expect(live.plan).toEqual({ what: "page", at });
+    expect(live.golden).toEqual({ what: "capture", at });
+    expect(live.inventory?.label).toMatch(/^\/a <b>x+$/);
+    expect(live.inventory?.label).toHaveLength(160);
+  });
+
+  it("is served to the first screen", async () => {
+    writeFileSync(join(tmp.path, "migration.json"), "{}");
+    put("plan", { what: "page", label: "/a", done: 1, total: 2, pid, at });
+    const hub = await startHub({ port: 0, uiDir: "", migrations: [{ id: "acme", dir: tmp.path }] });
+    try {
+      const r = await fetch(`${hub.url}/api/step-progress`);
+      expect(await r.json()).toEqual({
+        plan: { what: "page", label: "/a", done: 1, total: 2, at },
+      });
+    } finally {
+      await hub.close();
+    }
+  });
+});
+
+describe("a setup step's second line", () => {
+  const ts = (min: number) =>
+    new Date(Date.parse("2026-12-31T12:00:00Z") + min * 60_000).toISOString();
+  const lines = (events: HubEvent[], progress: StepsProgress | null = null, running = true) => {
+    const steps = setupSteps(events, running);
+    expect(steps.length).toBe(SETUP_STEPS.length + 1);
+    return Object.fromEntries(steps.map((s) => [s.id, stepLine(s, events, progress)]));
+  };
+  const start = (step: string, min = 0): HubEvent => ({
+    ts: ts(min),
+    type: "run-step-start",
+    step,
+  });
+
+  it("running: what it does now, with the count only when it is known", () => {
+    const now = { at: ts(1) };
+    expect(
+      lines([start("plan"), start("inventory"), start("template"), start("golden")], {
+        plan: { what: "page", label: "/smartphones", done: 3, total: 24, ...now },
+        inventory: { what: "sitemap", ...now },
+        template: { what: "command", label: "gh repo clone", ...now },
+      }),
+    ).toMatchObject({
+      plan: "página 3 de 24 · /smartphones",
+      inventory: "lendo o mapa do site",
+      template: "rodando · gh repo clone",
+      // Runs and said nothing: its state alone.
+      golden: null,
+      "target-repo": null,
+    });
+  });
+
+  it("a file an earlier try left, or of a step that ended or stopped, is not what it does now", () => {
+    const left: StepsProgress = { plan: { what: "page", label: "/old", at: ts(1) } };
+    expect(lines([start("plan", 2)], left).plan).toBeNull();
+    expect(lines([start("plan")], left, false).plan).toBeNull();
+    const failed = { ts: ts(3), type: "plan-end", status: "failed", reason: "no" };
+    expect(lines([start("plan"), failed], left).plan).toBeNull();
+    const ended = {
+      ts: ts(3),
+      type: "plan-end",
+      status: "planned",
+      pages: { inScope: 24, total: 30 },
+    };
+    expect(lines([start("plan"), ended], left).plan).toBe("24 páginas no plano");
+  });
+
+  it("done: what its end event says it found", () => {
+    const end = (type: string, rest: object): HubEvent => ({ ts: ts(1), type, ...rest });
+    const inv = { routes: 733, templates: 42, sections: 140 };
+    expect(
+      lines([
+        end("inventory-end", { status: "complete", ...inv }),
+        end("target-repo-end", { status: "ready", repo: "acme/store-a" }),
+        end("plan-end", { status: "planned", pages: { inScope: 1, total: 1 } }),
+        end("golden-end", { status: "recorded", pages: 22, missing: ["/a", "/b"] }),
+        end("template-end", { status: "adopted", reason: "x" }),
+        end("workflows-end", { status: "done", removed: [] }),
+      ]),
+    ).toMatchObject({
+      inventory: "733 rotas, 42 modelos de página, 140 seções",
+      "target-repo": "acme/store-a",
+      plan: "1 página no plano",
+      golden: "22 páginas gravadas, 2 ficaram de fora",
+      template: "o repositório já tinha código",
+      workflows: null,
+    });
+    expect(lines([end("inventory-end", { status: "partial", ...inv })]).inventory).toContain(
+      "leitura parcial",
+    );
+  });
+
+  it("an end with no numbers says nothing, never zero", () => {
+    const end = (type: string, status: string): HubEvent => ({ ts: ts(1), type, status });
+    const said = lines([
+      end("inventory-end", "complete"),
+      end("plan-end", "planned"),
+      end("golden-end", "recorded"),
+      end("target-repo-end", "ready"),
+    ]);
+    expect([said.inventory, said.plan, said.golden, said["target-repo"]]).toEqual([
+      null,
+      null,
+      null,
+      null,
+    ]);
+  });
+});

@@ -168,6 +168,7 @@ export const BROWSER_ONLY: Record<string, string> = {
   "/api/tools": "the tool-usage block of the dashboard: not drawn in a host yet, so no tool reads it (`parity tools --json` is the same JSON)",
   "/api/tools/all": "every migration the person may see, added up: a host is scoped to one migration",
   "/api/previews": SIDE,
+  "/api/step-progress": "what a running setup step does now, for the web app's first screen: the MCP bundle has no room for its line",
   "/api/embeddable": SIDE,
   "/api/pane": SIDE,
   "/api/design/pages": `${SIDE} (a model has DESIGN_PAGES)`,

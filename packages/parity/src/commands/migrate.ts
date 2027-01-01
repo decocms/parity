@@ -6,6 +6,7 @@ import open from "open";
 import type { Page } from "playwright";
 import { pickPlpFromHomeHtml } from "../checks/plp-pagination.ts";
 import { parseSitemap } from "../diff/sitemap.ts";
+import { stepProgress } from "../step-progress.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
 import { settlePage } from "../engine/collect.ts";
 import { firstProductHref } from "../migrate/pdp-discovery.ts";
@@ -321,6 +322,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
       let assetsResolved: SiteAssets | null = null;
       // Theme aggregates across all viewports; assets/platform captured once.
       for (const vp of viewports) {
+        stepProgress({ what: "theme", label: vp });
         const ctx = await newContext(browser, { viewport: vp, keepMotion: true, ...auth });
         const page = await ctx.newPage();
         try {
@@ -416,6 +418,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
       console.log(chalk.dim(`  phase 2 sitemap: cached (${resolvedPages.length} page(s))`));
     } else {
       console.log(chalk.dim("  phase 2 sitemap: resolving pages…"));
+      stepProgress({ what: "sitemap" });
       // Discover through the BROWSER (bypasses bot 403s that would degrade a
       // bare node fetch to home-only).
       const ctx = await newContext(browser, { viewport: primaryViewport, ...auth });
@@ -770,6 +773,7 @@ async function capturePages(
   let lastFailure: string | undefined;
 
   for (const target of resolvedPages) {
+    stepProgress({ what: "page", label: target.path, done: resolvedPages.indexOf(target) + 1, total: resolvedPages.length });
     const ctx = await newContext(browser, { viewport, keepMotion: true, ...cfg.auth });
     const page = await ctx.newPage();
     const fetchImage: FetchBytesOrReason = async (url) => {

@@ -34,6 +34,7 @@ import {
 } from "../migrate/plan.ts";
 import { type ParkInput, type Question, parkQuestion, readQuestions } from "../questions.ts";
 import type { OrgCredential } from "../server/hub-accounts.ts";
+import { PROGRESS_ENV, stepFile } from "../step-progress.ts";
 import { openSteps } from "../steps/ledger.ts";
 import { leadingWords } from "../timeline/registry.ts";
 import { spanLine } from "../timeline/spans.ts";
@@ -896,6 +897,7 @@ export const parityProcess =
         ...process.env,
         ...own?.env,
         ...(inGitScope() ? { [NO_SHARED_LESSONS]: "1" } : {}),
+        [PROGRESS_ENV]: stepFile(),
       });
     } catch (e) {
       return { exit: null, out: "", err: (e as Error).message };
