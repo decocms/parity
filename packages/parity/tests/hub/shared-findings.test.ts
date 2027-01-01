@@ -33,6 +33,7 @@ import { answerQuestion } from "../../src/questions.ts";
 import { INIT, fakeSdk, success } from "./dispatch.rig.ts";
 import { card, roomyInput, site } from "./page-loop.rig.ts";
 import { OK, good, store } from "./porting.rig.ts";
+import { scored } from "../helpers/page-groups.ts";
 
 vi.unmock("../../src/llm/providers/claude-agent-sdk.ts");
 
@@ -384,7 +385,7 @@ describe("a lesson needs the record's word", () => {
       pr: "7",
       mergedAtMs: 10,
     };
-    const reading = { score: 100, runId: "r-9", atMs: 20 };
+    const reading = { ...scored(100), runId: "r-9", atMs: 20 };
     const look = (
       over: { card?: object; runs?: RouterRun[]; reading?: object | null; target?: null } = {},
     ) => {
@@ -405,8 +406,12 @@ describe("a lesson needs the record's word", () => {
       { card: { mergedAtMs: undefined } },
       { reading: null },
       { reading: { atMs: 9 } },
-      { reading: { score: null } },
-      { reading: { score: 94 } },
+      { reading: scored(null) },
+      // One group never judged in that measurement: no proof, and no refusal either.
+      { reading: scored(96, null) },
+      { reading: scored(94) },
+      // Its average is above the target: a group under its own still refutes.
+      { reading: scored(100, 100, 92) },
       { target: null },
       { runs: [] },
       { runs: [{ ...qa, step: "reviewer" }] },

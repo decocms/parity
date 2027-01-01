@@ -65,10 +65,10 @@ The agent sent to fix this card changed nothing: there is no PR and no diff. Jud
 - You could not open the page or do the steps: that is `inconclusive`, never an approval.
 
 <!-- part: measured-page -->
-Page {{page}} is at {{score}}, and that is the score held against the target {{target}}. The one in `run` is the whole run's: both are right.
+Page {{page}} is judged in three groups, each with its own target: `visual` (how it looks), `behaviour` (what works) and `seo`. Every group has to reach its own. Below target: {{below}}. Their average is {{score}}: it only shows progress. The score in `run` is the whole run's: both are right.
 
 <!-- part: measured-triage -->
-It is all here: there is no command to run for it. Every issue in `issues_of_this_page` costs the page score, in any stage: file a finding with the issue's id in its `details`, or say in `deferred` why not. An issue with `missingFromPlan` is a link to a page the plan does not have: file it on this page, and name that path in `details` as missing from the plan.
+It is all here: there is no command to run for it. Every issue in `issues_of_this_page` costs the score of its `group`, in any stage: file a finding with the issue's id in its `details`, or say in `deferred` why not. An issue with `missingFromPlan` is a link to a page the plan does not have: file it on this page, and name that path in `details` as missing from the plan.
 
 <!-- part: cards-now -->
 ## Where each card stands
@@ -80,6 +80,9 @@ This list is right, and `status` in `migration.json` is not: a merge is recorded
 
 <!-- part: measured-waiting -->
 {{count}} link(s) of this page fail because they lead to a page the plan still has as `pending`. They are listed in `waiting_for_other_pages` with the page each one waits for, not in `issues_of_this_page`, and do not cost the score. Do not file a finding for them: each one counts by itself as soon as its page is built. A link that leads to the wrong place is never one of them: it is in `issues_of_this_page`, and is filed like any other defect.
+
+<!-- part: measured-go-live -->
+{{count}} finding(s) of this page are about analytics, third parties, web vitals, cache or network volume. They are listed in `judged_at_go_live`, not in `issues_of_this_page`: a local candidate cannot show them fixed, and they are in no group of this page. Do not file a finding for them.
 
 <!-- part: production-varies -->
 ## Production varies by itself on this page

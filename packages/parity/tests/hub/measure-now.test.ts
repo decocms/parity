@@ -27,6 +27,7 @@ import { scoreOfRecord } from "../../src/migrate/score.ts";
 import { startHub } from "../../src/server/hub.ts";
 import { discoverRuns } from "../../src/storage/fs.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
+import { JUDGED } from "../helpers/page-groups.ts";
 
 const T0 = Date.parse("2026-02-01T10:00:00Z");
 const iso = (n: number) => new Date(T0 + n * 60_000).toISOString();
@@ -80,6 +81,7 @@ const report = (ts: string, status: string, score: number, issues = 0) => ({
     page: "/",
   })),
   verdict: { status, score },
+  checks: JUDGED,
 });
 
 let tmp: ReturnType<typeof makeTmpDir>;

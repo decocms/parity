@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readiness } from "../../src/hub/readiness.ts";
+import { JUDGED } from "../helpers/page-groups.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 /**
@@ -38,7 +39,7 @@ describe("readiness: a migration is judged exactly as before", () => {
       flows: ["login"],
       viewports: ["desktop"],
       verdict: { status: "pass", score: 98 },
-      checks: [{ name: "web-vitals", status: "pass", issues: [] }],
+      checks: [...JUDGED, { name: "web-vitals", status: "pass", issues: [] }],
       flowCaptures: [STEPS("login", "verify-account-area"), STEPS("checkout", "select-payment"), STEPS("purchase-journey", "add-to-cart"), ...pageBoth("/")],
       ...over,
     });

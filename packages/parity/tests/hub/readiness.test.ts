@@ -5,6 +5,7 @@ import { readiness, readinessExit } from "../../src/hub/readiness.ts";
 import { coverageWaivers, loadCoverage, waiveCoverage } from "../../src/migrate/coverage.ts";
 import { hubTools } from "../../src/hub/tools.ts";
 import { requestBudget } from "../../src/hub/data.ts";
+import { JUDGED } from "../helpers/page-groups.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const json = (p: string, v: unknown) => {
@@ -28,7 +29,7 @@ const run = (dir: string, id: string, over: Record<string, unknown> = {}) =>
     flows: ["login"],
     viewports: ["desktop"],
     verdict: { status: "pass", score: 98 },
-    checks: [{ name: "web-vitals", status: "pass", issues: [] }],
+    checks: [...JUDGED, { name: "web-vitals", status: "pass", issues: [] }],
     flowCaptures: LOGIN_OK,
     ...over,
   });
@@ -216,6 +217,19 @@ describe("readiness", () => {
     json(join(dir, "migration.json"), { ...JSON.parse(readFileSync(join(dir, "migration.json"), "utf8")), goLiveNotes: ["check the tag"] });
     expect(readinessExit(readiness(dir))).toBe(0);
     expect(readinessExit(readiness(dir, { cutover: true }))).toBe(2);
+  });
+
+  it("a page with a group under its target fails the score item, whatever the site's own number is", () => {
+    // An old state: only the one number, which is the visual target.
+    json(join(dir, "migration.json"), { parity: { target: 95 }, queue: [] });
+    json(join(dir, "migration-plan.json"), { components: [], pages: [{ path: "/", kind: "home" }] });
+    const score = () => readiness(dir).items.find((i) => i.id === "score");
+    run(dir, "2026-01-02", { flowCaptures: both("/") });
+    expect(score()).toMatchObject({ status: "pass" });
+    const seo = { id: "m", page: "/::desktop", severity: "low", category: "seo", check: "meta-seo-parity", summary: "x" };
+    run(dir, "2026-01-03", { flowCaptures: both("/"), issues: [seo] });
+    expect(score()).toMatchObject({ status: "fail" });
+    expect(score()?.detail).toMatch(/1 página\(s\) abaixo da meta: \/ \(Visual 100 · Funcionamento 100 · SEO 9\d de 100\)/);
   });
 
   it("undecided legacy candidates and open questions fail", () => {

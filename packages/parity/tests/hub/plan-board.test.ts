@@ -4,6 +4,7 @@ import type { PortingInput } from "../../src/hub/porting-input.ts";
 import type { PortRun } from "../../src/hub/porting-router.ts";
 import { type RunState, pageOrderOf, runRoute } from "../../src/hub/run-router.ts";
 import type { MigrationPlan } from "../../src/migrate/plan.ts";
+import { scored } from "../helpers/page-groups.ts";
 
 const T0 = Date.parse("2027-01-01T10:00:00Z");
 const min = (n: number) => T0 + n * 60_000;
@@ -259,18 +260,21 @@ describe("next is the router's answer", () => {
 describe("a finished run, an empty plan, no plan", () => {
   it("a page below its target is being fixed: QA has not judged it, so its card never says done", () => {
     const p = plan([], [{ path: "/", kind: "home", components: [] }]);
+    let said: string | undefined;
     const lanes = (score: number) => {
       const r = run(p, {
         phase: "fix",
         loops: [{ page: "/", startMs: min(20) }] as never,
-        measured: { "/": { target: 90, reading: { score } } } as never,
+        measured: { "/": { target: 90, reading: scored(score) } } as never,
       });
       const cards = planBoard({ run: r, porting: null, live: true }).cards;
+      said = cards.find((c) => c.id === "page:/:gate")?.said;
       return ["measure", "qa", "fix", "gate"].map(
         (x) => cards.find((c) => c.id === `page:/:${x}`)?.lane,
       );
     };
     expect(lanes(60)).toEqual(["done", "todo", "doing", "todo"]);
+    expect(said).toBe("Visual 60 de 90 · Funcionamento 100 · SEO 100");
     expect(lanes(95)).toEqual(["done", "doing", "todo", "todo"]);
   });
 

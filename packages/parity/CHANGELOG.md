@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **A page's score is three: visual, behaviour and SEO, each with its own target.** One average held a broken link to the
+  same 95 as a font, and did not say where to act. `parity.target` is now the visual target; behaviour and SEO need 100. A
+  page is ready when every group reaches its own, in the page loop, milestones, the closing verification and readiness, all
+  by one function; a group nothing judged is "não medido" and never ready. Analytics, third parties, web vitals, cache and
+  network volume are in no page's score. The screens show the average with the three beside it, and the triager is told each
+  finding's group. Old reports and states are read as they are. Pages closed by the old average can come back to work.
 * **A page's score counts only its own links.** A link that fails because its page is still `pending` in the plan waits for
   that page: it is out of the score, gets no card, and is named in the report, the hub and the triager's brief. It counts as
   soon as the page is built, and in the final verification nothing waits. Dead header and footer links now cost the home,

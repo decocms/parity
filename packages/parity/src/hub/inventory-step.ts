@@ -11,6 +11,7 @@
  *   - It writes `inventory.json` only when it read something: a failed try leaves the last good one.
  */
 import { join, resolve } from "node:path";
+import { loadMilestones } from "../commands/milestones.ts";
 import { emitEvent } from "../events.ts";
 import {
   type AppsView,
@@ -27,12 +28,14 @@ import {
   loadInventory,
   saveInventory,
 } from "../migrate/inventory.ts";
+import { type PageReading, belowTarget, groupsSaid } from "../migrate/milestones.ts";
 import { pageScoresOfRecord } from "../migrate/page-score.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { resolveRoutesScope } from "../scope/routes.ts";
 import { prodUrlsOf } from "./candidate-url.ts";
 import { contractGate } from "./contract.ts";
 import { defaultOutput, readJson } from "./data.ts";
+import { targetOf } from "./router-input.ts";
 
 export type InventoryOutcome =
   | {
@@ -156,10 +159,25 @@ export function inventoryView(
   }
   const paths = plan?.pages.map((p) => p.path) ?? [];
   const apps = appsView(dir, inv);
-  const scores =
+  const read =
     inv && paths.length
       ? pageScoresOfRecord(dir, output, paths, undefined, appLeaveOutRules(apps))
-      : new Map();
+      : new Map<string, PageReading>();
+  const { milestones } = read.size ? loadMilestones(dir, output) : { milestones: [] };
+  const state = readJson<Record<string, unknown>>(join(dir, "migration.json")) ?? {};
+  const scores = new Map(
+    [...read].map(([path, r]) => {
+      const visual = targetOf(milestones, state, path);
+      return [
+        path,
+        {
+          ...{ score: r.score, runId: r.runId ?? "" },
+          ...(r.score === null ? {} : { said: groupsSaid(r.groups, visual) }),
+          ...(visual === null ? {} : { atTarget: !belowTarget(r, visual).length }),
+        },
+      ] as const;
+    }),
+  );
   return {
     inventory: inv,
     progress: inventoryProgress(inv, plan, scores, notCoveredBy(apps)),

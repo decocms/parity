@@ -577,6 +577,7 @@ SSE). Two producers fill it:
   `parity event <type> --dir <target>/.parity --data '<json>'`
   - `phase-change` when `phase` changes — `--data '{"phase":"porting","page":"/"}'`.
   - `score` once a parity score is known — `--data '{"page":"/","score":78,"trend":"+4"}'`.
+    Add `"groups":{"visual":85,"behaviour":100,"seo":92}` when known: a rise in any of them counts as progress.
   - `decision` when you accept a page or turn a client note into a plan change —
     `--data '{"page":"/","text":"accepted as-is: hover differs, within budget"}'`.
 

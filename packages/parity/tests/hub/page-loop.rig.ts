@@ -9,6 +9,7 @@ import type { GitHub, PageLoopDeps } from "../../src/hub/page-loop.ts";
 import { loadRouterInput } from "../../src/hub/router-input.ts";
 import type { TaskResult, Worker, WorkerTask } from "../../src/hub/worker.ts";
 import { INIT, fakeSdk, git, rig, success } from "./dispatch.rig.ts";
+import { JUDGED } from "../helpers/page-groups.ts";
 
 const steps = (...s: string[]) => s.map((step) => ({ step }));
 export const LOGIC = steps("fixer", "build", "reviewer", "qa", "merge");
@@ -98,7 +99,7 @@ export function site(state: object = {}, pages = ["/"]) {
     put(`runs/r-${++runs}/report.json`, {
       ...{ timestamp: new Date().toISOString(), viewports: ["mobile"], issues: found ?? eight },
       ...{ prodUrl: "https://shop.example.com", candUrl: "https://cand.example.com" },
-      ...{ flowCaptures: [side("prod"), side("cand")], verdict: { status, score } },
+      ...{ flowCaptures: [side("prod"), side("cand")], verdict: { status, score }, checks: JUDGED },
     });
   };
   type Reply = { exit: number | null; out?: string };

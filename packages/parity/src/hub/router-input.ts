@@ -11,7 +11,8 @@ import { findGate, recorded } from "../commands/route.ts";
 import { oneLine } from "../commands/summary.ts";
 import type { MigrationEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
-import { targetScoreOf } from "../migrate/milestones.ts";
+import { groupOfFinding } from "../checks/modules.ts";
+import { type PageGroup, targetScoreOf } from "../migrate/milestones.ts";
 import { issuesOn, pageScoresOfRecord, planRowOf, setAsideOn, waitingOn } from "../migrate/page-score.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { getTarget } from "../migrate/targets/index.ts";
@@ -237,7 +238,7 @@ export interface LoadOptions {
   inFlight?: RouterRun[];
 }
 
-/** The score a page must reach: its milestone's (the active one first), else the contract's. */
+/** The visual score a page must reach (`belowTarget` has the other groups'): its milestone's (the active one first), else the contract's. */
 export function targetOf(
   milestones: ReturnType<typeof loadMilestones>["milestones"],
   // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
@@ -324,9 +325,13 @@ export function loadRouterInput(
       waitsFor: i.waitsFor as string,
     }));
     const aside = new Set([...setAside, ...waiting.map((w) => w.id)]);
-    const issues = groupIssues(issuesOn(report, row.path).filter((i) => !aside.has(i.id))).map(
+    const mine = issuesOn(report, row.path).filter((i) => !aside.has(i.id));
+    // Not work of a page's loop: no target of the page moves with them, and a local candidate cannot show them fixed.
+    const goLive = mine.filter((i) => groupOfFinding(i) === "goLive" && !i.inconclusive).map((i) => i.id);
+    const issues = groupIssues(mine.filter((i) => groupOfFinding(i) !== "goLive")).map(
       ({ sample }) => ({
         id: sample.id,
+        group: groupOfFinding(sample) as PageGroup,
         summary: oneLine(sample.summary),
         // No page's loop will ever build it: the plan lacks the page, or the link is wrong.
         ...(sample.waitsFor && !planRowOf(plan, sample.waitsFor)
@@ -341,6 +346,7 @@ export function loadRouterInput(
       issues,
       ...(setAside.length ? { setAside } : {}),
       ...(waiting.length ? { waiting } : {}),
+      ...(goLive.length ? { goLive } : {}),
     };
   };
   const stated = num(state.budget?.maxParallel) ?? undefined;
@@ -379,7 +385,11 @@ export function loadRouterInput(
       // A run with no readable time cannot be placed before or after a fix, so it proves nothing.
       reading:
         read?.runId && at !== undefined
-          ? { score: read.score, runId: read.runId, atMs: at, ...measured() }
+          ? {
+              ...{ score: read.score, groups: read.groups, runId: read.runId, atMs: at },
+              ...(read.left ? { left: read.left } : {}),
+              ...measured(),
+            }
           : null,
       stagnation: stagnation(events),
       capacity: o.capacity ?? machineCapacity(dir, stated),

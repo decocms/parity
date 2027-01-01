@@ -774,7 +774,7 @@ describe("what an agent is told", () => {
     expect(existsSync(join(output, "runs", id, "report.json"))).toBe(true);
     const [brief = ""] = briefs("triager");
     expect(brief).toContain(A11Y.id);
-    expect(brief).toMatch(/Page \/ is at \d+, and that is the score held against the target 97\./);
+    expect(brief).toMatch(/Below target: visual \d+ of 97\. Their average is \d+/);
     expect(brief).toContain('"score":98');
     expect(brief).not.toContain("parity summary");
     // The page's text cannot close its frame, and a long one does not fill the brief.
@@ -1053,7 +1053,7 @@ describe("how it ends", () => {
     const over = await loop();
     expect(over).toMatchObject({ end: "stop", why: "owner", decisions: [], questions: [] });
     expect(over.reason).toMatch(
-      /95 was not reached.*shelf-order \(q-router-2 was answered "as-is"\)/,
+      /target was not reached: the page is at visual \d+ of 9\d.*shelf-order \(q-router-2 was answered "as-is"\)/,
     );
   });
 

@@ -6,6 +6,7 @@ import { pageScoresOfRecord, togetherOfRecord, waitingLinksOf } from "../../src/
 import type { MigrationPlan } from "../../src/migrate/plan.ts";
 import type { Issue } from "../../src/types/schema.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
+import { JUDGED } from "../helpers/page-groups.ts";
 
 const PROD = "https://www.example.com";
 let tmp: ReturnType<typeof makeTmpDir>;
@@ -37,7 +38,7 @@ const WRONG = issue({ id: "link-destination:wrong:nav:sale", check: "link-destin
 const measured = (issues: Issue[], paths = ["/"]) =>
   put("runs/r1/report.json", {
     ...{ timestamp: "2026-11-10T00:00:00.000Z", prodUrl: PROD, candUrl: "https://cand.example.net" },
-    ...{ viewports: ["mobile"], verdict: { status: "warn", score: 88 }, issues },
+    ...{ viewports: ["mobile"], verdict: { status: "warn", score: 88 }, checks: JUDGED, issues },
     pagePairs: paths.map((p) => ({
       ...{ viewport: "mobile", requested: { prod: p } },
       measured: { prod: p, cand: p },
@@ -60,7 +61,7 @@ describe("a page's score counts its own defects: a link to a page not migrated y
   ])("a link that %s waits while its page is pending, and counts once it is built", (_, found) => {
     measured([found]);
     plan({ status: "pending" });
-    expect(read()).toEqual({ score: 100, runId: "r1", waiting: ["/sale"] });
+    expect(read()).toMatchObject({ score: 100, runId: "r1", waiting: ["/sale"] });
     expect(togetherOfRecord(dir, out(), ["/"], 95)).toMatchObject({ atTarget: 1 });
     // The same report: only the plan's word changed, and nobody acted.
     for (const status of ["code", "done"]) {

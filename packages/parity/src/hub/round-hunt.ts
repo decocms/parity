@@ -17,6 +17,7 @@ import { agentIssues } from "../commands/sweep.ts";
 import { emitEvent } from "../events.ts";
 import { skillPart } from "../llm/skill.ts";
 import { normPath } from "../migrate/coverage.ts";
+import { gapsText } from "../migrate/milestones.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { readEvents, readJson } from "./data.ts";
 import {
@@ -308,7 +309,7 @@ export function writeRoundSummary(dir: string, v: VerifyRecord, hunt: HuntRecord
     `Round ${v.round} verified ${v.milestone ? `milestone ${v.milestone}` : "the site"} (${v.pages.length} pages): ${v.status}.`,
     typeof v.score === "number" ? `The closing run ${v.runId} scores ${v.score}.` : "",
     v.fell.length
-      ? `Below target: ${v.fell.map((f) => `${f.page} ${f.score}/${f.target}`).join(", ")}.`
+      ? `Below target: ${v.fell.map((f) => (f.below?.length ? `${f.page} (${gapsText(f.below)})` : `${f.page} ${f.score}/${f.target}`)).join(", ")}.`
       : "",
     v.failing.length ? `Failing: ${v.failing.join(", ")}.` : "",
     cards ? `${cards} card(s) filed for the next round.` : "",

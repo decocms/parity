@@ -61,6 +61,22 @@ describe("stagnation gate", () => {
     expect(stagnation([...round(1, 0, 80), ...round(2, 2, 80)]).verdict).toBe("moving");
   });
 
+  it("progress in one group is progress, though the average stands still", () => {
+    const by = (r: number, groups: Record<string, number>) => {
+      const [phase, score, filed] = round(r, 0, 90) as [object, object, object];
+      return [phase, { ...score, groups }, filed] as ReturnType<typeof round>;
+    };
+    const was = by(1, { visual: 90, behaviour: 80, seo: 100 });
+    const s = stagnation([...was, ...by(2, { visual: 80, behaviour: 90, seo: 100 })]);
+    expect(s).toMatchObject({ verdict: "moving" });
+    expect(s.reason).toContain("behaviour rose 80 → 90");
+    // False positive: nothing rose, or the event of one round has no groups.
+    expect(stagnation([...was, ...by(2, { visual: 90, behaviour: 80, seo: 100 })]).verdict).toBe(
+      "stagnant",
+    );
+    expect(stagnation([...round(1, 0, 90), ...by(2, { visual: 90 })]).verdict).toBe("stagnant");
+  });
+
   it("nothing recorded is inconclusive, never a verdict", () => {
     expect(stagnation([]).verdict).toBe("inconclusive");
     expect(stagnation(round(5, 0, 80)).verdict).toBe("inconclusive");

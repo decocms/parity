@@ -14,6 +14,7 @@ import type { CheckResult, Issue } from "../../src/types/schema.ts";
 import { makeContext } from "../helpers/make-context.ts";
 import { makePairedPages } from "../helpers/make-page-capture.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
+import { JUDGED } from "../helpers/page-groups.ts";
 
 /** One product page; everything a catalog decides is a parameter, everything the theme decides is fixed. */
 function pdp(o: {
@@ -350,6 +351,7 @@ describe("what reads a run with different products (#1067)", () => {
       candUrl: "https://cand.example.com",
       viewports: ["mobile"],
       verdict: { status: "warn", score: 90 },
+      checks: JUDGED,
       pagePairs: [
         { viewport: "mobile", requested: { prod: PATH }, measured: { prod: PATH, cand: PATH } },
       ],

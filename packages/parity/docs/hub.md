@@ -93,7 +93,7 @@ One server, two faces:
     a path) behind "Ver o motivo técnico": `no-runs` is the coverage item with no run report read yet.
   - **How much is done**: the store's % from the inventory (`GET /api/inventory`, each page kind once), pages
     ready, the score of record and the estimate, and a table of page kinds: routes, % migrated, parity score
-    (the lowest of its templates), next step. No inventory and no plan: not drawn. A kind whose score leaves a
+    (the lowest of its templates, with its three groups under the name), next step ("pronta" when every group is at its target). No inventory and no plan: not drawn. A kind whose score leaves a
     section out because its app was left out says so under its name ("a nota não cobre: …"). Below the table,
     **Apps da loja**: first one line per group (own, platform, third parties: how many and what the hub suggests),
     then, in sight, the apps nobody decided, a person decided or that differ from their group's suggestion; the
@@ -2075,7 +2075,7 @@ The Overview carries two panels and one sentence (all read-only, all also MCP to
   readiness scoped to the milestone (`parity readiness --milestone`), open cards, flows, an "ativo" badge and an **estimate range**.
   In standalone QA the milestones come from `qa.json` first (`parity qa milestone`), and the readiness counts gain `excluded`
   (additive: items the profile or the capability registry turned off, outside `total`, shown as "N fora da conta").
-  A milestone with a `target` also shows "X/N páginas ≥ meta (Y%)" with a bar and every page's own score ("falta um run com as N juntas" while no single run compared them all; below-target pages first;
+  A milestone with a `target` also shows "X/N páginas ≥ meta (Y%)" with a bar and every page's own score and groups ("falta um run com as N juntas" while no single run compared them all; below-target pages first;
   a page nobody measured reads "não medida", never green). The same numbers are `attainment` in the route / tool and in
   `parity milestones --json` (see `cli.md`, "parity milestones").
   The estimate is remaining work (components not started, differing or unmeasured, plus open cards with no component) times the
@@ -2561,7 +2561,7 @@ session like `parity task add`. The Overview shows "Round N de M" (last round hi
 request as `requested` until `budget.fixRounds` reaches it, then `applied`.
 
 **Go-live readiness** (`parity readiness --dir <.parity> [--json]`, `GET /api/readiness`, MCP tool
-`READINESS`) lists eleven items read from disk, each `pass | fail | unknown`: the score of record (below) vs `parity.target` (95 when none is recorded; the contract shows it),
+`READINESS`) lists eleven items read from disk, each `pass | fail | unknown`: the score of record (below) vs `parity.target` (95 when none is recorded; the contract shows it), and every page of the plan with each group at its target ("A page's score" in `reports.md`),
 open high/critical cards, login and checkout-to-Pix on the candidate, components measured identical
 (default 90% of in-use), site index complete with legacy candidates decided, **coverage**, qa-sweep
 with no open finding, no open perf regression, no parked question, drift report newer than the last
