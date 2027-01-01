@@ -18,6 +18,7 @@
  * In memory, in the hub's process, as the loops that use it are: a restart forgets every joined worker, and each one
  * that still runs is told so on its next call and joins again.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -986,12 +987,18 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
             ...account,
             // Its own events come back with its result: until then this line is all a screen has of the agent.
             ...("agent" in t.job
-              ? { ...t.job.task, agent: `parity:${t.job.agent}`, ...(w.caps.name ? { name: w.caps.name } : {}) }
+              ? {
+                  ...t.job.task,
+                  agent: `parity:${t.job.agent}`,
+                  ...(w.caps.name ? { name: w.caps.name } : {}),
+                }
               : {}),
           });
         },
         beat: () => lease.beat(),
-        accept: async (out, w) => {
+        // Called from the worker's own request, whose GitHub access is the request's organization's, or none: what it
+        // gives back is this run's work, and lands with the access this run started with.
+        accept: AsyncLocalStorage.bind(async (out, w) => {
           const by = { worker: labelOf(w), workerKind: "joined" };
           let result = believed(out?.result);
           // Its own account is out, not the hub's: that worker rests, and `run` hands the task to another.
@@ -1032,7 +1039,7 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
             ...spans,
           });
           return result;
-        },
+        }),
       });
       return r;
     } finally {
