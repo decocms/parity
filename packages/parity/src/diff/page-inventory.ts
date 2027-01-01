@@ -1,5 +1,6 @@
-import * as cheerio from "cheerio";
+import type * as cheerio from "cheerio";
 import { normalizeHref } from "./inventory.ts";
+import { loadHtml } from "./load-html.ts";
 
 /**
  * `parity inventory`: what a listing (PLP) or product (PDP) page is made of, read from its HTML,
@@ -450,7 +451,7 @@ export function readInventory(
   kind: "plp" | "pdp",
   ownHosts: string[] = [],
 ): PageInventory {
-  const $ = cheerio.load(html);
+  const $ = loadHtml(html);
   $("script, style, noscript, template").remove();
   return kind === "plp" ? readPlp($, ownHosts) : readPdp($);
 }
@@ -501,7 +502,7 @@ const NOT_FOUND =
   /(?:^|\W)404(?:\W|$)|not found|page (?:does ?n.t|not) exist|n[aã]o (?:foi )?encontrad[oa]|p[aá]gina inexistente|nada encontrado/i;
 export function unreadablePage(status: number, html: string): string | null {
   if (status < 200 || status >= 300) return `HTTP ${status}: not a page to inventory`;
-  const $ = cheerio.load(html);
+  const $ = loadHtml(html);
   $("script, style, noscript, template").remove();
   const heads = `${$("title").first().text()} ${$("h1").first().text()}`;
   if (NOT_FOUND.test(clean(heads)))

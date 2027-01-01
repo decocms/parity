@@ -1,4 +1,5 @@
-import * as cheerio from "cheerio";
+import type * as cheerio from "cheerio";
+import { loadHtml } from "../diff/load-html.ts";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { captureKey } from "./lib/pairing.ts";
@@ -144,7 +145,7 @@ export function scanForPictureMissingDims(page: PageCapture): string[] {
 
 function scanOffenders(page: PageCapture): Offender[] {
   if (!page.html) return [];
-  const $ = cheerio.load(page.html);
+  const $ = loadHtml(page.html);
   const offenders: Offender[] = [];
   $("picture").each((_, pic) => {
     $(pic)

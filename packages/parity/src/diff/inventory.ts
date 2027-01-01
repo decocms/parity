@@ -1,4 +1,5 @@
-import * as cheerio from "cheerio";
+import type * as cheerio from "cheerio";
+import { loadHtml } from "./load-html.ts";
 
 /**
  * Item inventories (links, images, text blocks) read from a page's HTML, and the multiset diff
@@ -70,7 +71,7 @@ export interface Inventory {
 }
 
 export function linkInventory(html: string, o: InventoryOptions = {}): Inventory {
-  const $ = cheerio.load(html);
+  const $ = loadHtml(html);
   const root = scoped($, o.within);
   const items: string[] = [];
   root.find("a[href]").addBack("a[href]").each((_, el) => {
@@ -81,7 +82,7 @@ export function linkInventory(html: string, o: InventoryOptions = {}): Inventory
 }
 
 export function imageInventory(html: string, o: InventoryOptions = {}): Inventory {
-  const $ = cheerio.load(html);
+  const $ = loadHtml(html);
   const root = scoped($, o.within);
   const items: string[] = [];
   root.find("img").addBack("img").each((_, el) => {
@@ -103,7 +104,7 @@ const SKIP_TEXT = "script,style,noscript,template,svg,head,[hidden],[aria-hidden
  */
 export function textInventory(html: string, o: InventoryOptions = {}): Inventory {
   const max = o.textMax ?? 120;
-  const $ = cheerio.load(html);
+  const $ = loadHtml(html);
   const root = scoped($, o.within);
   const items: string[] = [];
   root.find("*").addBack().not(SKIP_TEXT).each((_, el) => {

@@ -1,16 +1,22 @@
-import * as cheerio from "cheerio";
 import { TOLERANCES } from "../checks/tolerances.ts";
+import { fromDocument } from "../storage/packed-html.ts";
+import { loadHtml } from "./load-html.ts";
 
 export type JsonLdObject = Record<string, unknown>;
 
 /**
  * Extract all JSON-LD blocks from an HTML string and group them by @type.
  * Returns a Map<type, JsonLdObject[]> — types may appear multiple times.
+ * Read-only: the same map goes to every caller that asks for this page (see `fromDocument`).
  */
 export function extractJsonLd(html: string): Map<string, JsonLdObject[]> {
+  return fromDocument(html, readJsonLd);
+}
+
+function readJsonLd(html: string): Map<string, JsonLdObject[]> {
   const out = new Map<string, JsonLdObject[]>();
   try {
-    const $ = cheerio.load(html);
+    const $ = loadHtml(html);
     $('script[type="application/ld+json"]').each((_, el) => {
       const text = $(el).text();
       try {
@@ -61,7 +67,12 @@ export interface JsonLdEntity {
   obj: JsonLdObject;
 }
 
+/** Read-only, like `extractJsonLd`. */
 export function jsonLdEntities(html: string): JsonLdEntity[] {
+  return fromDocument(html, readEntities);
+}
+
+function readEntities(html: string): JsonLdEntity[] {
   const out: JsonLdEntity[] = [];
   const walk = (obj: JsonLdObject) => {
     const t = obj["@type"];
@@ -72,7 +83,7 @@ export function jsonLdEntities(html: string): JsonLdEntity[] {
       for (const g of graph) if (g && typeof g === "object") walk(g as JsonLdObject);
   };
   try {
-    const $ = cheerio.load(html);
+    const $ = loadHtml(html);
     $('script[type="application/ld+json"]').each((_, el) => {
       try {
         const parsed = JSON.parse($(el).text()) as JsonLdObject | JsonLdObject[];
