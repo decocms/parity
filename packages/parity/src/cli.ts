@@ -148,6 +148,7 @@ import { qaMilestoneCommand } from "./qa/milestone.ts";
 import { QA_PROFILE_IDS } from "./qa/profiles.ts";
 import { replayCommand } from "./commands/replay.ts";
 import { reportCommand } from "./commands/report.ts";
+import { buyCommand } from "./commands/buy.ts";
 import { rerenderCommand } from "./commands/rerender.ts";
 import { runCommand } from "./commands/run.ts";
 import { sectionCommand } from "./commands/section.ts";
@@ -4223,6 +4224,21 @@ qa.addCommand(
       process.exit(qaProfilesCommand({ md: opts.md, json: opts.json }));
     }),
 );
+
+program
+  .command("buy")
+  .description(
+    "Does the buy button still put the product in the cart? On each viewport and in an anonymous session, click the buy button a visitor can really reach (hidden, covered, inert and disabled ones are skipped) on --page's shelf and then on the product page, and watch for the cart request or the add-to-cart navigation, on --cand and on --base. It stops at the cart: no cart or checkout document is ever loaded, no form is filled, no order is possible, and every answer says so. No model. Exits 0 when the candidate adds to the cart as the base does, 1 when the base does and the candidate does not, 2 when it could not tell (no buy button, out of stock, the base fails too, a page did not load): never a pass.",
+  )
+  .requiredOption("--cand <url>", "The site to judge (a PR's preview)")
+  .requiredOption("--base <url>", "The same site without the change")
+  .option("--page <path>", "A page with a shelf: its buy button is clicked first")
+  .option("--product <path>", "The product page to buy on; with --page, used when that page has no shelf")
+  .option("--viewports <list>", "mobile,tablet,desktop", "mobile,desktop")
+  .option("--json", "Print the full result as one-line JSON", false)
+  .action(async (opts) => {
+    process.exit(await buyCommand(opts));
+  });
 
 program
   .command("rerender")

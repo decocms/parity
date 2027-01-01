@@ -3,6 +3,7 @@ import { NON_RENDERED } from "../box-tree.ts";
 import { boxKeyOf, boxKeySelector } from "../golden-section.ts";
 import type { PageKind } from "../sitemap-discover.ts";
 import type {
+  CartAdapter,
   DeclaredPart,
   DeclaredSection,
   LoginAdapter,
@@ -30,6 +31,21 @@ export const vtexLogin: LoginAdapter = {
   servedBy: (headers) =>
     Object.keys(headers).some((h) => h.startsWith("x-vtex")) ||
     /vtex/i.test(`${headers["powered-by"] ?? ""} ${headers["x-powered-by"] ?? ""}`),
+};
+
+/**
+ * The add-to-cart link, a plain navigation that calls no cart API (`sku=undefined` is a button with no product), and
+ * the items a storefront sends the orderForm, directly or through its own server.
+ */
+export const vtexCart: CartAdapter = {
+  platform: "vtex",
+  addedSku: ({ method, url, body }) => {
+    if (method === "POST") return /"orderItems"\s*:\s*\[\s*\{[^}]*?"id"\s*:\s*"?(\d+)/.exec(body)?.[1] ?? null;
+    if (method !== "GET" || !URL.canParse(url)) return null;
+    const { pathname, searchParams } = new URL(url);
+    const sku = /\/checkout\/cart\/add\/?$/.test(pathname) ? searchParams.get("sku") : null;
+    return sku && /^\d+$/.test(sku) ? sku : null;
+  },
 };
 
 /** Hosts of VTEX's CDN and image server: the store's own infra, not a third party. */
