@@ -90,7 +90,9 @@ function checkBrief(o: SelfCheckInput): string {
   const { url: cand, key } = o.preview;
   const first = o.pages[0]?.path ?? "/";
   const pages = o.pages.slice(0, MAX_PAGES);
-  const out = `${o.planDir}/qa/self-check`;
+  // A folder of its own: what a brief names goes along to a joined computer, and the one all ports shared grew past what
+  // a task may carry, so from then on that computer was given no port at all.
+  const out = `${o.planDir}/qa/self-check/${slugOf(o.component)}`;
   const root = "'<your component's root on your side>'";
   const lines = [
     "## Self check: measure what you changed, then hand over",
