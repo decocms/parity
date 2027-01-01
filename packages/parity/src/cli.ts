@@ -4006,7 +4006,7 @@ qa.addCommand(
     .option("--json", "Emit JSON (dry run includes each card's body)", false)
     .option(
       "--dir <dir>",
-      "The migration's .parity/ directory: a real filing records a `findings-filed` event there",
+      "The migration's .parity/ directory: a real filing records a `findings-filed` event there. When its contract keeps the cards off Studio (`board.destination` is not studio) nothing is sent, and the findings are counted against its own queue",
     )
     .option("--round <n>", "Round the findings belong to, carried on the event", (v) =>
       Number.parseInt(v, 10),

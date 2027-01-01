@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A migration whose contract keeps its cards off Studio files them without it.** `parity qa file` always asked for a
+  Studio login, so the navigation step, the round's verification and the hunt failed on a hub with none, with the
+  findings in hand. They now go to the migration's own queue, and the JSON says `board: "queue"`.
 * **A route no page links to asks nobody how it navigates.** On a real run 13 of 42 routes had no link on the pages
   opened, and the run waited for a person who had nothing to answer from. They load as any address does, with that
   reason on their row. An answer to the question that is left also resumes the run.
