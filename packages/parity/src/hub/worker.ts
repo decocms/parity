@@ -68,6 +68,11 @@ export interface WorkerTask {
   /** false = it only reads `branch` as the remote has it: whatever it leaves behind is not the task's work. */
   write: boolean;
   /**
+   * It waits for no computer to have room: with the joined ones at work it runs on the hub's own. The checks of a
+   * finished component, one at a time: agents that start meanwhile would take every room there is, and it would never land.
+   */
+  now?: true;
+  /**
    * For its spans only (#1072): what a command task is (`build`, `gate`) when no page-loop step already says it, and
    * the commit it judges, so the same build twice on one commit reads as work done again.
    */

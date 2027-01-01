@@ -165,6 +165,11 @@ describe("the joined worker", () => {
     const waits = w.run(command("quick"), lease);
     await new Promise((next) => setTimeout(next, 400));
     expect(own).toEqual([]);
+    // The checks of a finished component wait for nobody: the same full computers, and the hub's own runs them.
+    expect(await soon(w.run({ ...command("landing"), now: true }, lease))).toMatchObject({
+      output: "own",
+    });
+    expect(own).toEqual(["landing"]);
     hub = 1;
     expect(await soon(waits)).toMatchObject({ output: "own" });
   });
