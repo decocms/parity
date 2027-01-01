@@ -947,6 +947,7 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
     };
     /** When it was taken, on both clocks: the window its worker's own pieces are placed in. */
     let taken: { mono: number; wall: number; about: ReturnType<typeof taskAbout> } | undefined;
+    let told = false;
     const hubBeat = setInterval(() => {
       lease.beat();
       // Every joined one is at work and the hub's own machine has room again: it does not wait for them.
@@ -983,6 +984,10 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
             worker: labelOf(w),
             workerKind: "joined",
             ...account,
+            // Its own events come back with its result: until then this line is all a screen has of the agent.
+            ...("agent" in t.job
+              ? { ...t.job.task, agent: `parity:${t.job.agent}`, ...(w.caps.name ? { name: w.caps.name } : {}) }
+              : {}),
           });
         },
         beat: () => lease.beat(),
@@ -1018,6 +1023,7 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
               instead: gm.instead === "refused" ? "refused" : "live",
             });
           const spans = forged ? undefined : keepPieces(out?.files?.["events.jsonl"]);
+          told = true;
           emitEvent(dir, "worker-task", {
             id: t.id,
             ...by,
@@ -1043,6 +1049,14 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
           maxUsd: payload.limits?.maxUsd,
         });
       wait(r === "fallback" ? "fallback" : r.status);
+      // Its computer was lost or the loop stopped it: no result came, and the screens would show it running.
+      if (taken && !told)
+        emitEvent(dir, "worker-task", {
+          id: t.id,
+          ...{ worker: taken.about.worker, workerKind: "joined" },
+          ...account,
+          status: r === "fallback" ? "aborted" : r.status,
+        });
       close?.(r === "fallback" ? "fallback" : spanResult(r));
     }
 

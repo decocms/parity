@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 * **Agents start while a finished component lands.** The checks of one landing held every new agent, and with a joined
   computer busy they first waited for it: 5 minutes on a real run with two slots empty.
+* **An agent on a joined computer is on the screen while it works.** Its events come back with its result, so the
+  sessions and "Agentes agora" left it out until it ended. It is now listed with the computer it runs on.
 * **The machine's limit and the forecast count the agents that run.** With six of six running, the settings said "6 de
   1 tarefa" and the overview forecast the rest "1 agente por vez", up to 27 hours.
 * **An agent that reported is not held by a command it forgot.** Its session stayed open until the last background

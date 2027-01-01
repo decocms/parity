@@ -163,7 +163,7 @@ function Row({ e, sel, onPick, role }: { e: Entry; sel: Entry | undefined; onPic
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm">{nameOf(e)}{role ? <span className="text-xs text-muted-foreground"> · {S.sessions.role[e.role] ?? e.role}</span> : null}</span>
         <span className="block truncate text-xs text-muted-foreground">{Task ? Task(e) : e.task || "—"}</span>
-        <span className="block text-xs text-muted-foreground">{e.state === "lost" ? lostText(e.halt) : When ? When(e) : `${S.sessions.state[stateOf(e)]} · ${age(e.ageMin)}`}</span>
+        <span className="block text-xs text-muted-foreground">{e.state === "lost" ? lostText(e.halt) : When ? When(e) : `${S.sessions.state[stateOf(e)]} · ${age(e.ageMin)}`}{e.machine ? ` · no computador ${e.machine}` : ""}</span>
         {e.unpublished?.map((w) => <span key={w.worktree} className="block text-xs text-tone-warn">{unpublishedText(w)}</span>)}
       </span>
     </button>
@@ -198,7 +198,7 @@ function Detail({ e, beat, step }: { e: Entry; beat?: number; step?: ReactNode }
             <div className="truncate text-sm text-muted-foreground">{Task ? Task(e) : e.task || "—"}</div>
             <div className="text-xs text-muted-foreground">
               {hhmm(e.startedAt)}{e.stoppedAt ? ` → ${hhmm(e.stoppedAt)}` : ""} · {When ? When(e) : age(e.ageMin)}
-              {e.component ? ` · ${e.component}` : ""}{e.page ? ` · ${e.page}` : ""}{e.round !== undefined ? ` · rodada ${e.round}` : ""}
+              {e.machine ? ` · no computador ${e.machine}` : ""}{e.component ? ` · ${e.component}` : ""}{e.page ? ` · ${e.page}` : ""}{e.round !== undefined ? ` · rodada ${e.round}` : ""}
             </div>
           </div>
         </div>
