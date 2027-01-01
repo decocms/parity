@@ -23,6 +23,8 @@ import { Empty, ReadOnlyNote, Skeleton, StatusChip, StatusDot } from "./hub-part
 import { lostText, unpublishedText } from "../lib/time.ts";
 
 const DOT: Record<string, string> = { running: "running", halted: "paused", lost: "stopped", finished: "idle", failed: "stopped" };
+/** The entry of a run the hub's code drives is the migration itself, not the persona of an agent (sessions.ts's `loop`). */
+const nameOf = (e: Entry) => (e.loop ? S.sessions.theRun : agentName(e.agent));
 /** A session that ended and said it failed is not one that ended: it never reads "terminou". */
 const stateOf = (e: { state: string; ok?: boolean }) => (e.state === "finished" && e.ok === false ? "failed" : e.state);
 const age = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)}h ${min % 60}m`);
@@ -55,8 +57,12 @@ export function SessionsScreen({ data, failed, stream, runStatus, beat, start }:
     setKey(key);
     setCall("");
   };
-  const sel = entries.find((e) => e.key === pick) ?? entries.find((e) => e.state === "running" && e.role !== "orchestrator") ?? entries[0];
-  const running = entries.filter((e) => e.state === "running");
+  // Open on who is working now, else on the last agent that did: the migration's own entry is first in the list, but it
+  // is rarely what someone opening this screen came to read.
+  const agents = entries.filter((e) => e.role !== "orchestrator" && e.role !== "system");
+  const sel = entries.find((e) => e.key === pick) ?? agents.find((e) => e.state === "running") ?? agents.sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0] ?? entries[0];
+  // The migration's own entry runs for as long as the run does: it is listed in its group, not as work in flight.
+  const running = entries.filter((e) => e.state === "running" && e.role !== "orchestrator");
   const [open, setOpen] = useState<Set<string>>(new Set());
 
   return (
@@ -87,13 +93,13 @@ export function SessionsScreen({ data, failed, stream, runStatus, beat, start }:
               </div>
             )}
             {data.groups.map((g) => {
-              const done = g.entries.filter((e) => e.state !== "running");
+              const done = g.entries.filter((e) => e.state !== "running" || e.role === "orchestrator");
               if (!done.length) return null;
               const all = open.has(g.role);
               const shown = all ? done : done.slice(0, FOLD);
               return (
                 <div key={g.role} className="mb-3">
-                  <h4 className="mb-1 px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{S.sessions.role[g.role] ?? g.role} · {done.length}</h4>
+                  <h4 className="mb-1 px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{S.sessions.role[g.entries[0]?.loop ? "loop" : g.role] ?? g.role} · {done.length}</h4>
                   {shown.map((e) => <Row key={e.key} e={e} sel={sel} onPick={setPick} />)}
                   {done.length > FOLD && (
                     <button type="button" onClick={() => setOpen((o) => { const n = new Set(o); if (all) n.delete(g.role); else n.add(g.role); return n; })} className="px-2 py-1 text-xs text-muted-foreground hover:text-foreground">
@@ -128,6 +134,8 @@ export interface Kit {
   OwnerFoot?: (p: { m: ChatItem; onAsked: () => void }) => ReactNode;
   /** A refused or not-found call in a sentence; `went`: the session did something after it. */
   Refused?: (p: { call?: ChatItem; result: ChatItem; went: boolean }) => ReactNode;
+  /** Under the session's header: what it is doing or did, in words. */
+  Lead?: (p: { e: Entry }) => ReactNode;
 }
 export const SessionKit = createContext<Kit>({});
 
@@ -144,7 +152,7 @@ function Row({ e, sel, onPick, role }: { e: Entry; sel: Entry | undefined; onPic
     >
       <span className="mt-1.5"><StatusDot status={DOT[stateOf(e)] ?? "idle"} size="size-2" /></span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm">{agentName(e.agent)}{role ? <span className="text-xs text-muted-foreground"> · {S.sessions.role[e.role] ?? e.role}</span> : null}</span>
+        <span className="block truncate text-sm">{nameOf(e)}{role ? <span className="text-xs text-muted-foreground"> · {S.sessions.role[e.role] ?? e.role}</span> : null}</span>
         <span className="block truncate text-xs text-muted-foreground">{e.task || "—"}</span>
         <span className="block text-xs text-muted-foreground">{e.state === "lost" ? lostText(e.halt) : S.sessions.state[stateOf(e)]} · {age(e.ageMin)}</span>
         {e.unpublished?.map((w) => <span key={w.worktree} className="block text-xs text-tone-warn">{unpublishedText(w)}</span>)}
@@ -155,6 +163,7 @@ function Row({ e, sel, onPick, role }: { e: Entry; sel: Entry | undefined; onPic
 
 /** The chosen session: its conversation with the composer under it, its events beside it. */
 function Detail({ e, beat, step }: { e: Entry; beat?: number; step?: ReactNode }) {
+  const { Lead } = useContext(SessionKit);
   const { reload, ...conversation } = useChat(e, beat);
   const { chat } = conversation;
   const models = chat?.models ?? [];
@@ -165,10 +174,10 @@ function Detail({ e, beat, step }: { e: Entry; beat?: number; step?: ReactNode }
     <div className="grid h-full min-h-0 grid-cols-1 gap-4 xl:grid-cols-[1fr_22rem]">
       <div className="flex min-h-[60vh] min-w-0 flex-col xl:min-h-0">
         <div className="flex items-center gap-3 border-b border-border pb-3">
-          <AgentAvatar agent={e.agent} />
+          <AgentAvatar agent={e.loop ? "hub" : e.agent} />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-2 font-semibold">
-              {agentName(e.agent)}
+              {nameOf(e)}
               <span className="text-xs font-normal text-muted-foreground">{e.state === "lost" ? lostText(e.halt) : S.sessions.state[stateOf(e)]}</span>
               {model && (
                 <span className="rounded-full border border-border px-2 py-0.5 font-mono text-xs font-normal text-muted-foreground" title={`${S.sessions.model}: ${models.join(" → ")}`}>
@@ -183,6 +192,7 @@ function Detail({ e, beat, step }: { e: Entry; beat?: number; step?: ReactNode }
             </div>
           </div>
         </div>
+        {Lead && <Lead e={e} />}
         {stateOf(e) === "failed" && e.reason && <p className="mt-2 text-sm text-tone-bad" role="status">{S.sessions.stopped} {e.reason}</p>}
         {e.unpublished?.map((w) => (
           <p key={w.worktree} className="mt-2 rounded-md border border-tone-warn/40 px-3 py-2 text-xs text-tone-warn" role="status" data-testid="unpublished">

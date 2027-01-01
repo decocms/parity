@@ -94,6 +94,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `<script>`, `<iframe>` and `<img>` sources and an inline address only when the script loads it (a file it fetches,
   an address it gives `src`/`url`/`fetch`, or the start of one it builds); a domain with the store's own name is never
   a third party. An inventory written before keeps its rows until the next crawl.
+* **Sessões opens on an agent, and the migration reads as itself.** It opened on an empty "orchestrator" that said it
+  had not dispatched any agent, with one already finished in the list. In a run the hub drives, that entry is now
+  "A migração", showing the step it is on and the steps done, in the overview's words; the screen opens on the
+  running agent, or the last one. No "phase: reconcile".
 * **"3 erros" on a session that did its job.** A tool the agent's policy does not grant, a helper it may not call,
   or a file that does not exist was counted as an error, in red, on sessions that ended well. Sessões now says each
   in a sentence ("Tentou usar Bash, que este agente não tem; seguiu sem ele.") and counts them as "tentativas sem

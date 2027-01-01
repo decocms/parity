@@ -553,6 +553,8 @@ export function sessionChat(events: MigrationEvent[], key: string, inbox: InboxI
     older: null,
     models: [],
   });
+  // A run the hub drives has no orchestrator session to read: its loop is code, and "has not dispatched anything" would be false.
+  if (!path && key === "orchestrator" && events.some((e) => e.type === "run-loop-start")) return none("loop");
   if (!path || !existsSync(path)) return none(reason ?? "no-transcript");
   const name = basename(path, ".jsonl");
   const cursor = before === undefined ? null : /^(\d+):([^:]+):(.*)$/.exec(before);

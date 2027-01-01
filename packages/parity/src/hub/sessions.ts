@@ -43,6 +43,12 @@ export interface SessionEntry {
   stoppedAt?: string;
   ageMin: number;
   ok?: boolean;
+  /**
+   * Orchestrator only: the hub's own code runs this migration's loop (`run-loop-start`), so the entry is the migration
+   * itself, not an agent anyone can talk to. Its task is then empty: the screen says the current step, in the overview's
+   * words, not "phase: reconcile".
+   */
+  loop?: boolean;
   /** A stop that failed: why, as the stop event said it. What stopped the work, as opposed to what it went around. */
   reason?: string;
   /** `lost` only: the halt that explains it. Absent when nothing recorded why: then it stays "perdido". */
@@ -175,6 +181,7 @@ export function sessionsView(
   if (main.length) {
     const first = (own[0] ?? main[0]) as MigrationEvent;
     const phase = str([...own].reverse().find((e) => e.type === "phase-change")?.phase);
+    const loop = events.some((e) => e.type === "run-loop-start");
     const startMs = Date.parse(first.ts);
     entries.push({
       key: "orchestrator",
@@ -186,7 +193,8 @@ export function sessionsView(
           : status === "paused"
             ? "halted"
             : "finished",
-      task: phase ? `phase: ${phase}` : "",
+      task: phase && !loop ? `phase: ${phase}` : "",
+      ...(loop ? { loop } : {}),
       // PreToolUse runs in the dispatching session, so each agent-start names the orchestrator's file.
       transcript: str(
         [...events].reverse().find((e) => e.type === "agent-start" && str(e.transcript))

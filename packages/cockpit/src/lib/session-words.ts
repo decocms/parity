@@ -66,3 +66,21 @@ export function refusedText(r: Refusal, call: string | undefined, went: boolean)
       return `As regras do hub não deixaram usar ${tool} assim${on}`;
   }
 }
+
+/** What a session is doing or did, under its header (components/hub-session-lead.tsx). */
+export const LEAD = {
+  now: (step: string) => `Agora: ${step}`,
+  last: (step: string, state: string) => `Último passo: ${step} (${state})`,
+  notYet: "A migração ainda não começou nenhum passo.",
+  loopNote:
+    "A migração é conduzida pelo código do hub, não por um agente: ele escolhe o próximo passo e chama os agentes que aparecem nesta lista.",
+  state: {
+    done: "feito",
+    running: "agora",
+    failed: "falhou",
+    waiting: "esperando",
+    stopped: "parado",
+    pending: "a fazer",
+    unknown: "—",
+  } as Record<string, string>,
+};

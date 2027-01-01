@@ -15,6 +15,7 @@ import { ASK, refusedText } from "../lib/session-words.ts";
 import { adminSeed, asksAdminToken, hubFetch, readOnly } from "../lib/session.ts";
 import { agentName } from "./agent-avatar.tsx";
 import { ReadOnlyNote } from "./hub-parts.tsx";
+import { SessionLead } from "./hub-session-lead.tsx";
 import type { Kit } from "./hub-sessions.tsx";
 
 type Entry = SessionsView["groups"][number]["entries"][number];
@@ -264,6 +265,7 @@ function OwnerFoot({
 export function askKit(admin: string): Kit {
   return {
     Composer: (p) => <Composer {...p} admin={admin} />,
+    Lead: SessionLead,
     OwnerFoot: (p) => <OwnerFoot {...p} admin={admin} />,
     // What the agent tried and was told no to, or did not find, in a sentence; the raw text is one click away.
     Refused: ({ call, result, went }) =>

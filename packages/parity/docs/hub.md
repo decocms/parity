@@ -234,6 +234,11 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
     (`{retry: <message id>}`) asks it again without a second copy. `TASK_ADD` and `parity task
     add --to` refuse a message nobody will read. A message never becomes a card and is not listed
     in Tarefas.
+  - **The migration's own entry.** In a run the hub drives (`run-loop-start`) there is no orchestrator agent: the
+    loop is the hub's code. Its entry (`key: "orchestrator"`, `loop: true`) is "A migração", with no raw phase
+    for a task; its pane shows the step it is on and the setup steps with their state, in the overview's words
+    (`setupSteps`), instead of a conversation (`reason: "loop"`). The screen opens on the agent running now, or
+    else on the latest one, not on this entry.
   - **Errors and refusals are told apart.** A tool result that is a "no" (a tool the agent's policy does not
     grant, a helper it may not call, another rule, an approval answered no) or a file that does not exist is
     tagged `refusal` (`refusalOf` in `src/hub/chat.ts`) and counted as "tentativas sem efeito", not as an
