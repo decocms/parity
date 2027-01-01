@@ -453,7 +453,7 @@ Name the file you based it on.
 | `fixer` | `fixer` | the change (commit + PR) | agent, minutes | dispatched with the card |
 | `fallbacker` | `fallbacker` | a LoadingFallback sized to prod's measured rect | agent | dispatched with `{section}` |
 | `perf-optimizer` | `perf-optimizer` | a change aimed at a measured perf regression, or (pre-go-live round only) a named Lighthouse opportunity | agent | perf source specialist |
-| `cms-writer` | `cms-writer` | CMS data written through `parity cms` | agent | for copy/blocks that are data, not code |
+| `cms-writer` | `cms-writer` | CMS data written through `parity cms` | agent | for copy/blocks that are data in a CMS outside the repository; a target that keeps its content in repository files (decofiles) has none: use `fixer` |
 | `porter` | `porter` | a ported component (port phase) | agent | not used for fix cards |
 | `build` | none | the target builds and type-checks | seconds | `runner`: the target's build command |
 | `gate` | none | no regression on the pages touched, vs the candidate's own baseline | seconds | `runner`: `parity gate --only <pages>`; the fixer already runs it before every commit |
@@ -486,7 +486,7 @@ The orchestrator checks them and may only ADD a missing required step; it never 
 | login or session | the above, plus `security-test` and `login-test` |
 | checkout / payment | the sensitive row, plus `checkout-test` |
 | perf | `benchmark`, `reviewer` |
-| CMS data | `cms-writer` as the doer, plus a render check (`deterministic` or `qa`) |
+| CMS data outside the repository | `cms-writer` as the doer, plus a render check (`deterministic` or `qa`) |
 | visual only: CSS / className / tokens on one component | `deterministic` is enough: no `reviewer`, no `qa` |
 
 You may add steps beyond policy when the card has a specific risk, and **every extra step explains

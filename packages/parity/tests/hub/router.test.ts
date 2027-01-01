@@ -1242,6 +1242,23 @@ describe("loadRouterInput", () => {
     ],
   };
 
+  it("a content card is a fixer's where the target has no CMS, and stays cms-writer's where it has one", () => {
+    const content = steps("cms-writer", "deterministic", "merge");
+    const next = (platform: string) => {
+      put("migration-plan.json", plan());
+      put("migration.json", {
+        ...STATE,
+        target: { platform },
+        queue: [{ ...STATE.queue[0], route: content }],
+      });
+      log([{ ts: iso(1), type: "findings-filed", source: "triage", round: 1, created: 1 }]);
+      const { state, results } = load();
+      return route(state, results);
+    };
+    expect(next("faststore-deco-file")).toMatchObject({ do: "dispatch", agent: "fixer" });
+    expect(next("faststore-v4")).toMatchObject({ do: "dispatch", agent: "cms-writer" });
+  });
+
   it("reads the recorded state, and a gate's rejection is a verdict, not a dead dispatch", () => {
     put("migration-plan.json", plan());
     put("migration.json", STATE);

@@ -14,6 +14,7 @@ import { normPath } from "../migrate/coverage.ts";
 import { targetScoreOf } from "../migrate/milestones.ts";
 import { issuesOn, pageScoresOfRecord, setAsideOn } from "../migrate/page-score.ts";
 import { loadPlan } from "../migrate/plan.ts";
+import { getTarget } from "../migrate/targets/index.ts";
 import { type Question, readQuestions } from "../questions.ts";
 import { groupIssues } from "../report/group-issues.ts";
 import { resolveCapabilities } from "../scope/capabilities.ts";
@@ -258,9 +259,22 @@ export function loadRouterInput(
   const questions = readQuestions(dir);
   const inFlight = o.inFlight ?? [];
   const repo = typeof state.target?.repo === "string" ? state.target.repo : undefined;
+  const platform = state.target?.platform ?? state.platform ?? state.target?.name;
+  const target = typeof platform === "string" ? getTarget(platform) : undefined;
   const cards = queueOf(dir, state).flatMap((raw): RouterCard[] => {
-    const c = parseQueueItem(raw);
-    if (!c) return [];
+    const read = parseQueueItem(raw);
+    if (!read) return [];
+    // A target with no CMS keeps its content in the repository: a `cms-writer` has nowhere to write, and the card
+    // would wait for a person. It is a change like any other, with a PR and the gates of one.
+    const c =
+      target && !target.cms && read.route
+        ? {
+            ...read,
+            route: read.route.map((s) =>
+              s.step === "cms-writer" ? { ...s, step: "fixer", agent: "fixer" } : s,
+            ),
+          }
+        : read;
     const { mergedAt, prState } = raw as { mergedAt?: unknown; prState?: unknown };
     // Several PRs on one card: a step is resolved only when every one of them says so.
     const gates = prNumbers(c.pr, repo).map((n) => findGate(state, String(n)) ?? {});
