@@ -52,6 +52,8 @@ export function resolveMilestone(plan: { pages: Array<{ path: string; kind: stri
 export interface PageReading {
   score: number | null;
   runId: string | null;
+  /** Paths this page links to that the plan has as `pending`: those links are out of `score`. Absent = none. */
+  waiting?: string[];
 }
 
 export interface PageAttainment {

@@ -118,6 +118,47 @@ function deps(o: { run?: () => void; audit?: string; file?: number } = {}, readi
   return { d, called, verbs: () => called.map((a) => a.slice(0, 2).join(" ")) };
 }
 
+describe("links to pages not migrated yet, in the final review", () => {
+  const dead = (to: string) => ({
+    ...{ id: `nav:broken:${to}`, severity: "medium", category: "functional", page: "/::mobile" },
+    ...{ check: "nav-links-health", summary: `nav link ${to} 404`, waitsFor: to },
+  });
+  const pending = (path: string) => {
+    const plan = JSON.parse(readFileSync(join(dir, "migration-plan.json"), "utf8"));
+    const rest = plan.pages.filter((p: { path: string }) => p.path !== path);
+    put("migration-plan.json", {
+      ...plan,
+      pages: [...rest, { path, kind: "plp", status: "pending" }],
+    });
+  };
+
+  it("over the whole site nothing waits: it fails, by the page's name, and the score counts it", async () => {
+    pending("/sale");
+    const pages = [...PAGES, "/sale"];
+    const issues = [dead("/sale"), { ...dead("/sale"), id: "b" }];
+    const v = await runVerification(
+      { dir, milestone: null },
+      deps({ run: () => report(issues, pages) }).d,
+    );
+    expect(v).toMatchObject({ status: "failed", waiting: [{ page: "/", waitsFor: "/sale" }] });
+    expect(v.failing).toContain("waiting-links");
+    expect(v.fell).toMatchObject([{ page: "/" }]);
+    expect(nextAfterVerification(v).reason).toContain("links to pages never built: /sale");
+  });
+
+  it("over a milestone, one to a later page is named and fails nothing; one to its own page counts", async () => {
+    pending("/sale");
+    const run = (to: string) => () => report([dead(to), { ...dead(to), id: "b" }]);
+    const v = await runVerification({ dir }, deps({ run: run("/sale") }).d);
+    expect(v).toMatchObject({ status: "passed", waiting: [{ page: "/", waitsFor: "/sale" }] });
+    pending("/c");
+    put("migration.json", { ...state(), round: 3 });
+    const own = await runVerification({ dir }, deps({ run: run("/c") }).d);
+    expect(own).toMatchObject({ status: "failed", fell: [{ page: "/" }] });
+    expect(own).not.toHaveProperty("waiting");
+  });
+});
+
 describe("the round's verification, measured part", () => {
   it("passes on a closing run with flows over every page of the milestone, and declares it", async () => {
     const x = deps();

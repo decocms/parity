@@ -89,6 +89,7 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
       "footer-links-health",
       "nav-links-health",
       "link-target-content",
+      "link-destination",
       "favicon-parity",
       "plp-pagination",
       "http-status-parity",
