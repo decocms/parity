@@ -255,10 +255,10 @@ describe("the first screen: one state, one sentence, one action", () => {
       ).lines;
     expect(lines("porting")).toHaveLength(2);
     expect(lines("porting")[0]).toBe(
-      "Nada precisa de você agora. Duas coisas ao mesmo tempo: a gravação da loja atual e a escrita dos componentes das páginas.",
+      "Nada precisa de você agora: a gravação e os componentes andam juntos.",
     );
     expect(lines("porting")[1]).toMatch(
-      /^Nenhuma página é comparada com a loja atual antes de a gravação terminar\. Depois: .*instalação e build\.$/,
+      /^Nenhuma página é comparada antes de a gravação terminar\. Depois: .*instalação e build\.$/,
     );
     // The recording in: no longer two things, and no more "two at once".
     const recorded = lines("porting", [{ ts: at(5), type: "golden-end", status: "recorded" }]);

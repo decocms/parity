@@ -375,8 +375,8 @@ export function homeState(i: HomeInput): HomeState {
               ...plugin,
               ...(beside
                 ? [
-                    "Nada precisa de você agora. Duas coisas ao mesmo tempo: a gravação da loja atual e a escrita dos componentes das páginas.",
-                    `Nenhuma página é comparada com a loja atual antes de a gravação terminar.${next ? ` Depois: ${next}.` : ""}`,
+                    "Nada precisa de você agora: a gravação e os componentes andam juntos.",
+                    `Nenhuma página é comparada antes de a gravação terminar.${next ? ` Depois: ${next}.` : ""}`,
                   ]
                 : [
                     `Nada precisa de você agora.${now ? ` Agora: ${now}.` : ""}`,
