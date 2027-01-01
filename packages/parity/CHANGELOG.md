@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **One unknown word no longer loses a whole triage.** An agent that named an evidence's kind its own way ("log") had its
+  file refused, every finding in it lost, and the run stopped with a question. The kind is now read from the path.
+
 * **A page is triaged on the measurement in hand.** A triage that had started before it still counted, and its drafts were
   held as already fixed: a real page kept its score for three rounds while fixes merged. The triage, its review and the
   filing now each start after what they answer for.
