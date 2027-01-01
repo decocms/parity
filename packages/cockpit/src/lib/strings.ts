@@ -604,7 +604,7 @@ export const S = {
     changed: "A sua resposta não foi registrada: o pedido mudou depois de aparecer aqui. Leia de novo antes de responder.",
     notSent: (why: string) => `A sua resposta não foi registrada: ${why}`,
     gone: "Esta sessão não está mais na lista; o passo ainda pode ser lido.",
-    asked: "O passo que pediu a aprovação",
+    asked: "O passo deste link",
     close: "Fechar",
     sealed:
       "Só um administrador conectado aprova aqui, e o hub assina essa resposta. Uma chamada aprovada roda uma vez, e só num loop que o próprio hub iniciou. Se o hub reiniciar, cada aprovação é pedida de novo.",

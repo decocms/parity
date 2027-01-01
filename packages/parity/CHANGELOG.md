@@ -16,6 +16,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   recording afterwards, and says when there is nothing yet and why. File names only, no capture JSON parsed; pictures
   are made small by a streaming PNG reader, one at a time, never a whole 20,000 px page decoded or sent
   (`GET /m/<id>/api/recorded`, `/page`, `/shot`, `/section`; see "Production, recorded once" in docs/hub.md).
+* **What opens on a click is captured open, ported and compared.** A side menu, the minicart, the search panel, a
+  mega menu, filters on a phone, a size guide and a modal were captured closed: an empty shell with no text and no
+  link, and two closed shells compared as identical, so a ported side menu very different from the store's passed
+  every check. `parity open-states record` opens each one in production once per viewport (found from what the
+  markup declares and the store's own words; never a buy, a submit, a login or a link that leaves) and writes its
+  HTML, box tree, picture, links in order, second levels and how it closes into the recording; the hub's golden
+  step does it, and adds only that to a recording made before. The plan places each opening by a stated rule (the
+  row that is the panel; a row of its own when it covers 40% of the viewport or holds 20 links; else part of the
+  row that holds its trigger) and marks a row empty at load; the porter's capture carries the open state beside the
+  closed one. `parity open-states compare` opens the same trigger on the candidate and compares contents, order,
+  levels, box tree and close behaviour: inconclusive naming the side when it does not open on one, never equal when
+  nothing was compared. The self check, QA and the page's gate use it (the gate blocks only an opening that was the
+  same at its baseline), and the overview shows "O que abre com um clique" with the counts, the pictures closed and
+  open, and what differs in plain words.
+* **"Ferramentas dos agentes" opens on what the agents actually ran.** Each line of the panel (a parity command, a
+  kind of hand work, a source of the text they read) opens on its newest calls: which agent, on which component, when,
+  the first lines of the command (secrets redacted), and a link to that call in Sessões. Hand work is now named by what
+  the script did: reading production (HTML, CSS, JS, images), measuring, or a script whose code was not read; writing
+  the target's own file with `cat > src/…` is no longer counted as a hand-made script, and a `--help` read is not a use
+  of the command. "Tarefa" replaces "despacho", and the count of commands nobody called is shown only once enough runs
+  back it. `parity tools` and its `--json` still print no command text. The pane that opens a call in Sessões is
+  titled "O passo deste link", true from Aprovações and from this panel.
+
+* **A porter starts with the facts it used to rebuild by hand.** Two porters of one store spent about half of their
+  turns on throwaway scripts that rebuilt the same things. The hub now makes them by code before the porter starts and
+  names them in its brief under "Read these first": the component's markup at mobile AND desktop as a readable tree,
+  production's CSS cut to its classes per media query with its `@font-face`, its links and labels as data, its images'
+  intrinsic sizes, and where the store's published JS handles its form. From the recording when it holds the page,
+  otherwise from the capture, and each file says which; stylesheets and scripts are downloaded once per migration and
+  shared by every component. Bounded in bytes, count and time; a fact that could not be made says why (an unreachable
+  stylesheet is named). On a large VTEX IO store, a carousel's 22,761 linked rules come down to 108 (11 KB), made in
+  one second. See "Facts made before the porter starts" in
+  docs/migrate.md.
 
 * **The hub shows the spend against the run's ceiling, and an admin changes it there.** The overview and Uso de LLM
   say what the migration spent of `budget.maxUsd` at list price, a floor as a floor, running agents apart, an

@@ -25,8 +25,9 @@ import { emitEvent } from "../events.ts";
 import { loadParityRc } from "../ignore/parser.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { type GoldenPointer, goldenPages, replaceGolden } from "../migrate/golden.ts";
-import { type ProdVaries, measureProdVaries, readProdVaries } from "../migrate/prod-varies.ts";
+import { readOpenStates } from "../migrate/open-states.ts";
 import { type MigrationPlan, loadPlan } from "../migrate/plan.ts";
+import { type ProdVaries, measureProdVaries, readProdVaries } from "../migrate/prod-varies.ts";
 import { capabilitiesOff, offOwner } from "../scope/capabilities.ts";
 import { filterInScope, resolveRoutesScope } from "../scope/routes.ts";
 import { stepProgress } from "../step-progress.ts";
@@ -143,6 +144,34 @@ export function recordablePages(dir: string, plan: MigrationPlan): string[] {
   ).kept.map((p) => p.path);
 }
 
+/**
+ * Production's openings (a side menu, the minicart, a mega menu) into the recording at `at`: its pages hold them
+ * closed. A failure is said and never fails the step: the recording of the pages is good without them, and every
+ * reader says "open states not recorded" instead of comparing two closed shells.
+ */
+async function openingsOf(
+  at: string,
+  dir: string,
+  signal: AbortSignal,
+  parity: PageLoopDeps["parity"],
+): Promise<string> {
+  stepProgress({ what: "command", label: "parity open-states record" });
+  const ran = await parity(
+    ["open-states", "record", "--recording", at, "--plan-dir", dir, "--json"],
+    signal,
+  ).catch((err: Error) => ({ exit: 2, out: "", err: err.message }));
+  try {
+    const got = JSON.parse(ran.out.trim().split("\n").at(-1) ?? "") as {
+      openings: number;
+      opened: number;
+    };
+    if (got.openings) return `${got.openings} opening(s) recorded open (${got.opened} opened)`;
+  } catch {}
+  return ran.exit === 2 && !ran.err
+    ? "no opening (menu, minicart, modal) was found to record open"
+    : `the openings were not recorded open (${said({ ...ran, err: ran.err ?? "" })})`;
+}
+
 export async function runGolden(
   o: { dir: string; signal?: AbortSignal },
   deps: { parity: PageLoopDeps["parity"]; measure?: typeof measureProdVaries },
@@ -165,10 +194,14 @@ export async function runGolden(
     const varies = v
       ? variesSaid(v)
       : await measured(held, join(captureOut(dir), "golden.varies"), state.golden?.ab, measure);
+    // A recording made before openings were: only they are added, its pages are not recorded again.
+    const opened = readOpenStates(held)
+      ? ""
+      : `; ${await openingsOf(held, dir, o.signal ?? new AbortController().signal, deps.parity)}`;
     return end({
       status: "kept",
       recordedAt: at ?? null,
-      reason: `production's recording of ${at ?? "an unknown date"} is kept; ${varies}`,
+      reason: `production's recording of ${at ?? "an unknown date"} is kept; ${varies}${opened}`,
     });
   }
   const plan = loadPlan(dir);
@@ -215,10 +248,11 @@ export async function runGolden(
       return failed(`production answered for none of the ${pages.length} page(s) recorded`);
     // Into the recording before it is adopted: the file moves with it, and is replaced with it.
     const varies = await measured(from, join(scratch, "varies"), ab, measure);
+    const opened = await openingsOf(from, dir, signal, deps.parity);
     const { recordedAt } = withWriteLock(dir, () => replaceGolden(dir, from, { ab })).pointer;
     return end({
       ...{ status: "recorded", recordedAt, pages: pages.length - missing.length, missing, ab },
-      reason: `production as it was at ${recordedAt}${missing.length ? `; not held, measured on live production: ${missing.join(", ")}` : ""}; ${variants}; ${varies}`,
+      reason: `production as it was at ${recordedAt}${missing.length ? `; not held, measured on live production: ${missing.join(", ")}` : ""}; ${variants}; ${varies}; ${opened}`,
     });
   } finally {
     rmSync(scratch, { recursive: true, force: true });

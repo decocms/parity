@@ -875,6 +875,38 @@ What reads it:
   `measured-set-aside` says how many, and their ids are inside the measurement's untrusted frame. The router's count
   of issues no card names leaves them out as well.
 
+### What opens on a click, recorded open (#908)
+
+The recording holds each page as it loads, so a side menu, the minicart, the search panel, a mega menu, filters on
+a phone, a size guide or a modal are in it CLOSED: an empty shell (often a portal on `<body>`, pushed off-screen),
+no text, no link. A plan row made of that shell gives the porter nothing, and two closed shells compare as
+identical. So the golden step also runs `parity open-states record` (`docs/cli.md`) into the recording, before it is
+adopted; a `kept` recording that has no `open-states.json` gets only that file, without its pages being recorded
+again. The reason of `golden-end` ends with how many openings were recorded open, or why they were not. A failure
+never fails the step: every reader then says "open states not recorded", never "none".
+
+Then, in the plan (`src/migrate/open-states-plan.ts`, placed again after every recording, plan step and redo):
+- a row whose element IS the opened panel is that opening (`opens: [{id, as: "panel"}]`);
+- a panel covering 40% of the viewport, or holding 20 links over its levels, is a row of its own (`<kind>-open`,
+  on the pages its trigger is on);
+- anything smaller is a `part` of the row that holds its trigger;
+- a row whose element at load has no text, link or image is `closedEmpty` ("só aparece depois de abrir").
+
+What reads it:
+- the porter's capture (`briefs/port-<row>.json`) carries `openStates` beside the closed capture, and the brief
+  says so in `open_states:`;
+- the author's self check gets `parity open-states compare --only <row>` as a step (a row that is only an opening,
+  with no element at load, is measured by it alone);
+- QA is told to run it, and that a heatmap of a closed drawer approves nothing;
+- the page's gate compares the openings of the gated pages' rows against `gate-open-states.json`: one that was the
+  same as production's at the baseline and is not now is a regression (exit 1); one not ported yet is reported and
+  blocks nothing;
+- the overview's "O que abre com um clique" (web app only, `GET /api/plan?openings`): how many openings the store
+  has, how many are recorded open, ported and compared; per opening its row, what production shows per viewport,
+  the port's verdict in plain words (what differs, why it matters, what comes next), and the pictures "fechado",
+  "aberto na loja" and "aberto no novo site" (`/api/plan/component/shot?open=<id>&vp=&side=prod|cand`). An admin
+  records the openings of a running migration from there (`POST /api/plan/openings`).
+
 ### The target repository, and the branch mode
 
 `runTargetRepo` (`src/hub/target-repo.ts`) adopts the target repository or creates it, and puts the migration
@@ -2039,9 +2071,15 @@ The Overview carries two panels and one sentence (all read-only, all also MCP to
   other hub-wide values. Server side only: no panel draws it yet.
 - **Ferramentas dos agentes** (`GET /api/tools`; `GET /api/tools/all` adds up every migration the request may see,
   only the active organization's with sign-in): the parity commands the agents called (by role, failed, refused, hub
-  steps), what they did by hand, where the text they read came from, the commands they were told to use and left with
-  the reason, how many commands nobody called and over how much, and what was found late. Names and counts only, the
-  same JSON as `parity tools --json`. Drawn on the dashboard only: no MCP tool yet, so the MCP App does not show it.
+  steps), what they did by hand (scripts reading production, scripts measuring, scripts whose code was not read,
+  curl/wget; a file written with `cat > src/…` is the agent writing code and is not counted there), where the text
+  they read came from (a `--help` read on its own line), the commands they were told to use and left with the reason,
+  the commands nobody called only once enough runs back it (50 tasks and 2 migrations), and what was found late. Each
+  line opens on its newest calls (each task's newest first): the agent, the component, the time, the command's first
+  three lines with secrets redacted, and "ver na sessão", which opens that call in Sessões
+  (`?v=sessions&session=<task>&call=<call>`). The same JSON as `parity tools --json` plus those `samples`, which the
+  CLI's report never carries. Drawn on the dashboard's Uso screen only: no MCP tool yet, so the MCP App does not show
+  it, and its words and classes stay out of the MCP App's bundle (`mcp.css`).
 - **Capacity** (`GET /api/capacity`, `CAPACITY`; unscoped in the wizard): "esta maquina aguenta N agentes em paralelo (limitado por
   RAM/CPU)", from `decideCapacity` by the computer's mode and maximum ("Workers that join"). It is a reading of this machine right now: 0 slots
   while agents are already loading it is a true answer, and the estimate then assumes one at a time.

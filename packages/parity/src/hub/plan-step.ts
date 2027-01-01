@@ -23,6 +23,7 @@ import { join, resolve } from "node:path";
 import { emitEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { inventoryProgress, loadInventory } from "../migrate/inventory.ts";
+import { applyOpenStates } from "../migrate/open-states-plan.ts";
 import { MIN_HEIGHT, MIN_SECTIONS, type ThinPage, judgePlan } from "../migrate/plan-judge.ts";
 import { redoSource } from "../migrate/plan-redo.ts";
 import { loadPlan, mergePlanDecisions, savePlan } from "../migrate/plan.ts";
@@ -230,6 +231,8 @@ export async function runPlan(o: PlanOptions, deps: PlanDeps = {}): Promise<Plan
   });
   let merged = out as PlanOutcome | null;
   if (!merged) return end({ status: "failed", reason: "the merge did not run" });
+  // A plan made again keeps production's openings on their rows: they come from the recording, not the capture.
+  if (merged.status === "planned") applyOpenStates(dir);
   if (merged.status === "planned") {
     const routes = resolveRoutesScope(dir);
     merged = await thinGate(

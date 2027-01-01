@@ -28,6 +28,7 @@ import { loadCoverage } from "../migrate/coverage.ts";
 import { inventoryView } from "../hub/inventory-step.ts";
 import { capabilitiesView, previewCapabilities, writeCapabilities } from "../scope/capabilities.ts";
 import { filterInScope, resolveRoutesScope, writeRoutesScope } from "../scope/routes.ts";
+import { openingShot, openingsView } from "../hub/openings-view.ts";
 import { parityProcess } from "../hub/page-loop.ts";
 import { inventoryProgress, loadInventory } from "../migrate/inventory.ts";
 import { loadPlan } from "../migrate/plan.ts";
@@ -68,6 +69,8 @@ import { streamEvents } from "./event-stream.ts";
  */
 // Keyed by directory: one process can serve several migrations, and one's throttle must not hide another's.
 const lastCollect = new Map<string, { at: number; uncollected: number }>();
+/** The migrations whose openings are being recorded now, started from the hub (one at a time per migration). */
+const openingsRecording = new Set<string>();
 export function collectForHub(dir: string): number {
   const last = lastCollect.get(dir);
   if ((last && Date.now() - last.at < 15_000) || !existsSync(join(dir, "events.jsonl"))) return last?.uncollected ?? 0;
@@ -398,6 +401,24 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
         canRedo: mayAdmin && !req.headers[VIA_HUB],
       });
     }
+    // What opens on the store (a side menu, the minicart), recorded open and compared (`openings-view.ts`): asked as
+    // the plan (`?openings`) for the same reason as the judgement. Recording them takes the admin token and adds only
+    // the openings to the recording there is, in its own process: a few minutes on a real store.
+    if (path === "/api/plan" && url.searchParams.has("openings") && req.method === "GET") {
+      return sendJson(res, 200, { ...openingsView(opts.dir, openingsRecording.has(resolve(opts.dir))), canRecord: mayAdmin && !req.headers[VIA_HUB] });
+    }
+    if (path === "/api/plan/openings" && req.method === "POST") {
+      if (!admin) return sendJson(res, 403, { error: "the admin token is required to record the openings (x-parity-admin)" });
+      const dir = resolve(opts.dir);
+      if (!existsSync(join(dir, "golden", "context.json"))) return sendJson(res, 409, { error: "production is not recorded yet: the openings are added to its recording" });
+      if (!openingsRecording.has(dir)) {
+        openingsRecording.add(dir);
+        void parityProcess(dir)(["open-states", "record", "--recording", join(dir, "golden"), "--plan-dir", dir, "--json"], new AbortController().signal, { timeoutMs: 15 * 60_000 })
+          .catch(() => undefined)
+          .finally(() => openingsRecording.delete(dir));
+      }
+      return sendJson(res, 202, { started: true });
+    }
     if ((path === "/api/plan/redo" || path === "/api/plan/redo/preview") && req.method === "POST") {
       const apply = path === "/api/plan/redo";
       if (apply && !admin) return sendJson(res, 403, { error: "the admin token is required to redo the plan (x-parity-admin)" });
@@ -453,7 +474,11 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
       const r = readRoute(path, url.searchParams);
       if (r) return sendJson(res, r.status, r.body);
       if (path === "/api/plan/component/shot") {
-        const buf = componentShot(opts.dir, url.searchParams.get("name") ?? "");
+        // An opening's picture (`&open=<id>&vp=&side=prod|cand`): the same route, the MCP bundle lists no other.
+        const open = url.searchParams.get("open");
+        const buf = open
+          ? openingShot(opts.dir, open, url.searchParams.get("vp") ?? "", url.searchParams.get("side") ?? "prod")
+          : componentShot(opts.dir, url.searchParams.get("name") ?? "");
         if (!buf) return sendJson(res, 404, { error: "no captured screenshot" });
         return void res.writeHead(200, { "content-type": "image/png", "cache-control": "no-store" }).end(buf);
       }
@@ -790,7 +815,7 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
   // Reads every dispatch's steps ledger: recomputed when events.jsonl moves (a dispatch starts or stops), not per poll.
   const toolsOnce = memoizeBySignature(
     () => fileSignature(opts.dir, ["events.jsonl"]),
-    () => readToolUsage([{ dir: opts.dir, id: opts.id }]),
+    () => readToolUsage([{ dir: opts.dir, id: opts.id }], { samples: true }),
     SUMMARY_TTL_MS,
   );
 

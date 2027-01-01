@@ -349,6 +349,14 @@ export interface PlanComponent {
    */
   pages?: number;
   /**
+   * What opens from this row, recorded open (`open-states-plan.ts` states the rule): `panel` = this row IS what
+   * opens, and its capture at load is the closed shell; `part` = it opens from a trigger inside this row and is
+   * ported with it; `row` = a row made for an opening too big to be a part. Absent = none recorded.
+   */
+  opens?: { id: string; as: "panel" | "part" | "row" }[];
+  /** Its element at load has no text, link or image: it only shows after something opens it. */
+  closedEmpty?: true;
+  /**
    * On how many pages of the whole site the background crawler (`parity site index`) found this
    * component. Measured, not decided: a re-crawl overwrites it. Absent = the crawler has not
    * reported (read as unknown, never as 0). Triage orders component work by it.
@@ -713,6 +721,9 @@ export function mergePlanDecisions(
     if (prev.provenance) row.provenance = prev.provenance;
     // Measured, so the newest reading holds; a capture that did not read it does not erase the last one.
     if (prev.rendering) row.rendering ??= prev.rendering;
+    // Recorded openings are placed again from the recording (`placeOpenings`); until then the last placing holds.
+    if (prev.opens) row.opens ??= prev.opens;
+    if (prev.closedEmpty) row.closedEmpty ??= prev.closedEmpty;
     if (prev.selectorPinned && prev.selector) {
       row.selector = prev.selector;
       row.selectorPinned = true;

@@ -153,6 +153,7 @@ import { runCommand } from "./commands/run.ts";
 import { sectionCommand } from "./commands/section.ts";
 import { serveCommand } from "./commands/serve.ts";
 import { statesCommand } from "./commands/states.ts";
+import { openStatesCompareCommand, openStatesRecordCommand } from "./commands/open-states.ts";
 import { stressCommand } from "./commands/stress.ts";
 import {
   studioCommentCommand,
@@ -3889,6 +3890,43 @@ program
       }),
     );
   });
+
+program
+  .command("open-states")
+  .description(
+    "What opens on a click or a hover (a side menu, the minicart, the search panel, a mega menu, filters, a size guide, a modal): found from what the markup declares, opened, and read open. `record` writes production's openings into a recording it has; `compare` opens the same ones on a candidate and compares contents, levels, box tree and how they close.",
+  )
+  .addCommand(
+    new Command("record")
+      .description(
+        "Open production's openings and write them into the recording (open-states.json + open-states/), each once per viewport: HTML, box tree, picture, links in order, second levels, and whether Escape or a click outside closes it. Never submits, buys, logs in or leaves the page. Only that file changes: the recording's pages are not recorded again. Exit 0 recorded, 2 nothing found or no recording.",
+      )
+      .requiredOption("--recording <dir>", "The recording (<target>/.parity/golden)")
+      .option("--plan-dir <dir>", "<target>/.parity: its plan names the kinds of page, so each kind is visited once")
+      .option("--pages <list>", "Pages to visit instead (comma-separated paths)")
+      .option("--viewports <list>", "Viewports (default: the recording's)")
+      .option("--per-page <n>", "Openings per page at most", "8")
+      .option("--budget <s>", "Seconds per viewport at most", "150")
+      .option("--json", "One line of JSON", false)
+      .action(async (opts) => {
+        process.exit(await openStatesRecordCommand(opts));
+      }),
+  )
+  .addCommand(
+    new Command("compare")
+      .description(
+        "Open each recorded opening on the candidate (its trigger found by kind and name) and compare it with production's: which links, in which order, at which level; the panel's box tree; whether Escape or a click outside closes it. Inconclusive, naming the side, when it does not open on one; never equal when nothing was compared. With --dir the result is kept for the hub (open-states-compare.json). Exit 0 all the same, 1 one differs, 2 nothing compared or one not judged.",
+      )
+      .requiredOption("--cand <url>", "Candidate origin")
+      .option("--dir <dir>", "<target>/.parity (its golden/ is the recording)")
+      .option("--recording <dir>", "A recording elsewhere")
+      .option("--only <list>", "Opening ids or plan rows, comma-separated")
+      .option("--viewports <list>", "Viewports (default: the recording's)")
+      .option("--json", "One line of JSON", false)
+      .action(async (opts) => {
+        process.exit(await openStatesCompareCommand(opts));
+      }),
+  );
 
 program
   .command("overlay")

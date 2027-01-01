@@ -27,6 +27,7 @@ import {
   leftOutAppOf,
 } from "../migrate/app-decisions.ts";
 import { loadInventory } from "../migrate/inventory.ts";
+import { openStatesFact } from "../migrate/open-states-plan.ts";
 import {
   type MigrationPlan,
   type PlanComponent,
@@ -63,6 +64,7 @@ import {
   selfCheckOn,
 } from "./page-loop-steps.ts";
 import type { PageLoopOutcome } from "./page-loop.ts";
+import { type PortFacts, factsLines, portFacts } from "./port-facts.ts";
 import { portingGit } from "./porting-git.ts";
 import { type PortingInput, batchOf, loadPorting, runsOf, targetFile } from "./porting-input.ts";
 import { MAX_REVIEWS, type PortingDecision, routePorting } from "./porting-router.ts";
@@ -421,6 +423,7 @@ export async function runPorting(
     const prompt = porterPrompt(dir, deps.repoDir, s, {
       ...{ ...d, branch, batch: b.branch },
       preview: preview && { url: preview.url, key },
+      facts: await factsFor(dir, s, d.component),
     });
     const about = { batch: b.id, step: "port", component: d.component, slot: d.slot };
     const limits = AGENT_LIMITS.porter as { maxTurns: number; maxBudgetUsd: number };
@@ -1256,6 +1259,8 @@ export function porterPrompt(
     batch: string;
     /** Its own preview (`preview-run.ts`); absent = nothing serves one, or the run measures without the self check. */
     preview?: { url: string; key: string };
+    /** The files made for it (`port-facts.ts`): absent = not made for this prompt. */
+    facts?: PortFacts;
   },
 ): string {
   const { plan, state, sourceDir } = s;
@@ -1307,6 +1312,8 @@ export function porterPrompt(
     golden_dir: goldenDir(dir, paths),
     // Where production differs from itself on the page it is measured on (#908).
     production_varies: varies?.fact,
+    // What opens from it (a drawer, a minicart): captured closed it is a shell, so the open capture rides beside it.
+    open_states: openStatesFact(row),
   };
   const before = refusals(s, d.component);
   return [
@@ -1316,6 +1323,7 @@ export function porterPrompt(
     `Why now: it is pending in the plan. Attempt ${d.attempt}.`,
     ...(references.length ? [`References: ${references.join(", ")}`] : []),
     ...Object.entries(facts).flatMap(([k, v]) => (v ? [`${k}: ${v}`] : [])),
+    ...(d.facts ? factsLines(d.facts) : []),
     ...(detail?.propsBlock ? ["", "Its props in the source:", detail.propsBlock] : []),
     ...(before.length
       ? ["", "What came back from the last attempts:", ...before.map((r) => `- ${r.reason}`)]
@@ -1332,11 +1340,36 @@ export function porterPrompt(
       ...{ agent: "porter", on: selfCheckOn(state), preview: d.preview, planDir: dir },
       ...{ goldenDir: goldenDir(dir, paths), prodUrl: state.source?.prodUrl ?? plan.url },
       recording: goldenPending(dir),
-      ...{ component: row.name, selector: row.selector },
+      ...{ component: row.name, selector: row.selector, opens: row.opens?.length },
       pages: pages.map((p) => ({ path: p.path, kind: p.kind })),
       interactions: captured?.interactions,
     }),
   ].join("\n");
+}
+
+/**
+ * The facts of a component's port (`port-facts.ts`), from the same page, recording and capture its brief names.
+ * Made before the porter starts, so the minutes it used to spend rebuilding them are spent once, here, by code.
+ */
+async function factsFor(
+  dir: string,
+  s: PortingInput,
+  component: string,
+): Promise<PortFacts | undefined> {
+  const row = s.plan.components.find((c) => c.name === component);
+  if (!row) return undefined;
+  const names = [row.name, ...(row.liveName ? [row.liveName] : [])];
+  const page = s.plan.pages.find((p) =>
+    p.components?.some((c) => names.some((n) => key(n) === key(c))),
+  )?.path;
+  return portFacts({
+    ...{ dir, component: row.name, selector: row.selector ?? undefined, page },
+    ...{
+      captureFile: captureOf(dir, row)?.file,
+      goldenDir: page ? goldenDir(dir, [page]) : undefined,
+    },
+    prodUrl: s.state.source?.prodUrl ?? s.plan.url,
+  });
 }
 
 /**
