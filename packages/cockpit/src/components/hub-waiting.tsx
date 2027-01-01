@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, createContext, useContext, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { type Question, tool } from "../lib/hub.ts";
 import { S } from "../lib/strings.ts";
@@ -16,8 +16,19 @@ export function ClientNote({ q }: { q: { untrusted_client_note?: string } }) {
   );
 }
 
+/**
+ * The web app's card for a question, by id (`hub-question.tsx`): the words and what each answer does. The MCP App
+ * bundle has no room for it, so it is handed in, and without it the card below is drawn. `big`: the overview's.
+ */
+export const AskedCard = createContext<((id: string, done: () => void, big?: boolean) => ReactNode) | null>(null);
+
+export function QuestionCard(p: { q: Question; onAnswered: () => void }) {
+  const card = useContext(AskedCard);
+  return card ? card(p.q.id, p.onAnswered) : <Card {...p} />;
+}
+
 /** One open question with its own Responder button: the options open in place, nothing navigates away. */
-export function QuestionCard({ q, onAnswered }: { q: Question; onAnswered: () => void }) {
+function Card({ q, onAnswered }: { q: Question; onAnswered: () => void }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -33,7 +44,7 @@ export function QuestionCard({ q, onAnswered }: { q: Question; onAnswered: () =>
     <li className="py-2.5">
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
-          <div className={`text-sm font-medium ${open ? "" : "line-clamp-2"}`}>{q.question}</div>
+          <div className={`text-sm font-medium ${open ? "" : "line-clamp-2"}`}>{q.words?.body ? q.question : (q.words?.title ?? q.question)}</div>
           <ClientNote q={q} />
           <div className="text-xs text-muted-foreground">{S.waiting.question(q.id)}</div>
         </div>
@@ -44,7 +55,7 @@ export function QuestionCard({ q, onAnswered }: { q: Question; onAnswered: () =>
           {q.applied && <p className="text-xs text-muted-foreground">{S.waiting.ranWith} {q.applied}</p>}
           <div className="flex flex-wrap gap-1.5">
             {(q.options ?? []).map((o) => (
-              <Button key={o} variant="outline" size="sm" data-tap className="h-auto min-h-8 whitespace-normal py-1.5 text-left" disabled={readOnly()} onClick={() => void answer(o)}>{o}</Button>
+              <Button key={o} variant="outline" size="sm" data-tap className="h-auto min-h-8 whitespace-normal py-1.5 text-left" disabled={readOnly()} onClick={() => void answer(o)}>{q.words?.answers.find((a) => a.value === o)?.label ?? o}</Button>
             ))}
           </div>
           {readOnly() ? <ReadOnlyNote /> : <div className="flex items-end gap-2">
