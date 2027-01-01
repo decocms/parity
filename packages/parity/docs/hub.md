@@ -50,6 +50,12 @@ One server, two faces:
   sent → received → queued / deferred(reason) → in-progress → done(PR)), **Activity**
   (events, the hunter's findings).
 - **The first screen of a migration (#1075)** is one layout from a phone to a wide desktop, in this order:
+  - **Three questions** (web app): *Está rodando?* (the card's own state in one or two words; during the setup the
+    step that runs and for how long, never the raw phase; in the rounds, "Rodada 3 de 10"; the last event's time),
+    *O que me bloqueia?* ("Nada te bloqueia" only where the card says "nada precisa de você"; an open question with
+    **Responder**; a stopped run says what its button below is for; **Aumentar orçamento** while the rounds run or
+    once they ran out), *Quando termina?* (the active milestone's estimate; "Sem previsão ainda" with why). The
+    judgement is `blockAnswer` (`packages/cockpit/src/lib/open-overview.ts`), which a test pins.
   - **What happens now**: one sentence with the store's name and one button, from `homeState`
     (`packages/cockpit/src/lib/home.ts`, a pure function the tests pin) over what the hub already serves
     (`/api/hub`, `/api/loop/run`, `/api/contract`, the questions, the event log). *Não iniciada*: "Tudo pronto
@@ -79,6 +85,12 @@ One server, two faces:
     failed read of the run, a missing event log (the steps are "desconhecido", never "na fila"), or a host
     without the run route (the event log's status stands in, never "não iniciada"). The server's own reason, in
     its words, is one click away ("Ver o motivo técnico").
+  - Under the card (web app): once the setup is over, **Onde a migração está** (the rounds as one bar); then the
+    numbers as tiles, each left out until it has something to count (score, round, components, pages, coverage,
+    waiting for you, your tasks, open cards, LLM, agents now); the **Marcos**; and **Pronto para ir ao ar?**, which
+    during the setup is one closed line ("Ainda não: a lista começa a ser medida depois da preparação"), since every
+    item would read "never ran". A reason the server names by `code` is said in words, its sentence (which may name
+    a path) behind "Ver o motivo técnico": `no-runs` is the coverage item with no run report read yet.
   - **How much is done**: the store's % from the inventory (`GET /api/inventory`, each page kind once), pages
     ready, the score of record and the estimate, and a table of page kinds: routes, % migrated, parity score
     (the lowest of its templates), next step. No inventory and no plan: not drawn. A kind whose score leaves a
@@ -94,9 +106,11 @@ One server, two faces:
     when that decision changes: both when porting starts, so a change during it holds from the next start.
   - **Now** (agents and workers) while it runs, then **Custo e tempo** (`/api/time`, and `/api/cost` where the
     hub has it: a total with a part unpriced is "pelo menos"). A panel with nothing to say is not drawn.
-  - **Detalhes**, closed and mounted only when opened: the go-live checklist, the contract item by item in
-    words (raw values one more click away), capabilities, routes, coverage, where the run is, milestones,
-    charts, rounds and the activity table.
+    After it, in the web app, the score over the rounds (from two measured rounds) and the components by status over
+    time (once one left "pending").
+  - **Detalhes**, closed and mounted only when opened: the contract item by item in words (raw values one more
+    click away), capabilities, routes, coverage, rounds and the activity table. The MCP App, which has no room for
+    the open overview, keeps the go-live checklist, where the run is, milestones and charts in here too.
   The header names the store and the move ("VTEX IO → FastStore v4", from `state.stack` / `state.platform` of
   `/api/hub`, the record's or the form's ids), the state in two words and Pausar / Retomar. The machine is one
   chip, only when it limits the run. The MCP App draws the same screen. The **Board** shows work only (queue and hunter cards, owner
