@@ -104,7 +104,7 @@ describe("machine chips", () => {
 describe("the header's machine", () => {
   const ids = (over: Partial<CapacityInputs> = {}) => headerMachine(view(over))?.map((m) => m.id);
   it("memory, processor and disk are always there, in a healthy machine too", () => {
-    expect(headerMachine(view())?.map((m) => [m.text, m.tone])).toEqual([["RAM 12 GB", "ok"], ["CPU 20%", "ok"], ["disco 80 GB", "ok"]]);
+    expect(headerMachine(view())?.map((m) => [m.text, m.tone])).toEqual([["RAM 12 GB livres", "ok"], ["CPU 20% de 10 núcleos", "ok"], ["disco 80 GB livres", "ok"]]);
     expect(headerMachine(null)).toBeNull();
   });
   it("a short measure alerts and says what to do, and the others stay", () => {
@@ -116,6 +116,7 @@ describe("the header's machine", () => {
   it("swap shows only when it alerts", () => {
     expect(ids({ swapUsedGB: 7.5, availableGB: 20 })).toEqual(["ram", "cpu", "disk"]); // stale pages, not pressure
     expect(ids({ swapUsedGB: 7.5, availableGB: 3 })).toEqual(["ram", "swap", "cpu", "disk"]);
+    expect(headerMachine(view({ swapUsedGB: 7.5, availableGB: 3 }))?.find((m) => m.id === "swap")?.text).toBe("swap 7.5 GB de 8.0 GB em uso");
   });
   it("an unreadable measure is a ?, never ok", () => {
     const cpu = headerMachine(view({ load1: null }))?.find((m) => m.id === "cpu");

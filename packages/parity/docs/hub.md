@@ -112,8 +112,10 @@ One server, two faces:
     click away), capabilities, routes, coverage, rounds and the activity table. The MCP App, which has no room for
     the open overview, keeps the go-live checklist, where the run is, milestones and charts in here too.
   The header names the store and the move ("VTEX IO → FastStore v4", from `state.stack` / `state.platform` of
-  `/api/hub`, the record's or the form's ids), the state in two words and Pausar / Retomar. The machine is one
-  chip, only when it limits the run. The MCP App draws the same screen. The **Board** shows work only (queue and hunter cards, owner
+  `/api/hub`, the record's or the form's ids), the state in two words and Pausar / Retomar. The machine's memory,
+  processor and disk, each with its unit and, where one is measured, its total ("RAM 7.7 GB livres", "CPU 40% de 12
+  núcleos", "disco 49 GB livres"); swap only when it alerts ("swap 7.5 GB de 8.0 GB em uso"). Below 1280 px only a
+  measure that alerts stays, and the route ("VTEX IO → FastStore") gives way before the store's name. The MCP App draws the same screen. The **Board** shows work only (queue and hunter cards, owner
   tasks, components with an agent, an open task or finding, or a failed check); the whole plan
   inventory is the **Components** lens. On a phone the board is one lane per screen, swiped with
   scroll-snap. Motion is CSS only and off under `prefers-reduced-motion`.
