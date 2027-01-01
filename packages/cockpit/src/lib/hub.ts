@@ -27,6 +27,7 @@ import type { AppRow, AppsView } from "../../../parity/src/migrate/app-decisions
 import type { CellState, ScenarioCell, ScenarioMatrix, ScenarioRunRef } from "../../../parity/src/hub/scenarios.ts";
 import type { ChecklistView } from "../../../parity/src/qa/checklist.ts";
 import type { LoopView } from "./loop.ts";
+import type { StepsProgress } from "./step-line.ts";
 import { hubFetch, pageHeaders } from "./session.ts";
 
 export type { LostCause, Unpublished };
@@ -403,6 +404,8 @@ export const siteLink = (url: string, mobile = false) =>
 /** The origin this migration's panes are on, signed in. */
 export const loadPaneOrigin = async () => (await get<{ origin?: string }>("/api/pane"))?.origin ?? null;
 
+/** What each running setup step does now; the hub answers from a few small files, so it is polled. */
+export const loadStepProgress = () => get<StepsProgress>("/api/step-progress");
 export const loadHub = () => get<HubOverview>("/api/hub");
 /**
  * Whether a failed tool call was the hub saying no, from the text a host passes on: MCP clients put the HTTP

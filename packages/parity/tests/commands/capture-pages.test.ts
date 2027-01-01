@@ -10,21 +10,36 @@ const opened: string[] = [];
 const broken = new Set<string>();
 /** The process dies while it reads this page. */
 let cutAt = "";
-const fakePage = () =>
-  new Proxy({} as Record<string, unknown>, {
+/** Pages open now, and the most there were. */
+const open = { now: 0, most: 0 };
+/** How long a page takes to load, so a later one can be ready first. */
+const slow = new Map<string, number>();
+const fakePage = () => {
+  let here = "";
+  return new Proxy({} as Record<string, unknown>, {
     get: (_t, name) => {
       if (name === "then") return undefined;
       if (name === "goto")
         return async (url: string) => {
           const path = new URL(url).pathname;
+          here = path;
           opened.push(path);
+          open.most = Math.max(open.most, ++open.now);
+          await new Promise((r) => setTimeout(r, slow.get(path) ?? 0));
           if (broken.has(path)) throw new Error("net::ERR_TIMED_OUT");
           return null;
         };
+      if (name === "close")
+        return async () => {
+          if (here) open.now--;
+          here = "";
+        };
+      if (name === "url") return () => here;
       if (name === "content") return async () => "<html></html>";
       return async () => undefined;
     },
   });
+};
 
 vi.mock("../../src/engine/browser.ts", async (orig) => ({
   ...(await orig<typeof import("../../src/engine/browser.ts")>()),
@@ -32,8 +47,8 @@ vi.mock("../../src/engine/browser.ts", async (orig) => ({
   newContext: async () => ({ newPage: async () => fakePage(), close: async () => undefined }),
 }));
 vi.mock("../../src/extract/detect-components.ts", () => ({
-  detectComponents: async () => {
-    if (opened.at(-1) === cutAt) throw new Error("cut");
+  detectComponents: async (page: { url(): string }) => {
+    if (page.url() === cutAt) throw new Error("cut");
     return [];
   },
 }));
@@ -50,6 +65,8 @@ beforeEach(() => {
   opened.length = 0;
   broken.clear();
   cutAt = "";
+  Object.assign(open, { now: 0, most: 0 });
+  slow.clear();
   tmp = makeTmpDir();
   // Phase 1 (theme, assets) from its cache: this is about the pages.
   mkdirSync(run(), { recursive: true });
@@ -120,6 +137,16 @@ it("a capture that was cut goes on from the page it was at, and only for the sam
   // Resolving a list it has not seen opens the home first; the pages it cuts are the two asked for.
   expect(opened.filter((p) => p !== "/")).toEqual(["/x", "/z"]);
   expect(captured()).toEqual(["/x", "/z"]);
+});
+
+it("the next pages load while one is cut, and the plan keeps the order of the list", async () => {
+  const list = ["/a", "/b", "/c", "/d", "/e", "/f", "/g"];
+  slow.set("/a", 60); // the first is the last to be ready
+  broken.add("/d");
+  expect(await capture(list)).toBe(0);
+  expect(captured()).toEqual(list.filter((p) => p !== "/d"));
+  expect(open.most).toBe(3);
+  expect(open.now).toBe(0); // the one that did not load is closed too
 });
 
 describe("menus of a header already captured", () => {

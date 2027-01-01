@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readEvents } from "../../src/hub/data.ts";
 import { runSteps } from "../../src/hub/run-steps.ts";
 import { readQuestions } from "../../src/questions.ts";
+import { liveProgress } from "../../src/step-progress.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const porting = vi.hoisted(() => ({ impl: async (): Promise<unknown> => ({}) }));
@@ -36,14 +37,15 @@ vi.mock("../../src/hub/porting.ts", async (real) => ({
 }));
 
 const target = vi.hoisted(() => ({
-  impl: async (_dir: string): Promise<unknown> => ({}),
+  // biome-ignore lint/suspicious/noExplicitAny: the step's own deps
+  impl: async (_dir: string, _deps?: any): Promise<unknown> => ({}),
   calls: 0,
 }));
 vi.mock("../../src/hub/target-repo.ts", async (real) => ({
   ...(await real<typeof import("../../src/hub/target-repo.ts")>()),
-  runTargetRepo: (o: { dir: string }) => {
+  runTargetRepo: (o: { dir: string }, deps: unknown) => {
     target.calls++;
-    return target.impl(o.dir);
+    return target.impl(o.dir, deps);
   },
 }));
 
@@ -102,6 +104,35 @@ describe("porting, bound for the run", () => {
       new AbortController().signal,
     );
     expect(ends(t.path).map((e) => e.id)).toEqual(["p1", "p1"]);
+  });
+});
+
+describe("the repository step, bound for the run", () => {
+  it("says the git it runs by its verb, with no flag and no path, and nothing once it ended", async () => {
+    const t = makeTmpDir();
+    cleanup = t.cleanup;
+    let live: unknown;
+    target.impl = async (dir, deps) => {
+      const o = { cwd: dir, env: process.env, signal: new AbortController().signal };
+      const argv = [
+        "git",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-C",
+        dir,
+        "-c",
+        "a.b=c",
+        "status",
+        "-q",
+      ];
+      const ran = deps.run(argv, o);
+      live = liveProgress(dir);
+      await ran;
+    };
+    await runSteps(t.path, {}).steps["target-repo"]?.(new AbortController().signal);
+    target.impl = async () => ({});
+    expect(live).toMatchObject({ "target-repo": { what: "command", label: "git status" } });
+    expect(liveProgress(t.path)).toEqual({});
   });
 });
 

@@ -264,6 +264,20 @@ describe("the local worker", () => {
     60_000,
   );
 
+  it("says the command that runs now, and nothing once it ended", async () => {
+    const w = make(async () => done());
+    const argv = ["sh", "-c", `cat "${join(r.dir, "step-progress", "build.json")}"`];
+    const job = { setup: ["true", "install"], argv };
+    const ran = await w.run(
+      task({ isolation: "b", branch: null, write: false, step: "build", job }),
+      lease(),
+    );
+    // The command reads the file about itself: its step's name, never the script.
+    expect(JSON.parse(ran.output ?? "")).toMatchObject({ what: "command", label: "build" });
+    expect(readdirSync(join(r.dir, "step-progress"))).toEqual([]);
+    await w.close();
+  });
+
   /** A command on the base branch. Its time limit turns a wait without end into an `aborted` result. */
   const run = (isolation: string, setup: string[], argv: string[], signal?: AbortSignal) =>
     make(async () => done()).run(

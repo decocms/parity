@@ -58,7 +58,11 @@ One server, two faces:
     item keeps it off and names the item in words. *Preparando*: the setup steps as a live list with their state
     and time (inventory, reading the store, repository, template, project rules, publishing, install and build),
     side by side as they run, from the steps' start and end events (`run-step-start {id, step, attempt}`, which
-    the run loop now writes before every step, and each step's own `*-start` / `*-end`). *Rodando*: the page and
+    the run loop now writes before every step, and each step's own `*-start` / `*-end`). Each row has a second
+    line. Running: what the step does now, with a count only when the total is known ("página 3 de 24 ·
+    /smartphones", "rodando · pnpm install"), never a percentage or an estimate. Done: what its end event says it
+    found ("733 rotas, 42 modelos de página, 140 seções"). A step that says nothing shows its state alone; see
+    "What a setup step does now" below. *Rodando*: the page and
     card now, the agents and the page loops' workers with how long; "nada precisa de você" is said here only,
     for a run that runs with no open question. *Esperando você*: the first open question in plain words with its
     options as buttons and a free answer, right there; several are "mais N". *Pausada / parada*: why, since when,
@@ -92,6 +96,15 @@ One server, two faces:
   tasks, components with an agent, an open task or finding, or a failed check); the whole plan
   inventory is the **Components** lens. On a phone the board is one lane per screen, swiped with
   scroll-snap. Motion is CSS only and off under `prefers-reduced-motion`.
+- **What a setup step does now** (`GET /api/step-progress`, `src/step-progress.ts`): `{<step>: {what, label?, done?,
+  total?, at}}`, read every 3 s while a step runs on the open first screen. The inventory, the plan's capture, the
+  recording of production, the repository and template steps (their `git` / `gh`) and the build's commands write
+  `.parity/step-progress/<step>.json`, overwritten at most once a second and removed when the step ends: a snapshot,
+  so the event log does not grow with it. A `parity` command the hub starts for a step finds the file in
+  `PARITY_STEP_PROGRESS`; without it the command writes nothing, and a failed write is never its failure. A file whose
+  process is gone is not served, and the screen drops one older than the step's start. The steps an agent does
+  (reading the store, project rules, publishing) write none, nor does a build in a container or on a joined computer.
+  Not in the MCP App, which has no such route.
 - **Navigation.** From 768 px the screens sit in a left sidebar in two groups — *Migração*
   (Visão geral, Sessões, Quadro, Lado a lado, Tarefas, Atividade) and *Sistema* (Uso de LLM) — with
   live counts: subagents running on Sessões, open questions on Visão geral. A phone keeps the bottom

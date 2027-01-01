@@ -21,6 +21,8 @@ import { UsageScreen } from "./components/hub-dashboard.tsx";
 import { SessionsScreen } from "./components/hub-sessions.tsx";
 import { HeaderRunButton, MigrationHome, useHome } from "./components/hub-migration-home.tsx";
 import { routeWords } from "./lib/home.ts";
+import { StepLine } from "./components/hub-step-line.tsx";
+import { stepLine } from "./lib/step-line.ts";
 import { StatusChip, StatusDot, useDetailsDismiss } from "./components/hub-parts.tsx";
 import { S } from "./lib/strings.ts";
 import { pickRootMigration } from "./lib/migrations.ts";
@@ -45,6 +47,7 @@ import {
   loadPlanOverview,
   loadPreviews,
   loadSettings,
+  loadStepProgress,
   defaultPreview,
   siteLink,
   type Preview,
@@ -231,6 +234,9 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
   const store = name || (urls.prodUrl ? new URL(urls.prodUrl).host : "A migração");
   // `hub` is a new object on every refresh: the run and the contract are read again on the same beat.
   const { ctl, home } = useHome({ name: store, hub: hub ?? (hubFailed ? null : undefined), questions, questionsRead, events, eventsRead, onChanged: () => void refresh(), beat: hub });
+  // What the running steps do now: read only while the first screen lists one, and not by an event (there is none).
+  const stepsRun = screen === "overview" && (home.steps ?? []).some((s) => s.state === "running");
+  const progress = usePoll(() => (stepsRun ? loadStepProgress() : Promise.resolve(null)), stepsRun, 3_000);
   const route = routeWords(hub?.state?.stack, hub?.state?.platform);
   const toggleTheme = () => {
     setTheme(dark ? "light" : "dark");
@@ -360,7 +366,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
           )}
         </nav>
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">
-          {screen === "overview" && <MigrationHome home={home} ctl={ctl} hub={hub} plan={plan} library={library} events={events} eventsRead={eventsRead} questions={questions} onRefresh={refresh} onOpen={openLink} measure={<><MeasureNow pages={pages} admin={readOnly() ? "" : ctl.admin} /><DriftNow admin={readOnly() ? "" : ctl.admin} /></>} />}
+          {screen === "overview" && <MigrationHome home={home} ctl={ctl} hub={hub} plan={plan} library={library} events={events} eventsRead={eventsRead} questions={questions} onRefresh={refresh} onOpen={openLink} lineOf={(s) => <StepLine text={stepLine(s, events, progress)} />} measure={<><MeasureNow pages={pages} admin={readOnly() ? "" : ctl.admin} /><DriftNow admin={readOnly() ? "" : ctl.admin} /></>} />}
           {screen === "board" && (
             <BoardScreen
               hub={hub}

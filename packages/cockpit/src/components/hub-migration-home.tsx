@@ -167,7 +167,10 @@ const STEP_TONE: Record<SetupStep["state"], "ok" | "bad" | "warn" | "info" | "ne
   unknown: "warn",
 };
 
-function StepList({ steps, now }: { steps: SetupStep[]; now: number }) {
+/** A step's second line, from the web app only (`hub-step-line.tsx`): the MCP bundle has no room for it. */
+type LineOf = (s: SetupStep) => ReactNode;
+
+function StepList({ steps, now, lineOf }: { steps: SetupStep[]; now: number; lineOf?: LineOf }) {
   return (
     <ul className="mt-4 grid gap-2 sm:grid-cols-2" data-testid="setup-steps">
       {steps.map((s) => (
@@ -175,7 +178,10 @@ function StepList({ steps, now }: { steps: SetupStep[]; now: number }) {
           key={s.id}
           className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm"
         >
-          <span className="min-w-0 flex-1 truncate font-medium">{s.label}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-medium">{s.label}</span>
+            {lineOf?.(s)}
+          </span>
           <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
             {s.state === "running" ? (
               <Elapsed since={s.startedAt} />
@@ -270,12 +276,14 @@ function StateCard({
   questions,
   rounds,
   onRefresh,
+  lineOf,
 }: {
   home: HomeState;
   ctl: RunControl;
   questions: Question[];
   rounds: { used: number; total: number } | null;
   onRefresh: () => void;
+  lineOf?: LineOf;
 }) {
   const [more, setMore] = useState(false);
   const [budget, setBudget] = useState(false);
@@ -340,7 +348,7 @@ function StateCard({
               ))}
             </ul>
           )}
-          {home.steps && <StepList steps={home.steps} now={Date.now()} />}
+          {home.steps && <StepList steps={home.steps} now={Date.now()} lineOf={lineOf} />}
           {a && (
             <div className="mt-4 flex flex-wrap items-center gap-2">
               {blocked ? (
@@ -865,6 +873,7 @@ export function MigrationHome({
   onRefresh,
   onOpen,
   measure,
+  lineOf,
 }: {
   home: HomeState;
   ctl: RunControl;
@@ -878,6 +887,7 @@ export function MigrationHome({
   onOpen?: (link: string) => void;
   /** "Medir agora", from the web app only (`hub-measure.tsx`). */
   measure?: ReactNode;
+  lineOf?: LineOf;
 }) {
   const ms = useMilestones(hub);
   const refresh = () => {
@@ -898,6 +908,7 @@ export function MigrationHome({
             : null
         }
         onRefresh={refresh}
+        lineOf={lineOf}
       />
       {hub && (
         <>

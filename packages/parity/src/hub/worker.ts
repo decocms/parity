@@ -18,6 +18,7 @@ import { basename, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { CLAIM_RENEW_MS, CLAIM_TTL_MS } from "../migrate/plan.ts";
+import { progressFile, progressTo } from "../step-progress.ts";
 import { type SpanAbout, TASK, openSpan, spanLine, timed } from "../timeline/spans.ts";
 import { readJson } from "./data.ts";
 import { claimLock, newRec, releaseLock } from "./dir-lock.ts";
@@ -487,11 +488,15 @@ export function localWorker(o: LocalWorkerOptions): Worker {
         // anywhere, shell lines included: a yarn 2+ install then waits without need, the others stay parallel.
         // ponytail: a yarn install inside `argv` is not seen, nor one that outlives a hub killed with SIGKILL.
         const yarn = c === setup && /\byarn\b/.test(c.join(" "));
+        // ponytail: one file for all the checkouts; of two commands at once the last said shows, until either ends.
+        const now = progressTo(progressFile(dir, "build"));
+        now.say({ what: "command", label: c[0] === "sh" ? (about.name ?? "sh") : c.join(" ") });
         const r = await (yarn
           ? locked(join(cache, "yarn-install.lock"), signal, exec, (ms) =>
               spanLine(dir, "wait:install-lock", ms, about),
             )
-          : exec());
+          : exec()
+        ).finally(now.clear);
         const output = `${r.out}\n${r.err}`.trim();
         if (r.exit === null || (c === setup && r.exit !== 0))
           return {

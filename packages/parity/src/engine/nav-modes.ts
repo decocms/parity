@@ -32,6 +32,8 @@ const MAX_ORIGINS = 12;
 const MAX_CLICKS = 60;
 /** Pages a route is clicked from before its click counts as proving nothing. */
 const MAX_TRIES = 2;
+/** Clicks made at once, a tab each: a click is nearly all waiting for two pages to load. */
+const TABS = 3;
 
 /** Whether a link to `path` is a link to this route: the page itself, or one its template stands for. */
 export const leadsTo = (path: string, r: Route) =>
@@ -121,7 +123,8 @@ export async function measureNavigation(
 ): Promise<NavReading[]> {
   const got = new Map<string, Pick<NavReading, "mode" | "reason">>();
   const context = await newContext(browser, { viewport });
-  const page = await context.newPage();
+  const tabs = await Promise.all(Array.from({ length: TABS }, () => context.newPage()));
+  const page = tabs[0] as Page;
   let opened = 0;
   let clicks = 0;
   const tries = new Map<string, number>();
@@ -143,9 +146,13 @@ export async function measureNavigation(
         last = `${origin}: ${(e as Error).message.split("\n")[0]}`;
         continue;
       }
-      for (const r of left) {
+      const queue = [...left];
+      const work = async (page: Page) => {
+        for (let r = queue.shift(); r; r = queue.shift()) await measureOne(page, r);
+      };
+      const measureOne = async (page: Page, r: Route) => {
         const to = links.find((p) => leadsTo(p, r));
-        if (!to || clicks >= MAX_CLICKS) continue;
+        if (!to || clicks >= MAX_CLICKS) return;
         clicks++;
         tries.set(r.path, (tries.get(r.path) ?? 0) + 1);
         const how = `clicking ${to} on ${origin}`;
@@ -167,7 +174,8 @@ export async function measureNavigation(
             reason: `${how} failed: ${(e as Error).message.split("\n")[0]}`,
           });
         }
-      }
+      };
+      await Promise.all(tabs.map(work));
     }
   } finally {
     await context.close().catch(() => undefined);
