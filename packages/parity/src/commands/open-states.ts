@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
 import { goldenPages } from "../migrate/golden.ts";
+import { compareExit, compareOpenStates, saveComparison } from "../migrate/open-states-compare.ts";
 import { applyOpenStates } from "../migrate/open-states-plan.ts";
 import {
   type OpenStatesRecord,
@@ -9,7 +10,7 @@ import {
   pagesToVisit,
   recordOpenStates,
 } from "../migrate/open-states.ts";
-import { loadPlan } from "../migrate/plan.ts";
+import { key, loadPlan } from "../migrate/plan.ts";
 import { CONTEXT_FILE } from "../storage/capture-store.ts";
 import type { Viewport } from "../types/schema.ts";
 
@@ -97,4 +98,77 @@ export async function openStatesRecordCommand(o: OpenStatesRecordOptions): Promi
   }
   // Nothing found is not a pass: it is said, and exit 2 lets a caller tell it from "recorded".
   return record.states.length ? 0 : 2;
+}
+
+export interface OpenStatesCompareOptions {
+  /** `<target>/.parity`: its recording, its plan (row names for `--only`), and where the result is kept. */
+  dir?: string;
+  /** A recording elsewhere (default `<dir>/golden`). */
+  recording?: string;
+  cand: string;
+  /** Opening ids or plan rows, comma-separated. */
+  only?: string;
+  viewports?: string;
+  json?: boolean;
+}
+
+/**
+ * `parity open-states compare` — open each recorded opening on the candidate and compare it with production's.
+ * Exit 0 every one the same, 1 one differs, 2 nothing compared or one could not be judged (it does not open on
+ * one side, which is named): never a pass by default.
+ */
+export async function openStatesCompareCommand(o: OpenStatesCompareOptions): Promise<number> {
+  const dir = o.dir ? resolve(o.dir) : null;
+  const recording = resolve(o.recording ?? (dir ? join(dir, "golden") : "golden"));
+  try {
+    new URL(o.cand);
+  } catch {
+    console.error(chalk.red(`--cand "${o.cand}" is not a URL`));
+    return 2;
+  }
+  const plan = dir ? loadPlan(dir) : null;
+  const ids = o.only
+    ? [
+        ...new Set(
+          o.only.split(",").flatMap((w) => {
+            const row = plan?.components.find((c) => key(c.name) === key(w.trim()));
+            return row ? (row.opens ?? []).map((x) => x.id) : [w.trim()];
+          }),
+        ),
+      ]
+    : undefined;
+  if (ids && !ids.length) {
+    const msg = `nothing compared: ${o.only} has no recorded opening`;
+    if (o.json) console.log(JSON.stringify({ exit: 2, nothing: msg }));
+    else console.error(chalk.yellow(msg));
+    return 2;
+  }
+  const viewports = o.viewports
+    ?.split(",")
+    .filter((v): v is Viewport => ["mobile", "desktop", "tablet"].includes(v));
+  const report = await compareOpenStates({
+    recordingDir: recording,
+    cand: o.cand,
+    ...(ids ? { ids } : {}),
+    ...(viewports?.length ? { viewports } : {}),
+    ...(dir ? { shotDir: join(dir, "open-states", "cand") } : {}),
+  });
+  const exit = compareExit(report);
+  const file = dir && report.results.length ? saveComparison(dir, report) : null;
+  if (o.json) {
+    console.log(JSON.stringify({ exit, ...report, ...(file ? { file } : {}) }));
+    return exit;
+  }
+  if (report.nothing) console.log(chalk.yellow(`nothing compared: ${report.nothing}`));
+  for (const r of report.results) {
+    const tone =
+      r.verdict === "same" ? chalk.green : r.verdict === "differs" ? chalk.red : chalk.yellow;
+    console.log(tone(`${r.verdict.padEnd(12)} ${r.kind} "${r.label}" ${r.viewport} (${r.page})`));
+    if (r.reason) console.log(`    ${r.side ? `[${r.side}] ` : ""}${r.reason}`);
+    for (const d of r.differences) console.log(`    - ${d}`);
+  }
+  console.log(
+    `${report.counts.same} same, ${report.counts.differs} differ, ${report.counts.inconclusive} inconclusive${file ? ` → ${file}` : ""}`,
+  );
+  return exit;
 }

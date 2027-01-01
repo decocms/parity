@@ -94,6 +94,17 @@ rejecting.
    parity heatmap --prod <prod_url> --cand <cand_url> \
      --selector '<selector>' --json
    ```
+   **What opens from it is judged OPEN.** When the component's plan row has `opens` (a side menu, the minicart,
+   a mega menu recorded open in production), a heatmap of the page compares two closed shells and calls them
+   identical. Also run:
+   ```
+   parity open-states compare --dir <target>/.parity --cand <cand_url> --only '<component>' --json
+   ```
+   It opens the same trigger on the candidate and compares the links (which, in which order, at which level), the
+   panel's box tree, and whether Escape or a click outside closes it. `differs` is a rejection naming its
+   `differences`. Exit 2 with `side: "cand"` (it does not open, or no trigger like production's) is a rejection
+   too: the opening is missing. `side: "prod"` or "nothing compared" is `inconclusive`, never an approval.
+
    With a `pr`, also pass `--base <base_url>`: the gate then judges only what this PR introduced, and a difference main already
    had is reported as pre-existing instead of failing the PR. Without a base preview, say so in
    your note: the verdict is against prod, not against the PR's delta.

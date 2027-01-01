@@ -153,7 +153,7 @@ import { runCommand } from "./commands/run.ts";
 import { sectionCommand } from "./commands/section.ts";
 import { serveCommand } from "./commands/serve.ts";
 import { statesCommand } from "./commands/states.ts";
-import { openStatesRecordCommand } from "./commands/open-states.ts";
+import { openStatesCompareCommand, openStatesRecordCommand } from "./commands/open-states.ts";
 import { stressCommand } from "./commands/stress.ts";
 import {
   studioCommentCommand,
@@ -3910,6 +3910,21 @@ program
       .option("--json", "One line of JSON", false)
       .action(async (opts) => {
         process.exit(await openStatesRecordCommand(opts));
+      }),
+  )
+  .addCommand(
+    new Command("compare")
+      .description(
+        "Open each recorded opening on the candidate (its trigger found by kind and name) and compare it with production's: which links, in which order, at which level; the panel's box tree; whether Escape or a click outside closes it. Inconclusive, naming the side, when it does not open on one; never equal when nothing was compared. With --dir the result is kept for the hub (open-states-compare.json). Exit 0 all the same, 1 one differs, 2 nothing compared or one not judged.",
+      )
+      .requiredOption("--cand <url>", "Candidate origin")
+      .option("--dir <dir>", "<target>/.parity (its golden/ is the recording)")
+      .option("--recording <dir>", "A recording elsewhere")
+      .option("--only <list>", "Opening ids or plan rows, comma-separated")
+      .option("--viewports <list>", "Viewports (default: the recording's)")
+      .option("--json", "One line of JSON", false)
+      .action(async (opts) => {
+        process.exit(await openStatesCompareCommand(opts));
       }),
   );
 
