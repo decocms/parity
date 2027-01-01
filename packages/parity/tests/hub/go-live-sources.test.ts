@@ -98,7 +98,8 @@ const bench = (cand: object[], prod: object[] = cand.map(() => step("home-to-plp
     ],
   });
 
-type Say = { exit: number; out?: string; writes?: (args: string[]) => void };
+/** `writes` leaves the command's files; what it returns, if a string, is what it printed. */
+type Say = { exit: number; out?: string; writes?: (args: string[]) => unknown };
 /** Scripted commands, by verb; every call is recorded. */
 function deps(say: Record<string, Say | Say[]>) {
   const called: string[][] = [];
@@ -113,8 +114,8 @@ function deps(say: Record<string, Say | Say[]>) {
             : (args[0] as string);
       const list = say[verb];
       const s = Array.isArray(list) ? (list.shift() ?? { exit: 2 }) : (list ?? { exit: 2 });
-      s.writes?.(args);
-      return { exit: s.exit, out: s.out ?? "" };
+      const printed = s.writes?.(args);
+      return { exit: s.exit, out: s.out ?? (typeof printed === "string" ? printed : "") };
     },
   };
   return {
@@ -126,7 +127,7 @@ function deps(say: Record<string, Say | Say[]>) {
 const scenarioPass =
   (issues: object[] = [], over?: (c: Record<string, unknown>) => Record<string, unknown>) =>
   (args: string[]) =>
-    void writeScenarioPass(args, issues, over);
+    writeScenarioPass(args, issues, over);
 const CLEAN = {
   drift: { exit: 0, out: drift() },
   run: { exit: 0, writes: scenarioPass() },
@@ -421,6 +422,9 @@ describe("the go-live scenarios", () => {
     const at = (f: string) => args[args.indexOf(f) + 1];
     expect(at("--scenario")?.split(",")).toEqual(automatedScenarios());
     expect(automatedScenarios().length).toBeGreaterThan(5);
+    // No check judges these yet: in the pass, a cell that only opened would count as judged.
+    expect(at("--scenario")?.split(",")).not.toContain("keyboard");
+    expect(at("--scenario")?.split(",")).not.toContain("a11y-tree");
     // No milestone: the pages the plan closed. Production from the record, never a recording.
     expect(at("--pages")).toBe("/,/c");
     expect(at("--prod")).toBe("https://shop.example.com");
@@ -471,6 +475,28 @@ describe("the go-live scenarios", () => {
     expect(nextAfterGoLiveSources(r)).toMatchObject({ do: "round", pages: ["/c"] });
   });
 
+  it("tests five pages across page kinds, names the ones left out, and does not hold for them", async () => {
+    const plan = JSON.parse(readFileSync(join(dir, "migration-plan.json"), "utf8"));
+    const page = (path: string, kind: string) => ({ path, kind, status: "done", components: [] });
+    put("migration-plan.json", {
+      ...plan,
+      pages: [
+        ...[page("/c", "plp"), page("/c2", "plp"), page("/c3", "plp"), page("/c4", "plp")],
+        ...[page("/", "home"), page("/p1", "pdp"), page("/p2", "pdp")],
+      ],
+    });
+    const x = deps(CLEAN);
+    const r = await runGoLiveSources({ dir }, x.d);
+    const args = x.called.find((a) => a[0] === "run") as string[];
+    // Not the first five in plan order (four listings and the home): a page of each kind first.
+    expect(args[args.indexOf("--pages") + 1]).toBe("/c,/c2,/,/p1,/p2");
+    expect(scen(r)).toMatchObject({ status: "clean" });
+    expect(scen(r)?.reason).toBe(
+      "2 of 7 pages not opened (the pass takes 5, across page kinds): /c3, /c4",
+    );
+    expect(r.status).toBe("passed");
+  });
+
   it("a pass that could not judge a cell holds the go-live, and never reads as clean", async () => {
     const torn = scenarioPass([], (c) =>
       c.scenario === "slow-3g" && c.side === "prod"
@@ -484,6 +510,28 @@ describe("the go-live scenarios", () => {
     expect(nextAfterGoLiveSources(r).do).toBe("ask");
   });
 
+  it("reads its own pass, never a test asked by hand that lands in the same folder meanwhile", async () => {
+    // Its own pass could not judge a cell; a one-scenario test asked by hand during it ends first, with a higher id,
+    // clean. Taking "the first new folder" read that one and advanced the go-live on a pass it never read.
+    const torn = scenarioPass([], (c) =>
+      c.scenario === "slow-3g" && c.side === "prod" ? { ...c, status: 0, error: "Timeout" } : c,
+    );
+    const own = (args: string[]) => {
+      const printed = torn(args);
+      writeScenarioPass(
+        ["--scenario", "inapp-whatsapp", "--pages", "/", "--output", readingsDir(dir)],
+        [],
+        undefined,
+        "zz-testar-agora",
+      );
+      return printed;
+    };
+    const r = await runGoLiveSources({ dir }, deps({ ...CLEAN, run: { exit: 0, writes: own } }).d);
+    expect(scen(r)).toMatchObject({ status: "inconclusive", ref: expect.stringMatching(/^sc-/) });
+    expect(scen(r)?.reason).toContain("/::mobile slow-3g");
+    expect(r.status).toBe("inconclusive");
+  });
+
   it("a pass that left no report, or one the golden skipped, is inconclusive with why", async () => {
     const none = await runGoLiveSources(
       { dir },
@@ -491,6 +539,54 @@ describe("the go-live scenarios", () => {
     );
     expect(scen(none)).toMatchObject({ status: "inconclusive" });
     expect(scen(none)?.reason).toContain("left no report");
+    // The run's own `skippedReason` (a golden run skips the pass): said, never clean.
+    const skipping = (args: string[]) => {
+      const printed = writeScenarioPass(args);
+      const id = JSON.parse(printed).runId;
+      const file = join(readingsDir(dir), "runs", id, "report.json");
+      const r = JSON.parse(readFileSync(file, "utf8"));
+      writeFileSync(
+        file,
+        JSON.stringify({ ...r, scenarioRun: { ...r.scenarioRun, skippedReason: "golden run" } }),
+      );
+      return printed;
+    };
+    const skipped = await runGoLiveSources(
+      { dir },
+      deps({ ...CLEAN, run: { exit: 0, writes: skipping } }).d,
+    );
+    expect(scen(skipped)).toMatchObject({
+      status: "inconclusive",
+      reason: "scenarios skipped: golden run",
+    });
+    expect(skipped.status).toBe("inconclusive");
+  });
+
+  it("tests the current milestone's pages when there is one, not every closed page", async () => {
+    put("migration.json", {
+      ...state(),
+      milestones: [{ id: "m1", name: "Listagem", pages: ["/c"] }],
+      activeMilestone: "m1",
+    });
+    const x = deps(CLEAN);
+    await runGoLiveSources({ dir }, x.d);
+    const args = x.called.find((a) => a[0] === "run") as string[];
+    expect(args[args.indexOf("--pages") + 1]).toBe("/c");
+  });
+
+  it("a finding on no plan page is said as unfiled and counted, never dropped", async () => {
+    const stray = {
+      ...{ id: "inapp-arrival:landed-elsewhere:inapp-facebook:/x::mobile", severity: "high" },
+      ...{ check: "inapp-arrival", page: "/x::mobile::inapp-facebook", summary: "x" },
+    };
+    const x = deps({ ...CLEAN, run: { exit: 1, writes: scenarioPass([stray]) } });
+    const r = await runGoLiveSources({ dir }, x.d);
+    expect(scen(r)).toMatchObject({ status: "findings", found: 1, cards: [] });
+    expect(scen(r)?.unfiled).toEqual([
+      { what: stray.id, reason: "on no plan page (/x::mobile::inapp-facebook)" },
+    ]);
+    // Nothing to file: no `qa file` was run for it.
+    expect(x.called.some((a) => a[0] === "qa")).toBe(false);
   });
 
   it("with no candidate recorded, it judges nothing and says so", async () => {

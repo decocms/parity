@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A joined computer keeps one copy of production's recording.** A joined worker used to get the recording inside
+  each task, held in memory on both ends and capped at 512 MB: a large store's recording passed it, and the agents on
+  that computer read live production instead, which changes between two reads. The worker now downloads the recording
+  once, when the hub's is another one, through a new door (`POST /m/<id>/api/worker/golden`) that streams it from disk,
+  and gives each task a read-only view of its copy. A download that was cut is never used; a task without the
+  recording reads live production as before, and `worker-golden-missing` says so in the migration's log. The copy goes
+  when the worker leaves. Byte-equal images of one recording are stored once (hard links). Containers on the hub's
+  own machine are unchanged. See "Workers that join" in docs/hub.md.
+* **A question the run asks reads like a person wrote it.** The hub says what stopped (the step by its screen name),
+  why in one sentence, what to do or that it is nothing of yours, and each answer by what it does ("Tentar de novo",
+  "Parar a migração", which asks to confirm); one click answers a fixed option. A cause that is parity's own (out of
+  memory, a crash with no message) is said so, with an update of parity as what usually solves it. The English
+  question stays under "Detalhes técnicos". The same words on the overview, the chat bot, the alert webhook and the
+  browser notification; a failed setup step says whether it will be tried again. Each park line carries `code` and
+  `cause` (additive), and `QUESTIONS` returns `words`. See docs/hub.md.
 * **Each computer has a mode and a maximum, changed while a migration runs (#1071).** Configurações → Máquinas shows
   every computer: what it has and has free, how many tasks it runs, how many more fit and what holds the number. "Uso
   compartilhado" (the default for the hub's own) keeps memory and processor for the person who works on it and takes
@@ -109,6 +124,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The recording of a large store is no longer killed at 30 minutes.** `parity run` was given time for its pages, but
+  the hub's own process limit stayed at 30 minutes and stopped it with everything captured, on each try. Both now
+  follow the pages asked for, for every `parity run` the hub starts, and a step that ran out of time says so instead of
+  showing the last progress line.
+* **A computer registered on the Máquinas screen of a hub with sign-in can join (#1071).** The screen sent only the
+  name, so the credential had no organization and every migration refused it ("a valid machine credential for this
+  migration is required"). It now belongs to the organization of the person who registers it.
 * **Time in a run-loop step is work.** "Custo e tempo" and `parity time` read a plan that captured routes for 30
   minutes as "30min parada": a step writes nothing between its start and its end, and a silence over 30 minutes was
   an `unknown` stop. A step from its `run-step-start` to its end is now work; a named stop inside it (a usage limit)

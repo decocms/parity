@@ -300,6 +300,7 @@ export async function runPageLoop(
     const step = stepOf(d);
     const what = `${step}${pr ? ` of PR ${pr}` : ""}${d.cards.length ? ` (${d.cards.join(", ")})` : ""}`;
     ask({
+      code: "page-hand-over",
       kind: "hard-stop",
       phase: "router",
       question: `Page ${d.page}, step ${what}: ${why}. Do it and answer "done", or "failed" if it did not pass.${step === "merge" ? " Merge only after its checks are green, and answer once the candidate serves the merged code." : ""}`,
@@ -752,8 +753,13 @@ export async function runPageLoop(
     else if (old && old.answer?.trim().toLowerCase() !== "retry") {
       const reason = `${old.id} was answered "${old.answer}"`;
       ask({
-        ...{ kind: "hard-stop", phase: "router", options: ["retry", "stop"], applied: "blocked" },
-        blocks: stuckOn,
+        ...{
+          code: "page-loop-restarted",
+          kind: "hard-stop",
+          phase: "router",
+          options: ["retry", "stop"],
+        },
+        ...{ applied: "blocked", blocks: stuckOn, page: o.page },
         question: `The loop of page ${o.page} was started again, and it stays stopped because ${reason}. Go on with it?`,
       });
       finish({ end: "stop", why: "owner", reason });
@@ -789,12 +795,13 @@ export async function runPageLoop(
           const why = `"${nameOf(d)}" was decided again although nothing it depends on changed`;
           ask({
             ...{
+              code: "page-loop-stuck",
               kind: "hard-stop",
               phase: "router",
               options: ["retry", "stop"],
               applied: "blocked",
             },
-            blocks: stuckOn,
+            ...{ blocks: stuckOn, page: o.page },
             question: `The loop of page ${o.page} makes no progress: ${why}. Look at ${loopId} in the step ledger, then start it again?`,
           });
           finish({ end: "stuck", reason: why });
@@ -900,9 +907,30 @@ export function github(dir: string, repoDir: string, repo?: string, retryMs = 2_
 }
 
 /** This same CLI, as its own process: a step that crashes or hangs must not take the loop with it. */
+/** Minutes a `parity run` of so many pages may take: a page took about 1.5 on a real store of 42 templates. */
+export const runMinutes = (pages: number) => 30 + 3 * pages;
+/**
+ * A `parity run` follows the pages it is asked for, on both clocks that can stop it: its own (`--timeout`, 30 minutes
+ * by default) and this process's (`runProcess`, 30 as well). With only the first one raised, a recording of 42 pages
+ * was killed at 30 minutes on each try, with everything captured. Ours is the longer one: `run` then ends by itself
+ * and says so.
+ */
+export function runLimits(args: string[]): { args: string[]; timeoutMs?: number } {
+  if (args[0] !== "run") return { args };
+  const after = (flag: string) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
+  const pages = after("--pages")?.split(",").length ?? 0;
+  const own = Number(after("--timeout"));
+  const minutes = own > 0 ? own : runMinutes(pages);
+  return {
+    args: own > 0 ? args : [...args, "--timeout", String(minutes)],
+    timeoutMs: (minutes + 5) * 60_000,
+  };
+}
+
 export const parityProcess =
   (dir: string, credential?: () => OrgCredential): PageLoopDeps["parity"] =>
-  async (args, signal, o) => {
+  async (asked, signal, o) => {
+    const { args, timeoutMs = o?.timeoutMs } = runLimits(asked);
     const own = credential?.();
     if (own && "error" in own) return { exit: null, out: "", err: own.error };
     let env: NodeJS.ProcessEnv;
@@ -926,7 +954,7 @@ export const parityProcess =
         // Its model calls are on the organization's credential too, when there is one.
         env,
         signal,
-        ...(o?.timeoutMs ? { timeoutMs: o.timeoutMs } : {}),
+        ...(timeoutMs ? { timeoutMs } : {}),
       },
     );
   };

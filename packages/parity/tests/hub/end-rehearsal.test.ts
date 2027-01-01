@@ -175,8 +175,7 @@ const parity: PageLoopDeps["parity"] = async (args) => {
     case "run": {
       // The go-live's scenario pass: every cell captured and judged, nothing found.
       if (isScenarioPass(args)) {
-        writeScenarioPass(args);
-        return { exit: 0, out: "" };
+        return { exit: 0, out: writeScenarioPass(args) };
       }
       const pages = after(args, "--pages").split(",") as Page[];
       const flows = after(args, "--flows").split(",");
@@ -717,6 +716,7 @@ describe("the second half of a migration, from the first milestone to go-live (#
     expect(kept).toBe(0);
     const { parkQuestion } = await import("../../src/questions.ts");
     const q = parkQuestion(r.dir, {
+      code: "agent",
       ...{
         kind: "hard-stop",
         phase: "repo-setup",

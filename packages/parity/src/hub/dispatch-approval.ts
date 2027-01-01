@@ -135,6 +135,7 @@ export function askOwner(
       reason: `the call is ${shown.length} characters, too long to show to the owner whole. Split it.`,
     };
   const q = parkQuestion(dir, {
+    code: "approval",
     id: `${prefix}${asked.length + 1}`,
     kind: "hard-stop",
     phase: r.phase ?? "dispatch",

@@ -1,6 +1,7 @@
 import type { CheckResult, Issue } from "../types/schema.ts";
 import { isLocalhost } from "../util/localhost.ts";
 import type { CheckContext } from "./index.ts";
+import { ownedBy } from "./lib/scenario-owners.ts";
 import { NO_SCENARIO, finish, noPairs, scenarioPairs, skipped, unread } from "./lib/scenario-pairs.ts";
 
 const NAME = "slow-network-ux";
@@ -18,7 +19,7 @@ const CLS_DELTA = 0.1;
  */
 export function slowNetworkUx(ctx: CheckContext): CheckResult {
   const start = Date.now();
-  const { pairs, captured, requested } = scenarioPairs(ctx, (s) => !!s.network && !s.network.offlineAfterLoad);
+  const { pairs, captured, requested } = scenarioPairs(ctx, ownedBy(NAME));
   if (!captured && requested.length === 0) return skipped(NAME, start, NO_SCENARIO);
   if (pairs.length === 0) return noPairs(NAME, start, requested, "nothing compared: no slow-network scenario requested (slow-4g, slow-3g)");
   const issues: Issue[] = [];

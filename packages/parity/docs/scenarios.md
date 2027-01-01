@@ -109,7 +109,10 @@ with evidence.
 In place: the scenario list, the scenario fields on captures/steps/flows, the pairing key,
 `.parityrc.json` `scenarios`, `parity run --scenario` (the scenario pass) and the five
 `scenarios` checks. Not yet: `keyboard` and `a11y-tree` are accepted by `--scenario` but have no
-check yet (their captures are judged only by `scenario-page-health`). Also not yet: `--scenario` on `e2e`
+check yet (their captures are judged only by `scenario-page-health`), so the hub leaves them out of
+its default ask and of the go-live pass, and one asked by name reads as not judged. Which check
+answers which scenario is one table, `SCENARIO_OWNERS` (`src/checks/lib/scenario-owners.ts`): a
+new check that adds its entry brings its scenarios back. Also not yet: `--scenario` on `e2e`
 and `sweep` (single-site), and flows (cart, checkout) under a scenario (the pass captures pages).
 The hub's **Cenários** screen tests them on demand and shows production and the new site side by side, and the hub
 runs them once before go-live (see [hub.md](./hub.md#cenários-vscenarios)).

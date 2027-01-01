@@ -6,6 +6,7 @@ import {
   copyPacked,
   fromDocument,
   hasDocument,
+  isPacked,
   lazyField,
   packFields,
   packedField,
@@ -17,6 +18,8 @@ const big = `<html><body>é\u{1F600}${'<div class="row">texto</div>'.repeat(200_
 describe("HTML held compressed", () => {
   it("reads back the same string, is small in memory, and keeps the capture's shape", () => {
     const cap = packFields({ url: "https://example.com/", html: big, serverHtml: "<p>s</p>" });
+    // Held packed, and not only packed when asked: `packedField` compresses on the fly what is still a string.
+    expect(isPacked(cap, "html")).toBe(true);
     expect(packedField(cap, "html")!.length).toBeLessThan(big.length / 10);
     expect(cap.html).toBe(big);
     expect(Object.keys(cap)).toEqual(["url", "html", "serverHtml"]);
@@ -66,6 +69,7 @@ describe("HTML held compressed", () => {
     const caps = Array.from({ length: 20 }, (_, i) => packFields({ html: `${big}${i}` }));
     const held = caps.reduce((n, c) => n + packedField(c, "html")!.length, 0);
     expect(caps).toHaveLength(20);
+    expect(caps.every((c) => isPacked(c, "html"))).toBe(true);
     expect(held).toBeLessThan((big.length * 2 * 20) / 20);
     expect(caps[7]!.html.endsWith("7")).toBe(true);
   });

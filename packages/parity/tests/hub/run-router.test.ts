@@ -776,6 +776,10 @@ describe("porting and the green build", () => {
     ).toBe("porting #3");
     const two = [port("p1", 5, "failed"), port("p2", 20, "paused")];
     expect(next({ phase: "porting", porting: two })).toBe("park run: porting");
+    // What the hub says it with, apart from the sentence: the step, the count, the last reason.
+    expect(runRoute(base({ phase: "porting", porting: two }))).toMatchObject({
+      question: { code: "run-step-failed", cause: { step: "porting", count: 2 } },
+    });
     expect(
       next({ phase: "porting", porting: two, questions: [q("q-r", "run: porting", 30, "retry")] }),
     ).toBe("porting #3");

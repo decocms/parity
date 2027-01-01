@@ -43,6 +43,7 @@ describe("the list", () => {
     expect(approvalsView(dir)).toEqual({ items: [], torn: 0, sealed: false });
     // A question of the run is not an approval.
     parkQuestion(dir, {
+      code: "agent",
       kind: "judgement",
       phase: "fix",
       question: "which?",
@@ -227,6 +228,7 @@ describe("the answer", () => {
 
   it("a question of the run is still answered without a revision", () => {
     parkQuestion(dir, {
+      code: "agent",
       id: "q-fix-1",
       kind: "judgement",
       phase: "fix",

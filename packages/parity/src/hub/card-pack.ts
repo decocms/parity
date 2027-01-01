@@ -196,8 +196,8 @@ function namedBy(path: string, findings: Finding[], card: string): string | unde
 
 /**
  * Production's page out of the recording, one file per viewport and kind, once per card and recording. The
- * recording holds it inline in one JSON, which nobody can open with a file reader. That is why agents fetched
- * production by hand.
+ * recording holds it gzipped, or inside one JSON in an older one, which nobody can open with a file reader. That is
+ * why agents fetched production by hand.
  */
 function prodFiles(dir: string, cards: string[], page: string): string[] {
   const golden = goldenDir(dir, [page]);

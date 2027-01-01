@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CellState, ScenarioCell } from "../../../cockpit/src/lib/hub.ts";
-import { plainReason, verdictOf } from "../../../cockpit/src/lib/scenario-verdict.ts";
+import { plainReason, testOneAsk, verdictOf } from "../../../cockpit/src/lib/scenario-verdict.ts";
 
 const cell = (state: CellState, reason?: string): ScenarioCell => ({
   state,
@@ -31,7 +31,25 @@ describe("the Cenários screen's four states", () => {
     expect(plainReason("page never answered")).toBe("a página não respondeu");
     expect(plainReason("page.goto: Timeout 120000ms exceeded")).toMatch(/tempo limite/);
     expect(plainReason("não capturado na prod")).toBe("não capturado na prod");
+    expect(plainReason("só a abertura da página foi verificada: x")).toBe(
+      "só a abertura da página foi verificada: x",
+    );
     expect(plainReason("something new")).toBe("o resultado não pôde ser lido");
     expect(plainReason(undefined)).toBe("");
+  });
+});
+
+describe("Testar só este", () => {
+  it("asks for the page on screen, and for the milestone only when no page is shown", () => {
+    expect(testOneAsk("slow-3g", "/p/x::mobile")).toEqual({
+      ...{ kind: "scenarios", scope: "page", page: "/p/x" },
+      scenarios: ["slow-3g"],
+    });
+    // A path with no viewport suffix is the path itself.
+    expect(testOneAsk("slow-3g", "/")).toMatchObject({ scope: "page", page: "/" });
+    expect(testOneAsk("slow-3g", null)).toEqual({
+      ...{ kind: "scenarios", scope: "milestone" },
+      scenarios: ["slow-3g"],
+    });
   });
 });

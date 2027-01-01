@@ -5,12 +5,14 @@ let n = 0;
 
 /**
  * What `parity run --only scenarios` leaves in its `--output`, for a scripted `parity`: every asked scenario captured
- * and readable on both sides of every asked page (unless `over` says otherwise), with `issues`.
+ * and readable on both sides of every asked page (unless `over` says otherwise), with `issues`. Returns what the
+ * command prints on stdout with `--json -`: the metadata line that names its run, which is how the hub finds it.
  */
 export function writeScenarioPass(
   args: string[],
   issues: object[] = [],
   over: (c: Record<string, unknown>) => Record<string, unknown> = (c) => c,
+  id = `sc-${++n}`,
 ): string {
   const at = (f: string) => args[args.indexOf(f) + 1] as string;
   const requested = at("--scenario").split(",");
@@ -26,7 +28,6 @@ export function writeScenarioPass(
         ),
       ),
   );
-  const id = `sc-${++n}`;
   const runDir = join(at("--output"), "runs", id);
   mkdirSync(runDir, { recursive: true });
   writeFileSync(
@@ -38,7 +39,7 @@ export function writeScenarioPass(
       checks: [],
     }),
   );
-  return id;
+  return `${JSON.stringify({ type: "metadata", schemaVersion: "1.0", runId: id })}\n`;
 }
 
 /** Is this `parity` call the scenario pass? */

@@ -45,9 +45,8 @@ import { capacityView, machineCapacity } from "../hub/milestones.ts";
 import { agentsOnHub, setMachineRules } from "../hub/machines.ts";
 import { askDrift, driftView, liveOnly, runDriftNow } from "../hub/drift-now.ts";
 import { leaseHolder } from "../hub/run-router-input.ts";
-import { askedScenarios, candidateCommit, inlineImages, measureArgs, measureNow, measureRefusal, measureView, pagesOf, readingRun } from "../hub/measure-now.ts";
+import { askedScenarios, candidateCommit, inlineImages, measureArgs, measureNow, measureRefusal, measureView, pagesOf, readingRun, scenarioPages } from "../hub/measure-now.ts";
 import { parityProcess } from "../hub/page-loop.ts";
-import { SCENARIO_MAX_PAGES } from "../engine/scenarios.ts";
 import { runPathsFor } from "../storage/fs.ts";
 import { type ChatMigration, generalChat } from "../hub/general-chat.ts";
 import { withGitAccess } from "../hub/org-git.ts";
@@ -820,7 +819,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const mr = /^\/api\/claude-accounts\/(lease|report)$/.exec(path);
     const chatDoor = /^(?:\/m\/[^/]+)?\/api\/chat\/bot$/.test(path);
     // A worker on another machine (#1071): its credential, or its lease's relay token, is checked behind these.
-    const wr = /^\/m\/([^/]+)\/api\/worker\/(join|poll|renew|deliver|leave)$/.exec(path);
+    const wr = /^\/m\/([^/]+)\/api\/worker\/(join|poll|renew|deliver|leave|golden)$/.exec(path);
     const rr = /^\/api\/worker\/relay\/([0-9a-f]{32})(\/.*)$/.exec(path);
     if (!hostOk(req) && !(signIn && (mr || chatDoor || wr || rr))) {
       // `localhost` for `127.0.0.1`, or the LAN address: a page goes to the one address, anything else is refused.
@@ -1129,8 +1128,9 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (live) return sendJson(res, 409, { error: "uma medição desta migração já roda: espere ela acabar ou pare-a" });
     const all = pagesOf(dir, scope, typeof b.page === "string" ? b.page : undefined);
     if (typeof all === "string") return sendJson(res, 409, { error: all });
-    // The scenario pass visits five pages at most (`SCENARIO_MAX_PAGES`): the rest are recorded as left out.
-    const pages = kind === "scenarios" ? all.slice(0, SCENARIO_MAX_PAGES) : all;
+    // The scenario pass visits five pages at most, across page kinds (`scenarioPages`): the rest are recorded as left out.
+    const cut = kind === "scenarios" ? scenarioPages(dir, all) : { pages: all, left: [] };
+    const pages = cut.pages;
     const args = measureArgs(dir, kind, pages, scenarios);
     if ("refused" in args) return sendJson(res, 409, { error: args.refused });
     const why = measureRefusal(dir, pages, Date.now(), machineCapacity(dir, readJson<{ budget?: { maxParallel?: number } }>(join(dir, "migration.json"))?.budget?.maxParallel));
@@ -1139,7 +1139,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const stop = new AbortController();
     measuring.set(dir, { id, stop });
     // No credential: `--llm none` calls no model, and neither command touches git.
-    const extra = kind === "scenarios" ? { scenarios, ...(all.length > pages.length ? { left: all.slice(pages.length) } : {}), ...((c) => (c ? { commit: c } : {}))(candidateCommit(dir)) } : {};
+    const extra = kind === "scenarios" ? { scenarios, ...(cut.left.length ? { left: cut.left } : {}), ...((c) => (c ? { commit: c } : {}))(candidateCommit(dir)) } : {};
     measureNow(dir, { id, kind, scope, pages, by: who ? (who.email ?? who.id) : "admin", ...extra }, args, parityProcess(dir), stop.signal)
       .then((r) => console.error(`hub: measurement ${src.id} ${id}: ${r.outcome}${r.reason ? `: ${r.reason}` : ""}`))
       .finally(() => measuring.delete(dir));
@@ -1417,11 +1417,15 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       const r = accounts.addLoggedIn(fields, got.token);
       return sendJson(res, r.status, r.status === 200 ? { ...view(), ...r.body } : r.body);
     }
+    // With sign-in every migration has an organization, and a machine without one joins none of them (workerDoor). The
+    // screen asks only for a name, so a registration that names no organization is for the one the person is in.
+    const org = signIn ? people.get(req)?.org.id : undefined;
+    const mine = (b: unknown) => (org && b && typeof b === "object" ? { org, ...b } : b);
     const r =
       kind === "import"
         ? accounts.importLocal(body)
         : kind === "machines"
-        ? id === "local" ? accounts.useLocal() : id ? (req.method === "PUT" ? accounts.patchMachine(id, body) : accounts.revokeMachine(id)) : accounts.createMachine(body)
+        ? id === "local" ? accounts.useLocal() : id ? (req.method === "PUT" ? accounts.patchMachine(id, body) : accounts.revokeMachine(id)) : accounts.createMachine(mine(body))
         : kind === "accounts"
           ? req.method === "DELETE" ? accounts.removeAccount(id as string) : accounts.patchAccount(id as string, body)
           : req.method === "POST" ? accounts.addAccount(body) : accounts.patchPool(body);

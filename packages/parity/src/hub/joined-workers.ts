@@ -1006,6 +1006,16 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
           );
           if (forged)
             result = { status: "failed", reason: forged.replace("its container", "the worker") };
+          // Its agent read live production, or did not run, for want of the recording: said where a reader of the run
+          // looks, never left to the worker's own terminal.
+          const gm = out?.goldenMissing;
+          if (gm && typeof gm === "object")
+            emitEvent(dir, "worker-golden-missing", {
+              id: t.id,
+              ...by,
+              reason: String(gm.reason).slice(0, 300),
+              instead: gm.instead === "refused" ? "refused" : "live",
+            });
           const spans = forged ? undefined : keepPieces(out?.files?.["events.jsonl"]);
           emitEvent(dir, "worker-task", {
             id: t.id,

@@ -383,6 +383,7 @@ export async function runDiscovery(
         ? `scout found a repository at ${offer} (confidence: ${a.source.confidence}; ${a.source.evidence.slice(0, 3).join(", ")}), and the owner did not name one`
         : `no source repository was found (searched: ${a.source.searched.slice(0, 5).join(", ")}), and the owner did not say there is none`;
     const q = parkQuestion(dir, {
+      code: "discovery-source",
       kind: "hard-stop",
       phase: "discovery",
       question: `Source of the migration: ${why}. Answer with the absolute path of a checkout on this machine, or "live-only" (every component rebuilt from the live site).`,

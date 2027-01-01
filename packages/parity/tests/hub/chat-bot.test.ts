@@ -3,10 +3,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type ChatConfig,
-  chatConfig,
   type ChatFetch,
   type ChatWatched,
   chatClient,
+  chatConfig,
   chatTick,
   firstDelivery,
   handleEvent,
@@ -119,6 +119,7 @@ describe("chat bot", () => {
   ];
   const park = (kind: string, question: string, options: string[] = []) => {
     const r = parkQuestion(dir, {
+      code: "agent",
       kind,
       phase: "parity",
       question,
