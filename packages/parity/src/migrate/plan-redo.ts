@@ -194,6 +194,12 @@ function compute(
   const folded: PlanRedo["folded"] = [];
   for (const prev of previous.components) {
     if (now.has(key(prev.name))) continue;
+    // A row made for what opens (a side menu, a minicart) is backed by its open recording, never by a section
+    // declared on the page as it loads: `applyOpenStates` places it again after the redo.
+    if (prev.opens?.some((o) => o.as === "row")) {
+      plan.components.push(prev);
+      continue;
+    }
     const into = intoOf(prev);
     const target = into ? plan.components.find((c) => c.name === into) : undefined;
     if (target) {
