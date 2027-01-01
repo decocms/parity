@@ -103,6 +103,21 @@ describe("placeOpening: the stated rule", () => {
     });
     expect(placeOpening($, "desktop", mega, v, ROWS)).toEqual({ place: "part", row: "header" });
   });
+  it("an accordion that unfolds in place is its row's content, however long", () => {
+    const column = opening({
+      id: "megamenu-produtos",
+      kind: "megamenu",
+      action: "click",
+      triggerPath: "html > body > header > ul > li",
+    });
+    const v = view({
+      panelPath: "html > body > header > ul > li > div",
+      box: { x: 0, y: 40, width: 412, height: 700 },
+    });
+    expect(placeOpening($, "mobile", column, v, ROWS)).toEqual({ place: "part", row: "header" });
+    const hover = { ...column, action: "hover" as const };
+    expect(placeOpening($, "mobile", hover, v, ROWS)).toEqual({ place: "row", row: null });
+  });
   it("a big panel no row is, is a row of its own; so is one whose trigger no row holds", () => {
     const cart = opening({
       id: "minicart-sacola",

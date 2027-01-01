@@ -81,8 +81,12 @@ const kindFromWords = (hint: string): OpenerKind | null =>
   WORDS.find(([, re]) => re.test(hint.replace(/search-?result[\w-]*/g, " ")))?.[0] ?? null;
 
 /** A third-party accessibility widget or a skip link: its words say "menu", and it opens none of the store's. */
-const ACCESSIBILITY =
+const NOT_THE_STORES =
   /acessib|accessib|a11y|skip[- ](to|nav)|acessar o menu|ir para o (menu|conte)/;
+
+/** A carousel's arrows and dots turn a slide; they open nothing. */
+const CAROUSEL =
+  /\b(slide|slick|swiper|dot \d|carousel|carrossel)|next-arrow|prev-arrow|slider-?(arrow|dot)/;
 
 /** An href that loads another document. `#x` and `javascript:` are a script's handle, not a page. */
 function leaves(href: string | null): boolean {
@@ -110,7 +114,8 @@ export function classifyOpener(t: RawTrigger): OpenerVerdict {
   if (e2e === "buyButton" || e2e === "checkoutButton" || e2e === "cartRemoveItem")
     return { opener: false, why: "buys" };
   if (e2e === "quantityIncrement") return { opener: false, why: "buys" };
-  if (ACCESSIBILITY.test(t.hint)) return { opener: false, why: "not-an-opener" };
+  if (NOT_THE_STORES.test(t.hint) || CAROUSEL.test(t.hint))
+    return { opener: false, why: "not-an-opener" };
   if (t.hoverPanel) return { opener: true, kind: "megamenu", action: "hover" };
   // A panel's own close button carries the panel's name (`close-cart`, "fechar menu"): it closes, it opens nothing.
   if (/\b(fechar|close|dismiss|voltar\b|back\b)/.test(t.hint) && !declared)
@@ -515,6 +520,13 @@ function newRoots(page: Page, within?: string): Promise<NewRoot[]> {
         const out = [];
         for (const el of fresh) {
           if (el.parentElement && fresh.has(el.parentElement)) continue;
+          // A banner that turns by itself while we wait brings its next slide in: nobody opened it.
+          if (
+            el.closest(
+              "[class*='slick-'], [class*='swiper'], [class*='slider' i], [class*='carousel' i]",
+            )
+          )
+            continue;
           const r = el.getBoundingClientRect();
           const area =
             Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0)) *

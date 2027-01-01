@@ -72,7 +72,8 @@ export function judgeOpenGate(r: OpenCompareReport, baseline: OpenBaseline | nul
   const improved: string[] = [];
   for (const x of r.results) {
     const was = baseline?.[keyOf(x)];
-    if (was === "same" && x.verdict !== "same") regressed.push(keyOf(x));
+    // What could not be judged on production's side says nothing about this change.
+    if (was === "same" && x.verdict !== "same" && x.side !== "prod") regressed.push(keyOf(x));
     if (was && was !== "same" && x.verdict === "same") improved.push(keyOf(x));
   }
   const { same, differs, inconclusive } = r.counts;

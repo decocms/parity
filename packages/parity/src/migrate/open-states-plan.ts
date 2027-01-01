@@ -7,7 +7,8 @@
  *   2. `row`: a panel that covers at least {@link BIG_SHARE} of the viewport, or holds {@link BIG_LINKS} links or more
  *      over its levels (a side menu, a minicart, a department's mega menu), is a component of its own: a row of
  *      its own, on the pages its trigger is on.
- *   3. `part`: anything smaller (a dropdown of five links) is part of the row that holds its trigger, and is ported
+ *   3. `part`: anything smaller (a dropdown of five links), and an accordion that unfolds in place whatever its length,
+ *      is part of the row that holds its trigger, and is ported
  *      with it.
  *   4. No row holds the trigger: a row of its own, as 2.
  *
@@ -104,7 +105,9 @@ export function placeOpening(
     });
     if (same) return { place: "panel", row: same.name };
   }
-  if (isBig(vp, v)) return { place: "row", row: null };
+  // A column that unfolds in place by a tap (a phone footer's accordion) is long, and still its row's own content.
+  const unfolds = s.kind === "megamenu" && s.action === "click";
+  if (isBig(vp, v) && !unfolds) return { place: "row", row: null };
   // The innermost row that holds the trigger: the nav inside the header, when the plan lists both.
   const owners = trigger
     ? rows.filter((r) => {
