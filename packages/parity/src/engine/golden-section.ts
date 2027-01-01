@@ -49,6 +49,21 @@ export function boxKeyOf($: cheerio.CheerioAPI, el: any): string | null {
   return null;
 }
 
+/**
+ * A CSS selector for the element at a box-tree key: `body>div[2]>header[0]` → `body > div:nth-of-type(3) >
+ * header:nth-of-type(1)`. The reader counts same-tag siblings and skips only tags that are never a `div` or a
+ * `section`, so `nth-of-type` counts the same siblings.
+ */
+export function boxKeySelector(key: string): string {
+  return key
+    .split(">")
+    .map((seg) => {
+      const m = seg.match(/^([a-z][a-z0-9-]*)\[(\d+)\]$/i);
+      return m ? `${m[1]}:nth-of-type(${Number(m[2]) + 1})` : seg;
+    })
+    .join(" > ");
+}
+
 const squash = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 40) || null;
 
 /** The neighbours' gaps of `node` among its siblings in a pre-order box tree. */
@@ -71,8 +86,16 @@ export function gapsOf(
 }
 const round = (n: number) => Math.round(n * 100) / 100;
 
-function crop(src: string, dst: string, r: BoxNode["rect"], dpr: number): string | null {
-  const png = PNG.sync.read(readFileSync(src));
+/** `frames`: decoded frames by path, for a caller cutting many boxes from one frame (a page decodes to tens of MB). */
+export function crop(
+  src: string,
+  dst: string,
+  r: BoxNode["rect"],
+  dpr: number,
+  frames?: Map<string, PNG>,
+): string | null {
+  const png = frames?.get(src) ?? PNG.sync.read(readFileSync(src));
+  frames?.set(src, png);
   const x = Math.round(r.x * dpr);
   const y = Math.round(r.y * dpr);
   const w = Math.round(r.width * dpr);

@@ -55,6 +55,8 @@ const WRITES = [
   "/api/loop/run/start",
   "/api/plan/component/selector",
   "/api/plan/page",
+  "/api/plan/redo",
+  "/api/plan/redo/preview",
   "/api/qa/checklist/record",
   "/api/reindex",
   "/api/routes/preview",

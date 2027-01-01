@@ -748,9 +748,33 @@ into `.parity/migrate/` and merges its plan into `.parity/migration-plan.json`:
 - the plan is merged, never overwritten: decisions, `claim` and `closed` survive, also on pages and rows the
   new capture no longer sees;
 - a capture with no page in scope is `failed`, and nothing is written;
-- killed, it is called again: the capture resumes its cached phases and the merge reads both plans again.
+- killed, it is called again: the capture resumes its cached phases and the merge reads both plans again;
+- on a store whose platform declares its sections (VTEX IO's block tree), the rows are those sections
+  (`src/migrate/declared-plan.ts`, see `docs/migrate.md`), and each page records `sections` (every one, with what
+  it is) and `coverage`;
+- **the plan is judged before it goes through** (`src/migrate/plan-judge.ts`). A page in scope is thin when its
+  rows hold under 80% of its visual declared sections, or under 75% of its height at any viewport read with
+  geometry; a page read with nothing visible is thin too, a page never measured is not judged. Thin pages park a
+  `plan-thin` question listing each page, its share and the sections missing, and the step ends `waiting`:
+  "redo" rebuilds the plan from what is on disk (offered only when the recording or a capture that read the
+  declared sections is there), "continue" lets those pages through (the outcome's `thin` lists them), "stop" keeps
+  the run there. An answer covers only the pages it was asked about.
 
-Each run ends with a `plan-end {status, reason?, pages?, carried?, keptUncaptured?, uncovered?}` event.
+The lines come from one real store read both ways: the detector's plan held at best 67% of a page's sections and
+72% of its height; the plan of its declared sections held every section and at least 79% of the height, apart from
+one page where most of the height is in nothing the store declares.
+
+Each run ends with a `plan-end {status, reason?, pages?, carried?, keptUncaptured?, uncovered?, thin?, redone?,
+questionId?}` event.
+
+**"O plano", on the overview** (web app only, beside "Medir agora"): the judgement of the plan on record
+(`GET /api/plan?judgement`: the thin pages in scope, each with its share and what is missing, and whether an agent
+works) and **"Refazer o plano"**, admin only. It shows what a redo would change first (`POST
+/api/plan/redo/preview`: rows added, kept, taken out as `vanished`, folded into another, rows before and after, thin
+pages before and after), then applies it (`POST /api/plan/redo`, the admin token). Both run `parity plan redo` as
+their own process: it reads every recorded page (from twenty seconds to a minute on a real store) and the hub keeps
+answering. Refused while an agent holds a page or the porting loop runs. Each applied redo logs `plan-redone {by,
+from, added, kept, removed, folded, reopened, rows}`.
 
 ### Production, recorded once (#1078)
 

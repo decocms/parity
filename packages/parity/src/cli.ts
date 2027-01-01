@@ -126,6 +126,7 @@ import {
   planNotesCommand,
   planPageCommand,
   planReconcileCommand,
+  planRedoCommand,
   planAddComponentCommand,
   planAddPageCommand,
   planSetPageStatusCommand,
@@ -873,6 +874,18 @@ program
             report: opts.report,
           }),
         );
+      }),
+  )
+  .addCommand(
+    new Command("redo")
+      .description(
+        "Rebuild the plan's rows from the sections the store declares (VTEX IO's block tree), read from the recording of production or a capture that read them: no visit to the store. MERGES into the plan on record: decided rows (done, as-is, upgrade, verified, notes) and pages (status, navigation) stay; a guessed row nobody ported is folded into the section that holds it, or left as vanished with its reason. Dry-run unless --apply; refused while an agent holds a page.",
+      )
+      .option("--apply", "Write the redone plan; default only prints what it would change", false)
+      .option("--dir <path>", "Directory holding migration-plan.json", ".parity")
+      .option("--json", "Print the result as JSON", false)
+      .action((opts) => {
+        process.exit(planRedoCommand(opts.dir, { apply: Boolean(opts.apply), json: Boolean(opts.json) }));
       }),
   )
   .addCommand(

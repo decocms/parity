@@ -3,7 +3,7 @@ import { checklistEvidence, checklistView } from "../qa/checklist.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { NODE_ID, clampScale, designOf, renderCached } from "../design/open.ts";
 import type { ApprovalSeal } from "../hub/approval-seal.ts";
 import { approvalsView } from "../hub/approvals.ts";
@@ -26,7 +26,12 @@ import { decideApp } from "../migrate/app-decisions.ts";
 import { loadCoverage } from "../migrate/coverage.ts";
 import { inventoryView } from "../hub/inventory-step.ts";
 import { capabilitiesView, previewCapabilities, writeCapabilities } from "../scope/capabilities.ts";
-import { writeRoutesScope } from "../scope/routes.ts";
+import { filterInScope, resolveRoutesScope, writeRoutesScope } from "../scope/routes.ts";
+import { parityProcess } from "../hub/page-loop.ts";
+import { inventoryProgress, loadInventory } from "../migrate/inventory.ts";
+import { loadPlan } from "../migrate/plan.ts";
+import { judgePlan } from "../migrate/plan-judge.ts";
+import { agentsAtWork } from "../migrate/plan-redo.ts";
 import { liveProgress } from "../step-progress.ts";
 import { readTasks } from "../task/inbox.ts";
 import { wakeSession } from "../task/wake.ts";
@@ -326,6 +331,42 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
         return sendJson(res, 200, { ok: true, scope, preview: routesPreviewFor(opts.dir, scope) });
       } catch (e) {
         return sendJson(res, 400, { error: (e as Error).message });
+      }
+    }
+    // The plan judged before anyone ports (`plan-judge.ts`), and its redo from what is on disk (`plan-redo.ts`). The
+    // judgement and what a redo would change take the hub token; writing the redo takes the admin token, like
+    // the route list, and `plan redo` itself refuses while an agent holds a page. A redo reads every recorded page
+    // (half a minute on a real store): it runs as its own process, so the hub keeps answering meanwhile.
+    // Asked as the plan itself (`?judgement`), a read the browser makes: a route of its own would have to be named in
+    // the MCP bundle's list of browser-only reads, and that bundle has no byte left.
+    if (path === "/api/plan" && url.searchParams.has("judgement") && req.method === "GET") {
+      const plan = loadPlan(opts.dir);
+      const routes = resolveRoutesScope(opts.dir);
+      const paths =
+        plan && routes.state === "valid" ? new Set(filterInScope(plan.pages, routes.scope, (p) => p.path).kept.map((p) => p.path)) : undefined;
+      // The inventory's sections with no row, whatever made the plan: on a plan measured before it recorded coverage,
+      // the one number that says how little of the store it holds.
+      const inv = loadInventory(opts.dir);
+      const progress = inv && plan ? inventoryProgress(inv, plan) : null;
+      const all = new Set(inv?.templates.flatMap((t) => [...t.sections, ...t.viewportOnly]) ?? []);
+      const unplanned = new Set(progress?.templates.flatMap((t) => t.unplanned) ?? []);
+      return sendJson(res, 200, {
+        ...judgePlan(plan ?? { pages: [] }, paths),
+        ...(progress?.measured && all.size ? { declared: { sections: all.size, planned: all.size - unplanned.size } } : {}),
+        hasPlan: !!plan,
+        atWork: agentsAtWork(opts.dir, plan),
+        canRedo: mayAdmin && !req.headers[VIA_HUB],
+      });
+    }
+    if ((path === "/api/plan/redo" || path === "/api/plan/redo/preview") && req.method === "POST") {
+      const apply = path === "/api/plan/redo";
+      if (apply && !admin) return sendJson(res, 403, { error: "the admin token is required to redo the plan (x-parity-admin)" });
+      const dir = resolve(opts.dir);
+      const ran = await parityProcess(dir)(["plan", "redo", "--json", "--dir", dir, ...(apply ? ["--apply"] : [])], new AbortController().signal, { timeoutMs: 10 * 60_000 });
+      try {
+        return sendJson(res, 200, JSON.parse(ran.out));
+      } catch {
+        return sendJson(res, 500, { error: `parity plan redo ${ran.exit === null ? "did not run to an end" : `exited ${ran.exit}`}: ${(ran.err || ran.out).trim().slice(-400)}` });
       }
     }
     // What the migration turns on and off (`.parity/capabilities.json`): same shape and same gate as
