@@ -229,7 +229,8 @@ export function componentCard(dir: string, output: string, name: string, now = D
       timeline.push({ ts: e.ts, kind: "decision", text: String(e.text).slice(0, 240) });
     } else if (e.type === "commit" && (e.component === name || mentions(e.message, e.cmd))) {
       timeline.push({ ts: e.ts, kind: "commit", text: String(e.message ?? e.cmd ?? "commit").slice(0, 160) });
-    } else if (e.component === name && !isStop(e) && e.type !== "component-shot-start") {
+    } else if (e.component === name && !isStop(e) && !e.type.startsWith("component-shot")) {
+      // Its pictures are the card's own section, not history lines.
       timeline.push({ ts: e.ts, kind: "event", text: e.type, ...facts(e) });
     }
   }
@@ -238,6 +239,8 @@ export function componentCard(dir: string, output: string, name: string, now = D
       ts: c.verified.at,
       kind: "event",
       text: `verification ${c.verified.verdict} against ${c.verified.against}${c.verified.note ? ` — ${c.verified.note}` : ""}`,
+      type: "verification",
+      outcome: c.verified.verdict,
     });
   }
   timeline.sort((a, b) => a.ts.localeCompare(b.ts));
