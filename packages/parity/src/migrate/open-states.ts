@@ -181,7 +181,7 @@ export interface RecordOptions {
   log?: (line: string) => void;
 }
 
-const DEFAULTS = { perPage: 8, budgetMs: 150_000, levels: 6 };
+const DEFAULTS = { perPage: 8, budgetMs: 240_000, levels: 6 };
 
 /**
  * Open production's openings and write them into the recording. Replaces only its own file and folder: the
@@ -208,7 +208,8 @@ export async function recordOpenStates(o: RecordOptions): Promise<OpenStatesReco
   const byId = new Map<string, RecordedOpening>();
   const browser = await launchBrowser({ headless: true });
   try {
-    for (const vp of o.viewports) {
+    // Each viewport is its own context and writes only its own views: side by side, half the wait.
+    const visitAll = async (vp: Viewport) => {
       const ctx = await newContext(browser, { viewport: vp });
       const page = await ctx.newPage();
       // A trigger that opens a new tab leaves the page: the tab is closed, and the opening is not one.
@@ -312,7 +313,8 @@ export async function recordOpenStates(o: RecordOptions): Promise<OpenStatesReco
       } finally {
         await ctx.close().catch(() => undefined);
       }
-    }
+    };
+    await Promise.all(o.viewports.map(visitAll));
   } finally {
     await browser.close().catch(() => undefined);
   }

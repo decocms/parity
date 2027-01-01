@@ -69,15 +69,20 @@ export type OpenerVerdict =
 
 const WORDS: Array<[OpenerKind, RegExp]> = [
   ["minicart", /minicart|mini-cart|\bcart\b|carrinho|sacola|\bbag\b|basket/],
-  ["filters", /filtr|filter/],
+  ["filters", /filtr|filter|ordenar|\bsort\b|sort-by|order-by/],
   ["size-guide", /guia de tamanho|tabela de medida|size[- ]guide|size[- ]chart|medidas/],
   ["search", /search|busca|buscar|pesquis|lupa/],
   ["menu", /hamburger|hamburguer|\bmenu\b|menu-|drawer|categorias|departamentos|sidebar/],
   ["modal", /modal|dialog|popup|pop-up/],
 ];
 
+/** A listing's own classes say "search-result" on every button in it: that names the page, not what opens. */
 const kindFromWords = (hint: string): OpenerKind | null =>
-  WORDS.find(([, re]) => re.test(hint))?.[0] ?? null;
+  WORDS.find(([, re]) => re.test(hint.replace(/search-?result[\w-]*/g, " ")))?.[0] ?? null;
+
+/** A third-party accessibility widget or a skip link: its words say "menu", and it opens none of the store's. */
+const ACCESSIBILITY =
+  /acessib|accessib|a11y|skip[- ](to|nav)|acessar o menu|ir para o (menu|conte)/;
 
 /** An href that loads another document. `#x` and `javascript:` are a script's handle, not a page. */
 function leaves(href: string | null): boolean {
@@ -105,9 +110,10 @@ export function classifyOpener(t: RawTrigger): OpenerVerdict {
   if (e2e === "buyButton" || e2e === "checkoutButton" || e2e === "cartRemoveItem")
     return { opener: false, why: "buys" };
   if (e2e === "quantityIncrement") return { opener: false, why: "buys" };
+  if (ACCESSIBILITY.test(t.hint)) return { opener: false, why: "not-an-opener" };
   if (t.hoverPanel) return { opener: true, kind: "megamenu", action: "hover" };
   // A panel's own close button carries the panel's name (`close-cart`, "fechar menu"): it closes, it opens nothing.
-  if (/\b(fechar|close|dismiss|voltar|back)\b/.test(t.hint) && !declared)
+  if (/\b(fechar|close|dismiss|voltar\b|back\b)/.test(t.hint) && !declared)
     return { opener: false, why: "not-an-opener" };
   if (e2e === "loginTrigger" && !declared) return { opener: false, why: "logs-in" };
   if (t.submits && !declared) return { opener: false, why: "submits" };
@@ -165,8 +171,16 @@ export function rankTriggers(raws: RawTrigger[], max: number): TriggerScan {
   const openers: FoundTrigger[] = [];
   const refused: TriggerScan["refused"] = [];
   const seen = new Set<string>();
-  for (const raw of raws) {
-    const v = classifyOpener(raw);
+  const hovered = raws.filter((r) => classifyOpener(r).opener && r.hoverPanel).map((r) => r.path);
+  for (const read of raws) {
+    const v = classifyOpener(read);
+    // The link inside a mega menu's item names the same panel the item opens.
+    if (v.opener && hovered.some((p) => read.path.startsWith(`${p} > `))) continue;
+    // "0Carrinho": the badge's count is the visit's, not the trigger's name.
+    const raw =
+      v.opener && v.kind === "minicart"
+        ? { ...read, label: read.label.replace(/^\d+\s*(?=\p{L})/u, "") }
+        : read;
     if (!v.opener) {
       // Only the ones a reader would have expected to open something: a footer link is not news.
       if (v.why !== "not-an-opener" && kindFromWords(raw.hint)) refused.push({ raw, why: v.why });
@@ -230,6 +244,8 @@ export function scanRawTriggers(page: Page, scope?: string): Promise<RawTrigger[
       const visible = (el: Element) => {
         const r = el.getBoundingClientRect();
         if (r.width < 2 || r.height < 2) return false;
+        // Parked beside the screen: a closed drawer's own buttons (its close, its links) are not triggers now.
+        if (r.right <= 0 || r.left >= innerWidth) return false;
         const cs = getComputedStyle(el);
         return cs.visibility !== "hidden" && cs.display !== "none" && Number(cs.opacity) > 0.05;
       };
@@ -282,6 +298,14 @@ export function scanRawTriggers(page: Page, scope?: string): Promise<RawTrigger[
       );
       // A nav's list item that holds a hidden panel of links: a mega menu, CSS-driven or not.
       for (const li of Array.from(root.querySelectorAll("li"))) if (inNav(li)) nodes.add(li);
+      // A hamburger written as a bare `<div>` with a script's listener declares nothing: the pointer cursor is
+      // its only mark. In the header (or the top of the page) only, and the words still decide.
+      for (const el of Array.from(root.querySelectorAll("div, span, i, svg"))) {
+        if (getComputedStyle(el).cursor !== "pointer") continue;
+        if (el.parentElement && getComputedStyle(el.parentElement).cursor === "pointer") continue;
+        if (el.closest("a, button, [role='button'], label, summary")) continue;
+        if (scopeSel || inNav(el) || el.getBoundingClientRect().top + scrollY < 200) nodes.add(el);
+      }
       const out = [];
       for (const el of nodes) {
         if (!visible(el)) continue;
@@ -306,7 +330,7 @@ export function scanRawTriggers(page: Page, scope?: string): Promise<RawTrigger[
           .replace(/\s+/g, " ")
           .trim()
           .slice(0, 80);
-        const cls = typeof el.className === "string" ? el.className : "";
+        const cls = el.getAttribute("class") ?? "";
         const path = pathOf(el);
         out.push({
           path,
@@ -699,6 +723,14 @@ export async function openOne(
   trigger: { selector: string; action: OpenerAction },
   opts: OpenOptions,
 ): Promise<OpenResult> {
+  // On screen first: a click scrolls to its target, and everything the scroll brings in (a lazy footer) would
+  // read as "opened" against a snapshot taken before it.
+  await page
+    .locator(`${trigger.selector} >> visible=true`)
+    .first()
+    .scrollIntoViewIfNeeded({ timeout: 2_000 })
+    .then(() => page.waitForTimeout(SETTLE_MS))
+    .catch(() => undefined);
   await snapshotShown(page);
   await snapshotContents(page);
   const acted = await act(page, trigger.selector, trigger.action);
