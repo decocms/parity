@@ -186,3 +186,69 @@ describe("metaSeoParity", () => {
     });
   });
 });
+
+describe("metaSeoParity: JSON-LD a tag manager injects", () => {
+  const ld = (...types: string[]) =>
+    types.map((t) => `<script type="application/ld+json">{"@type":"${t}"}</script>`).join("");
+  const doc = (body: string, title = "T") =>
+    `<html><head><title>${title}</title></head><body>${body}</body></html>`;
+  const gtm = [
+    {
+      url: "https://www.googletagmanager.com/gtm.js?id=GTM-TEST",
+      method: "GET",
+      status: 200,
+      resourceType: "script",
+      fromCache: false,
+      bytes: 1,
+      durationMs: 1,
+      cacheControl: null,
+      serverTiming: null,
+      decoSection: null,
+    },
+  ];
+  const run = (
+    prod: { html: string; serverHtml?: string },
+    candHtml: string,
+    candNetwork: typeof gtm = [],
+  ) =>
+    metaSeoParity(
+      makeContext({
+        prodPages: [makePageCapture({ side: "prod", network: gtm, ...prod })],
+        candPages: [makePageCapture({ side: "cand", html: candHtml, network: candNetwork })],
+      }),
+    );
+  const injected = { html: doc(ld("Organization", "FAQPage")), serverHtml: doc(ld("Organization")) };
+
+  it("FALSE POSITIVE: only in prod's rendered DOM, container not on cand → inconclusive, named, not a pass", () => {
+    const r = run(injected, doc(ld("Organization")));
+    expect(r.issues).toHaveLength(1);
+    expect(r.issues[0]).toMatchObject({ severity: "low", inconclusive: true });
+    expect(r.issues[0]?.summary).toContain("FAQPage");
+    expect(r.issues[0]?.summary).not.toContain("Organization");
+    expect(r.issues[0]?.details).toContain("GTM-TEST");
+    expect(r.status).toBe("warn");
+  });
+
+  it("in prod's server HTML: a real loss, live, even beside an injected one", () => {
+    const r = run(injected, doc(""));
+    const live = r.issues.filter((i) => !i.inconclusive);
+    expect(live).toHaveLength(1);
+    expect(live[0]?.details).toMatch(/prod: Organization\n/);
+    expect(r.status).toBe("fail");
+  });
+
+  it("a second copy the script added does not excuse the one the server sent", () => {
+    const r = run({ html: doc(ld("Product", "Product")), serverHtml: doc(ld("Product")) }, doc(""));
+    expect(r.issues.find((i) => !i.inconclusive)?.details).toMatch(/prod: Product\n/);
+  });
+
+  it("stays live when the container is on cand, and when no server HTML was recorded", () => {
+    expect(run(injected, doc(ld("Organization")), gtm).status).toBe("fail");
+    expect(run({ html: injected.html }, doc(ld("Organization"))).status).toBe("fail");
+  });
+
+  it("does not excuse another divergence of the page", () => {
+    const r = run(injected, doc(ld("Organization"), "WRONG"));
+    expect(r.issues.find((i) => !i.inconclusive)?.severity).toBe("high");
+  });
+});

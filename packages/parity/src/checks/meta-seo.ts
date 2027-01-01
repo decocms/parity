@@ -2,6 +2,7 @@ import { diffDom, snapshotDom } from "../diff/dom.ts";
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { pairCaptures } from "./lib/pairing.ts";
+import { tagManagerAbsentOnCand, tagManagerContainerIds } from "./lib/tag-manager.ts";
 import { STAGING_NOTE, bareHost, isCandOnStagingHost } from "./lib/staging.ts";
 
 /** Keys whose value is a URL of the page itself — compared by path when each side names its own host. */
@@ -20,6 +21,36 @@ export function metaSeoParity(ctx: CheckContext): CheckResult {
     const diff = diffDom(prodSnap, candSnap);
     const prodPage = pair.prod.finalUrl || pair.prod.url;
     const candPage = pair.cand.finalUrl || pair.cand.url;
+
+    // A JSON-LD type prod's server never sent, on a page where prod loads the tag manager and cand
+    // does not, was written by a script after load, and the container is what writes those. Its
+    // absence is the container's (reported by analytics-beacon-parity), not the port's: it cannot be
+    // judged until the container is on cand. No recorded server HTML → nothing shows it was
+    // injected, so the loss stays live, as does a type prod's server did send.
+    const injected = tagManagerAbsentOnCand(pair.prod, pair.cand) && pair.prod.serverHtml
+      ? injectedAndLost(
+          prodSnap.meta.jsonLdTypes,
+          snapshotDom(pair.prod.serverHtml).meta.jsonLdTypes,
+          candSnap.meta.jsonLdTypes,
+        )
+      : [];
+    if (injected.length > 0) {
+      const d = diff.metaDelta.find((m) => m.key === "json-ld-types");
+      if (d && !ignoreKeys.has(d.key)) {
+        d.prod = without(prodSnap.meta.jsonLdTypes, injected).join(",");
+        d.equal = d.prod === d.cand;
+        issues.push({
+          id: `meta-seo-json-ld-injected:${pair.key}`,
+          severity: "low",
+          inconclusive: true,
+          category: "seo",
+          page: pair.key,
+          check: "meta-seo-parity",
+          summary: `JSON-LD não comparado em ${pair.key}: ${[...new Set(injected)].join(", ")} não está no HTML do servidor de prod e o tag manager de prod não carrega em cand`,
+          details: `Prod's server HTML does not have it, its rendered page does: a script wrote it after load, most likely the tag manager (${tagManagerContainerIds(pair.prod).join(", ")}), which the candidate does not load. Compare again with the container on the candidate; if the store's own code writes it, it is a real loss.`,
+        });
+      }
+    }
 
     const divergent = diff.metaDelta.filter(
       (m) =>
@@ -72,12 +103,34 @@ export function metaSeoParity(ctx: CheckContext): CheckResult {
   return {
     name: "meta-seo-parity",
     ...(staging ? { data: { stagingHost: true, note: STAGING_NOTE } } : {}),
-    status: issues.some((i) => !i.inconclusive) ? "fail" : "pass",
+    // "Not compared" is never a pass; "cand adds" is a note on a page that was compared.
+    status: issues.some((i) => !i.inconclusive)
+      ? "fail"
+      : issues.some((i) => i.id.startsWith("meta-seo-json-ld-injected:"))
+        ? "warn"
+        : "pass",
     severity: "high",
     durationMs: Date.now() - start,
     summary: `${issues.length} página(s) com divergência de meta/SEO`,
     issues,
   };
+}
+
+/** `types` less one occurrence of each of `gone`. */
+function without(types: string[], gone: string[]): string[] {
+  const left = [...types];
+  for (const t of gone) {
+    const i = left.indexOf(t);
+    if (i >= 0) left.splice(i, 1);
+  }
+  return left;
+}
+
+/** The types prod's render added to its server HTML that cand lacks, one entry per occurrence. */
+function injectedAndLost(rendered: string[], server: string[], cand: string[]): string[] {
+  const lost = without(rendered, cand);
+  // Lost occurrences the server's own HTML accounts for come first: those are the port's.
+  return without(lost, without(server, cand));
 }
 
 /**
