@@ -42,6 +42,7 @@ import { readResult } from "./discovery.ts";
 import { type DispatchResult, dispatch } from "./dispatch.ts";
 import { type Json, patchState } from "./page-loop-record.ts";
 import { candidateOf } from "./page-loop-steps.ts";
+import type { QuestionCode } from "./question-words.ts";
 import { said } from "./target-repo.ts";
 
 export interface CatalogDeps extends Omit<ConventionsDeps, "env"> {
@@ -158,6 +159,7 @@ export async function runCatalog(
   const waiting = (q: Pick<Question, "id">, reason: string) =>
     end({ status: "waiting", reason, questionId: q.id });
   const ask = (
+    code: QuestionCode,
     blocks: string,
     kind: "hard-stop" | "judgement",
     question: string,
@@ -167,6 +169,7 @@ export async function runCatalog(
     const open = last(blocks);
     if (open?.status === "open") return waiting(open, why);
     const q = parkQuestion(dir, {
+      code,
       kind,
       phase: "catalog",
       question,
@@ -188,6 +191,7 @@ export async function runCatalog(
       : undefined);
   if (!from)
     return ask(
+      "catalog-source",
       ASK_SOURCE,
       "hard-stop",
       `The catalog phase moves the products to ${to}, and the run does not know which commerce platform production runs on (source ${src.kind ?? "unknown"}). Answer with the platform (${Object.keys(sources).join(", ")} have a catalog module), or "skip" to leave the catalog out.`,
@@ -219,6 +223,7 @@ export async function runCatalog(
   const tell = (r: { out: string; err: string }) => said({ out: clean(r.out), err: clean(r.err) });
   const credentialQuestion = (why: string) =>
     ask(
+      "catalog-credential",
       ASK_CREDENTIAL,
       "hard-stop",
       `The ${to} store refuses the catalog: ${clean(why).slice(0, 300)}. An admin of the organization adds or renews its ${to} credential under Configurações › Credenciais; then answer "retry".`,
@@ -312,6 +317,7 @@ export async function runCatalog(
   }
   const stuckQuestion = (why: string) => {
     const q = parkQuestion(dir, {
+      code: "catalog-load-stuck",
       kind: "hard-stop",
       phase: "catalog",
       question: `${why}. So far run ${run} wrote: ${partial()} (${manifest}). Answer "retry" to resume the load once the cause is fixed, "replan" to plan anew in a new run (what was written plans as skip, and the new plan is asked for approval), or "skip" to leave the catalog partial.`,
@@ -414,6 +420,7 @@ export async function runCatalog(
         mapping = { status: "applied", lines };
       } else {
         const q = parkQuestion(dir, {
+          code: "catalog-mapping",
           kind: "judgement",
           phase: "catalog",
           question: `The catalog of run ${run} (${from} → ${to}) needs its mapping decided, and decisions are the owner's. catalog-migrator proposes: ${shown(lines)}. Answer "apply" to plan with this mapping, or "defaults" to plan with the modules' defaults. Nothing is written to the store before you approve the plan.`,
@@ -498,6 +505,7 @@ export async function runCatalog(
     const q = last(blocks);
     if (q?.status !== "answered")
       return ask(
+        "catalog-load-approve",
         blocks,
         "hard-stop",
         `${final}Approve the catalog plan of run ${run} (${from} → ${to}) for load: ${counted}. The plan is ${join(home, "target", to, "plan.jsonl")}. A load writes to the live ${to} store; ${undo}. The contract does not grant ${CATALOG_LOAD}${run}. Answer "load" to write this plan, or "skip" to leave the catalog out.`,
@@ -588,6 +596,7 @@ export async function runCatalog(
   }
   const why = `catalog verify of run ${run} found ${differences} difference(s): ${mismatches} of ${checked} record(s) read back differ, ${badPdp} PDP(s) not 200`;
   const q = parkQuestion(dir, {
+    code: "catalog-verify",
     kind: "hard-stop",
     phase: "catalog",
     question: `${why} (${join(home, "target", to, "verify.json")}). Answer "accept" to go on with them as known differences, or "retry" to verify again once they are fixed.`,

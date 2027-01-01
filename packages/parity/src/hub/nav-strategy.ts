@@ -262,6 +262,7 @@ export async function runNavStrategy(
           `spa-strategist asked ${asked.length} questions, all answered, and has one more: ${question}. Record "navigation" ({mode, reason}) on the routes' rows of migration-plan.json to settle them`,
         );
       const q = parkQuestion(dir, {
+        code: "nav-agent-question",
         ...{ kind: "judgement", phase: "nav-strategy", options: [], applied: "blocked" },
         question,
         blocks: QUESTION,

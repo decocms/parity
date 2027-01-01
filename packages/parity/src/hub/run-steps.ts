@@ -419,6 +419,8 @@ function waitForGitHub(dir: string, step: string, why: string): string {
   const parked = open
     ? null
     : parkQuestion(dir, {
+        code: "github-credential",
+        cause: { step, reason: clip(why) },
         kind: "hard-stop",
         phase: "run",
         step,

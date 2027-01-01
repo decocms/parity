@@ -19,8 +19,9 @@ import { type RoutesResolution, inScope } from "../scope/routes.ts";
 import { candidateUrl } from "./candidate-url.ts";
 import { SUPERVISED } from "./contract.ts";
 import { devServer, heldBlocks } from "./go-live-sources.ts";
-import type { OptimizeBudget, OptimizeStop } from "./optimize.ts";
 import type { nextAfterGoLiveSources } from "./go-live-sources.ts";
+import type { OptimizeBudget, OptimizeStop } from "./optimize.ts";
+import type { QuestionCause, QuestionCode } from "./question-words.ts";
 import type { nextAfterVerification } from "./round-verify.ts";
 import { sorted } from "./router.ts";
 import { CEILING_BLOCKS, ceilingPark } from "./run-ceiling.ts";
@@ -599,18 +600,23 @@ export function runRoute(state: RunState): RunDecision {
     questions.filter((q) => q.blocks === blocks && at(q) >= since).at(-1);
   const answer = (q: Question) => q.answer?.trim().toLowerCase() ?? "";
   const park = (
+    code: QuestionCode,
     blocks: string,
     question: string,
     why: string,
     options: string[],
     extra: Record<string, unknown> = {},
     on = "run",
+    cause?: QuestionCause,
   ): RunDecision =>
     say({
       do: "park",
       reason: why,
       facts: { ...extra, blocks },
-      question: { kind: "hard-stop", phase: on, question, options, applied: "blocked", blocks },
+      question: {
+        ...{ code, kind: "hard-stop", phase: on, question, options, applied: "blocked", blocks },
+        ...(cause ? { cause } : {}),
+      },
     });
   const waitFor = (ids: string[], why: string, extra: Record<string, unknown> = {}) =>
     say({ do: "wait", for: "answer", on: ids, reason: why, facts: extra });
@@ -630,7 +636,13 @@ export function runRoute(state: RunState): RunDecision {
       ...questions.filter((x) => x.status === "answered" && x.blocks === GITHUB_BLOCKS).map(at),
     );
   /** Something the run cannot go on without: ask, wait, and go on only after a "retry". */
-  const need = (blocks: string, question: string, why: string): RunDecision => {
+  const need = (
+    code: QuestionCode,
+    blocks: string,
+    question: string,
+    why: string,
+    cause?: QuestionCause,
+  ): RunDecision => {
     const q = asked(blocks);
     if (q?.status === "open") return waitFor([q.id], why);
     if (q && answer(q) !== "retry")
@@ -640,9 +652,16 @@ export function runRoute(state: RunState): RunDecision {
         reason: `${q.id} was answered "${q.answer}"`,
         facts: { question: q.id },
       });
-    return park(blocks, `${question} Answer "retry" once it is done.`, why, ["retry", "stop"], {
-      ...(q ? { retried: q.id } : {}),
-    });
+    return park(
+      code,
+      blocks,
+      `${question} Answer "retry" once it is done.`,
+      why,
+      ["retry", "stop"],
+      { ...(q ? { retried: q.id } : {}) },
+      "run",
+      cause,
+    );
   };
   /**
    * No candidate URL is recorded. The hub records one only where it knows it (`workflows`: the deploy of a
@@ -665,13 +684,14 @@ export function runRoute(state: RunState): RunDecision {
     // An answer that was meant as the address and is not one is asked again: `need` would read it as "stop".
     if (q?.status === "answered" && !/^(retry|stop)$/.test(answer(q)))
       return park(
+        "run-candidate",
         CANDIDATE,
         `"${q.answer}" is not the candidate's address: it takes an absolute http(s) URL that is not production's. ${ask}`,
         why,
         ["retry", "stop"],
         { retried: q.id },
       );
-    return need(CANDIDATE, ask, why);
+    return need("run-candidate", CANDIDATE, ask, why);
   };
   /** A phase that is done by hand: the person's answer is where the run goes next. */
   const byHand = (blocks: string, question: string, why: string, next: string[]): RunDecision => {
@@ -698,12 +718,14 @@ export function runRoute(state: RunState): RunDecision {
         ? `"${next[0]}"`
         : `the one that applies: ${next.map((n) => `"${n}"`).join(" or ")}`;
     return park(
+      "run-phase-by-hand",
       blocks,
       `${question} Answer ${choose} once it is done, or "stop".`,
       q ? `${why}; ${q.id} was answered "${q.answer}", which names no next phase` : why,
       [...next, "stop"],
       { next, ...(q ? { unclear: q.id } : {}) },
       phase,
+      { step: phase },
     );
   };
 
@@ -748,7 +770,13 @@ export function runRoute(state: RunState): RunDecision {
       reason: `${state.inherited.length} questions were open when the hub took the run over`,
       facts: { inherited: state.inherited, blocks: INHERITED },
       question: {
-        ...{ kind: "judgement", phase: "run", options: ["seen"], blocks: INHERITED },
+        ...{
+          code: "run-inherited",
+          kind: "judgement",
+          phase: "run",
+          options: ["seen"],
+          blocks: INHERITED,
+        },
         applied: "the run goes on; no step of it reads their answers",
         question: `${state.inherited.join(", ")} were parked before the hub's run loop started (by the plugin, or by hand), and no step of the hub reads their answers. For each one, do or record by hand what it asks (\`parity plan set-status\`, \`parity state\`), then answer it so it leaves the list; answer this one "seen".`,
       },
@@ -776,6 +804,7 @@ export function runRoute(state: RunState): RunDecision {
   ];
   if (!state.phase && past.length)
     return need(
+      "run-phase-missing",
       "run: phase",
       `migration.json records no phase, but the run went past discovery (${past.join(", ")}). Set it to where the run stands: \`parity state set phase --json '"<phase>"'\`.`,
       "no phase is recorded on a run that went past discovery",
@@ -796,9 +825,11 @@ export function runRoute(state: RunState): RunDecision {
     );
   }
   return need(
+    "run-phase-unknown",
     `run: phase ${phase}`,
     `The recorded phase "${phase}" is none the run knows (${RUN_PHASES.join(", ")}). Set state.phase to the right one.`,
     `the phase "${phase}" is unknown`,
+    { step: phase },
   );
 
   // ---- a phase of steps ---------------------------------------------------------------------
@@ -864,9 +895,11 @@ export function runRoute(state: RunState): RunDecision {
       const streak = limitStreak(runs);
       if (streak >= MAX_LIMIT_TRIES)
         return need(
+          "run-limit",
           "run: limit",
           `${streak} runs of ${step} in a row ended on the account's usage limit, the last with: ${last.reason ?? ""}. Free an account or wait for the reset, then answer "retry".`,
           `${streak} runs of ${step} in a row hit the usage limit`,
+          { step, count: streak, reason: last.reason },
         );
       const limit = limitOf({ startMs: last.atMs, resetMs: last.resetMs });
       if (now < limit.until)
@@ -935,6 +968,7 @@ export function runRoute(state: RunState): RunDecision {
   function contract(): RunDecision {
     if (state.supervised)
       return need(
+        "run-contract-supervised",
         "run: contract",
         `The run contract was confirmed as supervised (autonomy.mode): ${SUPERVISED}.`,
         "the run contract is supervised",
@@ -977,11 +1011,14 @@ export function runRoute(state: RunState): RunDecision {
         facts: { question: q.id },
       });
     return park(
+      "run-step-failed",
       blocks,
       `${step} failed ${failed} times in a row, the last with: ${ends.at(-1)?.reason ?? ""}. Fix what stops it, then answer "retry", or "stop".`,
       `${step} failed ${failed} times in a row`,
       ["retry", "stop"],
       about,
+      "run",
+      { step, count: failed, ...(ends.at(-1)?.reason ? { reason: ends.at(-1)?.reason } : {}) },
     );
   }
   /** Ends on the usage limit in a row, since the owner's last "retry" of `run: limit`: past a dozen, a person. */
@@ -1053,6 +1090,7 @@ export function runRoute(state: RunState): RunDecision {
       if (open.length)
         return waitFor(open, `porting waits for a person: ${last.reason ?? ""}`, about);
       return need(
+        "run-porting-waiting",
         "run: porting",
         `Porting ended waiting (${last.reason ?? ""}) and no question of it is open. Look at ${last.id} in the step ledger.`,
         `${last.id} ended waiting with nothing to wait for`,
@@ -1063,9 +1101,11 @@ export function runRoute(state: RunState): RunDecision {
       const streak = limitStreak(runs);
       if (streak >= MAX_LIMIT_TRIES)
         return need(
+          "run-limit",
           "run: limit",
           `${streak} portings in a row ended on the account's usage limit, the last with: ${last.reason ?? ""}. Free an account or wait for the reset, then answer "retry".`,
           `${streak} portings in a row hit the usage limit`,
+          { step: "porting", count: streak, reason: last.reason },
         );
       const limit = limitOf(last);
       const until = new Date(limit.until).toISOString();
@@ -1149,6 +1189,7 @@ export function runRoute(state: RunState): RunDecision {
     if (!state.confirmed && state.supervised) return contract();
     if (!state.confirmed)
       return need(
+        "run-contract-unconfirmed",
         "run: contract",
         "The run contract is not confirmed (autonomy.mode autonomous with autonomy.confirmedAt), and the page loops do not start without it.",
         "the run contract is not confirmed",
@@ -1156,6 +1197,7 @@ export function runRoute(state: RunState): RunDecision {
     const plan = state.plan;
     if (!plan)
       return need(
+        "run-plan-missing",
         "run: plan",
         "There is no migration-plan.json, so there are no pages to close. Build it as the reconcile phase says.",
         "there is no migration plan",
@@ -1167,9 +1209,11 @@ export function runRoute(state: RunState): RunDecision {
       );
     if (state.routes.state === "invalid")
       return need(
+        "run-routes-invalid",
         "run: routes",
         `routes.json is invalid: ${state.routes.reason}.`,
         "routes.json is invalid",
+        { reason: state.routes.reason },
       );
 
     const scope = state.routes.state === "valid" ? state.routes.scope : null;
@@ -1286,6 +1330,7 @@ export function runRoute(state: RunState): RunDecision {
       if (last?.end === "stop" && last.why === "target" && !fell) {
         if (!reading || reading.score === null || target === null || reading.score < target)
           return need(
+            "run-page-unproven",
             `run: page ${page}`,
             `The loop of ${page} stopped at its target (${last.reason ?? ""}), but its newest measurement (${reading ? `${reading.runId}: ${reading.score}` : "none"}) against the target ${target ?? "(none recorded)"} does not show it, so it is not written done. Measure it again, then answer "retry".`,
             `the loop of ${page} stopped at target, and no measurement on record shows it`,
@@ -1311,9 +1356,11 @@ export function runRoute(state: RunState): RunDecision {
         const streak = limitStreak(loops);
         if (streak >= MAX_LIMIT_TRIES)
           return need(
+            "run-limit",
             "run: limit",
             `${streak} page loops in a row ended on the account's usage limit, the last with: ${last?.reason ?? ""}. Free an account or wait for the reset, then answer "retry".`,
             `${streak} page loops in a row hit the usage limit`,
+            { count: streak, reason: last?.reason },
           );
       }
       if (limit && now < limit.until)
@@ -1346,6 +1393,7 @@ export function runRoute(state: RunState): RunDecision {
             continue;
           }
           return need(
+            "run-page-ended",
             `run: page ${page}`,
             `The loop of ${page} ended "${last.end}" (${last.reason ?? ""}) and no question of it is open. Look at ${last.id} in the step ledger.`,
             `the loop of ${page} ended "${last.end}" with nothing to wait for`,
@@ -1371,11 +1419,14 @@ export function runRoute(state: RunState): RunDecision {
           continue;
         }
         return park(
+          "run-page-failed",
           blocks,
           `${failed.length} loops of ${page} failed or lost the page, the last with: ${last?.reason ?? ""}. Fix what stops it, then answer "retry", or "stop" to leave the page.`,
           `${failed.length} loops of ${page} failed in a row`,
           ["retry", "stop"],
           { ...about, failed: failed.map((l) => l.id) },
+          "run",
+          { count: failed.length, reason: last?.reason },
         );
       }
       return say({
@@ -1408,6 +1459,7 @@ export function runRoute(state: RunState): RunDecision {
     // An empty plan has every page at target: that is a run that compared nothing, not a finished one.
     if (!considered)
       return need(
+        "run-no-pages",
         "run: pages",
         `The plan has no page${scope ? " inside the migration's routes" : ""}, so there is nothing to close.`,
         "no page to close",
@@ -1454,6 +1506,7 @@ export function runRoute(state: RunState): RunDecision {
     // the candidate somewhere they can.
     if (devServer(state.candidate))
       return need(
+        "run-golive-devserver",
         "run: go-live candidate",
         `The candidate ${state.candidate} is a dev server: the benchmark and the perf optimization cannot time it, so the go-live cannot be judged. Deploy the migration branch and record its URL as parity.preview in migration.json.`,
         `the candidate ${state.candidate} is a dev server`,
@@ -1481,6 +1534,7 @@ export function runRoute(state: RunState): RunDecision {
       const next = src.next && (src.atMs ?? 0) >= since ? src.next : null;
       const holds = (why: string) =>
         park(
+          "run-golive-held",
           heldBlocks(r),
           `${why}. Fix what holds it and answer "retry" to read the go-live sources again; answer "advance" to accept round ${r} as it is and go on to the perf optimization and \`parity readiness --cutover\`, which still judges every item; or "stop".`,
           why,
@@ -1560,6 +1614,7 @@ export function runRoute(state: RunState): RunDecision {
       if (open.length) return waitFor(open, `go-live waits for a person: ${last.reason}`, ga);
       // Every hand-over answered, the cutover items not passing: they are recorded as the site switches over.
       return park(
+        "run-cutover",
         cutover,
         `The go-live hand-over is answered, but \`parity readiness --cutover\` does not pass yet (${last.reason}). Record each cutover item with \`parity qa checklist record\` as the site switches over, until \`parity readiness --cutover\` exits 0 for this migration, then answer "retry"; or "stop".`,
         `go-live is ready, and only the cutover items hold it: ${last.reason}`,
@@ -1619,6 +1674,7 @@ export function runRoute(state: RunState): RunDecision {
     if (!state.confirmed) return contract();
     if (state.kind !== "optimize")
       return need(
+        "run-phase-optimization",
         "run: phase optimization",
         `The phase optimization belongs to a run of kind optimize, and this one is ${state.kind ?? "of no recorded kind"}. Set state.phase to the right one.`,
         "the phase optimization in a run that is not an optimize run",
@@ -1659,6 +1715,7 @@ export function runRoute(state: RunState): RunDecision {
         });
       if (said !== "merged")
         return park(
+          "run-optimize-merge",
           blocks,
           `Round ${r} made the site faster without changing it on screen (${last.reason}). Merge PR ${ended.pr} into the run's branch and answer "merged": the next round is cut from that branch, so it builds on this one. Answer "stop" to end the rounds here; the final measurement still times this PR.`,
           `round ${r}'s PR ${ended.pr} is kept and waits for its merge`,
@@ -1888,6 +1945,7 @@ export function runRoute(state: RunState): RunDecision {
         });
       if (said !== "advance")
         return park(
+          "run-verification-held",
           blocks,
           `${next.reason}. Answer "advance" to accept round ${r} as it is and move on (to the next milestone, or the end of the fix loop), or "stop".`,
           next.reason,

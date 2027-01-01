@@ -20,7 +20,8 @@ export interface QuestionAddOptions {
 }
 
 export function questionAddCommand(opts: QuestionAddOptions): number {
-  const r = parkQuestion(resolve(opts.dir), { ...opts, options: opts.option ?? [] });
+  // What an agent asks is its own shape: the hub shows its words as written, under "a pergunta da migração".
+  const r = parkQuestion(resolve(opts.dir), { ...opts, code: "agent", options: opts.option ?? [] });
   if (!r.ok) {
     console.error(chalk.red(r.error));
     return 1;

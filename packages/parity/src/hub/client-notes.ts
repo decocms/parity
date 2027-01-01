@@ -118,6 +118,7 @@ export async function runClientNotes(
         reason: `${studio.id} was answered "skip": the notes are not read (Studio: ${why})`,
       });
     const q = parkQuestion(dir, {
+      code: "client-notes-login",
       kind: "hard-stop",
       phase: "client-notes",
       question: `Studio refused to read the client's notes on the page cards: ${why}. On the hub's machine, ${STUDIO_LOGIN_HINT}, then answer "retry"; or answer "skip" to leave the notes unread in this run.`,
@@ -160,6 +161,7 @@ export async function runClientNotes(
         : "The comment has no text: see it on the card.",
     ].filter(Boolean);
     const q = parkQuestion(dir, {
+      code: "client-note",
       kind: "judgement",
       phase: "client-notes",
       page: n.path,

@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { emitEvent } from "./events.ts";
 import { withWriteLock } from "./hub/dir-lock.ts";
+import type { QuestionCause, QuestionCode } from "./hub/question-words.ts";
 import { appendLines } from "./util/append-line.ts";
 
 /** Where the answer came from: so a review can tell a CLI answer from a click. */
@@ -75,6 +76,18 @@ const ParkLine = z.object({
    * the webhook, and named so on disk too: an agent may read this file without `forAgent`.
    */
   untrusted_client_note: z.string().max(CLIENT_NOTE_MAX).optional(),
+  /**
+   * The question's shape, and what the run knew apart from the sentence: how the hub says it in words
+   * (`hub/question-words.ts`). Additive: a line without them is read by its `blocks`, and the sentence stays the record.
+   */
+  code: z.string().optional(),
+  cause: z
+    .object({
+      step: z.string().optional(),
+      count: z.number().optional(),
+      reason: z.string().optional(),
+    })
+    .optional(),
 });
 
 const AnswerLine = z.object({
@@ -106,6 +119,8 @@ export interface Question {
   round?: number;
   approval?: ApprovalCall;
   untrusted_client_note?: string;
+  code?: string;
+  cause?: QuestionCause;
   answer?: string;
   by?: string;
   via?: string;
@@ -164,6 +179,9 @@ function append(dir: string, line: object): void {
 
 export interface ParkInput {
   id?: string;
+  /** Required: a question parked with no words in the hub does not compile (`hub/question-words.ts`). */
+  code: QuestionCode;
+  cause?: QuestionCause;
   kind: string;
   phase: string;
   question: string;

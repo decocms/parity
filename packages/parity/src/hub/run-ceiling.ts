@@ -289,6 +289,7 @@ function settle(dir: string, note: string): void {
 
 export function ceilingPark(read: Pick<CeilingRead, "question">): ParkInput {
   return {
+    code: "run-ceiling",
     kind: "hard-stop",
     phase: "run",
     question: read.question,

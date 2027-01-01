@@ -253,6 +253,7 @@ export async function onMigrationBranch<R>(
         (merged?.status === "refused" ? ` The hub did not merge it: ${merged.reason}.` : "") +
         refused;
       const q = parkQuestion(o.dir, {
+        code: "merge-default-branch",
         kind: "hard-stop",
         phase: o.pr.phase,
         question: `${o.pr.what[0]?.toUpperCase()}${o.pr.what.slice(1)} is in ${url || `a PR from ${o.pr.head}`} into ${t.branch}, the default branch. Merge it, then answer "done".${why}`,

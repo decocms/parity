@@ -170,6 +170,7 @@ export async function sourceModes(o: Source, deps: Deps): Promise<SourceModes> {
     : "";
   const rest = more ? ` ${more} more route(s) are not listed here and are asked next.` : "";
   const q = parkQuestion(o.dir, {
+    code: "nav-unmeasured",
     ...{ kind: "judgement", phase: "nav-strategy", applied: "blocked", blocks: UNMEASURED },
     ...{ options: ["spa", "reload"], routes: listed },
     question: `${again}How do links to these ${listed.length} route(s) navigate on production? Nobody could measure it (qa/nav-strategy/measured.json says why): ${listed.join(", ")}. Answer "spa" (in place) or "reload" for all ${listed.length}, or one each: "/a=spa, /b=reload".${rest}`,

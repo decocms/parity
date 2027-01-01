@@ -811,6 +811,7 @@ describe("hub: sign in with Studio", () => {
       writeFileSync(join(d, "rounds", "1.md"), mark);
       writeFileSync(join(d, "hub-shots", "s-abc.png"), mark);
       parkQuestion(d, {
+        code: "agent",
         kind: "judgement",
         question: `which ${mark}?`,
         applied: "x",
@@ -828,6 +829,7 @@ describe("hub: sign in with Studio", () => {
       }),
     );
     parkQuestion(dir, {
+      code: "agent",
       kind: "judgement",
       question: "which own-of-alpha?",
       applied: "x",

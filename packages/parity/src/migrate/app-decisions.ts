@@ -350,6 +350,7 @@ export function settleUndecidedApps(
   const open = readQuestions(dir).find((q) => isAppQuestion(q.id) && q.status === "open");
   if (open) return { open: open.id };
   const q = parkQuestion(dir, {
+    code: "app-decisions",
     kind: "judgement",
     phase: QUESTION_PHASE,
     question: `${view.undecided.length} app(s) of the store could not be classified: no script or public endpoint of theirs was seen, so nothing says whether the new site can call the same service. For each: "reuse" (the new site calls the same service), "port" (rebuild it) or "leave-out" (with a reason). Answer one word for all of them, or one line per app ("<app>=leave-out: <reason>"). Apps: ${view.undecided.join(", ")}.`,

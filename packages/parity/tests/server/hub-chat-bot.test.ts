@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type ChatFetch, signEvent, writeChatConfig } from "../../src/hub/chat-bot.ts";
-import { readQuestions, parkQuestion } from "../../src/questions.ts";
+import { parkQuestion, readQuestions } from "../../src/questions.ts";
 import { startHub } from "../../src/server/hub.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
@@ -94,6 +94,7 @@ describe("POST /api/chat/bot", () => {
 
   it("answers a question from a signed reply, once, and acks after the 200", async () => {
     const r = parkQuestion(dir, {
+      code: "agent",
       kind: "judgement",
       phase: "parity",
       question: "Which?",

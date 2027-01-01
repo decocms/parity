@@ -16,8 +16,8 @@ import { runLease } from "../../src/hub/run-router-input.ts";
 import { MAX_LIMIT_TRIES, runRoute } from "../../src/hub/run-router.ts";
 import type { Run } from "../../src/hub/target-repo.ts";
 import { answerQuestion, parkQuestion, readQuestions } from "../../src/questions.ts";
-import { site as rig } from "./page-loop.rig.ts";
 import { isScenarioPass, writeScenarioPass } from "../helpers/scenario-pass.ts";
+import { site as rig } from "./page-loop.rig.ts";
 
 /** The rig's site with the inventory on record: these tests are about the run after it (its own are at the end). */
 const site = (...a: Parameters<typeof rig>) => {
@@ -149,6 +149,7 @@ const goLive = (): RunLoopDeps["steps"] => ({
       asked ??
       (
         parkQuestion(s.dir, {
+          code: "agent",
           ...{ kind: "hard-stop", phase: "go-live", question: "Deploy the go-live." },
           ...{ options: ["done", "stop"], applied: "blocked", blocks: "go-live: deploy" },
         }) as { value: { id: string } }
@@ -623,6 +624,7 @@ describe("phases of steps", () => {
       .mockImplementationOnce(async () => {
         // As `runTargetRepo` parks it, inside the run and before its end.
         const parked = parkQuestion(s.dir, {
+          code: "agent",
           kind: "hard-stop",
           phase: "repo-setup",
           question: "create it?",
@@ -675,6 +677,7 @@ describe("phases of steps", () => {
       what.push(w);
       if (!readQuestions(s.dir).some((q) => q.status === "open"))
         parkQuestion(s.dir, {
+          code: "agent",
           ...{ kind: "hard-stop", phase: "run", question: "No GitHub credential." },
           ...{ options: ["retry"], applied: "blocked", blocks: "run: github credential" },
         });
@@ -712,6 +715,7 @@ describe("what the run loop says about parity itself (#606)", () => {
   const parks = (kind: "judgement" | "hard-stop") =>
     vi.fn(async () => {
       const parked = parkQuestion(s.dir, {
+        code: "agent",
         ...{
           kind,
           phase: "repo-setup",
@@ -1153,6 +1157,7 @@ describe("the inventory beside the setup (#1066)", () => {
     // Workflows waits on a person, so the run ends there; the inventory is released only by the last setup step.
     const workflows = vi.fn(async () => {
       const q = parkQuestion(s.dir, {
+        code: "agent",
         ...{ kind: "hard-stop", phase: "workflows", question: "deploy?", options: ["ok"] },
         ...{ applied: "blocked", blocks: "workflows: deploy" },
       });

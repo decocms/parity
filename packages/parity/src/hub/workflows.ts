@@ -40,6 +40,7 @@ import {
   dispatch,
 } from "./dispatch.ts";
 import { gitChildEnv } from "./org-git.ts";
+import type { QuestionCode } from "./question-words.ts";
 import { type Run, said } from "./target-repo.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
@@ -429,12 +430,14 @@ export async function runWorkflows(
         ? ""
         : ` (${JSON.stringify(a.details).slice(0, 600)})`;
     const park = (
+      code: QuestionCode,
       kind: "credential" | "hard-stop",
       question: string,
       options: string[],
       blocks = BLOCKS,
     ): WorkflowsOutcome => {
       const q = parkQuestion(dir, {
+        code,
         kind,
         phase: "workflows",
         question,
@@ -453,18 +456,21 @@ export async function runWorkflows(
     switch (a.status) {
       case "not_connected":
         return park(
+          "hosting-not-connected",
           "credential",
           'The hub cannot reach the deco control plane: connect it with a Studio login, then answer "retry".',
           ["retry", "stop"],
         );
       case "no_org":
         return park(
+          "hosting-no-org",
           "credential",
           `The control-plane login has no verified org${details}. Which org owns the site ${site}? It may need a deco admin to add the login.`,
           ["retry", "stop"],
         );
       case "needs_approval":
         return park(
+          "hosting-create-site",
           "hard-stop",
           `Create the site ${site} on the deco control plane? It writes to deco's production platform${hosting === "start" ? "" : ", and the run contract never said when the site is created (target.hosting)"}. Arguments: ${details || "none given"}.`,
           ["approve", "stop"],
@@ -472,12 +478,14 @@ export async function runWorkflows(
         );
       case "app_not_installed":
         return park(
+          "hosting-app",
           "hard-stop",
           `Install the deco-hosting GitHub App on ${state.target?.repo ?? "the target repository"}${details}, then answer "retry".`,
           ["retry", "stop"],
         );
       case "name_taken":
         return park(
+          "hosting-name-taken",
           "hard-stop",
           `The site name ${site} belongs to another org, usually the legacy site being migrated${details}. Give the name to use, or have a deco admin move the site.`,
           ["retry", "stop"],

@@ -152,6 +152,7 @@ describe("runClientNotes", () => {
     await runClientNotes({ dir }, { parity: parity(notes(NOTE_A)) });
     const ordinary = "Port the FAQ block that changed upstream?";
     parkQuestion(dir, {
+      code: "agent",
       ...{ kind: "judgement", phase: "parity", question: ordinary, options: ["yes", "no"] },
       ...{ applied: "none", blocks: "go-live" },
     });

@@ -334,6 +334,7 @@ export async function runScaffold(
       // Asked once the step went through, as the decisions are said: a try that failed asks nothing.
       if (deco && theme)
         parkQuestion(dir, {
+          code: "scaffold-theme-conflict",
           kind: "judgement",
           phase: "migrate-script",
           question: `The scaffold has both ${BLOCKS}/Deco.json and Theme.json. The run kept Theme.json and left Deco.json as it is. Compare the two: should anything of Deco.json move into Theme.json?`,

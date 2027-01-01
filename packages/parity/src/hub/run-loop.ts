@@ -340,8 +340,13 @@ export async function runRunLoop(
     else if (old && old.answer?.trim().toLowerCase() !== "retry") {
       const reason = `${old.id} was answered "${old.answer}"`;
       ask({
-        ...{ kind: "hard-stop", phase: "run", options: ["retry", "stop"], applied: "blocked" },
-        blocks: stuckOn,
+        ...{
+          code: "run-loop-restarted",
+          kind: "hard-stop",
+          phase: "run",
+          options: ["retry", "stop"],
+        },
+        ...{ applied: "blocked", blocks: stuckOn },
         question: `The run loop was started again, and it stays stopped because ${reason}. Go on with it?`,
       });
       finish({ end: "stop", why: "owner", reason });
@@ -388,8 +393,13 @@ export async function runRunLoop(
         if (asked.has(key) || decisions.length > MAX_DECISIONS) {
           const why = `"${runNameOf(d)}" was decided again although nothing it depends on changed`;
           ask({
-            ...{ kind: "hard-stop", phase: "run", options: ["retry", "stop"], applied: "blocked" },
-            blocks: stuckOn,
+            ...{
+              code: "run-loop-stuck",
+              kind: "hard-stop",
+              phase: "run",
+              options: ["retry", "stop"],
+            },
+            ...{ applied: "blocked", blocks: stuckOn },
             question: `The run loop makes no progress: ${why}. Look at ${runId} in the step ledger, then start it again?`,
           });
           finish({ end: "stuck", reason: why });
@@ -407,8 +417,8 @@ export async function runRunLoop(
             );
             if (!open)
               ask({
-                ...{ kind: "hard-stop", phase: "run", options: ["retry"], applied: "blocked" },
-                blocks: PREFLIGHT,
+                ...{ code: "run-preflight", kind: "hard-stop", phase: "run", options: ["retry"] },
+                ...{ applied: "blocked", blocks: PREFLIGHT, cause: { reason: refused } },
                 question: `The run does not write to the target: ${refused}. Fix it, then answer "retry".`,
               });
             finish({ end: "waiting", why: "answer", reason: `preflight: ${refused}` });

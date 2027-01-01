@@ -557,6 +557,7 @@ export async function readDrift(
   // base (above). Asked mid-run, the run goes on with the cards; the go-live waits on the answer.
   const ask = `The source changed ${unfiled.length} file(s) since ${out.base} that no component of the plan is built from: ${unfiled.map((u) => u.what).join(", ")}. Port what the site needs from \`git -C ${out.source} diff ${out.base}..${head} -- <file>\` into the target and answer "ported", or answer "deferred" to leave them out of this migration (recorded by name).`;
   const q = parkQuestion(dir, {
+    code: "source-drift",
     ...{ kind: "hard-stop", phase: x.as, blocks: driftBlocks(head) },
     ...(x.as === "go-live"
       ? { applied: "blocked", question: ask }

@@ -286,6 +286,7 @@ export async function runPageLoop(
     const step = stepOf(d);
     const what = `${step}${pr ? ` of PR ${pr}` : ""}${d.cards.length ? ` (${d.cards.join(", ")})` : ""}`;
     ask({
+      code: "page-hand-over",
       kind: "hard-stop",
       phase: "router",
       question: `Page ${d.page}, step ${what}: ${why}. Do it and answer "done", or "failed" if it did not pass.${step === "merge" ? " Merge only after its checks are green, and answer once the candidate serves the merged code." : ""}`,
@@ -738,8 +739,13 @@ export async function runPageLoop(
     else if (old && old.answer?.trim().toLowerCase() !== "retry") {
       const reason = `${old.id} was answered "${old.answer}"`;
       ask({
-        ...{ kind: "hard-stop", phase: "router", options: ["retry", "stop"], applied: "blocked" },
-        blocks: stuckOn,
+        ...{
+          code: "page-loop-restarted",
+          kind: "hard-stop",
+          phase: "router",
+          options: ["retry", "stop"],
+        },
+        ...{ applied: "blocked", blocks: stuckOn, page: o.page },
         question: `The loop of page ${o.page} was started again, and it stays stopped because ${reason}. Go on with it?`,
       });
       finish({ end: "stop", why: "owner", reason });
@@ -775,12 +781,13 @@ export async function runPageLoop(
           const why = `"${nameOf(d)}" was decided again although nothing it depends on changed`;
           ask({
             ...{
+              code: "page-loop-stuck",
               kind: "hard-stop",
               phase: "router",
               options: ["retry", "stop"],
               applied: "blocked",
             },
-            blocks: stuckOn,
+            ...{ blocks: stuckOn, page: o.page },
             question: `The loop of page ${o.page} makes no progress: ${why}. Look at ${loopId} in the step ledger, then start it again?`,
           });
           finish({ end: "stuck", reason: why });

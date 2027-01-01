@@ -26,6 +26,7 @@ import {
 } from "../scope/capabilities.ts";
 import { type RoutesResolution, inScope } from "../scope/routes.ts";
 import { AGENT_STALE_MS } from "./data.ts";
+import type { QuestionCause, QuestionCode } from "./question-words.ts";
 import type { QueueCard, RouteStep } from "./queue.ts";
 
 /** SKILL.md "Reading a subagent reply": re-dispatch once, then stop guessing. Also bounds a command that could not run. */
@@ -299,29 +300,36 @@ export function route(state: RouterState, results: RouterResults): Decision {
       : NEVER;
   };
   const park = (
+    code: QuestionCode,
     blocks: string,
     question: string,
     why: string,
     options: string[],
     extra: Record<string, unknown> = {},
     kind = "judgement",
+    cause?: QuestionCause,
   ): Step => ({
     do: "park",
     reason: why,
     facts: { ...extra, blocks },
-    question: { kind, phase: "router", question, options, applied: "blocked", blocks },
+    question: {
+      ...{ code, kind, phase: "router", question, options, applied: "blocked", blocks, page },
+      ...(cause ? { cause } : {}),
+    },
   });
   /** Something the whole loop is stuck on: ask once, then wait for the answer (or stop, when there is a stop for it). */
   const ask = (
+    code: QuestionCode,
     blocks: string,
     question: string,
     why: string,
     stop?: "budget" | "stagnant" | "nothing-measured",
     extra: Record<string, unknown> = {},
+    cause?: QuestionCause,
   ): Decision => {
     const q = asked(blocks);
     if (!q || retriedAt(blocks) !== NEVER)
-      return say(park(blocks, question, why, ["retry", "stop"], extra, "hard-stop"));
+      return say(park(code, blocks, question, why, ["retry", "stop"], extra, "hard-stop", cause));
     if (stop)
       return say({ do: "stop", why: stop, reason: why, facts: { ...extra, question: q.id } });
     if (q.status === "open")
@@ -371,7 +379,15 @@ export function route(state: RouterState, results: RouterResults): Decision {
   ];
   for (const [hit, what, why] of guards)
     if (hit)
-      return ask(`page ${page}: ${what}`, `${why}. How should the loop for ${page} go on?`, why);
+      return ask(
+        "page-guard",
+        `page ${page}: ${what}`,
+        `${why}. How should the loop for ${page} go on?`,
+        why,
+        undefined,
+        {},
+        { reason: why },
+      );
   if (row.status === "skipped")
     return say({ do: "stop", why: "owner", reason: `${page} is skipped in the plan`, facts: {} });
   if (row.claim && row.claim.by !== state.worker && !isExpired(row.claim, now))
@@ -391,6 +407,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
     if (liveHere.length)
       return waitForRuns("the token budget is spent; the work in flight finishes first");
     return ask(
+      "page-tokens",
       `budget.tokens ${state.tokenLimit}`,
       `The token budget is spent (${results.tokensUsed} of ${state.tokenLimit}). Raise budget.tokens?`,
       "the token budget is spent",
@@ -587,6 +604,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
     // One question per card: each is accepted, deferred or retried on its own.
     const c = cards[0] as RouterCard;
     return park(
+      "card-give-up",
       blocksOf(c),
       `Card ${idOf(c)} ("${c.title}"): ${why}. Retry it, accept it as it is, or defer it?`,
       why,
@@ -876,6 +894,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
       const why = `${short}, and ${empties.length} triages of the unchanged page filed no card`;
       const spent = (lastFiled.round ?? round) + 1 >= (state.fixRounds as number);
       return ask(
+        "page-empty-triage",
         blocks,
         `${why}; ${bareSaid || "the measurement lists no issue on it either"}. Put what is missing on a card, or triage it again?${spent ? ` The ${state.fixRounds} fix rounds are spent: a retry needs a higher budget.fixRounds.` : ""}`,
         why,
@@ -894,11 +913,13 @@ export function route(state: RouterState, results: RouterResults): Decision {
     const extra = { changedAt: changedAt === NEVER ? null : changedAt, attempts: n };
     if (n >= MAX_ATTEMPTS)
       return ask(
+        "page-nothing-measured",
         blocks,
         `${n} measurements of ${page} measured nothing. Fix the candidate or the instrument, then retry?`,
         `${n} measurements in a row measured nothing`,
         "nothing-measured",
         extra,
+        { count: n },
       );
     return say({
       do: "run",
@@ -932,6 +953,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
     const extra = { qaOwedSince: state.qaOwedSince, dispatches: tries.map((r) => r.id) };
     if (last?.outcome === "changes")
       return ask(
+        "page-qa-refused",
         blocks,
         `QA refused ${page} after the porting merge (dispatch ${last.id}): fix it and retry, or stop?`,
         `QA refused ${page}, which the porting batch was merged without`,
@@ -940,11 +962,13 @@ export function route(state: RouterState, results: RouterResults): Decision {
       );
     if (tries.length >= MAX_ATTEMPTS)
       return ask(
+        "page-qa-silent",
         blocks,
         `QA gave no verdict on ${page} in ${tries.length} attempts after the porting merge. Retry?`,
         `QA gave no verdict on ${page} in ${tries.length} attempts`,
         undefined,
         extra,
+        { count: tries.length },
       );
     // Never null here: that would let the page stop at target with the QA it is owed not run.
     if (!admitted())
@@ -996,6 +1020,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
     const why = `the ${fixRounds} fix rounds are spent and the page is at ${fresh.score}`;
     if (state.delegated) return say({ do: "stop", why: "budget", reason: why, facts: { next } });
     return ask(
+      "page-fix-rounds",
       `page ${page}: budget.fixRounds ${fixRounds}`,
       `${why}, below ${target}. Raise the budget or accept it?`,
       why,
@@ -1010,6 +1035,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
     if (state.delegated)
       return say({ do: "stop", why: "stagnant", reason: stagnation.reason, facts: extra });
     return ask(
+      "page-stagnant",
       stuck,
       `${stagnation.reason}. ${page} is at ${fresh.score}, below ${target}. Go on or stop here?`,
       stagnation.reason,
@@ -1025,11 +1051,13 @@ export function route(state: RouterState, results: RouterResults): Decision {
     if (tries.some((r) => r.outcome === "ok")) continue;
     if (tries.length >= MAX_ATTEMPTS)
       return ask(
+        "page-step-silent",
         triage,
         `${step} gave no result in ${tries.length} attempts on ${page}. Retry?`,
         `${step} gave no result in ${tries.length} attempts`,
         undefined,
         { step, dispatches: tries.map((r) => r.id) },
+        { step, count: tries.length },
       );
     const w = {
       ...work(
