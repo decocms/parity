@@ -90,6 +90,16 @@ describe("what may run beside what", () => {
     const all = [comp("A"), comp("B")];
     expect(next(all, [ran("A", "failed"), ran("B")])).toMatchObject({ do: "wait" });
     expect(next(all, [ran("A", "failed", { slot: 2 }), ran("B")])).toMatchObject({ slot: 2 });
+    // Another agent has it: the others start and land meanwhile, also when it is a conflict to solve.
+    const more = [...all, comp("C"), comp("D")];
+    expect(next(more, [ran("A", "failed"), ran("B")])).toMatchObject({ component: "C", slot: 1 });
+    const conflict = [ran("A", "ok"), ran("A", "conflict", { step: "land" }), ran("B")];
+    expect(next(more, conflict)).toMatchObject({ do: "port", component: "C" });
+    const ported = [...conflict, ran("C", "ok", { slot: 1 })];
+    expect(next(more, ported)).toMatchObject({ do: "land", component: "C" });
+    // Its checkout is free again: it goes first, and the batch stands still for it.
+    const freed = [...ported.slice(0, 2), ran("B", "ok"), ran("C", "ok", { slot: 1 })];
+    expect(next(more, freed)).toMatchObject({ do: "port", component: "A", slot: 0 });
   });
 });
 
