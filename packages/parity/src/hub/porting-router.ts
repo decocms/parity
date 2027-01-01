@@ -296,8 +296,9 @@ export function routePorting(s: PortingState): PortingDecision {
     if (spent) return spent;
     const away = live.filter((o) => !todo.includes(o));
     const pick = merging && todo.includes(merging) ? merging : choose(s.components, todo, away);
-    // The one that takes the others' work in needs the batch to stand still.
-    if (!pick || (pick === merging && landingNow)) return busy();
+    // The one that takes the others' work in needs the batch to stand still. And a ceiling of one is a promise that
+    // each starts from what the last one landed, so none ever conflicts.
+    if (!pick || (landingNow && (pick === merging || s.maxParallel === 1))) return busy();
     // A landing is no agent: it takes a turn of the machine (`admits`), not one of the ceiling.
     if (running.filter((r) => r.step === "port").length >= s.maxParallel) return busy();
     const taken = new Set(running.map((r) => r.slot));

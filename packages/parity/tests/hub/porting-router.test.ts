@@ -66,6 +66,9 @@ describe("what may run beside what", () => {
     const all = [comp("A"), comp("B"), comp("C")];
     const landing = [ran("A", "ok"), ran("A", undefined, { step: "land", slot: undefined })];
     expect(next(all, landing)).toMatchObject({ do: "port", component: "B" });
+    // A ceiling of one: each starts from what the last one landed.
+    const inTurn = state({ components: all, runs: landing, maxParallel: 1 });
+    expect(routePorting(inTurn)).toMatchObject({ do: "wait", for: "running" });
     // B is ported too: it waits its turn, and C starts.
     expect(next(all, [...landing, ran("B", "ok")])).toMatchObject({ do: "port", component: "C" });
     const two = [comp("A"), comp("B")];
