@@ -13,14 +13,46 @@ export type LockRec = { pid: number; start: number; pst: string; token: string }
 
 const WRITE_LOCK_STALE_MS = 10_000;
 
-/** Process start time as `ps` prints it: with the pid it identifies a process, so a reused pid is not mistaken for the holder. "" when ps cannot say. */
+/**
+ * Process start time as `ps` prints it: with the pid it identifies a process, so a reused pid is not mistaken for the
+ * holder. "" when ps cannot say. Always in the C locale: `lstart` names the day and month in the caller's locale, so
+ * a hub started with another LANG read a live run's lock as a different process, judged the run dead and offered to
+ * start it again.
+ */
 export function startOf(pid: number): string {
   try {
-    const r = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 2000 });
+    const r = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], {
+      encoding: "utf8",
+      timeout: 2000,
+      env: { ...process.env, LC_ALL: "C" },
+    });
     return r.status === 0 ? r.stdout.trim() : "";
   } catch {
     return "";
   }
+}
+
+const C_LSTART = /^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4}$/;
+const nums = (s: string) => (s.match(/\d+/g) ?? []).map(Number);
+
+/**
+ * Does `now` (startOf, C locale) name the same start as a recorded `pst`? A lock written before startOf forced the
+ * C locale carries the writer's day and month names ("sex jan  1 01:51:21 2027"), and exact equality would call that
+ * live run dead. Such a `pst` is matched on its numbers instead: every number of `now` (day, hour, minute, second,
+ * year) must be in it, whatever order the locale printed them in. A reused pid would have to have started in the same
+ * second of the same day of the month and year to pass, and only against a lock older than this rule.
+ */
+export function sameStart(now: string, pst: string): boolean {
+  if (now === pst) return true;
+  if (!now || C_LSTART.test(pst)) return false;
+  const left = nums(pst);
+  const want = nums(now);
+  return want.length > 0 && want.every((n) => {
+    const i = left.indexOf(n);
+    if (i < 0) return false;
+    left.splice(i, 1);
+    return true;
+  });
 }
 
 /** Is `pid` a live process (EPERM = alive, just not ours), and, when `pst` is given, the one that started then? The one liveness check of the CLI. */
@@ -30,7 +62,7 @@ export const alive = (pid: number, pst?: string) => {
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "EPERM") return false;
   }
-  return !pst || startOf(pid) === pst;
+  return !pst || sameStart(startOf(pid), pst);
 };
 
 export const newRec = (withStart = true): LockRec => ({

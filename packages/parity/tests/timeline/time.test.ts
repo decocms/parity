@@ -111,6 +111,50 @@ describe("halt-* events", () => {
   });
 });
 
+// A run-loop step writes its start and its end and nothing between: the plan's capture ran 30 minutes and the panel
+// said "30 min parada" over it. The step is work; a named stop inside it, or a silence after a step that never ended,
+// is still a stop.
+describe("a run-loop step between its start and its end", () => {
+  const id = "run-1";
+  it("is work, not a silence, on both attempts of a step that failed and ran again", () => {
+    const t = computeTime([
+      e(0, "run-loop-start", { id }),
+      e(1, "run-step-start", { id, step: "plan", attempt: 1 }),
+      e(1, "plan-start", {}),
+      e(31, "plan-end", { status: "failed", reason: "it took too long" }),
+      e(31, "run-step-start", { id, step: "plan", attempt: 2 }),
+      e(31, "plan-start", {}),
+      e(70, "plan-end", { status: "planned" }),
+    ]);
+    if (t.noData) throw new Error("data");
+    expect(t.wallMs).toBe(70 * 60_000);
+    expect(t.haltMs.totalMs).toBe(0);
+    expect(t.activeMs).toBe(70 * 60_000);
+  });
+  it("still counts a usage limit inside the step as a stop", () => {
+    const t = computeTime([
+      e(0, "run-loop-start", { id }),
+      e(1, "run-step-start", { id, step: "golden", attempt: 1 }),
+      e(10, "halt-start", { haltId: "h1", reason: "usage-limit" }),
+      e(50, "halt-end", { haltId: "h1", reason: "usage-limit", durationMs: 40 * 60_000 }),
+      e(60, "golden-end", { status: "recorded" }),
+    ]);
+    if (t.noData) throw new Error("data");
+    expect(t.haltMs.byReason["usage-limit"]).toBe(40 * 60_000);
+    expect(t.activeMs).toBe(20 * 60_000);
+  });
+  it("does not cover the silence after a step the dead loop never ended", () => {
+    const t = computeTime([
+      e(0, "run-loop-start", { id }),
+      e(1, "run-step-start", { id, step: "plan", attempt: 1 }),
+      e(5, "run-loop-start", { id: "run-2" }), // the hub went down; a new loop, then nothing for 2h
+      e(125, "note", {}),
+    ]);
+    if (t.noData) throw new Error("data");
+    expect(t.haltMs.byReason.unknown).toBe(120 * 60_000);
+  });
+});
+
 describe("no data is never a pass", () => {
   it("empty log and a single instant say so", () => {
     expect(computeTime([])).toMatchObject({ noData: true });

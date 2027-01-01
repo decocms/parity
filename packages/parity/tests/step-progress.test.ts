@@ -4,7 +4,12 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SETUP_STEPS, setupSteps } from "../../cockpit/src/lib/home.ts";
 import type { HubEvent } from "../../cockpit/src/lib/hub.ts";
-import { type StepsProgress, stepLine } from "../../cockpit/src/lib/step-line.ts";
+import {
+  type StepsProgress,
+  stepLeft,
+  stepLine,
+  stepRetry,
+} from "../../cockpit/src/lib/step-line.ts";
 import { parityProcess } from "../src/hub/page-loop.ts";
 import { crawlInventory } from "../src/migrate/inventory-crawl.ts";
 import { startHub } from "../src/server/hub.ts";
@@ -47,6 +52,23 @@ describe("the progress file", () => {
     w.clear();
     vi.advanceTimersByTime(5_000);
     expect(existsSync(file)).toBe(false);
+  });
+
+  it("says where the current count began, and begins again on a new count", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "Date"] });
+    const file = progressTo(progressFile(tmp.path, "golden"), 0);
+    file.say({ what: "flow", label: "home" });
+    expect(read(file.file).since).toBeUndefined();
+    vi.advanceTimersByTime(5 * 60_000); // the flows: minutes that are not the pages' pace
+    file.say({ what: "capture", done: 0, total: 40 });
+    const began = read(file.file).since;
+    vi.advanceTimersByTime(60_000);
+    file.say({ what: "capture", done: 4, total: 40 });
+    expect(read(file.file)).toMatchObject({ done: 4, since: began, from: 0 });
+    vi.advanceTimersByTime(60_000);
+    file.say({ what: "capture", done: 0, total: 12 }); // the next pass
+    expect(read(file.file)).toMatchObject({ from: 0 });
+    expect(read(file.file).since).not.toBe(began);
   });
 
   it("does nothing outside a step, and never throws where it cannot write", async () => {
@@ -245,6 +267,75 @@ describe("a setup step's second line", () => {
     expect(lines([end("inventory-end", { status: "partial", ...inv })]).inventory).toContain(
       "leitura parcial",
     );
+  });
+
+  it("running: an estimate from its own pace, and none before there is enough to judge", () => {
+    const now = Date.parse(ts(10));
+    const count = (done: number, sinceMin: number, atMin = 10) => ({
+      golden: {
+        what: "capture" as const,
+        done,
+        total: 40,
+        since: ts(sinceMin),
+        from: 0,
+        at: ts(atMin),
+      },
+    });
+    const left = (p: StepsProgress, at = now) => {
+      const s = setupSteps([start("golden")], true).find((x) => x.id === "golden");
+      if (!s) throw new Error("golden is a setup step");
+      return stepLeft(s, p, at);
+    };
+    // 10 pages in 5 minutes: 30 left at 2 a minute.
+    expect(left(count(10, 5))).toBe("faltam cerca de 15 min");
+    // Two pages, or ten in seconds: not enough to judge.
+    expect(left(count(2, 5))).toBeNull();
+    expect(left(count(10, 9.99))).toBeNull();
+    // Written with no count start (an older hub): no estimate, never a guess.
+    expect(left({ golden: { what: "capture", done: 10, total: 40, at: ts(10) } })).toBeNull();
+    // Behind its own pace since the last write: no estimate rather than "0 min".
+    expect(left(count(10, 5), now + 60 * 60_000)).toBeNull();
+    // A step that is not running, or a file an earlier try left: nothing.
+    const done = setupSteps(
+      [start("golden"), { ts: ts(11), type: "golden-end", status: "recorded" }],
+      true,
+    )[4];
+    expect(done?.state).toBe("done");
+    expect(stepLeft(done as never, count(10, 5), now)).toBeNull();
+    expect(left(count(10, -10, -1))).toBeNull();
+  });
+
+  it("a step that failed and ran again says so, with why and the time of both tries", () => {
+    const ev: HubEvent[] = [
+      { ...start("plan", 0), attempt: 1 },
+      {
+        ts: ts(30),
+        type: "plan-end",
+        status: "failed",
+        reason: "parity capture did not run to an end: it took too long",
+      },
+      { ...start("plan", 30), attempt: 2 },
+      { ts: ts(38), type: "plan-end", status: "planned", pages: { inScope: 42 } },
+    ];
+    const plan = setupSteps(ev, true).find((x) => x.id === "plan");
+    expect(plan?.state).toBe("done");
+    expect(stepRetry(plan as never, ev)).toBe(
+      "2ª tentativa; a 1ª parou após 30 min porque passou do tempo · 38 min no total",
+    );
+    // Still running its second try: the total runs to now.
+    const running = ev.slice(0, 3);
+    const r = setupSteps(running, true).find((x) => x.id === "plan");
+    expect(stepRetry(r as never, running, Date.parse(ts(40)))).toBe(
+      "2ª tentativa; a 1ª parou após 30 min porque passou do tempo · 40 min no total",
+    );
+    // A first try, and a step that writes its own start beside the loop's, are one try: nothing to say.
+    const inv: HubEvent[] = [
+      start("inventory"),
+      { ts: ts(0), type: "inventory-start" },
+      { ts: ts(2), type: "inventory-end", status: "complete" },
+    ];
+    expect(stepRetry(setupSteps(inv, true)[0] as never, inv)).toBeNull();
+    expect(stepRetry(plan as never, ev.slice(0, 2))).toBeNull();
   });
 
   it("an end with no numbers says nothing, never zero", () => {

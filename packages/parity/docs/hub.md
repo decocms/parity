@@ -55,13 +55,18 @@ One server, two faces:
     (`/api/hub`, `/api/loop/run`, `/api/contract`, the questions, the event log). *Não iniciada*: "Tudo pronto
     para começar", the contract in two or three sentences and **Começar**, the form's one click (confirm the
     contract when it is not, then start the run loop: the same two calls, with their checks); an open contract
-    item keeps it off and names the item in words. *Preparando*: the setup steps as a live list with their state
+    item keeps it off and names the item in words. *Preparando*: first whether it needs the person, what runs now and
+    what comes next ("Nada precisa de você agora. Agora: gravação da loja atual." / "Depois: template, …; então
+    começa a migração das páginas."), then the setup steps as a live list with their state
     and time (inventory, reading the store, repository, template, project rules, publishing, install and build),
     side by side as they run, from the steps' start and end events (`run-step-start {id, step, attempt}`, which
     the run loop now writes before every step, and each step's own `*-start` / `*-end`). Each row has a second
     line. Running: what the step does now, with a count only when the total is known ("página 3 de 24 ·
-    /smartphones", "rodando · pnpm install"), never a percentage or an estimate. Done: what its end event says it
-    found ("733 rotas, 42 modelos de página, 140 seções"). A step that says nothing shows its state alone; see
+    /smartphones", "rodando · pnpm install"), never a percentage; under it, once at least 3 items and a minute were
+    counted, the time left at the count's own pace ("faltam cerca de 12 min"), none when it fell behind that pace.
+    Done: what its end event says it found ("733 rotas, 42 modelos de página, 140 seções"). A step that ran more than
+    once says so, whatever its state: "2ª tentativa; a 1ª parou após 30 min porque passou do tempo · 38 min no
+    total" (the time beside the step is this try's). A step that says nothing shows its state alone; see
     "What a setup step does now" below. *Rodando*: the page and
     card now, the agents and the page loops' workers with how long; "nada precisa de você" is said here only,
     for a run that runs with no open question. *Esperando você*: the first open question in plain words with its
@@ -78,7 +83,9 @@ One server, two faces:
     ready, the score of record and the estimate, and a table of page kinds: routes, % migrated, parity score
     (the lowest of its templates), next step. No inventory and no plan: not drawn. A kind whose score leaves a
     section out because its app was left out says so under its name ("a nota não cobre: …"). Below the table,
-    **Apps da loja**: each app, whose it is (da VTEX, de terceiro, da própria loja), where it shows, its decision
+    **Apps da loja**: first one line per group (own, platform, third parties: how many and what the hub suggests),
+    then, in sight, the apps nobody decided, a person decided or that differ from their group's suggestion; the
+    rest behind a closed "Ver os N apps". Each row: whose it is (da VTEX, de terceiro, da própria loja), where it shows, its decision
     and who made it ("sugestão do hub" apart from "decidido por você"), and why in plain words. A block tree
     not read reads "Os apps não foram lidos", never an empty list. In the loopback cockpit (`writes`) and,
     on the hub, for its admin, each row has **Mudar**: `POST /api/inventory/app {app, decision, reason}` (on the
@@ -97,7 +104,8 @@ One server, two faces:
   inventory is the **Components** lens. On a phone the board is one lane per screen, swiped with
   scroll-snap. Motion is CSS only and off under `prefers-reduced-motion`.
 - **What a setup step does now** (`GET /api/step-progress`, `src/step-progress.ts`): `{<step>: {what, label?, done?,
-  total?, at}}`, read every 3 s while a step runs on the open first screen. The inventory, the plan's capture, the
+  total?, at, since?, from?}}` (`since`/`from`: when the current count began and its `done` then, the pace the
+  estimate reads), read every 3 s while a step runs on the open first screen. The inventory, the plan's capture, the
   recording of production, the repository and template steps (their `git` / `gh`) and the build's commands write
   `.parity/step-progress/<step>.json`, overwritten at most once a second and removed when the step ends: a snapshot,
   so the event log does not grow with it. A `parity` command the hub starts for a step finds the file in

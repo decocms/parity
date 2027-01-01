@@ -1,9 +1,13 @@
 import { existsSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-// @ts-expect-error plain .mjs, no types
-import { claimLock as hookClaimLock } from "../../../../hooks/lib/queue-ops.mjs";
-import { claimLock, newRec, releaseLock, startOf, withWriteLock } from "../../src/hub/dir-lock.ts";
+import {
+  claimLock as hookClaimLock,
+  sameStart as hookSameStart,
+  startOf as hookStartOf,
+  // @ts-expect-error plain .mjs, no types
+} from "../../../../hooks/lib/queue-ops.mjs";
+import { claimLock, newRec, releaseLock, sameStart, startOf, withWriteLock } from "../../src/hub/dir-lock.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 describe("claimLock", () => {
@@ -65,6 +69,49 @@ describe("claimLock", () => {
   });
   it("can read this process's start time (the pid-reuse witness)", () => {
     expect(startOf(process.pid)).not.toBe("");
+  });
+});
+
+// A hub started with another LANG read a live run's lock as another process: `ps -o lstart=` names the day and month
+// in the caller's locale, so the run was "dead" and the hub offered to start it again.
+describe("process start time across locales", () => {
+  const C = "Fri Jan  1 01:51:21 2027";
+  it.each([
+    ["cli", sameStart, startOf],
+    ["hook", hookSameStart, hookStartOf],
+  ] as const)("%s: ps runs in the C locale whatever LANG the caller has", (_n, _same, start) => {
+    const t = makeTmpDir();
+    // A fake ps that prints the locale it ran under, first on PATH.
+    writeFileSync(join(t.path, "ps"), '#!/bin/sh\necho "LC_ALL=$LC_ALL"\n', { mode: 0o755 });
+    const saved = { PATH: process.env.PATH, LC_ALL: process.env.LC_ALL };
+    process.env.PATH = `${t.path}:${saved.PATH}`;
+    process.env.LC_ALL = "pt_BR.UTF-8";
+    try {
+      expect(start(process.pid)).toBe("LC_ALL=C");
+    } finally {
+      process.env.PATH = saved.PATH;
+      if (saved.LC_ALL === undefined) delete process.env.LC_ALL;
+      else process.env.LC_ALL = saved.LC_ALL;
+      t.cleanup();
+    }
+  });
+  it.each([
+    ["cli", sameStart],
+    ["hook", hookSameStart],
+  ] as const)("%s: a lock written in another locale before the fix is still the same live process", (_n, same) => {
+    expect(same(C, C)).toBe(true);
+    expect(same(C, "sex jan  1 01:51:21 2027")).toBe(true); // Linux pt_BR
+    expect(same(C, "Sex  1 Jan 01:51:21 2027")).toBe(true); // macOS %c, another order
+  });
+  it.each([
+    ["cli", sameStart],
+    ["hook", hookSameStart],
+  ] as const)("%s: a reused pid is still told apart, in either format", (_n, same) => {
+    expect(same(C, "Fri Jan  1 01:51:22 2027")).toBe(false); // C lock: exact
+    expect(same(C, "Thu Dec 31 01:51:21 2026")).toBe(false);
+    expect(same(C, "sex jan  1 01:51:22 2027")).toBe(false); // legacy lock: one second apart
+    expect(same(C, "qui dez 31 01:51:21 2026")).toBe(false);
+    expect(same("", "sex jan  1 01:51:21 2027")).toBe(false); // ps could not say: not a match
   });
 });
 
