@@ -120,6 +120,14 @@ const ROLE: Record<string, string> = {
   newsletter: "Newsletter",
   "cookie-consent": "Aviso de cookies",
   "whatsapp-button": "Botão do WhatsApp",
+  // What only shows when opened, a component of its own (`open-states-plan.ts` names it `<kind>-open`).
+  "menu-open": "Menu lateral aberto",
+  "minicart-open": "Carrinho aberto",
+  "megamenu-open": "Menu suspenso aberto",
+  "filters-open": "Filtros abertos",
+  "search-open": "Busca aberta",
+  "size-guide-open": "Tabela de medidas aberta",
+  "modal-open": "Janela aberta",
 };
 
 export function roleWords(role: string | undefined, name: string): string {

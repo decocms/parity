@@ -93,7 +93,14 @@ export function measureComponents(rows: ProgressRow[]): ComponentMeasure {
   let notSeen = 0;
   let doneUnmeasured = 0;
   let inconclusive = 0;
+  let gone = 0;
   for (const r of rows) {
+    // Found to be no component of the store: neither work done nor work left. Six wrong guesses a redo dropped read
+    // as "7% done" before one component was finished.
+    if (r.status === "vanished") {
+      gone++;
+      continue;
+    }
     const s = segmentOf(r);
     // A row nobody located and nobody ruled on is out of the headline; a ruled-on one stays in.
     if (!r.inUse && (s === "notStarted" || s === "unmeasured")) {
@@ -107,7 +114,7 @@ export function measureComponents(rows: ProgressRow[]): ComponentMeasure {
   }
   const pct = (n: number) => (inUse ? Math.round((n / inUse) * 100) : null);
   return {
-    total: rows.length,
+    total: rows.length - gone,
     inUse,
     notSeen,
     segments,

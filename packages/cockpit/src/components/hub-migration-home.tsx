@@ -831,7 +831,7 @@ function DetailsBody({
       )}
       {!lean && comps.length > 0 && (
         <Section title={S.section.compOverTime}>
-          <ComponentsChart series={series} total={comps.length} measure={measure} />
+          <ComponentsChart series={series} total={measure.total} measure={measure} />
         </Section>
       )}
       {(hub.summaries.length > 0 || hub.optimizeStop) && (
