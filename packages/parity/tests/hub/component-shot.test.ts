@@ -71,6 +71,49 @@ describe("the picture at the end of a task", () => {
     expect(logged).toHaveLength(4);
   });
 
+  it("photographs what only shows after a click OPEN on both sides, and says when the new site's did not", async () => {
+    const png = PNG.sync.write(new PNG({ width: 4, height: 4 }));
+    mkdirSync(join(t.path, "golden", "open-states"), { recursive: true });
+    writeFileSync(join(t.path, "golden", "context.json"), "{}");
+    for (const vp of ["mobile", "desktop"])
+      writeFileSync(join(t.path, "golden", "open-states", `menu-menu.${vp}.png`), png);
+    writeFileSync(
+      join(t.path, "migration-plan.json"),
+      JSON.stringify({
+        url: "https://example.com",
+        pages: [],
+        components: [
+          { name: "AcmeHeader", status: "pending", opens: [{ id: "menu-menu", as: "row" }] },
+          { name: "AcmeFooter", status: "pending", opens: [{ id: "menu-menu", as: "part" }] },
+        ],
+      }),
+    );
+    const asked: string[] = [];
+    const shootOpen: ShotDeps["shootOpen"] = async (o) => {
+      asked.push(`${o.id} ${o.viewport}`);
+      return o.viewport === "mobile"
+        ? { jpeg: tiny(), target: "component" }
+        : { why: "did-not-open", detail: "no trigger" };
+    };
+    const out = await recordComponentShots(t.path, task(), deps({ shootOpen }));
+    expect(asked).toEqual(["menu-menu mobile", "menu-menu desktop"]);
+    expect(by(out, "prod")).toHaveLength(2);
+    for (const e of by(out, "prod"))
+      expect(e).toMatchObject({ open: true, from: "recording", file: expect.any(String) });
+    expect(by(out, "cand")).toMatchObject([
+      { open: true, target: "component" },
+      { open: true, why: "did-not-open" },
+    ]);
+    // A row something else opens FROM is its own picture, closed.
+    const part = await recordComponentShots(
+      t.path,
+      task({ component: "AcmeFooter" }),
+      deps({ shootOpen }),
+    );
+    expect(asked).toHaveLength(2);
+    expect(by(part, "cand").every((e) => e.target === "component" && !e.open)).toBe(true);
+  });
+
   it("keeps every attempt: a second one never overwrites the first", async () => {
     const a = await recordComponentShots(t.path, task(), deps());
     const b = await recordComponentShots(t.path, task({ id: "d-2", attempt: 2 }), deps());

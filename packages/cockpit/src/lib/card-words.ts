@@ -18,6 +18,8 @@ export const W = {
   viewport: "Tamanho da tela",
   fromRecording: "da gravação da loja atual",
   fromCapture: "da captura da descoberta (ainda não há gravação)",
+  open: "aberto",
+  untested: "O agente entregou sem testar no navegador. Confira o componente antes de confiar nele.",
   wholePage: "a página inteira: o componente não foi achado nela",
   taken: (when: string, who: string, attempt: number | undefined, sha: string | undefined) =>
     `Fotografado há ${when} · ${who}${attempt ? ` · ${attempt}ª tentativa` : ""}${sha ? ` · commit ${sha.slice(0, 7)}` : ""}`,
@@ -55,6 +57,7 @@ const WHY: Record<string, string> = {
   "no-recording": "A loja atual ainda não foi gravada.",
   "not-in-recording": "A gravação da loja atual não tem este componente nesta página.",
   "no-selector": "O plano não diz onde o componente fica na loja atual.",
+  "did-not-open": "No site novo isto não abriu com o mesmo clique da loja atual.",
   error: "A foto falhou por um erro do hub.",
 };
 export const whyWords = (why: string | undefined) => (why && WHY[why]) || "Não houve foto.";
@@ -78,6 +81,10 @@ export function attemptsOf(shots: Shot[]): Attempt[] {
   }
   return [...by.values()].sort((a, b) => a.ts.localeCompare(b.ts));
 }
+
+/** Why the newest hand-over was not tested by its author, or null. A later one that was measured clears it. */
+export const untestedOf = (timeline: Row[]): string | null =>
+  timeline.filter((t) => t.type === "self-check" || (t.type === "port-end" && t.step === "port" && t.outcome === "ok")).at(-1)?.untested ?? null;
 
 const agentWord = (a: string | undefined) => {
   const k = (a ?? "").split(":").pop() ?? "";
@@ -110,7 +117,7 @@ export function historyLine(t: Row, name: (agent: string) => string = agentWord)
           ? "O hub começou a juntar o componente ao lote"
           : `O hub começou: ${t.step ?? "um passo"}`;
     case "port-end":
-      if (t.step === "port") return ok ? "O porter entregou o componente" : `O porte não foi aceito${why(t.reason)}`;
+      if (t.step === "port") return ok ? `O porter entregou o componente${t.untested ? ", sem testar no navegador" : ""}` : `O porte não foi aceito${why(t.reason)}`;
       if (t.step === "land") return ok ? "O componente entrou no lote do PR" : `O componente não entrou no lote${why(t.reason)}`;
       return `${cap(t.step ?? "passo")} terminou${ok ? "" : why(t.reason)}`;
     case "lessons-given":
