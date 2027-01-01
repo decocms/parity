@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **"Ferramentas dos agentes" opens on what the agents actually ran.** Each line of the panel (a parity command, a
+  kind of hand work, a source of the text they read) opens on its newest calls: which agent, on which component, when,
+  the first lines of the command (secrets redacted), and a link to that call in Sessões. Hand work is now named by what
+  the script did: reading production (HTML, CSS, JS, images), measuring, or a script whose code was not read; writing
+  the target's own file with `cat > src/…` is no longer counted as a hand-made script, and a `--help` read is not a use
+  of the command. "Tarefa" replaces "despacho", and the count of commands nobody called is shown only once enough runs
+  back it. `parity tools` and its `--json` still print no command text. The pane that opens a call in Sessões is
+  titled "O passo deste link", true from Aprovações and from this panel.
+
 * **A porter starts with the facts it used to rebuild by hand.** Two porters of one store spent about half of their
   turns on throwaway scripts that rebuilt the same things. The hub now makes them by code before the porter starts and
   names them in its brief under "Read these first": the component's markup at mobile AND desktop as a readable tree,

@@ -623,12 +623,17 @@ const sampleOf = (c: Call): CallSample => ({
   ...(c.outcome === "failed" ? { failed: true as const } : {}),
 });
 
-/** The newest `SAMPLES` of `cs`. */
-const newest = (cs: Call[]) =>
-  [...cs]
-    .sort((a, b) => b.tsMs - a.tsMs)
-    .slice(0, SAMPLES)
-    .map(sampleOf);
+/**
+ * The newest `SAMPLES` of `cs`, each task's newest first: six calls of the last porter would hide that the other
+ * porters did the same.
+ */
+function newest(cs: Call[]): CallSample[] {
+  const sorted = [...cs].sort((a, b) => b.tsMs - a.tsMs);
+  const seen = new Set<string>();
+  const first = sorted.filter((c) => !seen.has(c.d.id) && seen.add(c.d.id));
+  const rest = sorted.filter((c) => !first.includes(c));
+  return [...first, ...rest].slice(0, SAMPLES).map(sampleOf);
+}
 
 function workRows(calls: Call[], keep: boolean): ToolUsageReport["work"] {
   return HAND_WORK.flatMap((purpose) => {

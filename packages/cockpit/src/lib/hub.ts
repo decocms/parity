@@ -445,16 +445,20 @@ export type TimeReport =
     };
 export const loadTime = () => get<TimeReport>("/api/time");
 
-/** `GET /api/tools` (src/timeline/tool-usage.ts): names and counts only. Only the fields the panel reads. */
+/** One call behind a line of the tools panel (`CallSample` in src/timeline/tool-usage.ts): opens in Sessões. */
+export interface ToolSample { task: string; agent: string; subject?: string; at: string; text: string; call?: string; failed?: true }
+/** `GET /api/tools` (src/timeline/tool-usage.ts): counts, and the newest calls behind each line. Only the fields the panel reads. */
 export type ToolsReport =
   | { noData: true; reason: string }
   | {
       noData: false;
       dispatches: { total: number; read: number };
       shell: { calls: number };
-      commands: Array<{ command: string; calls: number; failed: number; refused: Record<string, number>; byRole: Record<string, number>; hub: { steps: number } }>;
+      commands: Array<{ command: string; calls: number; failed: number; refused: Record<string, number>; byRole: Record<string, number>; hub: { steps: number }; samples?: ToolSample[] }>;
       hand: Array<{ kind: string; calls: number; dispatches: number; answeredBy?: string }>;
-      output: { totalChars: number; bySource: Array<{ source: string; chars: number; share: number }> };
+      /** Absent from a hub older than the split by what a call did. */
+      work?: Array<{ purpose: string; calls: number; dispatches: number; byRole: Record<string, number>; samples?: ToolSample[] }>;
+      output: { totalChars: number; bySource: Array<{ source: string; chars: number; calls?: number; share: number; samples?: ToolSample[] }> };
       skipped: Array<{ command: string; expected: number; used: number; notUsed: Record<string, number> }>;
       neverSeen: Array<{ command: string; verdict: "never-seen" | "not-enough-runs" | "phases-never-ran"; over: { dispatches: number; migrations: number; phases: number } }>;
       candidates: { joins: unknown[]; failing: unknown[]; scriptAfter: unknown[]; largeOutput: unknown[] };

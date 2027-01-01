@@ -368,6 +368,22 @@ describe("parity tools", () => {
     const probe = row(r, "probe");
     expect(probe?.samples).toHaveLength(1);
     expect(probe?.samples?.[0]?.text).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz");
+    // Six calls of one task do not hide another task that did the same.
+    const m2 = migration(join(tmp.path, "b", ".parity"));
+    for (const id of ["d-a", "d-b"]) {
+      const d = m2.dispatch(id, "porter", { phase: "porting" });
+      for (let k = 0; k < (id === "d-a" ? 1 : 8); k++) d.bash(`parity probe --json --page /p${k}`);
+      d.done();
+    }
+    const both = toolUsage([{ dir: join(tmp.path, "b", ".parity") }], {
+      registry: REGISTRY,
+      kit: root,
+      samples: true,
+    });
+    if (both.noData) throw new Error(both.reason);
+    expect(new Set(row(both, "probe")?.samples?.map((x) => x.task))).toEqual(
+      new Set(["d-a", "d-b"]),
+    );
     // Off (the CLI's report), no sample at all.
     const cli = report();
     expect(cli.work[0]?.samples).toBeUndefined();
