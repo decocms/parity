@@ -368,8 +368,9 @@ export function homeState(i: HomeInput): HomeState {
       return {
         kind: "setting-up",
         tone: "ok",
-        chip: "preparando",
-        title: `${n} está sendo preparada.`,
+        // Agents write the store's components under the setup's last steps: "preparing" hid an hour of paid work.
+        chip: phase === "porting" ? "escrevendo componentes" : "preparando",
+        title: phase === "porting" ? `${n}: os componentes da loja nova estão sendo escritos.` : `${n} está sendo preparada.`,
         lines: i.events
           ? [
               ...plugin,

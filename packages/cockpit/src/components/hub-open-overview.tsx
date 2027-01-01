@@ -281,8 +281,8 @@ function OpenHistory({ hub, library, events }: { hub: HubOverview; library: LibC
         </Section>
       )}
       {moved && (
-        <Section title={S.section.compOverTime} right={S.total(comps.length)}>
-          <ComponentsChart series={series} total={comps.length} measure={measure} />
+        <Section title={S.section.compOverTime} right={S.total(measure.total)}>
+          <ComponentsChart series={series} total={measure.total} measure={measure} />
         </Section>
       )}
     </>

@@ -43,12 +43,12 @@ describe("progress — one computation, honest denominator", () => {
 
   it("headline is over what is in use; the unlocated are counted apart; segments sum", () => {
     const m = measureComponents(planRows(plan as never));
-    expect(m.total).toBe(components.length);
+    expect(m.total).toBe(components.length - 1); // all but `Old`: vanished is no component of the store
     // floor: the fixture must exercise every branch, or the sums below prove nothing.
     expect(m.notSeen).toBeGreaterThanOrEqual(30);
     expect(m.inUse + m.notSeen).toBe(m.total);
     expect(Object.values(m.segments).reduce((a, b) => a + b, 0)).toBe(m.inUse);
-    expect(m.segments).toEqual({ identical: 2, unmeasured: 5, differs: 1, accepted: 1, dismissed: 1, notStarted: 2 });
+    expect(m.segments).toEqual({ identical: 2, unmeasured: 5, differs: 1, accepted: 1, dismissed: 0, notStarted: 2 });
     // Derived liveType is not a sighting; a stated one is; global is always in use.
     expect(m.notSeen).toBe(31); // 30 ghosts + the pending one whose liveType was only derived from a file
   });

@@ -200,6 +200,14 @@ describe("the first screen: one state, one sentence, one action", () => {
     );
     expect(s.kind).toBe("setting-up");
     expect(s.title).toBe("Acme está sendo preparada.");
+    const porting = homeState(
+      input({
+        hub: hub({ phase: "porting", setupDone: false }),
+        run: run("running", { since: at(10) }),
+        events,
+      }),
+    );
+    expect(porting.chip).toBe("escrevendo componentes");
     // Does it need me, what now, what next: before the list, in the person's words.
     expect(s.lines).toEqual([
       "Nada precisa de você agora. Agora: inventário da loja, template.",

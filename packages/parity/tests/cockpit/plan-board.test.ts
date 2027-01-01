@@ -256,6 +256,7 @@ describe("the sentence over the board", () => {
 
   it("tells a second header from the store's own", () => {
     expect(roleWords("header", "header")).toBe("Cabeçalho");
+    expect(roleWords("menu-open", "menu-open")).toBe("Menu lateral aberto");
     expect(roleWords("header", "header-2")).toBe("Cabeçalho 2");
   });
 
