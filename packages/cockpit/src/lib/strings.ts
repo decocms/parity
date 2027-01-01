@@ -58,6 +58,7 @@ export const S = {
     chatStale: "A última atualização falhou; mostrando a conversa lida antes.",
     chatReason: {
       "no-dispatch": "O orquestrador ainda não despachou nenhum agente, e é o despacho que diz qual é o arquivo da sessão dele.",
+      joined: "Este agente roda em outro computador. A conversa chega aqui quando ele terminar.",
       "no-transcript": "O hook não registrou a transcrição desta sessão.",
       starting: "O agente acabou de começar; a conversa aparece quando a transcrição dele for criada.",
       ambiguous: "Há mais de um agente começando ao mesmo tempo; a conversa aparece quando o hook disser qual é este.",

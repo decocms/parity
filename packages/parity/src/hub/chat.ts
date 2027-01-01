@@ -158,7 +158,11 @@ export function chatPath(
       : { path: null, reason: "no-dispatch" };
   }
   const run = pairRuns(events).runs.find((r) => r.key === key);
-  if (!run) return { path: null, reason: "unknown" };
+  if (!run)
+    return {
+      path: null,
+      reason: events.some((e) => e.type === "worker-task-start" && e.id === key) ? "joined" : "unknown",
+    };
   const stop = [...events]
     .reverse()
     .find(

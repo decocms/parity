@@ -500,7 +500,29 @@ export function lostCause(events: MigrationEvent[], r: { id?: string; startMs: n
   return closed ? { ...found.cause, resumedAt: closed.ts } : found.cause;
 }
 
-export function runningAgents(events: MigrationEvent[], now = Date.now()) {
+/**
+ * The log as the screens read it: an agent on a joined computer writes its own events there, and they come back with its
+ * result, so until then the hub only knows it handed the task over (`worker-task-start`). That line stands in for the
+ * `agent-start`, and the task's end for a stop nobody wrote (that computer was lost). Readers that decide what runs next
+ * count their own records, never this.
+ */
+export function withJoined(events: MigrationEvent[]): MigrationEvent[] {
+  const handed = events.filter((e) => e.type === "worker-task-start" && typeof e.agent === "string");
+  if (!handed.length) return events;
+  const known = new Set(events.flatMap((e) => (e.type === "agent-start" ? [e.id] : [])));
+  // A task handed over twice (its computer was lost) is one agent, from the last time.
+  const last = new Map(handed.map((e) => [e.id, e]));
+  return events.flatMap((e) => {
+    if (known.has(e.id) || !last.has(e.id)) return [e];
+    if (e === last.get(e.id)) return [{ ...e, type: "agent-start" }];
+    if (e.type === "worker-task" && events.indexOf(e) > events.indexOf(last.get(e.id) as MigrationEvent))
+      return [{ ...e, type: "agent-stop", ok: e.status === "done" }];
+    return [e];
+  });
+}
+
+export function runningAgents(log: MigrationEvent[], now = Date.now()) {
+  const events = withJoined(log);
   const open = pairRuns(events).runs.filter((r) => r.stopMs === undefined);
   const live = liveRule(events, now);
   const shape = (r: (typeof open)[number]) => ({

@@ -64,6 +64,34 @@ describe("sessionsView", () => {
     expect(v.running).toBe(2);
   });
 
+  it("an agent on a joined computer is listed while it works, and ends with its own events or with the task", () => {
+    const handed = ev(6, "worker-task-start", {
+      ...{ id: "d-1", worker: "joined-1", workerKind: "joined", name: "Laptop" },
+      ...{ agent: "parity:porter", component: "Hero" },
+    });
+    const of = (...rest: MigrationEvent[]) => {
+      const v = sessionsView([ev(9, "phase-change", { phase: "porting" }), handed, ...rest], NOW);
+      const all = v.groups.flatMap((g) => g.entries).filter((e) => e.key === "d-1");
+      expect(all).toHaveLength(1);
+      return { ...all[0], running: v.running };
+    };
+    expect(of()).toMatchObject({
+      ...{ state: "running", running: 1, role: "porter", component: "Hero", machine: "Laptop" },
+    });
+    // Its own record came back with the result: that one counts, with its own start.
+    const own = { agent: "parity:porter", id: "d-1", task: "target: Hero" };
+    expect(
+      of(ev(5, "agent-start", own), ev(1, "agent-stop", { ...own, ok: true }), ev(1, "worker-task", { id: "d-1", status: "done" })),
+    ).toMatchObject({ state: "finished", ok: true, task: "target: Hero", machine: "Laptop" });
+    // Its computer was lost: no record, and it is not running.
+    expect(of(ev(1, "worker-task", { id: "d-1", status: "lost" }))).toMatchObject({
+      ...{ state: "finished", ok: false, running: 0 },
+    });
+    // A command handed over is no agent.
+    const command = sessionsView([ev(6, "worker-task-start", { id: "b-1", worker: "joined-1" })], NOW);
+    expect(command.running).toBe(0);
+  });
+
   it("an unmatched start from a dead session is lost, not running", () => {
     const v = sessionsView(
       [
