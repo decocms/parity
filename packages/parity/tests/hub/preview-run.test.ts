@@ -65,6 +65,16 @@ describe("whether the hub serves a run's previews, and how", () => {
         ["bun", "run", "build"],
         ["node_modules/.bin/next", "start", "--port", "4100", "--hostname", "127.0.0.1"],
       ]);
+      // The deco Next template's own scripts: its build generates the content before `next build` runs.
+      write({ build: "yarn generate && next build --webpack", start: "next start" });
+      expect(
+        recipeOf(state({ target: { platform: "faststore-deco-file" } }), t.path),
+      ).toMatchObject({ build: ["bun", "run", "build"] });
+      // A build that only names it is not one.
+      write({ build: "node scripts/next-build.js", start: "next start" });
+      expect(
+        recipeOf(state({ target: { platform: "faststore-deco-file" } }), t.path),
+      ).toMatchObject({ reason: expect.stringMatching(/build script/) });
       // A start script it does not recognise is a reason, never a dev server.
       write({ build: "next build", start: "node server.js", dev: "next dev" });
       expect(
