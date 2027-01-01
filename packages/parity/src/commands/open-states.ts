@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
 import { goldenPages } from "../migrate/golden.ts";
+import { applyOpenStates } from "../migrate/open-states-plan.ts";
 import {
   type OpenStatesRecord,
   openStatesSummary,
@@ -67,7 +68,18 @@ export async function openStatesRecordCommand(o: OpenStatesRecordOptions): Promi
     log: o.json ? undefined : (l) => console.error(chalk.dim(l)),
   });
   const sum = openStatesSummary(record);
-  if (o.json) console.log(JSON.stringify({ ...sum, file: join(dir, "open-states.json") }));
+  // Into the plan: each opening on the row it belongs to, and open in that row's capture for the porter.
+  const placed = o.planDir ? applyOpenStates(resolve(o.planDir), dir) : null;
+  if (o.json)
+    console.log(
+      JSON.stringify({
+        ...sum,
+        file: join(dir, "open-states.json"),
+        ...(placed
+          ? { placed: placed.placed, added: placed.added, closedEmpty: placed.closedEmpty }
+          : {}),
+      }),
+    );
   else {
     console.log(
       `${sum.openings} opening(s) found on ${pages.length} page(s) × ${viewports.join(", ")}: ${sum.opened} opened${sum.notOpened ? `, ${sum.notOpened} did not open` : ""}${sum.truncated ? " (a bound cut the rest: not all were recorded)" : ""}`,
@@ -77,6 +89,10 @@ export async function openStatesRecordCommand(o: OpenStatesRecordOptions): Promi
         .map(([vp, v]) => `${vp} ${v?.status === "open" ? `${v.links.length} link(s)` : v?.status}`)
         .join(" · ");
       console.log(`  ${s.kind} "${s.label}" (${s.global ? "global" : s.pages.join(", ")}): ${vs}`);
+    }
+    if (placed) {
+      for (const p of placed.placed) console.log(`  plan: ${p}`);
+      if (placed.added.length) console.log(`  plan: new row(s) ${placed.added.join(", ")}`);
     }
   }
   // Nothing found is not a pass: it is said, and exit 2 lets a caller tell it from "recorded".

@@ -27,6 +27,7 @@ import {
   leftOutAppOf,
 } from "../migrate/app-decisions.ts";
 import { loadInventory } from "../migrate/inventory.ts";
+import { openStatesFact } from "../migrate/open-states-plan.ts";
 import {
   type MigrationPlan,
   type PlanComponent,
@@ -1284,6 +1285,8 @@ export function porterPrompt(
     golden_dir: goldenDir(dir, paths),
     // Where production differs from itself on the page it is measured on (#908).
     production_varies: varies?.fact,
+    // What opens from it (a drawer, a minicart): captured closed it is a shell, so the open capture rides beside it.
+    open_states: openStatesFact(row),
   };
   const before = refusals(s, d.component);
   return [

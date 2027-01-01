@@ -28,6 +28,7 @@ import {
   pageCoverage,
 } from "./declared-plan.ts";
 import { declaredFromRecording } from "./declared-read.ts";
+import { applyOpenStates } from "./open-states-plan.ts";
 import {
   type MigrationPlan,
   type PlanComponent,
@@ -325,6 +326,8 @@ export function redoPlan(
     if (c && !("unavailable" in c))
       out.captures = { written: c.written.length, skipped: c.skipped.length };
   }
+  // The openings recorded open go back on their rows: the redone rows came from the pages as they load.
+  if (out.written) applyOpenStates(dir);
   if (out.written)
     emitEvent(dir, "plan-redone", {
       by: o.by ?? "cli",

@@ -34,6 +34,16 @@ You receive:
   page, the section order and prop keys. Read your component's entry FIRST — it
   is a map of which files to open, so you are not grepping for them.
 - `capture`: the component's entry from the bundle (HTML, computed styles, Tailwind, interactions)
+- `open_states` (when present): what opens from this component was recorded OPEN
+  (`parity open-states record`). The capture's `openStates` holds each opening beside
+  the closed capture: how it opens (`action` on the trigger `label`), its HTML, its
+  picture, its `links` in order with their `level` (2 = inside a submenu of it), its
+  `levels`, and `closes` (Escape, a click outside). A capture at load of a drawer,
+  a minicart or a modal is an empty shell: port the open state too, with the same
+  links in the same order and the same close behaviour, and compare it with
+  `parity open-states compare` (below). `closedEmpty` with no opening means the
+  row only shows after something opens it and nobody recorded what: find it on
+  the live page before porting a shell.
 - `target`: `{name, dir}` — the target repo and tech
 - `cand_url`, `pages`: the candidate to gate against and the page paths this component appears on (for `parity gate`, below)
 - `conventions`: the target repo's rules (CRITICAL — obey these, not parity's)
