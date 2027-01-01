@@ -819,6 +819,25 @@ describe("what an agent is told", () => {
     ]);
   });
 
+  it("what the triager leaves out is said once, over two rounds that both leave it", async () => {
+    landmark();
+    s.agents.triager = [
+      (i) => {
+        const at = /^issues_path: (.*)$/m.exec(i.prompt)?.[1] ?? "";
+        writeFileSync(at, '{ "issues": [] }');
+        return 'PARITY_RESULT: {"count": 0, "deferred": ["/p: the price is missing"]}';
+      },
+    ];
+    const out = await loop();
+    expect(short(out.decisions).filter((d) => d.startsWith("file-findings"))).toHaveLength(2);
+    expect(s.events("findings-left-out")).toMatchObject([
+      {
+        ...{ page: "/", round: 0, count: 1 },
+        items: [{ kind: "deferred", page: "/p", reason: "/p: the price is missing" }],
+      },
+    ]);
+  });
+
   it("the triager is told the target platform the contract recorded, not the deco default", async () => {
     // As the hub's contract writes it (contract.ts): `target.platform`, no `target.name`.
     landmark([A11Y], { target: { repo: "acme/store", branch: "trunk", platform: "faststore-v4" } });

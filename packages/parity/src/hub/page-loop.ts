@@ -64,6 +64,7 @@ import {
   linkPr,
   resultOf,
   saveRoutes,
+  sayLeftOut,
   setGates,
   setRound,
   startStep,
@@ -600,8 +601,10 @@ export async function runPageLoop(
           Date.parse(e.ts) >= since &&
           (!e.file || e.file === issuesFile(dir, d.page, d.round)),
       );
-      if (d.step === "file-findings" && said.outcome === "ok" && filed)
+      if (d.step === "file-findings" && said.outcome === "ok" && filed) {
         addCards(dir, issuesFile(dir, d.page, d.round), d.page, d.round);
+        sayLeftOut(dir, issuesFile(dir, d.page, d.round), d.page, d.round);
+      }
       stopStep(dir, {
         ...step,
         ...said,

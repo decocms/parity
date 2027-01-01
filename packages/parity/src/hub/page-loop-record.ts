@@ -9,7 +9,9 @@ import { proofGate } from "../commands/qa.ts";
 import { agentIssues, applyCardReview, readCardReview } from "../commands/sweep.ts";
 import { emitEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
+import { loadPlan } from "../migrate/plan.ts";
 import { writeStateAtomic } from "../migrate/state-file.ts";
+import { inScope, resolveRoutesScope } from "../scope/routes.ts";
 import { pairRuns } from "../timeline/compute.ts";
 import { readEvents, readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
@@ -246,13 +248,16 @@ export function saveRoutes(issues: string, text = ""): void {
     .filter((l) => l.includes("PARITY_RESULT:"))
     .at(-1);
   try {
-    const { routes } = JSON.parse(line?.replace(/^.*?PARITY_RESULT:\s*/, "") ?? "");
+    const said = JSON.parse(line?.replace(/^.*?PARITY_RESULT:\s*/, "") ?? "");
+    const { routes, deferred, blocked } = said;
     if (routes) writeFileSync(routesFile(issues), JSON.stringify(routes, null, 2));
+    writeFileSync(leftOutFile(issues), JSON.stringify({ deferred, blocked }, null, 2));
   } catch {
     /* no routes to read: the cards then get the full chain, which is the default for missing data */
   }
 }
 const routesFile = (issues: string) => join(dirname(issues), "routes.json");
+const leftOutFile = (issues: string) => join(dirname(issues), "left-out.json");
 
 /**
  * The round is triaged again on a newer measurement: what the older triage left would be filed as this one's, and the
@@ -260,7 +265,72 @@ const routesFile = (issues: string) => join(dirname(issues), "routes.json");
  */
 export function dropTriage(issues: string): void {
   const review = join(dirname(issues), "card-review.json");
-  for (const f of [issues, review, routesFile(issues)]) rmSync(f, { force: true });
+  for (const f of [issues, review, routesFile(issues), leftOutFile(issues)])
+    rmSync(f, { force: true });
+}
+
+interface LeftOut {
+  kind: "deferred" | "blocked";
+  page?: string;
+  reason: string;
+}
+/** What a triage saw and did not draft, from its file and from its reply: agents write it in either, as a line or an object. */
+function leftOut(issues: string): LeftOut[] {
+  const files = [readJson<Json>(issues), readJson<Json>(leftOutFile(issues))];
+  const items = (["deferred", "blocked"] as const).flatMap((kind) =>
+    files
+      .flatMap((f) => f?.[kind] ?? [])
+      .flatMap((x: unknown): LeftOut[] => {
+        const o = x && typeof x === "object" ? (x as Json) : undefined;
+        const text = o
+          ? [o.id, o.summary ?? o.what, o.reason, o.status].filter(Boolean).join(": ")
+          : x;
+        const reason = brief(text || (o ? JSON.stringify(o) : ""), 240);
+        const page = typeof o?.page === "string" ? o.page : /^\/[^\s:,;]*/.exec(reason)?.[0];
+        return reason ? [{ kind, ...(page ? { page: brief(page, 200) } : {}), reason }] : [];
+      }),
+  );
+  return [...new Map(items.map((i) => [leftOutKey(i), i])).values()];
+}
+const leftOutKey = (i: LeftOut) => `${i.kind} ${i.page ?? ""} ${i.reason}`.toLowerCase();
+
+/** Left-out items in one event. The rest are counted, and said by the next filing that still has them. */
+const MAX_LEFT_OUT = 20;
+/** Said once per page: a triage repeats in each round what it does not draft. */
+export function sayLeftOut(dir: string, issues: string, page: string, round: number): void {
+  const said = new Set(
+    readEvents(dir).flatMap((e) =>
+      e.type === "findings-left-out" && e.page === page && Array.isArray(e.items)
+        ? (e.items as LeftOut[]).map(leftOutKey)
+        : [],
+    ),
+  );
+  const items = leftOut(issues).filter((i) => !said.has(leftOutKey(i)));
+  if (!items.length) return;
+  emitEvent(dir, "findings-left-out", {
+    ...{ page, round, count: items.length, items: items.slice(0, MAX_LEFT_OUT) },
+    text: items
+      .slice(0, 3)
+      .map((i) => i.reason)
+      .join("; "),
+  });
+}
+
+/**
+ * A page the triage left to its own loop, which answers 404 and is not in the plan: no loop has it, so nobody would
+ * build it. It becomes a card of the page that links to it. One the migration does not cover is not ours to build.
+ */
+function unplanned(dir: string, issues: string): Array<{ id: string; path: string; why: string }> {
+  const pages = loadPlan(dir)?.pages;
+  const routes = resolveRoutesScope(dir);
+  if (!pages || routes.state === "invalid") return [];
+  const known = new Set(pages.map((p) => normPath(p.path)));
+  return leftOut(issues).flatMap((i) => {
+    if (!i.page?.startsWith("/") || !/\b404\b/.test(i.reason)) return [];
+    const path = normPath(i.page);
+    if (known.has(path) || (routes.state === "valid" && !inScope(path, routes.scope))) return [];
+    return [{ id: `triage:unplanned:${path}`, path, why: i.reason }];
+  });
 }
 
 /** The filed findings as cards of the queue. A finding already there is left alone; one that was done comes back as a new card. */
@@ -283,13 +353,20 @@ export function addCards(
   patchState(dir, ["queue"], (s) => {
     const queue: Json[] = Array.isArray(s.queue) ? s.queue : [];
     const overlay = readJson<Json>(join(dir, "queue-sync.json"))?.cards ?? {};
+    /** The id a finding gets as a card now; null = an open card has it. */
+    const idFor = (finding: string): string | null => {
+      const had = queue.filter(
+        (c) => c?.id === finding || String(c?.id).startsWith(`${finding}@r`),
+      );
+      const done = (c: Json) => (overlay[c.id]?.status ?? c.status) === "done";
+      if (had.some((c) => !done(c))) return null;
+      const id = had.length ? `${finding}@r${round}` : finding;
+      return had.some((c) => c.id === id) ? null : id;
+    };
     for (const i of proven) {
       if (review.hold.has(i.id)) continue;
-      const had = queue.filter((c) => c?.id === i.id || String(c?.id).startsWith(`${i.id}@r`));
-      const done = (c: Json) => (overlay[c.id]?.status ?? c.status) === "done";
-      if (had.some((c) => !done(c))) continue;
-      const id = had.length ? `${i.id}@r${round}` : i.id;
-      if (had.some((c) => c.id === id)) continue;
+      const id = idFor(i.id);
+      if (!id) continue;
       const plan = routes[i.id] ?? {};
       queue.push({
         id,
@@ -305,6 +382,15 @@ export function addCards(
         from,
         // Where the finding is written in full, for the agent that fixes it.
         findings: `${relative(dir, issues)}#${i.id}`,
+      });
+      added.push(id);
+    }
+    for (const u of from === "triage" ? unplanned(dir, issues) : []) {
+      const id = idFor(u.id);
+      if (!id) continue;
+      queue.push({
+        ...{ id, title: `${u.path}: link responde 404 no candidato e a página não está no plano` },
+        ...{ status: "todo", severity: "high", page, round, from, routeReason: u.why },
       });
       added.push(id);
     }

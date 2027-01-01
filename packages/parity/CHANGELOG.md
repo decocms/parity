@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   new findings to cards that had merged. It and its reviewer are now told where each card stands, and file them again.
 * **A check's count with no names becomes a card.** "3 of 8 missing" was held because it names no element; the card is
   now to find which ones and restore them.
+* **What the triager leaves out is said.** Nobody read its `deferred` and `blocked`. Each filing now emits
+  `findings-left-out` with what is new, and a linked page that answers 404 and is not in the plan becomes a card.
 * **The hub runs the review its own merge asks for.** A content card's route has none, so the merge was refused ("there is no
   review verdict") and a person was asked to do it. What the merge requires is now part of every route it will merge.
 * **The fix rounds are each page's.** The number was compared with the run's round, which grows with every page: on a
