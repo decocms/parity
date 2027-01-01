@@ -1592,6 +1592,40 @@ describe("loadRouterInput", () => {
     expect(reading?.setAside).toEqual(["visual:heatmap:/::desktop:0"]);
   });
 
+  it("leaves off the reading a link that waits for a page, until it is built; names one the plan lacks", () => {
+    const withSale = (status: string) =>
+      put("migration-plan.json", {
+        ...plan(),
+        pages: [...plan().pages, { path: "/sale", kind: "plp", status }],
+      });
+    put("migration.json", { ...STATE, queue: [] });
+    const link = (to: string) => ({
+      ...{ id: `nav:broken:${to}`, severity: "high", category: "functional", page: "/::desktop" },
+      ...{ check: "nav-links-health", summary: `nav link ${to} 404`, waitsFor: to },
+      rootCause: `link:${to}`,
+    });
+    const side = (s: string) => ({
+      ...{ side: s, viewport: "desktop" },
+      pages: [{ url: `https://${s}.example.com/`, status: 200 }],
+    });
+    mkdirSync(join(tmp.path, "runs", "r-1"), { recursive: true });
+    put("runs/r-1/report.json", {
+      ...{ timestamp: iso(5), viewports: ["desktop"] },
+      ...{ prodUrl: "https://shop.example.com", candUrl: "https://cand.example.com" },
+      ...{ flowCaptures: [side("prod"), side("cand")], verdict: { status: "warn", score: 80 } },
+      issues: [link("/sale"), link("/typo")],
+    });
+    withSale("pending");
+    const before = load().results.reading;
+    expect(before?.waiting).toEqual([{ id: "nav:broken:/sale", waitsFor: "/sale" }]);
+    expect(before?.issues).toMatchObject([{ id: "nav:broken:/typo", missingFromPlan: "/typo" }]);
+    withSale("code");
+    const after = load().results.reading;
+    expect(after).not.toHaveProperty("waiting");
+    expect(after?.issues?.map((i) => i.id).sort()).toEqual(["nav:broken:/sale", "nav:broken:/typo"]);
+    expect(after?.score as number).toBeLessThan(before?.score as number);
+  });
+
   it("takes the page's score from the newest run that compared it", () => {
     put("migration-plan.json", plan());
     put("migration.json", { ...STATE, queue: [] });

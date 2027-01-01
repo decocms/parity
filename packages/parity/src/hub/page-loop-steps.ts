@@ -182,6 +182,7 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
     : null;
   // How many of the page's findings its measurement set aside as production's own variation (`router-input.ts`).
   const setAside = triage && typeof d.facts.setAsideCount === "number" ? d.facts.setAsideCount : 0;
+  const waiting = triage && typeof d.facts.waitingCount === "number" ? d.facts.waitingCount : 0;
   const facts: Record<string, unknown> = {
     target_dir: "the current directory",
     plan_path: join(dir, "migration-plan.json"),
@@ -251,6 +252,9 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
           ...(setAside
             ? [skillPart("dispatch", "measured-set-aside", { count: String(setAside) })]
             : []),
+          ...(waiting
+            ? [skillPart("dispatch", "measured-waiting", { count: String(waiting) })]
+            : []),
           UNTRUSTED_DATA_RULE,
           // The page's own issues first: `run` is about every page of the run, and is what a cut may take. The ids
           // set aside name the page's path, which the page chose: inside the frame.
@@ -258,6 +262,8 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
             "measurement",
             `issues_of_this_page: ${JSON.stringify(d.facts.issues ?? [])}\n${
               setAside ? `set_aside_production_varies: ${JSON.stringify(d.facts.setAside)}\n` : ""
+            }${
+              waiting ? `waiting_for_other_pages: ${JSON.stringify(d.facts.waiting)}\n` : ""
             }run: ${x.measured}`.slice(0, MAX_MEASURED),
           ),
         ]

@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { targetScoreOf } from "../migrate/milestones.ts";
+import { pageScoresOfRecord } from "../migrate/page-score.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { loadSiteIndex } from "../migrate/site-index.ts";
 import { GO_LIVE_NOTES } from "../migrate/state-layout.ts";
@@ -192,6 +193,13 @@ function judged(dir: string, opts: ReadinessOptions): Readiness {
   } else {
     add(scoreReading(sor, target, label));
   }
+
+  // 1b. links still waiting for a page the plan never built: nothing may wait at go-live. Shown only when there are
+  // some, and not for a milestone, whose links to a later one's pages wait by right.
+  const planned = loadPlan(dir)?.pages.filter((p) => p.status !== "skipped").map((p) => p.path) ?? [];
+  const waiting = scoped ? [] : [...new Set([...pageScoresOfRecord(dir, output, planned).values()].flatMap((r) => r.waiting ?? []))];
+  if (waiting.length)
+    add({ id: "waiting-links", label: "Nenhum link à espera de página", status: "fail", detail: `link(s) para página(s) ainda não migrada(s): ${waiting.join(", ")}` });
 
   // 2. open high/critical cards
   const onScope = (c: { page?: string }) => !opts.pages || (c.page !== undefined && opts.pages.includes(c.page));

@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **A page's score counts only its own links.** A link that fails because its page is still `pending` in the plan waits for
+  that page: it is out of the score, gets no card, and is named in the report, the hub and the triager's brief. It counts as
+  soon as the page is built, and in the final verification nothing waits. Dead header and footer links now cost the home,
+  which they never did, and one that leads to a page the plan lacks is named as missing from the plan.
+* **New check `link-destination`: a link that opens the wrong page.** Links are paired by name with production's, and a
+  different destination is a defect whatever the state of the page. It also files header and footer links that are gone.
+
 * **"Onde a migração está" says where the migration is.** Its ten bars were the ceiling of fix rounds and read as "3 of 10
   done". It now shows the big step, each group of pages with how many are ready, what is being done on every page in hand
   (score, problems solved) and what comes next; with nothing in hand, why, or that no record says. `GET /api/hub` and
@@ -23,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **QA answers when only the heights differ.** Two images of different sizes never compare, so a PR whose findings were
   all measured as fixed got `inconclusive` twice and the run asked a person. QA now measures the positions on prod, on the
   base and on the PR, and refuses only what moved further from prod.
+* **One unknown word no longer loses a whole triage.** An agent that named an evidence's kind its own way ("log") had its
+  file refused, every finding in it lost, and the run stopped with a question. The kind is now read from the path.
 
 * **Checks no longer charge the candidate for what they could not read.** Each of these is now said as inconclusive, and the
   real defect beside it is still found. `html-structural-diff`: more `<script>` tags (they count the bundler, not the page).

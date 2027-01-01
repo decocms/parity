@@ -55,7 +55,7 @@ import {
   resolveSiteKind,
 } from "../qa/site-kind.ts";
 import { getRunPaths, listRuns } from "../storage/fs.ts";
-import { type FlowName, Issue } from "../types/schema.ts";
+import { EvidenceRef, type FlowName, Issue } from "../types/schema.ts";
 import { e2eCommand } from "./e2e.ts";
 import { overlayIssues, probeOverlays } from "./overlay.ts";
 import { interruptedFlows } from "../qa/runs.ts";
@@ -727,16 +727,23 @@ export function normalizeAgentIssue(raw: unknown): unknown {
       .map((step, n) => `${n + 1}. ${String(step).replace(/^\d+[.)]\s*/, "")}`)
       .join("\n");
   if (Array.isArray(i.evidence))
-    i.evidence = i.evidence.map((e) =>
-      typeof e === "string"
-        ? {
-            kind: /\.spec\.[tj]s$/.test(e) ? "spec" : /\.webm$/.test(e) ? "video" : "screenshot",
-            path: e,
-          }
-        : e,
-    );
+    i.evidence = i.evidence.map((e) => {
+      if (typeof e === "string") return { kind: kindOf(e), path: e };
+      // A word of its own for the kind ("log", "report"): the path says what it is, and the word is kept as the label.
+      if (typeof e?.path !== "string" || EvidenceRef.shape.kind.safeParse(e.kind).success) return e;
+      return { ...e, kind: kindOf(e.path), label: e.label ?? (e.kind && String(e.kind)) };
+    });
   return i;
 }
+
+const kindOf = (path: string): EvidenceRef["kind"] =>
+  /\.spec\.[tj]s$/.test(path)
+    ? "spec"
+    : /\.webm$/.test(path)
+      ? "video"
+      : /\.(json|jsonl|log|txt|md)$/.test(path)
+        ? "console"
+        : "screenshot";
 
 export const agentIssues = z.preprocess(
   (v) => (Array.isArray(v) ? v.map(normalizeAgentIssue) : v),

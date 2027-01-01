@@ -12,7 +12,7 @@ import { oneLine } from "../commands/summary.ts";
 import type { MigrationEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { targetScoreOf } from "../migrate/milestones.ts";
-import { issuesOn, pageScoresOfRecord, setAsideOn } from "../migrate/page-score.ts";
+import { issuesOn, pageScoresOfRecord, planRowOf, setAsideOn, waitingOn } from "../migrate/page-score.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { getTarget } from "../migrate/targets/index.ts";
 import { type Question, readQuestions } from "../questions.ts";
@@ -318,17 +318,30 @@ export function loadRouterInput(
   const measured = () => {
     const report = readJson(ran?.reportPath ?? "") ?? {};
     const setAside = setAsideOn(report, row.path);
-    const aside = new Set(setAside);
+    // A link to a page not migrated yet is not work on this one: no card, and out of the score by the same rule.
+    const waiting = waitingOn(report, row.path, plan).map((i) => ({
+      id: i.id,
+      waitsFor: i.waitsFor as string,
+    }));
+    const aside = new Set([...setAside, ...waiting.map((w) => w.id)]);
     const issues = groupIssues(issuesOn(report, row.path).filter((i) => !aside.has(i.id))).map(
       ({ sample }) => ({
         id: sample.id,
         summary: oneLine(sample.summary),
+        // No page's loop will ever build it: the plan lacks the page, or the link is wrong.
+        ...(sample.waitsFor && !planRowOf(plan, sample.waitsFor)
+          ? { missingFromPlan: sample.waitsFor }
+          : {}),
         cards: rows.flatMap(([id, text]) =>
           text?.includes(JSON.stringify(sample.id).slice(1, -1)) ? [id as string] : [],
         ),
       }),
     );
-    return { issues, ...(setAside.length ? { setAside } : {}) };
+    return {
+      issues,
+      ...(setAside.length ? { setAside } : {}),
+      ...(waiting.length ? { waiting } : {}),
+    };
   };
   const stated = num(state.budget?.maxParallel) ?? undefined;
 
