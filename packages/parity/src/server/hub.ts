@@ -1356,8 +1356,9 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
 
   /** The hub's own computer, and the joined ones beside it (`others`): of one migration, or of all. */
   const machinesView = (dir?: string) => ({
-    ...capacityView(dir ?? process.cwd()),
-    running: agentsOnHub(),
+    ...capacityView(dir),
+    // Of the same scope as its maximum, which for one migration already leaves out what the others run.
+    running: agentsOnHub(dir),
     others: board.machines(dir),
   });
 
