@@ -60,6 +60,8 @@ export interface OpenComparison {
   /** Each difference, one line, in English (the hub words them in pt-BR from the fields). */
   differences: string[];
   links?: LinkDiff;
+  /** The open panel's size on each side, in CSS px: `[width, height]`. */
+  panel?: { prod: [number, number]; cand: [number, number] };
   geometry?: {
     matched: number;
     deltas: number;
@@ -132,7 +134,10 @@ export function judgeOpening(
     tree: ReturnType<typeof readRecordedTree>;
     facts: OpenFacts;
   },
-): Pick<OpenComparison, "verdict" | "reason" | "differences" | "links" | "geometry" | "facts"> {
+): Pick<
+  OpenComparison,
+  "verdict" | "reason" | "differences" | "links" | "panel" | "geometry" | "facts"
+> {
   const links = diffLinks(prod.view.links, cand.links);
   const differences: string[] = [];
   if (links.missing.length)
@@ -170,6 +175,10 @@ export function judgeOpening(
     };
   }
   const facts = { prod: prod.view.facts, cand: cand.facts };
+  const panel: OpenComparison["panel"] = {
+    prod: [Math.round(prod.view.box.width), Math.round(prod.view.box.height)],
+    cand: [Math.round(cand.box.width), Math.round(cand.box.height)],
+  };
   const fact = (k: keyof OpenFacts, what: string) => {
     const a = facts.prod[k];
     const b = facts.cand[k];
@@ -189,6 +198,7 @@ export function judgeOpening(
       reason: "nothing compared: neither side's panel has a link or a box tree",
       differences,
       links,
+      panel,
       facts,
     };
   const geometryDiffers = diff !== null && !isGeometryClean(diff);
@@ -200,6 +210,7 @@ export function judgeOpening(
     verdict: differences.length ? "differs" : "same",
     differences,
     links,
+    panel,
     ...(geometry ? { geometry } : {}),
     facts,
   };
