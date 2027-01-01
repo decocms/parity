@@ -15,6 +15,12 @@ import { AccountsTab, MachinesTab, OrgAccounts, useAccounts } from "./hub-accoun
 import { ORG_CLAUDE, ORG_TOOLS } from "../lib/accounts.ts";
 import { StoreSourceSettings } from "./hub-store-source.tsx";
 
+/** What the machine's own Claude accounts serve once people sign in (docs/hub.md, "Claude credentials per organization"). */
+const MACHINE_NOTE = "Não rodam as migrações das organizações: servem a um agente que alguém abre à mão nesta máquina e aos computadores que pedem conta ao hub.";
+const RELAY = "Uma assinatura não passa pelo relay de modelos, então um contêiner ou um computador que precisa dele não a recebe.";
+/** A member does not see the machine's accounts, so the same fact is said to them here, once. */
+const NOT_YET = "Ainda não usam a conta da organização: um agente aberto à mão na máquina do hub e um computador que pede conta ao hub.";
+
 // The admin token lives for the tab only, as in the chat: whoever holds it can change how the hub is reached.
 const KEY = "parity-admin";
 const TABS = ["contas", "credenciais", "maquinas", "hub"] as const;
@@ -188,10 +194,10 @@ export function SettingsPage() {
   const byKey = new Map((view?.keys ?? []).map((k) => [k.key, k] as const));
   return (
     <div className="min-h-dvh bg-background text-foreground">
-      <header className="flex h-12 items-center gap-3 border-b border-border px-3 sm:px-4">
+      <header className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-1.5 sm:h-12 sm:flex-nowrap sm:px-4 sm:py-0">
         <a href="/?todas" className="focus-ring flex items-center gap-1 rounded text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" />{S.header.all}</a>
         <span className="text-sm font-medium">{S.header.settings}</span>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
           <MachineChips />
           {view && <AdminLock admin={admin} configured={view.adminConfigured} onAdmin={remember} open={unlockOpen} setOpen={setUnlockOpen} />}
         </div>
@@ -217,15 +223,26 @@ export function SettingsPage() {
             </TabsList>
             <TabsContent value="contas" className="grid min-w-0 gap-8">
               {signedIn() && <OrgAccounts admin={admin} text={ORG_CLAUDE} />}
-              {signedIn() && mayOperate() && <h2 className="-mb-4 text-sm font-medium">Contas do hub, de quem opera</h2>}
-              {mayOperate() && <AccountsTab s={accounts} admin={admin} onUnlock={() => setUnlockOpen(true)} />}
+              {/* Apart, and only for who operates the hub: a second list under the organization's read as a second
+                  candidate for its migrations, which it never is. */}
+              {signedIn() && mayOperate() ? (
+                <section className="grid gap-3 rounded-xl border border-dashed border-border p-4" data-testid="machine-accounts">
+                  <h2 className="text-sm font-medium">Contas desta máquina</h2>
+                  <p className="text-meta">{MACHINE_NOTE}</p>
+                  <AccountsTab s={accounts} admin={admin} onUnlock={() => setUnlockOpen(true)} />
+                </section>
+              ) : (
+                mayOperate() && <AccountsTab s={accounts} admin={admin} onUnlock={() => setUnlockOpen(true)} />
+              )}
+              {signedIn() && <p className="text-meta">{mayOperate() ? `Ainda não: ${RELAY.charAt(0).toLowerCase()}${RELAY.slice(1)}` : `${NOT_YET} ${RELAY}`}</p>}
             </TabsContent>
             {signedIn() && (
               <TabsContent value="credenciais" className="grid min-w-0 gap-8">
-                <p className="text-meta">Guardadas para as migrações desta organização. Os agentes ainda não as usam: até lá, seguem com os logins da máquina do hub.</p>
+                <p className="text-meta">Para as migrações desta organização. Cada agente das páginas recebe só a que o trabalho dele pede; sem a do GitHub o run não começa.</p>
                 {ORG_TOOLS.map((t) => <OrgAccounts key={t.base} admin={admin} text={t} />)}
                 {/* An admin's session or token only: members see the list as suggestions in the form, never how it is reached. */}
                 {admin && <StoreSourceSettings admin={admin} />}
+                <p className="text-meta">Ainda não: com duas do mesmo tipo o trabalho para, porque nada registra qual delas uma migração usa.</p>
               </TabsContent>
             )}
             <TabsContent value="maquinas" className="min-w-0"><MachinesTab s={accounts} /></TabsContent>
