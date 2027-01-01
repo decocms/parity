@@ -52,6 +52,12 @@ describe("ui://parity/hub resource", () => {
     expect(Buffer.byteLength(html)).toBeLessThan(710_000);
   });
 
+  it("carries none of the web hub's plan board (#908): App.tsx hands it in, the host keeps its own board", () => {
+    // Strings of `lib/plan-board.ts` only: the bundle has no room for it, and a host cannot read its route anyway.
+    expect(html).not.toContain("QA valida depois que os componentes");
+    expect(html).not.toContain("view=board");
+  });
+
   it("carries the style of every class its components name", async () => {
     // Tailwind itself, as the build resolves it, told to look at the files the App imports and at no others.
     const at = (from: string, name: string) => createRequire(from).resolve(name);

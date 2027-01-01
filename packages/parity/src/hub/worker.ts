@@ -53,6 +53,10 @@ export const slugOf = (key: string) =>
       .toLowerCase() || "x"
   }-${createHash("sha1").update(key).digest("hex").slice(0, 8)}`;
 
+/** A component's own port branch, off its batch's: where its code is before it lands (porting.ts, component-live.ts). */
+export const componentBranch = (b: { branch: string }, name: string) =>
+  `${b.branch}-${slugOf(name)}`;
+
 export interface WorkerTask {
   /** The task's name in the event log; for an agent, its dispatch id. */
   id: string;

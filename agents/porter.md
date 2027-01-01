@@ -197,7 +197,14 @@ order and with the target's own package manager. Only signal done
 when all gates pass.
 
 End your reply with one prefixed line:
-`PARITY_RESULT: {"refsUsed": ["<path|library>"], "ok": true, "files": ["<rel path>", ...], "source_file": "<the source file you read, or null>", "gates": "pass|fail", "provenance": "library|built", "selfCheck": {"measured": true, "verdict": "identical|differs|inconclusive", "corrections": 0, "remaining": ["<difference left, and why>"], "pages": [{"path": "/", "loads": true}]}, "notes": "<any caveats>"}`
+`PARITY_RESULT: {"refsUsed": ["<path|library>"], "ok": true, "files": ["<rel path>", ...], "source_file": "<the source file you read, or null>", "gates": "pass|fail", "provenance": "library|built", "component": {"selector": "<your component's root on your side>", "page": "<a path that renders it>"}, "selfCheck": {"measured": true, "verdict": "identical|differs|inconclusive", "corrections": 0, "remaining": ["<difference left, and why>"], "pages": [{"path": "/", "loads": true}]}, "notes": "<any caveats>"}`
+
+`component` is what the hub photographs when your task ends: your component's root
+element on your side (one element, e.g. `[data-section="acme-header"]`) and a page
+that renders it (the bench route `/__parity/bench?...` when no page does yet). The
+hub takes the picture at your commit, mobile and desktop, beside production's from
+the recording, and keeps it on the card. Leave it out and it looks for the
+component by name, then photographs the whole page and says it was not found.
 
 `source_file` is how the orchestrator sees, per component, whether the port was
 structural or reverse-engineered. Null on a component that HAS a `file` means you

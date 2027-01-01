@@ -115,10 +115,23 @@ One server, two faces:
   `/api/hub`, the record's or the form's ids), the state in two words and Pausar / Retomar. The machine's memory,
   processor and disk, each with its unit and, where one is measured, its total ("RAM 7.7 GB livres", "CPU 40% de 12
   núcleos", "disco 49 GB livres"); swap only when it alerts ("swap 7.5 GB de 8.0 GB em uso"). Below 1280 px only a
-  measure that alerts stays ("sem folga · CPU" when no agent fits and none does), and the route ("VTEX IO → FastStore") gives way before the store's name. The MCP App draws the same screen. The **Board** shows work only (queue and hunter cards, owner
-  tasks, components with an agent, an open task or finding, or a failed check); the whole plan
-  inventory is the **Components** lens. On a phone the board is one lane per screen, swiped with
-  scroll-snap. Motion is CSS only and off under `prefers-reduced-motion`.
+  measure that alerts stays ("sem folga · CPU" when no agent fits and none does), and the route ("VTEX IO → FastStore") gives way before the store's name. The MCP App draws the same screen. The browser's **Board** is the whole plan: every step the run
+  will take, in the order it takes them, from the routers' own code (`src/hub/plan-board.ts`, served at
+  `GET /m/<id>/api/loop/run?view=board`): the setup's steps (`runOutline`, over the tables `runRoute` walks), each
+  component in porting's scope order, the batch's review and merge, install and build, then each page in
+  `pageOrderOf`'s order as four cards (measure, QA's judgement, its fixes, closed at its target), then the
+  verification and the go-live steps. Lanes: A fazer (in the run's order; "próximo" on the card `runRoute`, or in
+  porting `routePorting`, would run next on this record), Fazendo, Em revisão, Feito; a card that waits says what
+  for ("espera: cabeçalho, menu"), a landed component what it misses ("falta o merge do lote", "falta o QA da
+  página"), and each says which agent will do it. What no record says yet (how many fix rounds) is not invented. Cards
+  are grouped by page or by kind, filtered by kind of task (Preparar, Componente, Página / QA, Correção, Publicação),
+  page, agent and text, counted per lane, and a lane shows 40 before "mais N". Titles are the plan's own words (a
+  component's role, a page's kind); the raw id is under "detalhes". An empty plan says it is empty, never "all done".
+  Owner tasks and the queue's findings join as Correção. While porting runs, the overview says how many components
+  are written of how many and which is being written. The MCP App, and a migration this hub reads from another one,
+  keep the older board: work only (queue and hunter cards, owner tasks, components with an agent, an open task or
+  finding, or a failed check). The whole plan inventory is also the **Components** lens. On a phone the board is one
+  lane at a time. Motion is CSS only and off under `prefers-reduced-motion`.
 - **What a setup step does now** (`GET /api/step-progress`, `src/step-progress.ts`): `{<step>: {what, label?, done?,
   total?, at, since?, from?}}` (`since`/`from`: when the current count began and its `done` then, the pace the
   estimate reads), read every 3 s while a step runs on the open first screen. The inventory, the plan's capture, the
@@ -735,9 +748,33 @@ into `.parity/migrate/` and merges its plan into `.parity/migration-plan.json`:
 - the plan is merged, never overwritten: decisions, `claim` and `closed` survive, also on pages and rows the
   new capture no longer sees;
 - a capture with no page in scope is `failed`, and nothing is written;
-- killed, it is called again: the capture resumes its cached phases and the merge reads both plans again.
+- killed, it is called again: the capture resumes its cached phases and the merge reads both plans again;
+- on a store whose platform declares its sections (VTEX IO's block tree), the rows are those sections
+  (`src/migrate/declared-plan.ts`, see `docs/migrate.md`), and each page records `sections` (every one, with what
+  it is) and `coverage`;
+- **the plan is judged before it goes through** (`src/migrate/plan-judge.ts`). A page in scope is thin when its
+  rows hold under 80% of its visual declared sections, or under 75% of its height at any viewport read with
+  geometry; a page read with nothing visible is thin too, a page never measured is not judged. Thin pages park a
+  `plan-thin` question listing each page, its share and the sections missing, and the step ends `waiting`:
+  "redo" rebuilds the plan from what is on disk (offered only when the recording or a capture that read the
+  declared sections is there), "continue" lets those pages through (the outcome's `thin` lists them), "stop" keeps
+  the run there. An answer covers only the pages it was asked about.
 
-Each run ends with a `plan-end {status, reason?, pages?, carried?, keptUncaptured?, uncovered?}` event.
+The lines come from one real store read both ways: the detector's plan held at best 67% of a page's sections and
+72% of its height; the plan of its declared sections held every section and at least 79% of the height, apart from
+one page where most of the height is in nothing the store declares.
+
+Each run ends with a `plan-end {status, reason?, pages?, carried?, keptUncaptured?, uncovered?, thin?, redone?,
+questionId?}` event.
+
+**"O plano", on the overview** (web app only, beside "Medir agora"): the judgement of the plan on record
+(`GET /api/plan?judgement`: the thin pages in scope, each with its share and what is missing, and whether an agent
+works) and **"Refazer o plano"**, admin only. It shows what a redo would change first (`POST
+/api/plan/redo/preview`: rows added, kept, taken out as `vanished`, folded into another, rows before and after, thin
+pages before and after), then applies it (`POST /api/plan/redo`, the admin token). Both run `parity plan redo` as
+their own process: it reads every recorded page (from twenty seconds to a minute on a real store) and the hub keeps
+answering. Refused while an agent holds a page or the porting loop runs. Each applied redo logs `plan-redone {by,
+from, added, kept, removed, folded, reopened, rows}`.
 
 ### Production, recorded once (#1078)
 
@@ -1182,6 +1219,82 @@ per component.
 **The A/B switch:** `"selfCheck": false` in `migration.json` turns it off for porters and fixers (no task preview,
 and the brief says not to run it), so the same components can be ported both ways. The hub reads it; no form offers
 it. QA, the gate and the deterministic step run either way.
+
+### The picture at the end of each task
+
+When a `porter` or a `fixer` ends with a commit, the hub itself (not the agent) photographs the component on the new
+site at that commit, mobile and desktop, before the task's preview stops (`src/hub/component-shot.ts`). The preview
+is the task's own, reused when the agent already serves that commit, else built there (`ensurePreview`); a run whose
+previews are deployed elsewhere is photographed on the commit's deploy. Production's side is cut from the recording
+by the plan's selector; with no recording yet, the card shows the capture's picture and says so. Live production is
+never loaded for it.
+
+Which element: the agent names it in its `PARITY_RESULT` (`"component": {"selector", "page"}`; the page may be the
+bench route). When absent or it matches nothing, production's selector, then `parity locate`'s finder by the
+component's name (one element, never the first of several); still nothing, the whole page, with `target: "page"` and
+`why: "not-found"`, never shown as the component.
+
+Each attempt keeps its pictures: `<dir>/hub-shots/c-<dispatch>-<attempt>-<side>-<viewport>.jpg` (JPEG, one pixel per
+CSS pixel, at most 2,400 px tall) and one `component-shot` event per side and viewport
+(`{id, agent, component, attempt?, sha?, page, viewport, side, target?, from?, file?, why?, detail?}`, `id` = the
+dispatch). A side with no picture says why in a code the web app words: `no-commit`, `no-branch`, `no-disk`,
+`no-room`, `no-preview`, `build-failed`, `timeout`, `page-failed`, `no-recording`, `not-in-recording`, `no-selector`,
+`error`. It waits at most about three minutes, build included, and failing to photograph never fails the task.
+
+The board's card shows "Site atual" and "Site novo" (side by side on a phone's picture, one above the other on a
+computer's), a Celular/Computador switch, when it was taken, by which agent and attempt, click to enlarge, and every
+earlier attempt. With no picture, one sentence says why. The agent's session shows the same pair. "Fotografar agora"
+(`POST /api/component-shot {component}`, **admin token**) takes it for a component that landed before this existed,
+on the branch it is on now (the open batch's, else the migration's), answered at once with a `component-shot-start`
+event. The pictures stay in `.parity`, served by `/hub-shots/c-*.jpg` behind the same gate and name check as the
+saved shots. The MCP App loads no image and shows the card as before.
+
+### Ver e testar: the component alive
+
+A picture cannot say whether the menu opens or the newsletter takes an e-mail. On Componentes and on the board's card,
+a component with something built (`done`, `partial`, or measured) has one action, "Ver e testar". It opens a
+full-screen view of the new site running at the component's commit, interactive, beside the current store's
+(`src/hub/component-live.ts`, `cockpit/src/components/hub-live.tsx`):
+
+- widths Celular 390, Tablet 768, Computador 1440 and Livre (a number), each a frame of exactly that many CSS pixels
+  scaled to fit; "Só o novo", "Lado a lado" and "Sobrepor" (the new site over the current one, with an opacity bar);
+  Recarregar, "Abrir em outra aba" and, for an admin, Desligar.
+- Which commit: the batch's branch when the component landed there, else its own port branch while it exists, else
+  the migration's branch, at that branch's head on the remote.
+- How it is mounted: when the target answers the bench route (`/__parity/bench`, `skills/knowledge/parity/bench-harness.md`)
+  for this component, fed the props the port saved for it in the checkout's CMS blocks (`.deco/blocks/*.json`, the
+  first section whose `__resolveType` names it), it is shown alone, with a Sozinho / Na página switch. Otherwise, and
+  never with empty props, it is opened on the first page the plan has it on, walked down to the plan's selector and
+  outlined, and the screen says which of the two it is and why. The deco Next template (`faststore-deco-file`) ships no
+  bench route, so there it is the page.
+- The current store's side is the hub's proxy of production (interactive), placed by the same selector, or the
+  recorded picture from the card (`component-shot`, "Gravação"); the screen says which one it is.
+
+It is one preview per migration (`previews.json` key `live`, kind `live`), built by `ensurePreview`. On the migration's
+branch, the page loop's own preview at the same commit is used as is and never stopped from here. Starting it takes
+an install and a build: the screen shows the step (separating the commit, installing, building, starting the server),
+the time so far and how long the last one took, and the person may close it meanwhile. Two people on the same commit
+share it; another commit is refused with who is looking at what, until that person leaves. It stays up while a screen
+polls `GET /api/live?looking=1` and five minutes after the last one, then stops by itself; stopping the hub stops it
+too. The run loop's stop of left-over previews skips it, so it works while the run is paused.
+
+It asks `parity capacity` like the agents' previews. With no room it says so and starts nothing; "Abrir quando houver
+espaço" makes it wait and start when there is. It never takes an agent's place: an agent's preview that finds no
+room (or the `budget.maxPreviews` limit reached) stops it, records `component-live {state:"stopped", why:"agent-needed"}`,
+and the person's screen says an agent needed the room.
+
+"Está certo" / "Tem um problema" sit at the bottom. A problem, with its comment, becomes what a comment on the card
+becomes: a `kind: "comment"` line in `inbox.jsonl` for the component (`side: "cand"`, `viewport: "<width>px"`, the
+plan's selector and page), its text ending with the width and the commit it was seen at. "Está certo" is recorded
+only; neither approves anything in the QA's place. Both are a `component-live-said` event and a line in the card's
+history.
+
+Security: the preview runs code an agent wrote. It is framed only through the panes' own origin (`/api/pane`, signed
+in or with the local admin's `*.localhost` address; see "The side by side with sign-in"), in a sandboxed iframe with
+no top navigation and no referrer, so its scripts never share a window with the hub's session. A hub with neither (a
+typed admin token) says so and does not frame it. `scrollTo` travels through the pane's grant to the proxy, which
+walks the page to the selector. Starting, stopping and saying are admin-only; reading is for whoever sees the run. The
+proxy allows the hub's own previews on record (`previews.json`, with a pid) beside production and the candidate.
 
 ### The transpiler
 
@@ -2330,6 +2443,9 @@ Two appends, one screenshot and (behind the admin token) a launch or a design up
 | --- | --- | --- |
 | owner task (page form, `TASK_ADD`) | `<dir>/inbox.jsonl` | `{"id":"t-<ulid>","ts","text","from":"owner","via":"web\|mcp"}` plus optional `component`, `page`, `selector`, `side`, `viewport`, `screenshot` (`hub-shots/<name>.png` only) |
 | screenshot for a task (`POST /api/shot`) | `<dir>/hub-shots/s-<id>.png` | a PNG, prod and cand side by side |
+| a component's picture, now (`POST /api/component-shot`, **admin token**) | `<dir>/hub-shots/c-<id>-*.jpg` + `component-shot-start` and `component-shot` events | body `{"component"}`: a component the plan has (404 otherwise), one at a time (409); see "The picture at the end of each task" |
+| open a component alive (`POST /api/live/start`, **admin token**) | `previews.json` (key `live`) + `component-live` events | body `{"component", "wait"?}`: 202 with the state, 404 for a component the plan lacks, 409 `busy` (someone looks at another commit) or `no-branch`; `POST /api/live/stop` stops it; see "Ver e testar" |
+| say what is wrong with it (`POST /api/live/say`, **admin token**) | `<dir>/inbox.jsonl` (a problem only) + a `component-live-said` event | body `{"component", "verdict": "ok"\|"problem", "text"?, "width"?, "sha"?, "page"?}`; a problem needs text and is the card's `kind: "comment"` line |
 | upload a Figma file (`POST /api/intake/design`, **admin token**) | `<drafts>/<slug>-<sha256:12>.fig` | the raw `.fig`, streamed, capped |
 | answer a parked question (`ANSWER_QUESTION`) | `<dir>/questions.jsonl` + a `question-answered` event | the line `/parity:decide` writes: `{"id","ts","status":"answered","answer","by":"user"}`, with the signed-in person as `by`; `revision` (from `QUESTIONS`) refuses the answer when the question changed, and an approval requires it. With sign-in, an approval is answered only by a signed-in admin, and the line carries the hub's `seal` (see Aprovações). The reply carries `goOn: true` when the answer means "go on" (`retry`, `done`, `merged`, `seen`, `advance`), the run ended on a person and no other blocking question is open: the web app then starts the run by the same route and checks as "Retomar", for someone who may |
 

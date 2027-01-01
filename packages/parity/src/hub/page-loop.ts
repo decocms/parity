@@ -28,6 +28,7 @@ import {
   type MigrationPlan,
   claimRow,
   heartbeat,
+  key,
   loadPlan,
   releaseRow,
   savePlan,
@@ -46,6 +47,7 @@ import {
   dropCardPacks,
   keepMeasurement,
 } from "./card-pack.ts";
+import { recordComponentShots, saidComponent } from "./component-shot.ts";
 import { readEvents, readJson } from "./data.ts";
 import { startOf, withWriteLock } from "./dir-lock.ts";
 import { git } from "./dispatch-git.ts";
@@ -78,8 +80,10 @@ import {
   summaryArgs,
   verdictOfExit,
 } from "./page-loop-steps.ts";
+import { portingGit } from "./porting-git.ts";
 import { ghCall } from "./pr-state.ts";
 import {
+  type PreviewAnswer,
   ensureBranchPreview,
   ensurePreview,
   keyOfTask,
@@ -130,6 +134,8 @@ export interface PageLoopDeps {
   fetchPage?: (url: string) => Promise<string>;
   /** How the hub merges a PR the contract lets it merge (`auto-merge.ts`). Absent: a person is asked. */
   merger?: Merger;
+  /** The picture of a fixer's component at its commit (`component-shot.ts`); injected by tests. */
+  shots?: typeof recordComponentShots;
   /** The rest is injected by tests. */
   input?: typeof loadRouterInput;
   now?: () => number;
@@ -388,6 +394,13 @@ export async function runPageLoop(
       return "";
     });
     if (signal.aborted) return;
+    // Where the fixer's branch was before it: a picture is taken only of a commit it made.
+    const tip = (b: string) =>
+      portingGit(repoDir)
+        .tip(b)
+        .catch(() => null);
+    const shoots = write && SELF_CHECKERS.has(d.agent) && x.branch ? x.branch : null;
+    const from = shoots ? await tip(shoots) : null;
     // The commit a judge was given: a merge stands only on verdicts about the head it merges (`auto-merge.ts`).
     if (!write && x.pr && x.sha)
       emitEvent(dir, "judge-head", { id, agent: d.agent, pr: x.pr, sha: x.sha });
@@ -421,6 +434,29 @@ export async function runPageLoop(
         component: x.cards.find((c) => c.component)?.component,
         ...selfCheckOf(resultOf(out.text), selfCheckOn(x.state)),
       });
+    // Its picture, on its own preview, which stays up until the loop ends (`used`): a person sees what it made.
+    if (shoots && !signal.aborted) {
+      const at = await tip(shoots);
+      const component = x.cards.find((c) => c.component)?.component;
+      const row = component && x.plan.components.find((c) => key(c.name) === key(component));
+      used.add(keyOfTask(shoots));
+      await (deps.shots ?? recordComponentShots)(
+        dir,
+        {
+          ...{ id, agent: d.agent, component: component || d.page, attempt: d.attempt },
+          ...{ branch: shoots, sha: at && at !== from ? at : null },
+          said: saidComponent(resultOf(out.text)),
+          prodSelector: row ? row.selector : null,
+          pages: [d.page],
+        },
+        // A run whose previews are deployed elsewhere serves none here: the picture is of the commit's deploy.
+        {
+          repoDir,
+          signal,
+          ...(localPreviewOff(x.state) ? { ensure: (_, o) => deployed(o.sha, o.signal) } : {}),
+        },
+      );
+    }
     // A person may have merged or closed its PR while it worked; read once at the start, the loop would judge
     // that PR's frozen head and ask for a merge that happened. Unread, the record stays as it was.
     if (write && x.pr)
@@ -571,6 +607,17 @@ export async function runPageLoop(
     await deps.github.sync().catch((e) => {
       console.error(`[page-loop] ${d.page}: PR ${pr} was not read again: ${(e as Error).message}`);
     });
+  }
+
+  /** The deploy of `sha`, as the gates wait for it: a commit pushed a moment ago is still being deployed. */
+  async function deployed(sha: string, within = signal): Promise<PreviewAnswer> {
+    for (let i = 0; i < PREVIEW_POLLS && !within.aborted; i++) {
+      if (i) await delay(pollMs, undefined, { signal: within }).catch(() => {});
+      const p = await deps.github.preview(sha).catch(() => null);
+      if (p && "url" in p) return { url: p.url, sha, log: "", reused: true };
+      if (p && "failed" in p) return { failed: p.failed, log: p.logUrl ?? "" };
+    }
+    return { refused: `no deploy of ${sha.slice(0, 8)} is known` };
   }
 
   async function carry(d: Action, id: string, state: RouterState): Promise<void> {

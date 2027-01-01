@@ -117,7 +117,9 @@ async function make(i: PortFactsInput, out: string): Promise<PortFacts> {
   );
   const index = join(out, "facts.json");
   const before = readJson<PortFacts & { key?: string }>(index);
-  if (before?.key === key && before.files.every((f) => existsSync(f.path)))
+  // Something production did not answer then is asked again: the cache holds a failure for 30 minutes, not for good.
+  const partial = before && [...before.files.map((f) => f.holds), ...before.missing].some(unread);
+  if (before?.key === key && !partial && before.files.every((f) => existsSync(f.path)))
     return { dir: out, files: before.files, missing: before.missing };
 
   mkdirSync(out, { recursive: true });
@@ -227,6 +229,7 @@ async function make(i: PortFactsInput, out: string): Promise<PortFacts> {
 /** Bump when what the files hold changes: old ones are rebuilt rather than reused. */
 const FACTS_VERSION = 1;
 
+const unread = (line: string) => /\b[1-9]\d* not read\b|could not be read live/.test(line);
 const hash = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 16);
 const mtime = (p: string) => (existsSync(p) ? statSync(p).mtimeMs : 0);
 

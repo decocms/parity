@@ -601,7 +601,7 @@ describe("hub: sign in with Studio", () => {
   const patterns = [
     ...source.matchAll(/\/(?:\\.|[^/\n])+\/\.(?:exec|test)\((?:path|rest)\)|path\.match\(/g),
   ];
-  const PATTERNS = 29;
+  const PATTERNS = 30;
   const sampled = [
     "/api/claude-accounts/lease",
     "/api/claude-accounts/report",
@@ -634,6 +634,7 @@ describe("hub: sign in with Studio", () => {
     "/api/store-source/rows",
     "/api/store-source/test",
     "/api/chat/say",
+    "/api/live/say",
     "/hub-shots/s-abc.png",
     "/p/https/www.example.com/x",
     "/api/tasks/x",

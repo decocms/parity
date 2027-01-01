@@ -29,13 +29,26 @@ export const PARITY_AT = ".parity";
 export const GOLDEN_AT = "golden";
 const OUTPUT_AT = "parity-output";
 export const SOURCE_AT = "source";
+
+/**
+ * A file a worker gives back, and the text of a result: what keeps its one line under the hub's cap. Here and not in
+ * `worker-task.ts`: the hub's side reads it while it loads, and that module is inside an import cycle with it.
+ */
+export const GIVEN_CAP = 4 << 20;
+/** The commits a joined worker gives back, as a bundle: the hub reads no more than this of one. */
+export const COMMITS_CAP = 64 << 20;
 /** What an agent writes into `.parity/` for the hub to read next: the brief's line that names it. */
 const WRITES: Record<string, string[]> = {
   triager: ["issues_path"],
   "card-reviewer": ["review_path"],
 };
-/** It travels in one JSON line on stdin, in base64. A capture is a few MB; past this a container is not the place. */
-const MAX_SHIP = 64 << 20;
+/**
+ * It travels in one JSON line, in base64, held in memory on both ends. A capture of a store with 42 templates is 80 MB,
+ * half of it the images of its content: under 64, no page of such a store ever left the hub's own computer.
+ * ponytail: each task carries the whole capture again. A joined worker could keep one copy of it, as it does of the
+ * recording (`golden-copy.ts`), once a capture's paths no longer have to be rewritten per task.
+ */
+const MAX_SHIP = 256 << 20;
 /** A recording's cap: ten pages at three viewports, twice, are some hundred MB. It is held in memory on both ends. */
 const MAX_GOLDEN = 512 << 20;
 /** A file this big is data (a bundle, an image), not a brief: shipped as it is, never read for paths. */

@@ -23,6 +23,7 @@ import { readToolUsage } from "../commands/tools.ts";
 import { runRunLoop } from "../hub/run-loop.ts";
 import { type JoinBoard, joinBoard } from "../hub/joined-workers.ts";
 import { runSteps } from "../hub/run-steps.ts";
+import { loadPlanBoard } from "../hub/plan-board.ts";
 import { runStartRefusal, runView } from "../hub/run-start.ts";
 import { workerKind, workerRefusal } from "../hub/container-worker.ts";
 import { type ApprovalSeal, createApprovalSeal } from "../hub/approval-seal.ts";
@@ -62,6 +63,7 @@ import { type Given, SETTING_KEYS, type SettingKey, createSettings } from "./hub
 import { readQuestions } from "../questions.ts";
 import { intakeApi } from "./intake-routes.ts";
 import { DENIED_TEXT, type Person, type SignInOptions, createSignIn, secureOrigin } from "./hub-sign-in.ts";
+import { liveStopAll } from "../hub/component-live.ts";
 import { compareAddress, createCompare } from "./hub-compare.ts";
 import { LOCAL_ADMIN_PATH, canSignInLocally, createLocalAdmin } from "./hub-local-admin.ts";
 import { HUB_COOKIE, cookieOf, isLoopback, readBody, safeEq, send, sendJson, sha } from "./hub-util.ts";
@@ -981,7 +983,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       if (req.method !== "GET") return sendJson(res, 405, { error: "GET only" }, { allow: "GET" });
       const site = url.searchParams.get("url");
       if (site === null) return sendJson(res, 200, { origin: compare.origin(mig) });
-      const to = compare.enter(req, mig, site, url.searchParams.get("viewport"));
+      const to = compare.enter(req, mig, site, url.searchParams.get("viewport"), url.searchParams.get("scrollTo"));
       if (!to) return sendJson(res, 401, { error: DENIED_TEXT.ended, code: "ended" });
       return void res.writeHead(302, { location: to, "cache-control": "no-store", "referrer-policy": "no-referrer" }).end();
     }
@@ -991,7 +993,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       if (src) return sendJson(res, 200, machinesView(src.dir));
     }
     if (rest === "/api/loop/page") return pageLoopRoute(req, res, mig);
-    if (rest === "/api/loop/run") return runLoopRoute(req, res, mig, null);
+    if (rest === "/api/loop/run") return runLoopRoute(req, res, mig, null, url);
     if (rest === "/api/loop/run/start") return runLoopRoute(req, res, mig, "start");
     if (rest === "/api/loop/run/pause") return runLoopRoute(req, res, mig, "pause");
     if (rest === "/api/measure-now" || rest.startsWith("/api/measure-now/")) return measureRoute(req, res, mig, rest);
@@ -1053,11 +1055,19 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
    * loses nothing: the loop is not started again by itself, and the screens say it is paused.
    */
   const runs = new Map<string, AbortController>();
-  async function runLoopRoute(req: IncomingMessage, res: ServerResponse, mig: Migration, action: "start" | "pause" | null) {
+  async function runLoopRoute(req: IncomingMessage, res: ServerResponse, mig: Migration, action: "start" | "pause" | null, url?: URL) {
     const src = viewOf(req).local.find((s) => s.id === mig.id);
     if (action === null) {
       if (req.method !== "GET") return sendJson(res, 405, { error: "GET only" }, { allow: "GET" });
       if (!src) return sendJson(res, 409, { error: "the run loop runs only on a migration on this machine" });
+      // `?view=board`: the whole plan as the board's cards, in the run's order (`hub/plan-board.ts`). A read of the
+      // record this loop reads, under this route so the MCP bundle, which lists every read, grows by nothing.
+      if (url?.searchParams.get("view") === "board")
+        try {
+          return sendJson(res, 200, loadPlanBoard(resolve(src.dir)));
+        } catch (e) {
+          return sendJson(res, 500, { error: (e as Error).message });
+        }
       return sendJson(res, 200, { ...runView(resolve(src.dir)), inHub: runs.has(resolve(src.dir)) });
     }
     if (req.method !== "POST") return sendJson(res, 405, { error: "POST only" }, { allow: "POST" });
@@ -1838,7 +1848,9 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
         for (const r of runs.values()) r.abort(new Error("the hub stopped"));
         signIn?.close();
         server.closeAllConnections();
-        server.close(() => done());
+        // The live previews a person opened are this process's; nobody else would stop them. Awaited: the
+        // process exits right after, and a record left behind would point at a checkout nobody removes.
+        server.close(() => void liveStopAll().finally(done));
       }),
   };
 }

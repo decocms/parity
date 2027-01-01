@@ -171,6 +171,7 @@ export const BROWSER_ONLY: Record<string, string> = {
   "/api/step-progress": "what a running setup step does now, for the web app's first screen: the MCP bundle has no room for its line",
   "/api/embeddable": SIDE,
   "/api/pane": SIDE,
+  "/api/live": SIDE,
   "/api/design/pages": `${SIDE} (a model has DESIGN_PAGES)`,
   "/api/design/frame": IMAGE,
   "/api/scenarios/shot": IMAGE,

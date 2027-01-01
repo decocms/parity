@@ -113,6 +113,37 @@ appears, and `pages[].instances` gives the per-page count where a page holds mor
 than one (a type that appears once on each of nine pages is `pages: 9`, not nine
 things to port).
 
+### A store that declares its sections (VTEX IO)
+
+On a page whose platform declares its sections, the detector is not asked: the page's rows are its own sections
+(`StructureAdapter.declared`, `src/engine/platforms/vtex.ts`; the rules in `src/migrate/declared-plan.ts`). On VTEX
+IO the block tree comes from the page's `__RUNTIME__`, and each top-level section is matched to its element, the
+surest way first: the render runtime's `vtex-render__container-id-<instance>` wrapper around every block of the
+page's own list (in the list's order), the block's `blockClass` in its root's CSS handle, and for the header and
+footer slots, the siblings the template renders before and after that list. What a plan made this way keeps:
+
+- every declared section is listed on its page (`pages[].sections`, in page order) with what it is: `visual` (a
+  row), `hidden` (rendered, nothing seen at load: a switch turned off, a closed modal), `head` (a head tag, meta
+  tags), `tracking`, or `unmatched` (visual, no element found). None is dropped;
+- an `unmatched` section is a row with `selector: null` and `unmatched: true`, never a made-up selector;
+- **one row per port**: sections with the same implementation (`vendor.app/Component`) are one row, and for a
+  layout block with no look of its own (flex rows, visibility and condition layouts, sliders, tabs) also the same
+  structure of what it holds, content left out. Names never decide it: a FAQ under two ids on two pages is one row,
+  `pages: 2`, `liveType` the first id and `aliases` the others; three banners of one structure on the home are one
+  row with `instances`;
+- an element inside another row's element, or the same element, is that row (a menu inside the header);
+- the header and the footer are one global row each, their declared pieces (menu, minicart, search, login…) in
+  `parts`; a section's pieces a visitor names (gallery, name, price, variations, buy, description, reviews, shelf)
+  are its `parts` too, with a selector where the markup names them;
+- `pages[].coverage`: the visual sections a row whose element is theirs holds (`sections: {visual, inRows}`,
+  `missing`), and per viewport read with geometry the share of the page height the rows cover. A row whose element
+  holds several sections (a whole app taken for a banner) holds none of them.
+
+The capture reads the declared sections in its browser (the primary viewport) and cuts those elements instead of the
+detector's. A deco page, and a store whose platform declares no sections, go through the detector as before.
+`parity plan redo` rebuilds these rows later from the recording of production, at every recorded viewport, and
+writes each row's capture at each of them (`docs/cli.md`).
+
 ### Page kinds and the site profile
 
 `classifyPath` reads URL shape, and a single-segment slug fits a store

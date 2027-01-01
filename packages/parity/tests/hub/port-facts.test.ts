@@ -180,6 +180,10 @@ describe("portFacts", () => {
     now += 31 * 60_000;
     await portFacts({ ...at, component: "Seal", selector: "img.acme-footer__seal" });
     expect(calls.slice(3)).toEqual([`${PROD}/down.css`]);
+    // And for a component whose own facts were made without it: they are not kept as if they were whole.
+    now += 31 * 60_000;
+    await portFacts({ ...at, component: "Footer", selector: "footer.acme-footer" });
+    expect(calls.slice(4)).toEqual([`${PROD}/down.css`]);
   });
 
   it("reuses the files made from the same inputs", async () => {
