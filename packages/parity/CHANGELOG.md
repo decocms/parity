@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **The board says how much each card matters, on its face.** As the plugin's board did: a finding shows its severity
+  ("Gravidade alta") and an owner's task its priority, in an icon and words, and the worst findings come first. A card
+  nobody rated, a component to port included, shows nothing: an unrated finding no longer reads "Média".
 * **Every Claude account shows its own limits.** Only the one in use did. Each subscription of the organization now shows its
   week and its 5-hour session as Anthropic measures them, with when each resets, read when the screen opens.
 * **The hub lends its Claude account to the computers that work for it, again.** As the plugin's hub did: a joined computer

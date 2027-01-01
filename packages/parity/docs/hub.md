@@ -127,7 +127,8 @@ One server, two faces:
   are grouped by page or by kind, filtered by kind of task (Preparar, Componente, Página / QA, Correção, Publicação),
   page, agent and text, counted per lane, and a lane shows 40 before "mais N". Titles are the plan's own words (a
   component's role, a page's kind); the raw id is under "detalhes". An empty plan says it is empty, never "all done".
-  Owner tasks and the queue's findings join as Correção. While porting runs, the overview says how many components
+  Owner tasks and the queue's findings join as Correção, the worst first: a finding says its severity ("Gravidade
+  alta") and a task its priority on the card's face, in an icon and words; a card nobody rated says neither. While porting runs, the overview says how many components
   are written of how many and which is being written. The MCP App, and a migration this hub reads from another one,
   keep the older board: work only (queue and hunter cards, owner tasks, components with an agent, an open task or
   finding, or a failed check). The whole plan inventory is also the **Components** lens. On a phone the board is one
