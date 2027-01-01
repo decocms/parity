@@ -720,7 +720,7 @@ export function contractSummary(c: ContractRead, hub?: HubOverview | null): stri
   const rounds = get("fix-rounds")?.value;
   const mode = get("mode");
   const how = [
-    typeof rounds === "number" ? `até ${rounds} rodadas de correção` : null,
+    typeof rounds === "number" ? `até ${rounds} rodadas de correção por página` : null,
     mode ? valueWords(mode) : null,
   ].filter(Boolean);
   if (how.length) out.push(`${how.join(", ")}.`.replace(/^./, (x) => x.toUpperCase()));

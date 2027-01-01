@@ -24,6 +24,7 @@ import { pairRuns } from "../timeline/compute.ts";
 import { defaultOutput, liveRule, readEvents, readJson } from "./data.ts";
 import { hubLimits } from "./machines.ts";
 import { machineCapacity } from "./milestones.ts";
+import { issuesFile } from "./page-loop-steps.ts";
 import { queueOf } from "./queue-overlay.ts";
 import { parseQueueItem, prNumbers } from "./queue.ts";
 import type { RouterCard, RouterResults, RouterRun, RouterState } from "./router.ts";
@@ -55,9 +56,17 @@ const byPerson = (answer = "") =>
  * `own` are the events two of those commands write themselves. Inside a pair they are its verdict and
  * not a second run; a pair that has none did not get to one, whatever its exit code was.
  */
-function stepsOf(events: MigrationEvent[], own: RouterRun[]): RouterRun[] {
+function stepsOf(dir: string, events: MigrationEvent[], own: RouterRun[]): RouterRun[] {
   const seqOf = (r: RouterRun) => Number(r.id.split("-").at(-1));
   const taken = new Set<string>();
+  // Two pages can file at once: each filing names the file it read, and a page has its own.
+  const fileOf = new Map(
+    events.flatMap((e) => (e.type === "findings-filed" ? [[Number(e.seq), e.file]] : [])),
+  );
+  const filesOf = (r: RouterRun, page: unknown) => {
+    const file = fileOf.get(seqOf(r));
+    return !file || typeof page !== "string" || file === issuesFile(dir, page, r.round ?? 0);
+  };
   const steps = events.flatMap((s): RouterRun[] => {
     if (s.type !== "step-start") return [];
     const stop = events.find((e) => e.type === "step-stop" && e.id === s.id);
@@ -70,7 +79,9 @@ function stepsOf(events: MigrationEvent[], own: RouterRun[]): RouterRun[] {
         !taken.has(r.id) &&
         seqOf(r) > Number(s.seq) &&
         seqOf(r) < Number(stop?.seq ?? Number.POSITIVE_INFINITY) &&
-        (step === "route-check" ? r.cards.some((c) => cards.includes(c)) : r.round === round),
+        (step === "route-check"
+          ? r.cards.some((c) => cards.includes(c))
+          : r.round === round && filesOf(r, s.page)),
     );
     if (said) taken.add(said.id);
     // Stopped by us, not by its own work: it is not an attempt.
@@ -98,6 +109,7 @@ const WRITES_OWN = new Set(["route-check", "file-findings"]);
 
 /** What the log says ran: agents from start/stop, commands from theirs, and the steps a person did. */
 function runsOf(
+  dir: string,
   events: MigrationEvent[],
   cards: RouterCard[],
   questions: Question[],
@@ -206,7 +218,7 @@ function runsOf(
       },
     ];
   });
-  return [...agents, ...stepsOf(events, own), ...people];
+  return [...agents, ...stepsOf(dir, events, own), ...people];
 }
 
 export interface LoadOptions {
@@ -217,9 +229,9 @@ export interface LoadOptions {
   /** Injected by tests; read from the machine otherwise. */
   capacity?: CapacityReport;
   /**
-   * What the caller has in flight. The log learns of a task only when it really begins (a worktree is
-   * made first), and another process's newer session makes a live one look lost: for these ids the
-   * caller's word wins over the log's.
+   * What the page loops of this process have in flight, the caller's and the others'. The log learns of a
+   * task only when it really begins (a worktree is made first), and another process's newer session makes a
+   * live one look lost: for these ids the caller's word wins over the log's.
    */
   inFlight?: RouterRun[];
 }
@@ -337,7 +349,7 @@ export function loadRouterInput(
       plan,
       cards,
       runs: [
-        ...runsOf(events, cards, questions, repo, o.now).filter(
+        ...runsOf(dir, events, cards, questions, repo, o.now).filter(
           (r) => !inFlight.some((f) => f.id === r.id),
         ),
         ...inFlight.map((r) => ({ ...r, own: true })),

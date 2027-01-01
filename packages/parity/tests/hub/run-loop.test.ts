@@ -18,7 +18,7 @@ import { MAX_LIMIT_TRIES, runRoute } from "../../src/hub/run-router.ts";
 import type { Run } from "../../src/hub/target-repo.ts";
 import { answerQuestion, parkQuestion, readQuestions } from "../../src/questions.ts";
 import { isScenarioPass, writeScenarioPass } from "../helpers/scenario-pass.ts";
-import { site as rig } from "./page-loop.rig.ts";
+import { card, site as rig } from "./page-loop.rig.ts";
 
 /** The rig's site with the inventory on record: these tests are about the run after it (its own are at the end). */
 const site = (...a: Parameters<typeof rig>) => {
@@ -324,6 +324,161 @@ describe("pages in sequence", () => {
       closed: { reopened: { run: "z-later", to: "code" } },
     });
     expect(state().currentPage).toBe("/");
+  });
+});
+
+describe("pages side by side", () => {
+  const PATHS = ["/", "/b", "/c"];
+  const HUB_MERGES = {
+    ...{ mode: "autonomous", confirmedAt: "2026-01-01T00:00:00.000Z", decisions: "delegated" },
+    contract: { merge: { by: "hub", repo: "acme/store", base: "trunk" } },
+  };
+  const log = (type: string) =>
+    readJsonl<Record<string, unknown>>(join(s.dir, "events.jsonl")).filter((e) => e.type === type);
+
+  /** `n` pages with two cards each, every card on a component and a PR of its own, merged by the hub. */
+  function busy(n: number, maxParallel: number) {
+    const paths = PATHS.slice(0, n);
+    const ids = paths.flatMap((_, i) => [`C-${i}a`, `C-${i}b`]);
+    s = site(
+      {
+        ...{ budget: { fixRounds: 3, maxParallel }, autonomy: HUB_MERGES },
+        queue: ids.map((id) => card(id, { page: paths[Number(id[2])], component: `Part-${id}` })),
+      },
+      paths,
+    );
+    const plan = JSON.parse(readFileSync(join(s.dir, "migration-plan.json"), "utf8"));
+    const [shelf] = plan.components;
+    plan.components = ids.map((id) => ({ ...shelf, name: `Part-${id}`, file: `src/${id}.tsx` }));
+    s.put("migration-plan.json", plan);
+
+    const now = { agents: 0, merges: 0, measures: 0 };
+    const seen = { agents: 0, merges: 0, measures: 0, mergeUnderMeasure: 0, together: new Set() };
+    /** What is counted while it runs, for as long as a real one is seen by the other loop. */
+    const during = async <T>(what: keyof typeof now, f: () => Promise<T>): Promise<T> => {
+      now[what]++;
+      seen[what] = Math.max(seen[what], now[what]);
+      if (now.merges && now.measures) seen.mergeUnderMeasure++;
+      await delay(25);
+      return f().finally(() => now[what]--);
+    };
+    const branches: string[] = [];
+    const pr = (branch: string) => {
+      if (!branches.includes(branch)) branches.push(branch);
+      return branches.indexOf(branch) + 1;
+    };
+    const sha = (i: number) => String(i).repeat(40);
+    const real = s.deps;
+    const working = new Map<string, string>();
+    const written = new Set<string>();
+    const reads = { m: 0 };
+    const deps: PageLoopDeps = {
+      ...real,
+      worker: {
+        ...real.worker,
+        run: (t, o) => {
+          if ("argv" in t.job) return real.worker.run(t, o);
+          working.set(t.id, t.job.task?.page ?? "");
+          if (t.branch) written.add(t.branch);
+          const on = new Set(working.values());
+          if (on.size > 1) for (const x of on) seen.together.add(x);
+          return during("agents", () =>
+            o.signal.aborted
+              ? Promise.resolve({ status: "aborted" as const, reason: "stopped" })
+              : real.worker.run(t, o),
+          ).finally(() => working.delete(t.id));
+        },
+      },
+      github: {
+        ...s.github,
+        find: async (branch) => (written.has(branch) ? pr(branch) : null),
+        head: async (n) => ({ branch: branches[n - 1] as string, sha: sha(n) }),
+      },
+      merger: {
+        read: async (_, n) => ({
+          ...{ repo: "acme/store", base: "trunk", head: sha(n), state: "open" as const },
+          ...{ mergeable: true, defaultBranch: "main", checks: [] },
+        }),
+        merge: (_, n) => during("merges", async () => void n),
+      },
+      parity: (args, signal, o) =>
+        args[0] !== "run"
+          ? real.parity(args, signal, o)
+          : during("measures", async () => {
+              measure(`p-${++reads.m}`, args[args.indexOf("--pages") + 1] as string, 100);
+              return { exit: 1, out: "{}" };
+            }),
+    };
+    return {
+      seen,
+      go: (signal?: AbortSignal) =>
+        run(
+          {
+            page: (page, sig) => runPageLoop({ dir: s.dir, page, signal: sig }, deps),
+            input: (dir, o) => loadRunInput(dir, { ...o, capacity: () => decideCapacity(ROOMY) }),
+          },
+          signal,
+        ),
+    };
+  }
+  /** The most page loops open at once, in the order the log has them. */
+  const openAtOnce = () => {
+    let open = 0;
+    return readJsonl<{ type: string }>(join(s.dir, "events.jsonl")).reduce((most, e) => {
+      if (e.type === "page-loop-start") open++;
+      if (e.type === "page-loop-end") open--;
+      return Math.max(most, open);
+    }, 0);
+  };
+
+  it("works two pages at once, merges one at a time and never under a measurement, and closes both", async () => {
+    const { go, seen } = busy(2, 4);
+    const out = await go();
+    expect(out.decisions.slice(0, 2)).toEqual(["page / #1", "page /b #1"]);
+    expect(openAtOnce()).toBe(2);
+    expect([...seen.together].sort()).toEqual(["/", "/b"]);
+    expect(seen).toMatchObject({ merges: 1, measures: 1, mergeUnderMeasure: 0 });
+    expect(log("hub-merged")).toHaveLength(4);
+    // The verification came once both were closed, after the last page loop's end.
+    expect(log("page-closed").map((e) => e.page)).toHaveLength(2);
+    expect(out.decisions.indexOf("verification #1")).toBeGreaterThan(
+      Math.max(out.decisions.indexOf("close /"), out.decisions.indexOf("close /b")),
+    );
+    same(out.decisions);
+    expect(readQuestions(s.dir).filter((q) => q.phase === "router")).toEqual([]);
+  });
+
+  it("holds the run's agents to their limit over every page", async () => {
+    const { go, seen } = busy(3, 2);
+    await go();
+    expect(seen.agents).toBe(2);
+    // No more pages than agents: a third one would only wait.
+    expect(openAtOnce()).toBe(2);
+    expect(log("page-closed")).toHaveLength(3);
+  });
+
+  it("with one place for an agent, works one page at a time as before", async () => {
+    const { go } = busy(2, 1);
+    const out = await go();
+    expect(openAtOnce()).toBe(1);
+    expect(out.decisions.slice(0, 4)).toEqual(["page / #1", "close /", "page /b #1", "close /b"]);
+  });
+
+  it("a pause ends every page, each on record, before the run gives its lease back", async () => {
+    const { go, seen } = busy(2, 4);
+    const stop = new AbortController();
+    const watch = setInterval(() => {
+      if (seen.together.size > 1) stop.abort(new Error("paused by a person"));
+    }, 5);
+    const out = await go(stop.signal).finally(() => clearInterval(watch));
+    expect(out).toMatchObject({ end: "paused", why: "stopped" });
+    const order = readJsonl<{ type: string; why?: string }>(join(s.dir, "events.jsonl"));
+    const ends = order.filter((e) => e.type === "page-loop-end");
+    expect(ends.map((e) => e.why)).toEqual(["stopped", "stopped"]);
+    expect(order.findIndex((e) => e.type === "run-loop-end")).toBeGreaterThan(
+      order.indexOf(ends[1] as (typeof order)[number]),
+    );
+    expect(existsSync(runLease(s.dir))).toBe(false);
   });
 });
 
@@ -1202,10 +1357,18 @@ describe("the inventory beside the setup (#1066)", () => {
     // Each step's start is on the log, before its end: what the first screen times the setup by (#1075).
     const log = readJsonl(join(s.dir, "events.jsonl"));
     const starts = log.filter((e) => e.type === "run-step-start");
-    expect(starts.map((e) => e.step)).toEqual(["inventory", "target-repo", "template", "conventions", "workflows"]);
+    expect(starts.map((e) => e.step)).toEqual([
+      "inventory",
+      "target-repo",
+      "template",
+      "conventions",
+      "workflows",
+    ]);
     for (const e of starts) expect(e).toMatchObject({ id: out.runId, attempt: 1 });
     const at = (pred: (e: Record<string, unknown>) => boolean) => log.findIndex(pred);
-    expect(at((e) => e.type === "run-step-start" && e.step === "template")).toBeLessThan(at((e) => e.type === "template-end"));
+    expect(at((e) => e.type === "run-step-start" && e.step === "template")).toBeLessThan(
+      at((e) => e.type === "template-end"),
+    );
   });
 
   it("the plan starts after it, and the target repository is set up before its end", async () => {

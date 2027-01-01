@@ -100,7 +100,7 @@ function renderHead(o) {
   );
   var trail = h("div", "t", "scores: " + (o.scores.map(function (x) { return x.score; }).join(" → ") || "-"));
   var v = o.verdict ? h("div", "t", "last run verdict: " + o.verdict.status + " (" + o.verdict.score + ")") : null;
-  var cp = h("div", "t", (s.currentPage || "").slice(0, 160));
+  var cp = h("div", "t", ((s.currentPages || []).join(", ") || s.currentPage || "").slice(0, 160));
   var live = h("div", "t", "last event " + (rs.lastEventAt ? ago(rs.lastEventAt) : "never") + " · " + o.counts.openQuestions + " open question(s) · queue " + o.counts.queue);
   put("head", r1, r2, trail, v || h("span"), cp, live);
 }

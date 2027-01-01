@@ -53,6 +53,8 @@ export const NOT_THERE = "not-reproduced";
 export const WRITERS = new Set(["fixer", "fallbacker", "perf-optimizer", "cms-writer", "porter"]);
 /** Route steps an agent does; the rest are commands the hub runs itself. */
 const JUDGE_AGENTS = new Set(["reviewer", "qa", "security"]);
+/** What reads the candidate itself, which a merge replaces under it. QA does when it judges a page, not a card's PR. */
+const READS_CANDIDATE = new Set(["measure", "triager", "card-reviewer", "qa"]);
 /** The full chain for a card with no route: "a default for missing data, not a classification". */
 const DEFAULT_ROUTE = ["fixer", "build", "reviewer", "qa", "merge"];
 /** Cheap before expensive, for the steps a `route-check` adds (it reports a set, not an order). */
@@ -97,7 +99,7 @@ export interface RouterRun {
   /** A writer's only: it ended well having changed nothing, because it found no defect. Its word, until QA looks. */
   noChange?: boolean;
   /**
-   * Started by the loop that asks, in this process, and not ended: running by construction. No age makes it a ghost,
+   * Started by a page loop of this process, and not ended: running by construction. No age makes it a ghost,
    * or a laptop that slept past `AGENT_STALE_MS` with a fixer open would start a second one on the same card.
    */
   own?: boolean;
@@ -814,6 +816,22 @@ export function route(state: RouterState, results: RouterResults): Decision {
       holds.push({ for: "agents", on: [merging.id], reason: "one merge at a time" });
       return null;
     }
+    // Pages are worked side by side: this merge would change the candidate another page is being read on. Only what
+    // this process runs: a killed hub's measurement has no end until its page's next loop, which this one may precede.
+    const reader = live.find(
+      (r) =>
+        r.own &&
+        !liveHere.includes(r) &&
+        READS_CANDIDATE.has(r.step) &&
+        !(r.step === "qa" && r.cards.length),
+    );
+    if (reader) {
+      holds.push({
+        ...{ for: "agents", on: [reader.id] },
+        reason: `${reader.step} reads the candidate for ${reader.page}, and a merge would change it`,
+      });
+      return null;
+    }
     return {
       do: "run",
       step: "merge",
@@ -853,8 +871,16 @@ export function route(state: RouterState, results: RouterResults): Decision {
         !heldBack(x) &&
         delivered(x),
     );
+  // This page's: the round is the whole run's, and the cards of a page worked beside it are not this page's five.
   const startedNow = new Set(
-    runs.filter((r) => WRITERS.has(r.step) && r.round === round).flatMap((r) => r.cards),
+    runs
+      .filter(
+        (r) =>
+          WRITERS.has(r.step) &&
+          r.round === round &&
+          (onPage(r) || r.cards.some((id) => cardsHere.has(id))),
+      )
+      .flatMap((r) => r.cards),
   );
   let waiting = 0;
   let room = MAX_CARDS_PER_ROUND - startedNow.size;
@@ -915,7 +941,17 @@ export function route(state: RouterState, results: RouterResults): Decision {
   // ---- nothing left to fix: measure, then judge ----------------------------------------------
   const inTriage = (step: string) => runs.filter((r) => r.step === step && onPage(r));
   const filed = inTriage("file-findings").filter((r) => r.outcome === "ok");
+  // `budget.fixRounds` is each page's. The round on record is the whole run's and only grows: read as the budget, the
+  // first pages would spend it, and the rest of the site would stop with its defects found and nobody sent to fix them.
+  const spentRounds = new Set(filed.map((r) => r.round)).size;
   if (liveHere.length) return waitForRuns("work on the page is in flight");
+  /** Another page's `step`, in flight in this process: what is read of the candidate now waits for its end. */
+  const behind = (step: string, reason: string) => {
+    const r = live.find((x) => x.own && x.step === step);
+    return r ? say({ do: "wait", for: "agents", on: [r.id], reason, facts: {} }) : null;
+  };
+  const merging = behind("merge", "another page's merge is changing the candidate");
+  if (merging) return merging;
 
   // A step a person has to carry out (a merge): the change is not in the candidate yet, so a
   // measurement now would find the same defects and spend a round on them.
@@ -996,7 +1032,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
     const blocks = `page ${page}: empty triage of round ${lastFiled?.round}`;
     if (empty && empties.length >= MAX_ATTEMPTS && retriedAt(blocks) === NEVER) {
       const why = `${short}, and ${empties.length} triages of the unchanged page filed no card`;
-      const spent = (lastFiled.round ?? round) + 1 >= (state.fixRounds as number);
+      const spent = spentRounds >= (state.fixRounds as number);
       return ask(
         "page-empty-triage",
         blocks,
@@ -1025,6 +1061,9 @@ export function route(state: RouterState, results: RouterResults): Decision {
         extra,
         { count: n },
       );
+    // One at a time: two would load the one candidate server, and each would read the other's slowness.
+    const measuring = behind("measure", "another page is being measured");
+    if (measuring) return measuring;
     return say({
       do: "run",
       step: "measure",
@@ -1104,9 +1143,18 @@ export function route(state: RouterState, results: RouterResults): Decision {
               : "no recorded verdict",
         });
   };
-  // The plugin's arithmetic: `round < budget.fixRounds` is what lets another triage start.
-  const next = filed.some((r) => r.round === round) ? round + 1 : round;
-  const another = next < fixRounds && stagnation.verdict !== "stagnant";
+  // A triage of this measurement that began ends in its own round: a page worked beside this one can move the run's
+  // round meanwhile, and the triage would be paid for again.
+  const begun = inTriage("triager")
+    .filter((r) => r.outcome === "ok" && r.startMs >= fresh.atMs)
+    .at(-1)?.round;
+  const next =
+    begun !== undefined && !filed.some((r) => r.round === begun)
+      ? begun
+      : filed.some((r) => r.round === round)
+        ? round + 1
+        : round;
+  const another = spentRounds < fixRounds && stagnation.verdict !== "stagnant";
   // At target with cards the round had no room for: they get their round while there is one.
   if (fresh.score >= target && !(waiting && another)) {
     const owed = pageQa();
@@ -1119,7 +1167,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
       facts: { pageReady: sheet.ready, waiting },
     });
   }
-  if (next >= fixRounds) {
+  if (spentRounds >= fixRounds) {
     leftOpen();
     const why = `the ${fixRounds} fix rounds are spent and the page is at ${fresh.score}`;
     if (state.delegated) return say({ do: "stop", why: "budget", reason: why, facts: { next } });

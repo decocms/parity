@@ -172,6 +172,22 @@ export interface PageLoopOutcome {
   feedback?: number;
 }
 
+/**
+ * What the page loops of this process hold, by migration. Pages are worked side by side, and the log is late: it
+ * learns of a dispatch once its worktree is made, and of a merge once it is over. Read from here, every loop counts
+ * the others' agents and their merge from the tick they were decided in, and leaves the previews they read alone.
+ */
+interface Held {
+  inFlight: Map<string, { run: RouterRun; ended: Promise<void> }>;
+  /** The task previews the loop served or reserved: stopped at its end, whatever the end. */
+  used: Set<string>;
+  /** The preview each run in flight reads: no other run may take its place. */
+  reads: Map<string, string>;
+}
+const held = new Map<string, Set<Held>>();
+/** The last gate baseline being taken, by migration: one file for every page, read and written back whole. */
+const baselines = new Map<string, Promise<void>>();
+
 /** A page takes far fewer. Past this, something repeats in a way the check below does not see. */
 const MAX_DECISIONS = 400;
 /** How long a deploy may take before a person is asked: 15 minutes at the default poll. */
@@ -225,12 +241,12 @@ export async function runPageLoop(
   const worker = `${hostname()}/${loopId}`;
   const halt = new AbortController();
   const signal = o.signal ? AbortSignal.any([o.signal, halt.signal]) : halt.signal;
-  const inFlight = new Map<string, { run: RouterRun; ended: Promise<void> }>();
+  const own: Held = { inFlight: new Map(), used: new Set(), reads: new Map() };
+  const { inFlight, used, reads } = own;
+  const loops = held.get(dir) ?? new Set<Held>();
+  held.set(dir, loops);
+  const readNow = () => [...loops].flatMap((l) => [...l.reads.values()]);
   const decisions: string[] = [];
-  /** The task previews this loop served or reserved: stopped at its end, whatever the end. */
-  const used = new Set<string>();
-  /** The preview each run in flight reads: no other run may take its place. */
-  const reads = new Map<string, string>();
   const repoDir = dirname(dir);
   let ending: End | null = null;
   const finish = (e: End) => {
@@ -301,7 +317,10 @@ export async function runPageLoop(
     const input = (deps.input ?? loadRouterInput)(dir, o.page, {
       now: now(),
       worker,
-      inFlight: [...inFlight.values()].map((f) => f.run).filter((r) => r.id !== ended),
+      inFlight: [...loops]
+        .flatMap((l) => [...l.inFlight.values()])
+        .map((f) => f.run)
+        .filter((r) => r.id !== ended),
     });
     if (deps.worker.elsewhere)
       input.results.elsewhere = (agent) => {
@@ -458,6 +477,7 @@ export async function runPageLoop(
       const component = x.cards.find((c) => c.component)?.component;
       const row = component && x.plan.components.find((c) => key(c.name) === key(component));
       used.add(keyOfTask(shoots));
+      reads.set(id, keyOfTask(shoots));
       await (deps.shots ?? recordComponentShots)(
         dir,
         {
@@ -487,7 +507,13 @@ export async function runPageLoop(
     // The router reads the tokens from the last `budget-usage`, and this is what writes it.
     if (x.state.budget?.tokens) await deps.parity(["budget", "--dir", dir, "--json"], signal);
     if (out.status === "parked")
-      finish({ end: "waiting", reason: out.reason ?? `${d.agent} waits for the owner` });
+      finish({
+        ...{ end: "waiting", reason: out.reason ?? `${d.agent} waits for the owner` },
+        // By name: a page worked beside this one parks its own meanwhile.
+        questions: readQuestions(dir)
+          .filter((q) => q.status === "open" && q.approval?.dispatchId === id)
+          .map((q) => q.id),
+      });
     else if (out.limit === "usage")
       finish({
         end: "paused",
@@ -567,7 +593,10 @@ export async function runPageLoop(
       }
       // Its event is what the router counts as filed; cards without one would skip the filing.
       const filed = readEvents(dir).some(
-        (e) => e.type === "findings-filed" && Date.parse(e.ts) >= since,
+        (e) =>
+          e.type === "findings-filed" &&
+          Date.parse(e.ts) >= since &&
+          (!e.file || e.file === issuesFile(dir, d.page, d.round)),
       );
       if (d.step === "file-findings" && said.outcome === "ok" && filed)
         addCards(dir, issuesFile(dir, d.page, d.round), d.page, d.round);
@@ -657,25 +686,29 @@ export async function runPageLoop(
 
   /**
    * What the gate compares with, recorded by the hub: no person runs `--update-baseline` here. Taken once before the
-   * page's first change, and again with each measurement, which is the page after what merged. One at a time.
+   * page's first change, and again with each measurement, which is the page after what merged. One at a time, over
+   * every loop of the migration.
    */
   let taking: Promise<void> | undefined;
   function baseline(raw: Json, again = false): Promise<void> {
     const cand = candidateOf(raw);
     if (!cand || (!again && hasBaseline(dir, normPath(o.page)))) return Promise.resolve();
-    taking ??= (async () => {
-      if (!localPreviewOff(raw)) await ensureBranchPreview(dir, { repoDir, signal });
-      const r = await deps.parity(baselineArgs(dir, normPath(o.page), cand), signal);
-      if (r.exit !== 0 && !signal.aborted)
-        console.error(
-          `[page-loop] ${o.page}: no gate baseline (exit ${r.exit}): ${r.out.trim().slice(-300)}`,
-        );
-    })()
+    taking ??= (baselines.get(dir) ?? Promise.resolve())
+      .then(async () => {
+        if (signal.aborted) return;
+        if (!localPreviewOff(raw)) await ensureBranchPreview(dir, { repoDir, signal });
+        const r = await deps.parity(baselineArgs(dir, normPath(o.page), cand), signal);
+        if (r.exit !== 0 && !signal.aborted)
+          console.error(
+            `[page-loop] ${o.page}: no gate baseline (exit ${r.exit}): ${r.out.trim().slice(-300)}`,
+          );
+      })
       // A help: without it the gate says it has nothing to compare with, and no step fails for that here.
       .catch((e) => console.error(`[page-loop] ${o.page}: no gate baseline: ${e.message}`))
       .finally(() => {
         taking = undefined;
       });
+    baselines.set(dir, taking);
     return taking;
   }
 
@@ -712,9 +745,14 @@ export async function runPageLoop(
           dir,
           { ...o, repoDir, signal },
           {
-            idle: () => [...used].filter((k) => ![...reads.values()].includes(k)),
+            // Any loop's: a preview another page does not read now would hold the room until that page ends.
+            idle: () => {
+              const busy = readNow();
+              return [...loops].flatMap((l) => [...l.used]).filter((k) => !busy.includes(k));
+            },
             wait: () => nap(pollMs),
-            tries: PREVIEW_POLLS,
+            // The room is shared by the pages worked now, so the wait for it is as much longer.
+            tries: PREVIEW_POLLS * loops.size,
           },
         );
         if ("url" in got) preview = { url: got.url };
@@ -869,6 +907,7 @@ export async function runPageLoop(
   const stuckOn = `page ${o.page}: loop`;
 
   try {
+    loops.add(own);
     emitEvent(dir, "page-loop-start", { page: o.page, id: loopId, by: worker });
     closeLost(dir, o.page);
     const old = readQuestions(dir)
@@ -953,7 +992,10 @@ export async function runPageLoop(
     end = ending ?? { end: "paused", why: "stopped", reason: aborted() };
     clearInterval(beat);
     // The task ended or parked: its preview goes. The branch's stays for the next page.
-    for (const key of used) await stopPreview(dir, key).catch(() => false);
+    // One that another page's run reads now (a card both carry) is left to that loop, which has it in its own.
+    loops.delete(own);
+    for (const key of used)
+      if (!readNow().includes(key)) await stopPreview(dir, key).catch(() => false);
     learn();
     feedback = recordFeedbackSignals(dir);
     emitEvent(dir, "page-loop-end", {

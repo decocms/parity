@@ -122,6 +122,16 @@ describe("hub data", () => {
     });
   });
 
+  it("names every page a live loop holds, and none whose lease ran out", () => {
+    const claim = (min: number) => ({ token: "t", by: "elsewhere/loop-1", heartbeatAt: new Date(NOW - min * 60_000).toISOString() });
+    writeFileSync(
+      join(dir, "migration-plan.json"),
+      JSON.stringify({ pages: [{ path: "/", claim: claim(1) }, { path: "/b", claim: claim(1) }, { path: "/c", claim: claim(600) }, { path: "/d" }], components: [] }),
+    );
+    writeFileSync(join(dir, "migration.json"), JSON.stringify({ currentPage: "/" }));
+    expect(overview(dir, undefined, NOW).state?.currentPages).toEqual(["/", "/b"]);
+  });
+
   describe("agents running (the Stop hook's rule: this session, younger than 3h)", () => {
     const start = (min: number, id: string, session: string, agent = "parity:qa") =>
       ev(min, "agent-start", { id, agent, task: `task ${id}`, session });

@@ -113,6 +113,8 @@ export interface HubOverview {
     round?: number;
     budget?: { fixRounds?: number; used?: number };
     currentPage?: string;
+    /** Every page being worked now; absent from an older hub. */
+    currentPages?: string[];
     target?: string;
     /** The source's stack id (`vtex-io`, `figma`…) and the target's id (`faststore-v4`…); absent from an older hub. */
     stack?: string;

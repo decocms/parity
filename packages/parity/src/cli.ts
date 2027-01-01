@@ -1713,7 +1713,7 @@ program
   .addCommand(
     new Command("run")
       .description(
-        "The hub's loop for the WHOLE migration, experimental: pages in milestone order, each through the page loop, and around them the phases. A phase the hub has no code for yet is parked as a question for a person, never skipped. Alone it only prints what the run router would do next. With --run it does it, with every cost of `loop page --run`, one page at a time. Merging stays with a person. Exits 0 stopped with the migration done (or only looked), 1 ended before it (the reason is printed), 2 could not run.",
+        "The hub's loop for the WHOLE migration, experimental: pages in milestone order, each through the page loop, and around them the phases. A phase the hub has no code for yet is parked as a question for a person, never skipped. Alone it only prints what the run router would do next. With --run it does it, with every cost of `loop page --run`, up to three pages side by side while the run has agents free. Merging stays with a person. Exits 0 stopped with the migration done (or only looked), 1 ended before it (the reason is printed), 2 could not run.",
       )
       .option("--dir <dir>", "The target's .parity/ directory", ".parity")
       .option("--run", "Start the loop. Costs money.", false)

@@ -7,8 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+* **The hub works up to three pages side by side.** One page at a time left most of the run's agents idle while a single
+  fix went on. The next page now starts while the run has an agent free. The limit of agents holds over every page,
+  merges and measurements go one at a time, no merge changes the candidate another page is being read on, and a phase, a
+  verification or a question waits until no page is in hand. The overview names every page being worked.
+
 ### Fixed
 
+* **The fix rounds are each page's.** The number was compared with the run's round, which grows with every page: on a
+  site of 42 pages and 10 rounds, the first pages spent it and the others stopped with defects found and nobody to fix them.
 * **A page that waits for an older question no longer asks a second one.** Run again for another page's answer, it ended on
   questions asked before, and the run read that as "stopped with no question" and asked a person to look at the log.
 * **A step a person did by hand no longer stops the hub's merge.** Its verdict named no commit, so the merge was refused and

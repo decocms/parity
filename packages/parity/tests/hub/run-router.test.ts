@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import { PHASE_STEPS } from "../../src/hub/data.ts";
 import {
   LIMIT_PROBE_MS,
+  MAX_LIMIT_TRIES,
+  MAX_PAGES,
   type PageLoopRun,
   RUN_PHASES,
   type RunDecision,
@@ -1257,6 +1259,105 @@ describe("the round's verification", () => {
   });
 });
 
+describe("pages side by side", () => {
+  const P = ["/", "/b", "/c", "/d"];
+  const many = (extra: Partial<RunState> = {}) => ({
+    ...{ plan: plan(P), measured: measuredAt100(P) },
+    ...extra,
+  });
+  const beside = (inHand: string[], extra: Partial<RunState> = {}) =>
+    next(many({ inHand, seats: 5, loops: inHand.map((p) => loop(`l${p}`, p, 590)), ...extra }));
+
+  it("opens the next page while an agent is free, up to its most", () => {
+    expect(MAX_PAGES).toBe(3);
+    expect(beside(["/"])).toBe("page /b #1");
+    expect(beside(["/", "/b"])).toBe("page /c #1");
+    expect(beside(["/", "/b", "/c"])).toBe("wait page [/ /b /c]");
+    expect(beside(["/"], { seats: 0 })).toBe("wait page [/]");
+    // Not read is never room.
+    expect(beside(["/"], { seats: undefined })).toBe("wait page [/]");
+  });
+
+  it("decides as before with no page in hand, whatever the seats", () => {
+    for (const extra of [{}, { inHand: [] }, { inHand: [], seats: 5 }, { seats: 0 }])
+      expect(runRoute(base(many(extra)))).toEqual(runRoute(base(many())));
+  });
+
+  it("closes a page that ended beside one in hand", () => {
+    const loops = [loop("l1", "/", 500), loop("l2", "/b", 510, "stop", "target")];
+    expect(beside(["/"], { loops })).toBe("close /b");
+  });
+
+  it("changes no phase, verifies, asks and stops nothing while a page is in hand", () => {
+    const b = ["/", "/b"];
+    const two = { plan: plan(b), measured: measuredAt100(b) };
+    const held = (extra: Partial<RunState>, alone: string) => {
+      expect(next({ ...two, ...extra })).toBe(alone);
+      expect(beside(["/"], { ...two, ...extra })).toBe("wait page [/]");
+    };
+    // The next slice is not ported: porting would be entered under the page in hand.
+    const sliced = plan(b);
+    Object.assign(sliced.pages[1] as object, { kind: "pdp", components: ["Buy"] });
+    sliced.components = [{ name: "Buy", scope: "page", status: "pending" }] as never;
+    held(
+      { plan: { ...sliced, pages: sliced.pages.slice(1) }, slices: [["/"]] },
+      "step phase → porting",
+    );
+    held({ plan: closedPlan(b, b) }, "verification #1");
+    held(
+      {
+        loops: [loop("l1", "/b", 1, "failed"), loop("l2", "/b", 9, "failed")],
+        plan: closedPlan(["/"], b),
+      },
+      "park run: page /b",
+    );
+    held({ phase: "done" }, "stop done");
+    held({ leaseHeldBy: "host/run-1" }, "wait lease [host/run-1]");
+  });
+
+  it("does not go past a page somebody else holds", () => {
+    const p = plan(P);
+    Object.assign(p.pages[1] as object, {
+      claim: { token: "t", by: "host/loop-9", heartbeatAt: iso(599) },
+    });
+    expect(beside(["/"], { plan: p })).toBe("wait page [/]");
+  });
+
+  it("opens no page into a usage limit one of them met, and counts them as one try of it", () => {
+    const loops = [loop("l1", "/", 590), loop("l2", "/b", 591, "paused", "usage-limit")];
+    expect(beside(["/"], { loops })).toBe("wait page [/]");
+    // A page before the limited one in the order, freed meanwhile, neither.
+    const after = [loop("l2", "/b", 590), loop("l3", "/c", 591, "paused", "usage-limit")];
+    expect(beside(["/b"], { loops: after })).toBe("wait page [/b]");
+
+    const tries = (n: number) =>
+      Array.from({ length: n }, (_, i) =>
+        ["/", "/b", "/c"].map((p, k) => ({
+          ...loop(`l${i}${p}`, p, i * 40, "paused", "usage-limit"),
+          startMs: min(i * 40) + k,
+        })),
+      ).flat();
+    const at = (n: number) => ({ loops: tries(n), now: min(2000) });
+    expect(next(many(at(MAX_LIMIT_TRIES - 1)))).toBe(`page / #${MAX_LIMIT_TRIES}`);
+    expect(next(many(at(MAX_LIMIT_TRIES)))).toBe("park run: limit");
+  });
+
+  it("takes no question of a page worked beside it for its own", () => {
+    const loops = [loop("l1", "/", 10, "stop", "budget"), loop("l2", "/b", 11)];
+    const theirs = { ...q("q-router-1", "card C-9", 12), page: "/b" };
+    const d = (extra: Partial<RunState>) =>
+      runRoute(base(many({ loops, inHand: ["/b"], seats: 5, ...extra }))).deferred[0]?.reason;
+    expect(d({ questions: [theirs] })).toMatch(/^its loop stopped/);
+    // An approval names no page: the loop that parked it does, at its end.
+    const approval = q("approval-1", "C-9", 12);
+    const named = { ...loop("l2", "/b", 11, "waiting"), questions: ["approval-1"] };
+    expect(
+      d({ questions: [approval], loops: [loops[0] as PageLoopRun, named], inHand: [] }),
+    ).toMatch(/^its loop stopped/);
+    expect(d({ questions: [{ ...theirs, page: "/" }] })).toBe("waits for q-router-1");
+  });
+});
+
 describe("what it waits for", () => {
   it("another run loop, a page someone's loop holds, the usage limit", () => {
     expect(next({ leaseHeldBy: "host/run-1" })).toBe("wait lease [host/run-1]");
@@ -1834,7 +1935,9 @@ describe("the inventory (#1066)", () => {
 });
 
 /** An optimize run's rounds as `optimizeOf` reads them: none yet, the baseline's lowest page at 60. */
-const opt = (extra: Partial<NonNullable<RunState["optimize"]>> = {}): NonNullable<RunState["optimize"]> => ({
+const opt = (
+  extra: Partial<NonNullable<RunState["optimize"]>> = {},
+): NonNullable<RunState["optimize"]> => ({
   budget: { target: 90, rounds: 5, minutes: 240, usd: 20 },
   pages: ["/p/shoe", "/"],
   rounds: [],
@@ -1912,7 +2015,9 @@ describe("an optimize run (#1069)", () => {
       "final-measure: final-measure #1",
       "final-measure: step phase → done",
     ]);
-    const toFinal = changes.find((c) => c.do === "step" && c.step === "phase" && c.to === "final-measure");
+    const toFinal = changes.find(
+      (c) => c.do === "step" && c.step === "phase" && c.to === "final-measure",
+    );
     expect(toFinal && "stop" in toFinal ? toFinal.stop?.kind : null).toBe("no-gain");
     const first = changes[0] as Extract<RunDecision, { step: "phase" }>;
     const skipped = first.notNeeded?.map((n) => n.phase) ?? [];
@@ -2007,10 +2112,21 @@ describe("an optimize run (#1069)", () => {
       runRoute(
         base({
           // The phase started ten minutes ago.
-          ...{ phase: "optimization", kind: "optimize", round, candidate: null, phaseAtMs: min(590) },
+          ...{
+            phase: "optimization",
+            kind: "optimize",
+            round,
+            candidate: null,
+            phaseAtMs: min(590),
+          },
           goLive: {
             ...NOT_LIVE,
-            perf: rounds.map((r) => ({ atMs: r.atMs, status: r.status, reason: `ended ${r.status}`, round: r.round })),
+            perf: rounds.map((r) => ({
+              atMs: r.atMs,
+              status: r.status,
+              reason: `ended ${r.status}`,
+              round: r.round,
+            })),
           },
           optimize: opt({ rounds, ...o }),
           ...extra,
@@ -2081,7 +2197,10 @@ describe("an optimize run (#1069)", () => {
 
     it("two rounds with no result are no word on the gain when the agent failed in one", () => {
       const s = at(1, [ended(0, "flat"), ended(1, "failed", { gain: null })]);
-      expect(stopOf(s)).toMatchObject({ kind: "inconclusive", numbers: { rounds: "0,1", failed: 1 } });
+      expect(stopOf(s)).toMatchObject({
+        kind: "inconclusive",
+        numbers: { rounds: "0,1", failed: 1 },
+      });
     });
 
     it("stops on the contract's rounds, time and money, each with its numbers", () => {
@@ -2128,7 +2247,10 @@ describe("an optimize run (#1069)", () => {
 });
 
 describe("the run's spending ceiling (run-ceiling.ts)", () => {
-  const ceiling = { question: "The run is at its spending ceiling of $20.00: …", why: "at the ceiling" };
+  const ceiling = {
+    question: "The run is at its spending ceiling of $20.00: …",
+    why: "at the ceiling",
+  };
   const BLOCKS = "run: budget.maxUsd";
   it("absent, the run routes as before", () => {
     expect(next()).not.toMatch(/budget\.maxUsd/);
