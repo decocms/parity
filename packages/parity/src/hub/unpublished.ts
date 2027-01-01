@@ -124,7 +124,9 @@ export async function unpublishedIn(dir: string): Promise<Unpublished[]> {
     .sort((a, b) => a.worktree.localeCompare(b.worktree));
 }
 
-const TTL_MS = 15_000;
+// Three git processes per worktree, and a run leaves dozens: every 15 s it took a seventh of the hub's time, for news
+// that changes when an agent ends.
+const TTL_MS = 60_000;
 const cache = new Map<
   string,
   { items: Unpublished[]; at: number; pending?: Promise<Unpublished[]> }

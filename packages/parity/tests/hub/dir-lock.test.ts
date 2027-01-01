@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -125,6 +127,26 @@ describe("process start time across locales", () => {
     expect(same(C, "sex jan  1 01:51:22 2027")).toBe(false); // legacy lock: one second apart
     expect(same(C, "qui dez 31 01:51:21 2026")).toBe(false);
     expect(same("", "sex jan  1 01:51:21 2027")).toBe(false); // ps could not say: not a match
+  });
+});
+
+describe.runIf(process.platform === "linux")("process start time, asked again", () => {
+  it("starts no second ps for the same process, and never answers for one that is gone", async () => {
+    const child = spawn("sleep", ["30"]);
+    const pid = child.pid as number;
+    const path = process.env.PATH;
+    try {
+      const first = startOf(pid);
+      expect(first).not.toBe("");
+      process.env.PATH = "/nowhere"; // a ps started now fails
+      expect(startOf(pid)).toBe(first);
+      child.kill("SIGKILL");
+      await once(child, "exit");
+      expect(startOf(pid)).toBe("");
+    } finally {
+      process.env.PATH = path;
+      child.kill("SIGKILL");
+    }
   });
 });
 
