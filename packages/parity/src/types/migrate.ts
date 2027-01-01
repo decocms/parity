@@ -12,6 +12,7 @@
 
 import type { PageKind } from "../engine/sitemap-discover.ts";
 import type { Platform } from "../learned/platform.ts";
+import type { DeclaredView } from "../migrate/declared-plan.ts";
 import type { DeferralReport } from "../migrate/deferred.ts";
 import type { PlanDiscovery } from "../migrate/routes.ts";
 import type { StackSignals } from "../migrate/sources/classify.ts";
@@ -214,6 +215,11 @@ export interface MigratedPage {
   vtexRoots?: string[];
   /** VTEX IO: the page's own `<title>` and meta description, as served. */
   head?: { title?: string; description?: string };
+  /**
+   * The sections the page's platform declares, with their elements and boxes, one entry per viewport read
+   * (`declared-live.ts`). Present = the plan's rows for this page are its sections (`declared-plan.ts`).
+   */
+  declared?: DeclaredView[];
 }
 
 /** The full migration artifact (Phase 1 theme + Phase 2/3 pages/components). */

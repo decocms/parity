@@ -147,10 +147,69 @@ export interface StructureAdapter {
   page?: (html: string) => PlatformPage | null;
   /** A path on the site that answers with the routes the platform declares, and how to read it. */
   routes?: { path: string; parse: (body: unknown, base: string) => string[] };
+  /**
+   * The page's own sections found in its RENDERED DOM (`declared-plan.ts` makes the plan of them), or null when
+   * the page declares none this adapter reads. Rendered, not server HTML: the element of a section is what the
+   * visitor sees, and a box tree read from the same DOM names the same nodes.
+   */
+  declared?: (html: string) => DeclaredSection[] | null;
+}
+
+/** A piece of a declared section the store names itself (a header's minicart, a product page's buy button). */
+export interface DeclaredPart {
+  /** What it is for a visitor (`gallery`, `price`, `buy`, `minicart`, `search`…), or `other`. */
+  role: string;
+  id: string;
+  /** The box-tree key of its element, when the markup names it, and a CSS selector for it. */
+  element?: string;
+  selector?: string;
+}
+
+/** One top-level section of a page as the platform declares it, and the element it renders. */
+export interface DeclaredSection {
+  /** The section id, spelled as the inventory spells it (`PlatformSection.id`). */
+  id: string;
+  /** The block it renders, without the instance. */
+  component: string;
+  /** What implements it (`vendor.app/Component`, no version): the code a port rewrites. */
+  impl?: string;
+  /** The store's header or footer: the slots every page of the template shares. */
+  slot?: "header" | "footer";
+  /** A name a person reads for the row. */
+  name: string;
+  /**
+   * A layout block with no look of its own (a row, a visibility switch): two of them are the same port only when
+   * what they hold is. A component with a look of its own is the same port wherever it is, whatever it holds.
+   */
+  container: boolean;
+  /** What it holds, content left out: two sections with the same `impl` and `shape` are one port. */
+  shape: string;
+  /** It renders nothing a visitor sees, by what it is: a head tag, a tracker. */
+  kind?: "head" | "tracking";
+  parts: DeclaredPart[];
+  /** Box-tree keys of the elements it renders, the row's own first; empty = none was found. */
+  elements: string[];
+  /** How the element was found; absent when it was not. */
+  by?: "container" | "block-class" | "order";
+  /** A CSS selector for the row's element on the live page: a class the platform writes when it is unique. */
+  selector?: string;
+  /** The element holds no text, image or frame in the markup (a geometry-free reading of "hidden"). */
+  empty?: boolean;
 }
 
 /** Every structure adapter, tried in order on every page: the page's markup picks the one that reads it. */
 export const STRUCTURE_ADAPTERS: readonly StructureAdapter[] = [vtexStructure, decoStructure];
+
+/** The declared sections of a rendered page, from the first adapter that reads any; null when none does. */
+export function platformDeclared(
+  html: string,
+): { platform: Platform; sections: DeclaredSection[] } | null {
+  for (const a of STRUCTURE_ADAPTERS) {
+    const sections = a.declared?.(html);
+    if (sections?.length) return { platform: a.platform, sections };
+  }
+  return null;
+}
 
 /** The sections the first adapter that recognises the page reads, or null when none does. */
 export function platformSections(html: string): {
