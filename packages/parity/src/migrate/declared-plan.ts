@@ -110,7 +110,19 @@ export function boxFromTree(
       continue;
     }
     if (own && (own.styles?.display === "none" || own.styles?.visibility === "hidden")) continue;
-    const inner = nodes.filter((n) => n.key.startsWith(`${k}>`) && seen(n));
+    // Under an element that is not drawn (transparent, hidden), nothing is, whatever its own style says: an
+    // off-canvas menu inside a header is made invisible on its parent.
+    const unseen = nodes.filter(
+      (n) =>
+        n.key.startsWith(`${k}>`) &&
+        (n.styles?.opacity === "0" ||
+          n.styles?.visibility === "hidden" ||
+          n.styles?.display === "none"),
+    );
+    const inner = nodes.filter(
+      (n) =>
+        n.key.startsWith(`${k}>`) && seen(n) && !unseen.some((u) => n.key.startsWith(`${u.key}>`)),
+    );
     // A wrapper with nothing seen inside, in a tree that stopped early, may hold what is past the cap. The tree is
     // pre-order: once a node after it lies outside it, the walk finished it, and only the tail can be cut.
     const at = own ? nodes.indexOf(own) : -1;

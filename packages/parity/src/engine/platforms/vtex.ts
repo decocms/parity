@@ -218,7 +218,7 @@ const idOf = (path: string) => {
  */
 export const vtexStructure: StructureAdapter = {
   platform: "vtex",
-  declared: (html) => ioDeclared(html),
+  declared: (html, parsed) => ioDeclared(html, parsed),
   sections: (html) => {
     const t = ioTree(html);
     if (!t?.sections.length) return null;
@@ -309,10 +309,10 @@ const slug = (s: string) =>
  *     own list, so the siblings before and after it.
  * A section none of these finds keeps no element, and no selector is made up for it.
  */
-function ioDeclared(html: string): DeclaredSection[] | null {
+function ioDeclared(html: string, parsed?: cheerio.CheerioAPI): DeclaredSection[] | null {
   const t = ioTree(html);
   if (!t?.sections.length || !t.id) return null;
-  const $ = cheerio.load(html);
+  const $ = parsed ?? cheerio.load(html);
   // biome-ignore lint/suspicious/noExplicitAny: cheerio's node types differ between its majors
   type El = any;
   const wrappers = new Map<string, El[]>();

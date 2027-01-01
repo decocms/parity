@@ -25,6 +25,9 @@ export async function declaredOnPage(page: Page, viewport: string): Promise<Decl
           r.height > 0 &&
           r.x < width &&
           r.x + r.width > 0 &&
+          // An ancestor's opacity or visibility hides it too (an off-canvas menu), as `boxFromTree` reads it.
+          (typeof el.checkVisibility !== "function" ||
+            el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) &&
           st.visibility !== "hidden" &&
           st.display !== "none" &&
           st.opacity !== "0"

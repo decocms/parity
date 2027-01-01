@@ -33,12 +33,13 @@ export function declaredView(
   tree?: { nodes: readonly BoxTreeNode[]; truncated?: boolean } | null,
   selectors: readonly string[] = [],
 ): (DeclaredView & { platform: string }) | null {
-  const d = platformDeclared(html);
+  // Parsed once for both reads when there are selectors to place: a store's page is megabytes.
+  const $ = selectors.length ? cheerio.load(html) : undefined;
+  const d = platformDeclared(html, $);
   if (!d) return null;
   const nodes = tree?.nodes;
   const located: NonNullable<DeclaredView["located"]> = {};
-  if (selectors.length) {
-    const $ = cheerio.load(html);
+  if ($) {
     for (const sel of selectors) {
       let key: string | null = null;
       try {

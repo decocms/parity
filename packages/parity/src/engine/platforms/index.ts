@@ -2,6 +2,7 @@
  * Platform adapters: what is true of one commerce platform and that generic code needs to read a
  * page (#916). One module per platform; generic code asks this registry instead of naming one.
  */
+import type { CheerioAPI } from "cheerio";
 import type { Platform } from "../../learned/platform.ts";
 import type { PageKind } from "../sitemap-discover.ts";
 import { decoAssetHosts, decoPageSections, decoSections, decoStructure } from "./deco.ts";
@@ -152,7 +153,7 @@ export interface StructureAdapter {
    * the page declares none this adapter reads. Rendered, not server HTML: the element of a section is what the
    * visitor sees, and a box tree read from the same DOM names the same nodes.
    */
-  declared?: (html: string) => DeclaredSection[] | null;
+  declared?: (html: string, parsed?: CheerioAPI) => DeclaredSection[] | null;
 }
 
 /** A piece of a declared section the store names itself (a header's minicart, a product page's buy button). */
@@ -203,9 +204,11 @@ export const STRUCTURE_ADAPTERS: readonly StructureAdapter[] = [vtexStructure, d
 /** The declared sections of a rendered page, from the first adapter that reads any; null when none does. */
 export function platformDeclared(
   html: string,
+  /** The same HTML already parsed, when the caller has it: a store's page is megabytes. */
+  parsed?: CheerioAPI,
 ): { platform: Platform; sections: DeclaredSection[] } | null {
   for (const a of STRUCTURE_ADAPTERS) {
-    const sections = a.declared?.(html);
+    const sections = a.declared?.(html, parsed);
     if (sections?.length) return { platform: a.platform, sections };
   }
   return null;
