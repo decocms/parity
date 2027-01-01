@@ -77,6 +77,13 @@ export interface ProbeFlags {
   requests?: boolean;
   match?: string;
   select?: string;
+  /**
+   * Every `--select`, in order (the CLI collects the repeated flag; `select` is the first). Each is read on the
+   * same loaded page: agents looped the command over selectors, paying a process, a browser and a page load each.
+   */
+  selects?: string[];
+  /** Every `--page`, in order: one browser for all of them, one short answer per page. */
+  pages?: string[];
   textAnchor?: string;
   ancestors?: string;
   screenshot?: string;
@@ -110,6 +117,8 @@ export interface SideRead {
   cap: PageCapture;
   sections?: SectionsRead;
   element?: ElementsRead;
+  /** The 2nd..nth `--select`, read on the same page after the first. */
+  more?: Array<{ target: string; element?: ElementsRead; screenshot?: string }>;
   click?: ClickRead | null;
   screenshot?: string;
   /** The interaction sequence, when one was asked for. */
@@ -171,6 +180,8 @@ export interface ViewportReport {
   console?: ConsoleReport;
   requests?: RequestsReport;
   element?: ElementReport;
+  /** With more than one `--select`: every one of them, in order (`element` stays the first). */
+  elements?: Array<ElementReport & { target: string }>;
   click?: ClickReport;
   screenshots?: string[];
 }
@@ -182,6 +193,8 @@ export interface BuildInput {
   within?: string;
   match?: string;
   target: string;
+  /** Every `--select` when more than one was given; `target` is the first. */
+  targets?: string[];
   textMax: number;
   opts: ProbeOptions;
   unreadOk?: boolean;
@@ -286,6 +299,18 @@ export function buildViewportReport(i: BuildInput): ViewportReport {
     report.element = b
       ? inconclusive<ElementReport>(b, { found: { prod: null, cand: null } })
       : judgeElement(prod?.element, cand?.element, opts, i.target, i.ordered);
+    if (i.targets && i.targets.length > 1) {
+      const nth = (r: SideRead | undefined, k: number) =>
+        k === 0 ? r?.element : r?.more?.[k - 1]?.element;
+      report.elements = i.targets.map((target, k) => ({
+        target,
+        ...(k === 0
+          ? report.element
+          : b
+            ? inconclusive<ElementReport>(b, { found: { prod: null, cand: null } })
+            : judgeElement(nth(prod, k), nth(cand, k), opts, target, i.ordered)),
+      })) as ViewportReport["elements"];
+    }
   }
   if (modes.click) {
     const b = blocked();
@@ -294,7 +319,7 @@ export function buildViewportReport(i: BuildInput): ViewportReport {
       : judgeClick(prod?.click, cand?.click, hasBoth);
   }
   const shots = (["prod", "cand"] as const)
-    .map((s) => i[s]?.screenshot)
+    .flatMap((s) => [i[s]?.screenshot, ...(i[s]?.more ?? []).map((m) => m.screenshot)])
     .filter((x): x is string => !!x);
   if (shots.length) report.screenshots = shots;
   return report;
@@ -302,7 +327,18 @@ export function buildViewportReport(i: BuildInput): ViewportReport {
 
 /** Every verdict in a report, flat: the exit code and the summary read this and nothing else. */
 export function verdictsOf(r: ViewportReport): Array<ProbeVerdict | "finding"> {
-  return [r.sections, r.links, r.images, r.text, r.console, r.requests, r.element, r.click]
+  // `elements[0]` is `element`: counted once.
+  return [
+    r.sections,
+    r.links,
+    r.images,
+    r.text,
+    r.console,
+    r.requests,
+    r.element,
+    ...(r.elements ?? []).slice(1),
+    r.click,
+  ]
     .filter((x): x is NonNullable<typeof x> => !!x)
     .map((x) => x.verdict);
 }
@@ -359,9 +395,10 @@ export function parseScroll(raw: string | undefined): ScrollMode | { error: stri
 
 // ---- live capture --------------------------------------------------------------------------------------
 
-function shotPath(base: string, side: Side, viewport: Viewport): string {
+function shotPath(base: string, side: Side, viewport: Viewport, nth = 0): string {
   const ext = extname(base);
-  return `${ext ? base.slice(0, -ext.length) : base}-${side}-${viewport}${ext || ".png"}`;
+  const n = nth > 0 ? `-${nth + 1}` : "";
+  return `${ext ? base.slice(0, -ext.length) : base}-${side}-${viewport}${n}${ext || ".png"}`;
 }
 
 export interface LiveArgs {
@@ -446,6 +483,29 @@ export async function liveSide(a: LiveArgs): Promise<SideRead> {
         out.click = out.element?.first ? ((await readClick(page)) ?? null) : null;
       }
     }
+    // The other selectors, on the page as it is: no second load, no second scroll.
+    const rest = (a.flags.selects ?? []).slice(1);
+    if (rest.length && a.modes.element) {
+      out.more = [];
+      for (const [k, sel] of rest.entries()) {
+        const element = await readElement(page, { sel }, a.ancestors);
+        const one: NonNullable<SideRead["more"]>[number] = { target: sel, element };
+        if (a.flags.screenshot && element?.first) {
+          const path = shotPath(a.flags.screenshot, a.side, a.viewport, k + 1);
+          await page
+            .locator("[data-parity-probe]")
+            .first()
+            .screenshot({ path, animations: "disabled", timeout: 5_000 })
+            .then(
+              () => {
+                one.screenshot = path;
+              },
+              () => undefined,
+            );
+        }
+        out.more.push(one);
+      }
+    }
     return { ...out, ms: Date.now() - t0 };
   } finally {
     await ctx.close().catch(() => undefined);
@@ -497,8 +557,13 @@ const byCount = (m: Record<string, number> | undefined) =>
     .join(", ");
 
 /** What one mode said in one line, plus its listed entries; `null` = it matched (counted, not listed). */
-function modeLines(key: ModeKey, r: NonNullable<ViewportReport[ModeKey]>, max: number): string[] {
-  const head = (rest: string) => `  ${key} ${r.verdict}${rest ? `: ${rest}` : ""}`;
+function modeLines(
+  key: ModeKey,
+  r: NonNullable<ViewportReport[ModeKey]>,
+  max: number,
+  label: string = key,
+): string[] {
+  const head = (rest: string) => `  ${label} ${r.verdict}${rest ? `: ${rest}` : ""}`;
   const more = (n: number, what: string) => (n > 0 ? [`    … ${n} more ${what}`] : []);
   if (key === "links" || key === "images" || key === "text") {
     const s = r as SetReport;
@@ -692,7 +757,13 @@ export function probeBrief(
       if (x?.unreadable) lines.push(`! ${vp} ${s} unreadable: ${x.unreadable}`);
     for (const k of MODES) {
       const m = v[k];
-      if (m?.verdict === "inconclusive")
+      if (k === "element" && v.elements) {
+        for (const e of v.elements)
+          if (e.verdict === "inconclusive")
+            lines.push(
+              `! ${vp} element ${e.target} inconclusive: ${e.reason ?? "no reason given"}`,
+            );
+      } else if (m?.verdict === "inconclusive")
         lines.push(`! ${vp} ${k} inconclusive: ${m.reason ?? "no reason given"}`);
     }
   }
@@ -713,9 +784,16 @@ export function probeBrief(
     for (const k of MODES) {
       const m = v[k];
       if (!m) continue;
-      // An inconclusive read is up top already; listing it again here would only repeat the reason.
-      if (m.verdict === "match") equal.push(readCount(k, m));
-      else if (m.verdict !== "inconclusive") lines.push(...modeLines(k, m, max));
+      // Several selectors: one entry each, named by its selector.
+      const each: Array<[string, NonNullable<ViewportReport[ModeKey]>]> =
+        k === "element" && v.elements
+          ? v.elements.map((e) => [`element ${e.target}`, e])
+          : [[k, m]];
+      for (const [label, x] of each) {
+        // An inconclusive read is up top already; listing it again here would only repeat the reason.
+        if (x.verdict === "match") equal.push(label === k ? readCount(k, x) : label);
+        else if (x.verdict !== "inconclusive") lines.push(...modeLines(k, x, max, label));
+      }
     }
     if (equal.length) lines.push(`  equal: ${equal.join(", ")}`);
     for (const x of Object.values(v.sides)) if (x?.shot) lines.push(`  shot: ${x.shot}`);
@@ -726,7 +804,7 @@ export function probeBrief(
 
 // ---- command ---------------------------------------------------------------------------------------
 
-const fail = (code: string, message: string, pretty?: boolean): number => {
+const failOut = (code: string, message: string, pretty?: boolean): number => {
   console.log(
     JSON.stringify({ ok: false, exit: 2, error: { code, message } }, null, pretty ? 2 : 0),
   );
@@ -739,12 +817,53 @@ export interface ProbeDeps {
   launch: () => Promise<LiveArgs["browser"]>;
 }
 
+/** Several pages' exits as one: a difference wins over an inconclusive read, as inside one page. */
+export function combinedExit(exits: readonly number[]): number {
+  if (exits.length === 0) return 2;
+  if (exits.includes(1)) return 1;
+  if (exits.some((e) => e !== 0)) return 2;
+  return 0;
+}
+
 export async function probeCommand(
   input: ProbeFlags,
   deps: ProbeDeps = { live: liveSide, launch: () => launchBrowser({ headless: true }) },
 ): Promise<number> {
+  const pages = input.pages?.length ? input.pages : [input.page ?? "/"];
+  // One browser for every page: launched by the first page that needs one, closed once at the end.
+  let browser: Promise<LiveArgs["browser"]> | undefined;
+  const launch = () => {
+    browser ??= deps.launch();
+    return browser;
+  };
+  const shared: ProbeDeps = { ...deps, launch };
+  const exits: number[] = [];
+  try {
+    for (const page of pages) {
+      const state = { refused: false };
+      exits.push(await probePage({ ...input, page, pages: undefined }, shared, state));
+      // A refused flag set is refused for every page: said once, not once per page.
+      if (state.refused) return 2;
+    }
+  } finally {
+    if (browser) await (await browser.catch(() => undefined))?.close().catch(() => undefined);
+  }
+  return combinedExit(exits);
+}
+
+async function probePage(
+  raw: ProbeFlags,
+  deps: ProbeDeps,
+  state: { refused: boolean },
+): Promise<number> {
   const started = Date.now();
-  const pretty = input.pretty;
+  const pretty = raw.pretty;
+  const selects = raw.selects?.length ? raw.selects : raw.select ? [raw.select] : [];
+  const input: ProbeFlags = { ...raw, select: selects[0], selects };
+  const fail = (code: string, message: string, p?: boolean): number => {
+    state.refused = true;
+    return failOut(code, message, p);
+  };
   // `--click` alone is the click QUESTION (does it land, what blocks it); with anything else, or
   // repeated, it is a step of the sequence that precedes the read.
   const given: ProbeStep[] =
@@ -880,7 +999,7 @@ export async function probeCommand(
   }
   if (liveJobs.length > 0) {
     const browser = await deps.launch();
-    try {
+    {
       const done = await Promise.all(
         liveJobs.map(async (j) => ({
           key: `${j.side}:${j.viewport}`,
@@ -906,8 +1025,6 @@ export async function probeCommand(
         })),
       );
       for (const d of done) reads.set(d.key, d.read);
-    } finally {
-      await browser.close().catch(() => undefined);
     }
   }
 
@@ -921,6 +1038,7 @@ export async function probeCommand(
       within: flags.within,
       match: flags.match,
       target,
+      ...(selects.length > 1 ? { targets: selects } : {}),
       textMax,
       opts,
       ordered: flags.ordered,

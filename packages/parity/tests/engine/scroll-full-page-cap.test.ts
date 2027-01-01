@@ -25,15 +25,19 @@ function install(opts: {
   batch?: number;
   /** Placeholders that never clear (the document-wide skeleton match the real storefront had). */
   stuckSkeletons?: number;
+  /** The one element `querySelector` finds, at this document position (null = it matches nothing). */
+  component?: { top: number; height: number } | null;
 }): Sim {
   let height = opts.start;
   let appended = 0;
   let pending = false;
   const scrolls: number[] = [];
+  let scrollY = 0;
   const win = {
     innerHeight: VIEWPORT,
     scrollTo(_x: number, y: number) {
       scrolls.push(y);
+      scrollY = y;
       if (y + VIEWPORT >= height - 50 && !pending && appended < opts.batches) {
         pending = true;
         setTimeout(() => {
@@ -45,7 +49,18 @@ function install(opts: {
     },
   };
   vi.stubGlobal("window", win);
+  const c = opts.component;
   vi.stubGlobal("document", {
+    querySelector: () =>
+      c
+        ? {
+            getBoundingClientRect: () => ({
+              top: c.top - scrollY,
+              bottom: c.top + c.height - scrollY,
+              height: c.height,
+            }),
+          }
+        : null,
     documentElement: {
       get scrollHeight() {
         return height;
@@ -203,5 +218,52 @@ describe("scrollFullPage quick (the gate): a fixed depth, whatever the page woul
     install({ start: 40_000, batches: 0, latencyMs: 100 });
     const r = await run(false);
     expect(r.growth?.depthViewports).toBeUndefined();
+  });
+});
+
+describe("scrollFullPage untilPast (heatmap / section on one component): the walk ends one viewport past it", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  // biome-ignore lint/suspicious/noExplicitAny: minimal Playwright Page stand-in
+  const runUntil = () =>
+    scrollFullPage(pageRunningInline() as any, 600_000, false, undefined, "#c");
+
+  it("stops once the component is above the viewport, never visiting the bottom of a long page", async () => {
+    const sim = install({
+      start: 40_000,
+      batches: 0,
+      latencyMs: 100,
+      component: { top: 2_000, height: 600 },
+    });
+    const r = await runUntil();
+    expect(r.growth?.stoppedBy).toBe("depth");
+    // Walked past it (its bottom at 2 600 is above the viewport's top at the last step)…
+    const deepest = Math.max(...sim.scrolls);
+    expect(deepest).toBeGreaterThan(2_600);
+    // …and no further than one step beyond: nowhere near the 40 000 px end.
+    expect(deepest).toBeLessThan(2_600 + 2 * VIEWPORT);
+    expect(sim.scrolls.at(-1)).toBe(0);
+  });
+
+  it("false positive: a selector that matches nothing walks to the end, as before", async () => {
+    const sim = install({ start: 12_000, batches: 0, latencyMs: 100, component: null });
+    const r = await runUntil();
+    expect(r.growth?.stoppedBy).toBe("end");
+    expect(sim.scrolls.some((y) => y + VIEWPORT >= 12_000 - 50)).toBe(true);
+  });
+
+  it("false positive: an element with no box (display: none) does not end the walk", async () => {
+    const sim = install({
+      start: 12_000,
+      batches: 0,
+      latencyMs: 100,
+      component: { top: 0, height: 0 },
+    });
+    const r = await runUntil();
+    expect(r.growth?.stoppedBy).toBe("end");
+    expect(sim.scrolls.some((y) => y + VIEWPORT >= 12_000 - 50)).toBe(true);
   });
 });
