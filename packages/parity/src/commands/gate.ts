@@ -1287,13 +1287,17 @@ async function gateCommandInner(flags: GateFlags, deps: GateDeps, meta: GateMeta
   // What opens on these pages (a drawer captured closed is a shell on both sides): opened on the candidate and
   // compared with the recording's open state. Only openings placed on a row of these pages: a page with none pays nothing.
   const ids = flags.golden ? openingsOfPages(dir, paths) : [];
+  let openFailed = "";
   const opened = ids.length
     ? await (deps.openStates ?? compareOpenStates)({
         recordingDir: flags.golden as string,
         cand: flags.cand,
         ids,
         viewports,
-      }).catch(() => null)
+      }).catch((err: Error) => {
+        openFailed = `openings: not compared (${err.message.split("\n")[0]})`;
+        return null;
+      })
     : null;
 
   if (flags.updateBaseline) {
@@ -1359,6 +1363,7 @@ async function gateCommandInner(flags: GateFlags, deps: GateDeps, meta: GateMeta
     summary: report.summary,
     counts: report.counts,
     ...(open ? { openStates: open } : {}),
+    ...(openFailed ? { openStatesFailed: openFailed } : {}),
     cells: report.cells,
     degraded: cap.degraded,
     timing: { primeMs: cap.primeMs, captureMs: cap.captureMs },
@@ -1368,6 +1373,7 @@ async function gateCommandInner(flags: GateFlags, deps: GateDeps, meta: GateMeta
   else {
     console.log(gateBrief(report, written, cap));
     if (open && !open.regressed.length) console.log(`  ${open.line}`);
+    if (openFailed) console.log(`  ${openFailed}`);
   }
   return report.exit;
 }
