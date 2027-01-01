@@ -2,11 +2,17 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Browser, chromium } from "playwright";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { liveReset } from "../../src/hub/component-live.ts";
 import { readPreviews, stopPreviews } from "../../src/hub/preview-run.ts";
 import { startHub } from "../../src/server/hub.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+// The live preview asks the machine for room: what else runs on it is not this test's subject.
+vi.mock("../../src/commands/capacity.ts", async (original) => ({
+  ...(await original<typeof import("../../src/commands/capacity.ts")>()),
+  capacityExitCode: () => 0,
+}));
 
 // A target that installs, builds and serves in a second: `npm install` runs its postinstall, which puts a stand-in
 // `next` where the adapter looks for it. Its page has a newsletter that answers what is typed in it.
