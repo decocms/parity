@@ -308,7 +308,9 @@ export function homeState(i: HomeInput): HomeState {
       lines.push(
         run.state === "failed"
           ? "A execução também parou com um erro; ela volta quando esta resposta chegar."
-          : "A execução fica parada até a resposta.",
+          : run.state === "paused"
+            ? "A execução está pausada. Retomar segue com o que não depende destas respostas."
+            : "A execução fica parada até a resposta.",
       );
     return {
       kind: "waiting",
@@ -320,7 +322,9 @@ export function homeState(i: HomeInput): HomeState {
           : `${n} espera uma resposta sua.`,
       lines,
       since: run?.since ?? null,
-      action: null,
+      // Paused by a person, with questions of some pages: the other pages can go on without an answer.
+      action:
+        run?.state === "paused" && !run.refusal ? { do: "resume", label: "Retomar" } : null,
       question: {
         id: q.id,
         text: q.question ?? "",

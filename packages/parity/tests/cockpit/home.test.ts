@@ -378,6 +378,13 @@ describe("the first screen: one state, one sentence, one action", () => {
     expect(refusalWords(why)).toBe("O contrato é supervisionado: o hub só conduz uma migração autônoma.");
   });
 
+  it("paused with questions open can be resumed without answering them; waiting for them cannot", () => {
+    const q = [{ id: "q1", status: "open", question: "Retry?" }];
+    const at = (state: "paused" | "waiting") =>
+      homeState(input({ hub: hub({ phase: "fix" }), run: run(state), questions: q as never }));
+    expect(at("paused")).toMatchObject({ kind: "waiting", action: { do: "resume", label: "Retomar" } });
+    expect(at("waiting")).toMatchObject({ kind: "waiting", action: null });
+  });
   it("stopped: why, since when, and the button that solves it", () => {
     const paused = homeState(
       input({

@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A paused run with questions open can be resumed.** The overview only offered the answers, though the questions were of
+  some pages and the rest could go on.
 * **The hub signs in with a Claude account for the organization's migrations again.** The list that runs the migrations
   only took a pasted token; signing in and taking this computer's login had stayed with the machine's accounts, which run
   none. Both are in "Adicionar credencial" for the operator's own organization. Other organizations still use API keys.
