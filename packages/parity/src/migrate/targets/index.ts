@@ -199,8 +199,9 @@ const FASTSTORE_V4: Target = {
 
 /** `next start` on the build `next build` wrote, as the template's own `start` script runs it. */
 function nextStart(scripts: Record<string, string>) {
-  if (!/^next build(\s|$)/.test(scripts.build ?? ""))
-    return { reason: `its build script is not \`next build\`: ${scripts.build ?? "none"}` };
+  // Anywhere in the script: the deco Next template generates its content first (`yarn generate && next build`).
+  if (!/(^|\s)next build(\s|$)/.test(scripts.build ?? ""))
+    return { reason: `its build script does not run \`next build\`: ${scripts.build ?? "none"}` };
   if (!/^next start(\s|$)/.test(scripts.start ?? ""))
     return { reason: `its start script is not \`next start\`: ${scripts.start ?? "none"}` };
   // The binary itself, not the script: a port written into the script would win over one appended to it.

@@ -144,6 +144,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   ("Site atual ·", "Site novo ·"), and "Ver site" says when there is no new site yet. The recording of the store says
   which of its five parts it is in, and counts photos.
 
+* **The preview of a deco Next target whose build generates its content first.** The template's build script is
+  `yarn generate && next build --webpack`, and the hub only accepted a script that starts with `next build`. Every
+  preview was refused, so the agents that port and fix never saw, measured or photographed their own component.
 * **The recording of a large store is no longer killed at 30 minutes.** `parity run` was given time for its pages, but
   the hub's own process limit stayed at 30 minutes and stopped it with everything captured, on each try. Both now
   follow the pages asked for, for every `parity run` the hub starts, and a step that ran out of time says so instead of
