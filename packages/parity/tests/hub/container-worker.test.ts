@@ -818,6 +818,20 @@ describe("what a brief names reaches the container", () => {
     ]);
   });
 
+  it("sends a file a list names with a colon after it, or a sentence with a dot", () => {
+    const at = join(r.dir, "briefs", "facts");
+    mkdirSync(at, { recursive: true });
+    for (const f of ["tree.txt", "links.json"]) writeFileSync(join(at, f), "{}");
+    const brief = `- ${at}/tree.txt: the markup\nRead ${at}/links.json. Then start.`;
+    const ship = shipBrief(brief, "porter", r.dir);
+    if ("refused" in ship) throw new Error(ship.refused);
+    expect(Object.keys(ship.files).sort()).toEqual([
+      ".parity/briefs/facts/links.json",
+      ".parity/briefs/facts/tree.txt",
+    ]);
+    expect(ship.prompt).toBe(brief.replaceAll(r.dir, "/parity-task/.parity"));
+  });
+
   it("sends the brief without a recording past the cap, so its agent reads production itself", () => {
     const m = migration();
     const shot = join(r.dir, "golden", "files", "home.png");

@@ -144,7 +144,9 @@ export function shipBrief(
         return `${HERE}/${r.at}${rest}`;
       }
       if (r.at === SOURCE_AT) source = true;
-      else queue.push({ path, r });
+      // A brief's list says `- <path>: what it holds`, and a sentence ends in a dot: read as part of the name, the file
+      // was not there and was left behind with nothing said (the porter's ready facts never reached a joined computer).
+      else queue.push({ path: existsSync(path) ? path : path.replace(/[:.]+$/, ""), r });
       return `${HERE}/${r.at}${path.slice(r.hub.length)}`;
     });
   /** The first path of this machine that is not under a root, or that climbs out of one, in text already mapped. */
