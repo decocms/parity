@@ -479,6 +479,54 @@ describe("hub: an organization's Claude credentials", () => {
     expect(asked.at(-1)).toMatchObject({ method: "POST", key: undefined });
   });
 
+  it("the operator's organization signs in with a Claude account from the hub; another cannot start or finish one", async () => {
+    const calls: string[] = [];
+    await start({
+      subscriptionOrg: A.id,
+      logins: {
+        start: async () => ({ id: `login${calls.push("start")}`, url: "https://claude.ai/oauth/authorize?x=1" }),
+        finish: async (id: string, code: string) => {
+          calls.push(`finish ${id}`);
+          return code === "good" ? { token: POOL } : { error: "OAuth error" };
+        },
+        cancel: (id: string) => void calls.push(`cancel ${id}`),
+      },
+    });
+    const a = await as(A, "admin");
+    const b = await as(B, "admin");
+    const member = await as(A, "member", "user_member");
+    const post = (x: Browser, path: string, body: unknown = {}) => x.write(`/api/org-accounts/login${path}`, "POST", body);
+
+    expect((await post(a, "", { label: "bad name" })).status).toBe(400);
+    expect((await post(b, "", { label: "mine" })).status).toBe(403);
+    expect((await post(member, "", { label: "mine" })).status).toBe(403);
+    expect(calls).toEqual([]);
+
+    const s = await (await post(a, "", { label: "mine" })).json();
+    expect(s.login).toEqual({ id: "login1", url: "https://claude.ai/oauth/authorize?x=1" });
+    expect((await post(b, "/login1", { code: "good" })).status).toBe(403);
+    // The operator's own accounts are another store: a sign-in does not end in the one it was not started for.
+    const boss = await as(A, "owner", "user_boss");
+    expect((await boss.write("/api/hub-accounts/login/login1", "POST", { code: "good" })).status).toBe(404);
+    expect(calls).toEqual(["start"]);
+
+    const done = await post(a, "/login1", { code: "good" });
+    expect([done.status, (await done.json()).accounts[0]]).toMatchObject([200, { label: "mine", source: "login" }]);
+    const given = createOrgAccounts({
+      dir: join(tmp.path, "accounts"),
+      keyFile: join(tmp.path, "credentials.key"),
+      subscriptionOrg: A.id,
+    });
+    expect(given.credentialFor(A.id)).toMatchObject({ label: "mine", env: { CLAUDE_CODE_OAUTH_TOKEN: POOL } });
+
+    // A refused code adds nothing, and giving up ends it.
+    await post(a, "", { label: "other" });
+    expect((await post(a, "/login3", { code: "bad" })).status).toBe(400);
+    expect((await a.write("/api/org-accounts/login/login3", "DELETE")).status).toBe(200);
+    expect(calls.at(-1)).toBe("cancel login3");
+    expect(await labels(a)).toEqual(["mine"]);
+  });
+
   it("a refused key says so and is not handed out; an unclear answer decides nothing", async () => {
     await start();
     const a = await as(A, "admin");

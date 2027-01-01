@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The hub signs in with a Claude account for the organization's migrations again.** The list that runs the migrations
+  only took a pasted token; signing in and taking this computer's login had stayed with the machine's accounts, which run
+  none. Both are in "Adicionar credencial" for the operator's own organization. Other organizations still use API keys.
 * **`parity heatmap` says its verdict and what differs first**, and the verdict again last: the text was cut with `head`
   or `tail`, and the verdict was only at the end. Nothing left the output; `--json` is the same.
 * **`parity tools` no longer counts an answer as a failure.** `probe`, `heatmap` and the other comparisons exit 1 when they

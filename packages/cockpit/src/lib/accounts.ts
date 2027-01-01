@@ -48,6 +48,8 @@ export interface OrgCredentialText {
   /** What the tool needs besides the secret; the hub validates it. */
   fields: Array<{ key: string; label: string; placeholder: string }>;
   note?: string;
+  /** Signing in with a Claude account is offered too. Only the operator's own organization: the server refuses the others. */
+  login?: true;
 }
 export const ORG_CLAUDE: OrgCredentialText = {
   base: "/api/org-accounts",
@@ -65,6 +67,7 @@ export const ORG_CLAUDE: OrgCredentialText = {
 export const OWN_CLAUDE: OrgCredentialText = {
   ...ORG_CLAUDE,
   unit: "credencial",
+  login: true,
   placeholder: "sk-ant-oat01-… ou sk-ant-api03-…",
   hint: "Assinatura: rode `claude setup-token` em qualquer computador e cole o token. Ou cole uma API key, cobrada por uso.",
   note: "Assinatura só nesta organização, a de quem opera o hub. As outras usam API key.",
