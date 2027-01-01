@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A fix of a label or a head tag is not refused for how the section already looked.** One content card in the PR held
+  all of it to production pixel by pixel, so three SEO fixes were sent back for a font the base branch had too.
 * **A card's PR that conflicts goes back to its writer, not to a person.** Two fixes beside each other touch the same
   file, and the second asked somebody to resolve it. Now the fixer takes in what was merged and every gate judges again.
 * **A merged batch's branches are deleted in one push.** They went one by one, some 40 of them at two seconds each, and
