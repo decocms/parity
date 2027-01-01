@@ -232,3 +232,44 @@ describe("pictureMissingDims — relative to prod", () => {
     expect(r.issues[0]!.severity).toBe("low");
   });
 });
+
+describe("pictureMissingDims — the same images counted on both sides", () => {
+  const bare = (n: number, attrs = "") =>
+    Array.from({ length: n }, (_, i) => `<img src="/p${i}.jpg" ${attrs}>`).join("");
+  const pics = (n: number) =>
+    Array.from({ length: n }, (_, i) => `<picture><img src="/c${i}.jpg"></picture>`).join("");
+  const run = (prodHtml: string, candHtml: string) =>
+    pictureMissingDims(
+      makeContext({
+        prodPages: [makePageCapture({ url: "https://www.example.com/sale", side: "prod", html: prodHtml })],
+        candPages: [makePageCapture({ url: "https://cand.example.com/sale", side: "cand", html: candHtml })],
+      }),
+    );
+
+  it("FALSE POSITIVE: prod with no <picture> and 300 bare <img> without dims is not 'prod 0'", () => {
+    const r = run(bare(300), pics(11));
+    expect(r.issues).toHaveLength(1);
+    expect(r.issues[0]).toMatchObject({ severity: "low" });
+    expect(r.issues[0]!.summary).toContain("prod 300, cand 11");
+  });
+
+  it("prod's bare <img> all have dims: the 11 are the candidate's, medium", () => {
+    const r = run(bare(300, 'width="10" height="10"'), pics(11));
+    expect(r.issues[0]).toMatchObject({ severity: "medium" });
+    expect(r.issues[0]!.summary).toMatch(/^11 <Picture>/);
+  });
+
+  it("prod's images that never take space do not hide the candidate's gap", () => {
+    const r = run(
+      `${bare(20, 'style="display:none"')}<div hidden>${bare(20)}</div><div style="display: none">${bare(20)}</div>`,
+      pics(11),
+    );
+    expect(r.issues[0]!.severity).toBe("medium");
+  });
+
+  it("files under the path::viewport page, with the id it always had", () => {
+    const r = run("", pics(1));
+    expect(r.issues[0]!.page).toBe("/sale::mobile");
+    expect(r.issues[0]!.id).toBe("picture-missing-dims:mobile:https://cand.example.com/sale");
+  });
+});
