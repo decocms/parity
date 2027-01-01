@@ -23,7 +23,10 @@ import { join, resolve } from "node:path";
 import { emitEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { inventoryProgress, loadInventory } from "../migrate/inventory.ts";
+import { MIN_HEIGHT, MIN_SECTIONS, type ThinPage, judgePlan } from "../migrate/plan-judge.ts";
+import { redoPlan, redoSource } from "../migrate/plan-redo.ts";
 import { loadPlan, mergePlanDecisions, savePlan } from "../migrate/plan.ts";
+import { parkQuestion, readQuestions } from "../questions.ts";
 import { type RoutesScope, filterInScope, inScope, resolveRoutesScope } from "../scope/routes.ts";
 import { contractGate, runSettings } from "./contract.ts";
 import { dirExists, readJson } from "./data.ts";
@@ -46,7 +49,13 @@ export type PlanOutcome =
       uncovered?: Array<{ template: string; page: string }>;
       /** Absent = the contract does not keep the source's navigation. */
       navigation?: RecordedNavigation;
+      /** Pages under the plan's minimum that the owner chose to port as they are (`plan: thin`, "continue"). */
+      thin?: ThinPage[];
+      /** The owner's "redo" ran: the plan was rebuilt from the recording before it went through. */
+      redone?: boolean;
     }
+  /** The plan holds too little of some pages (`plan-judge.ts`): the owner is asked before anyone ports it. */
+  | { status: "waiting"; reason: string; questionId: string; thin: ThinPage[] }
   | { status: "failed"; reason: string };
 
 export interface PlanOptions {
@@ -219,8 +228,13 @@ export async function runPlan(o: PlanOptions, deps: PlanDeps = {}): Promise<Plan
       ...(uncovered.length ? { uncovered } : {}),
     };
   });
-  const merged = out as PlanOutcome | null;
+  let merged = out as PlanOutcome | null;
   if (!merged) return end({ status: "failed", reason: "the merge did not run" });
+  if (merged.status === "planned") {
+    const routes = resolveRoutesScope(dir);
+    merged = thinGate(dir, routes.state === "valid" ? routes.scope : null, merged);
+    if (merged.status === "waiting") return end(merged);
+  }
   // Here and not in `nav-strategy`, which runs after porting: the first porters need it too.
   if (merged.status === "planned" && runSettings(state).navigation === "as-source")
     merged.navigation = await recordNavigation(
@@ -228,6 +242,99 @@ export async function runPlan(o: PlanOptions, deps: PlanDeps = {}): Promise<Plan
       { parity },
     );
   return end(merged);
+}
+
+/** What the thin-plan question blocks: the run's identifier for it (`question-words.ts` reads it too). */
+export const THIN_BLOCKS = "plan: thin";
+
+const pct = (x: number) => `${Math.round(x * 100)}%`;
+const thinLine = (t: ThinPage) =>
+  [
+    t.path,
+    t.sections ? `${t.sections.inRows}/${t.sections.visual} sections` : "nothing visible read",
+    ...Object.entries(t.low).map(([vp, h]) => `${pct(h)} of the height on ${vp}`),
+    ...(t.missing.length
+      ? [`missing ${t.missing.slice(0, 5).join(", ")}${t.missing.length > 5 ? "…" : ""}`]
+      : []),
+  ].join(": ");
+
+/**
+ * The plan judged before it goes through. Under the lines (`plan-judge.ts`) on a page in scope, the owner is asked,
+ * once per set of thin pages: "redo" rebuilds the plan from what is on disk (offered only when something is, the
+ * recording or a capture that read the declared sections), "continue" lets those pages be ported as they are,
+ * "stop" keeps the run here. An answer holds only for the pages it was asked about: a page that turns thin later is
+ * asked about again. Never a pass on its own: a thin plan the owner did not accept is `waiting`.
+ */
+function thinGate(
+  dir: string,
+  scope: RoutesScope | null,
+  planned: Extract<PlanOutcome, { status: "planned" }>,
+): PlanOutcome {
+  const judge = () => {
+    const plan = loadPlan(dir);
+    return plan
+      ? judgePlan(
+          plan,
+          new Set(filterInScope(plan.pages, scope, (p) => p.path).kept.map((p) => p.path)),
+        ).thin
+      : [];
+  };
+  let thin = judge();
+  if (!thin.length) return planned;
+  const last = readQuestions(dir)
+    .filter((q) => q.blocks === THIN_BLOCKS)
+    .at(-1);
+  const about = (q: { question?: string }) =>
+    thin.every((t) => (q.question ?? "").includes(`\n- ${t.path}: `));
+  let redone = false;
+  let redoFailed = false;
+  if (last?.status === "answered" && about(last)) {
+    const answer = (last.answer ?? "").trim().toLowerCase();
+    if (answer.startsWith("continue")) return { ...planned, thin };
+    // After a redo that still leaves pages thin, the question below is a new one: this answer is not read twice.
+    if (answer.startsWith("redo")) {
+      const r = redoPlan(dir, { write: true, by: `answer to ${last.id}` });
+      redone = !("unavailable" in r) && r.written;
+      redoFailed = !redone;
+      thin = judge();
+      if (!thin.length) return { ...planned, redone: true };
+    }
+  } else if (last?.status === "open" && about(last))
+    return {
+      status: "waiting",
+      reason: `${thin.length} page(s) of the plan hold too little of what the store shows`,
+      questionId: last.id,
+      thin,
+    };
+  const canRedo = !redoFailed && redoSource(dir) !== null;
+  const q = parkQuestion(dir, {
+    code: "plan-thin",
+    kind: "hard-stop",
+    phase: "plan",
+    question: [
+      `The plan holds too little of ${thin.length} page(s) in scope (minimum: ${pct(MIN_SECTIONS)} of a page's sections the store declares and ${pct(MIN_HEIGHT)} of its height at each viewport)${redone ? ", after a redo from the recording" : ""}. Ported as it is, these pages end with parts missing:`,
+      ...thin.slice(0, 30).map((t) => `- ${thinLine(t)}`),
+      ...(thin.length > 30 ? [`- and ${thin.length - 30} more`] : []),
+      canRedo && !redone
+        ? 'Answer "redo" to rebuild the plan from the sections the store declares (from what is on disk, no visit to the store), "continue" to port these pages as they are, or "stop" to keep the run here.'
+        : 'Answer "continue" to port these pages as they are, or "stop" to keep the run here.',
+    ].join("\n"),
+    options: canRedo && !redone ? ["redo", "continue", "stop"] : ["continue", "stop"],
+    applied: "blocked",
+    blocks: THIN_BLOCKS,
+    step: "plan",
+  });
+  if (!q.ok)
+    return {
+      status: "failed",
+      reason: `the plan is thin and the question could not be parked: ${q.error}`,
+    };
+  return {
+    status: "waiting",
+    reason: `${thin.length} page(s) of the plan hold too little of what the store shows`,
+    questionId: q.value.id,
+    thin,
+  };
 }
 
 const tail = (s: string) => s.trim().split("\n").slice(-3).join(" / ").slice(-400) || "no output";

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readEvents } from "../../src/hub/data.ts";
 import { sourceModes } from "../../src/hub/nav-source.ts";
 import { captureArgs, captureOut, lastPlan, runPlan } from "../../src/hub/plan-step.ts";
+import { answerQuestion, readQuestions } from "../../src/questions.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 let tmp: ReturnType<typeof makeTmpDir>;
@@ -365,4 +366,92 @@ it("the capture's time limit follows the pages asked for, and is never under the
   await runPlan({ dir }, { parity });
   expect(limits[0]).toBe(30 * 60_000);
   expect(limits[1]).toBeGreaterThanOrEqual(42 * 2 * 60_000);
+});
+
+describe("a thin plan does not go through as if fine", () => {
+  const thinHome = {
+    path: "/",
+    kind: "home",
+    components: ["submenu", "product-carousel"],
+    coverage: {
+      sections: { visual: 11, inRows: 2 },
+      height: { mobile: 0.33, desktop: 0.28 },
+      missing: ["flex-layout.row#hero", "shelf#best-sellers"],
+    },
+  };
+  const fullPdp = {
+    path: "/p/shoe",
+    kind: "pdp",
+    coverage: { sections: { visual: 5, inRows: 5 }, height: { mobile: 1, desktop: 1 } },
+  };
+
+  it("asks the owner, naming the pages and what is missing, instead of passing", async () => {
+    const out = await runPlan({ dir }, { parity: capture(plan([thinHome, fullPdp])).parity });
+    expect(out.status).toBe("waiting");
+    if (out.status !== "waiting") return;
+    expect(out.thin.map((t) => t.path)).toEqual(["/"]);
+    const qs = readQuestions(dir);
+    expect(qs).toHaveLength(1);
+    expect(qs[0]).toMatchObject({
+      id: out.questionId,
+      code: "plan-thin",
+      blocks: "plan: thin",
+      status: "open",
+    });
+    expect(qs[0]?.question).toContain(
+      "\n- /: 2/11 sections: 33% of the height on mobile: 28% of the height on desktop: missing flex-layout.row#hero, shelf#best-sellers",
+    );
+    expect(qs[0]?.question).not.toContain("/p/shoe");
+    // The run router reads the end: not a plan that went through.
+    expect(lastPlan(readEvents(dir) as never)).toEqual({ status: "waiting", reason: out.reason });
+  });
+
+  it("goes through once the owner answers continue, and says which pages were let through thin", async () => {
+    const first = await runPlan({ dir }, { parity: capture(plan([thinHome, fullPdp])).parity });
+    if (first.status !== "waiting") throw new Error(first.status);
+    expect(answerQuestion(dir, first.questionId, "continue").ok).toBe(true);
+    const out = await runPlan({ dir }, { parity: capture(plan([thinHome, fullPdp])).parity });
+    expect(out).toMatchObject({ status: "planned", thin: [{ path: "/" }] });
+    expect(readQuestions(dir)).toHaveLength(1);
+  });
+
+  it("asks again about a page the answer did not cover", async () => {
+    const first = await runPlan({ dir }, { parity: capture(plan([thinHome, fullPdp])).parity });
+    if (first.status !== "waiting") throw new Error(first.status);
+    answerQuestion(dir, first.questionId, "continue");
+    const thinPdp = {
+      ...fullPdp,
+      coverage: { sections: { visual: 5, inRows: 1 }, missing: ["flex-layout.row#product-main"] },
+    };
+    const out = await runPlan({ dir }, { parity: capture(plan([thinHome, thinPdp])).parity });
+    expect(out.status).toBe("waiting");
+    expect(readQuestions(dir)).toHaveLength(2);
+  });
+
+  it("offers a redo only when something on disk can redo it, and not again after it could not", async () => {
+    const out = await runPlan({ dir }, { parity: capture(plan([thinHome])).parity });
+    if (out.status !== "waiting") throw new Error(out.status);
+    // No recording, and a capture that read no declared section: nothing to redo from.
+    expect(readQuestions(dir)[0]?.options).toEqual(["continue", "stop"]);
+    mkdirSync(join(dir, "golden"));
+    writeFileSync(join(dir, "golden", "context.json"), "{}");
+    answerQuestion(dir, out.questionId, "stop");
+    const again = await runPlan({ dir }, { parity: capture(plan([thinHome])).parity });
+    if (again.status !== "waiting") throw new Error(again.status);
+    expect(readQuestions(dir)[1]?.options).toEqual(["redo", "continue", "stop"]);
+    // A recording that cannot be read: the redo is tried, says it cannot, and is not offered again.
+    answerQuestion(dir, again.questionId, "redo");
+    const third = await runPlan({ dir }, { parity: capture(plan([thinHome])).parity });
+    expect(third.status).toBe("waiting");
+    expect(readQuestions(dir)[2]?.options).toEqual(["continue", "stop"]);
+  });
+
+  it("leaves a plan no page of which was measured as it was: a store with no declared sections is not judged", async () => {
+    const out = await runPlan(
+      { dir },
+      { parity: capture(plan([{ path: "/", kind: "home", components: ["hero"] }])).parity },
+    );
+    expect(out.status).toBe("planned");
+    expect(readQuestions(dir)).toHaveLength(0);
+  });
 });

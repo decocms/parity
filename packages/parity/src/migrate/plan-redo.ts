@@ -127,6 +127,13 @@ function captureDeclared(
   return out.length ? { pages: out, unread } : null;
 }
 
+/** Where a redo would read the sections from, or null when nothing on disk has them (no redo can be offered). */
+export function redoSource(dir: string): PlanRedo["from"] | null {
+  if (existsSync(join(dir, "golden", "context.json"))) return "recording";
+  const plan = loadPlan(dir);
+  return plan && captureDeclared(dir, plan) ? "capture" : null;
+}
+
 const spread = (xs: number[]): [number, number, number] => {
   const s = [...xs].sort((a, b) => a - b);
   return s.length ? [s[0] as number, s[s.length >> 1] as number, s.at(-1) as number] : [0, 0, 0];

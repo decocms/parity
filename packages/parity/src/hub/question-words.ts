@@ -599,6 +599,26 @@ export const WORDS = {
   },
 
   // ---- the setup steps ----
+  "plan-thin": {
+    title: "O plano tem pouco do que a loja mostra em algumas páginas",
+    why: "Portar assim termina com essas páginas faltando partes: o plano é o que os agentes constroem.",
+    todo: 'A lista está em "O plano", no início. Escolha abaixo.',
+    yours: false,
+    body: true,
+    answers: {
+      redo: {
+        label: "Refazer o plano",
+        effect:
+          "O plano é refeito das seções que a loja declara, do que já está gravado, sem visitar a loja. O que foi portado fica.",
+      },
+      continue: {
+        label: "Seguir assim",
+        effect:
+          "A migração porta com o plano como está; essas páginas vão terminar faltando partes.",
+      },
+      stop: { label: "Parar aqui", effect: "A migração espera até alguém mudar o plano." },
+    },
+  },
   "content-write": {
     title: "Posso escrever o conteúdo das páginas no CMS?",
     why: "O contrato não autoriza escrever no CMS. Cada página vira um commit num ramo de trabalho, nunca no principal.",
@@ -1005,6 +1025,7 @@ const BY_BLOCKS: Array<[RegExp, QuestionCode | ((q: AskedQuestion) => QuestionCo
         ? "porting-component-unknown"
         : "porting-component-failed",
   ],
+  [/^plan: thin$/, "plan-thin"],
   [/^content: cms-write$/, "content-write"],
   [/^content: cms login$/, "content-login"],
   [/^content: tokens$/, "content-tokens"],
