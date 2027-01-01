@@ -10,6 +10,18 @@ const ev = (min: number, type: string, extra: Record<string, unknown> = {}): Mig
 });
 
 describe("sessionsView", () => {
+  it("says an agent a pause stopped was interrupted, and only that one", () => {
+    const stop = (id: string, status: string) => [
+      ev(9, "agent-start", { agent: "parity:porter", id, task: `port ${id}` }),
+      ev(5, "agent-stop", { agent: "parity:porter", id, ok: false, status, reason: "why" }),
+    ];
+    const v = sessionsView([...stop("paused", "aborted"), ...stop("broken", "failed")], NOW);
+    const by = (k: string) => v.groups.flatMap((g) => g.entries).find((e) => e.key === k);
+    expect(by("paused")?.aborted).toBe(true);
+    expect(by("broken")).toMatchObject({ ok: false });
+    expect(by("broken")?.aborted).toBeUndefined();
+  });
+
   it("groups agents by role with their own events, running first", () => {
     const v = sessionsView(
       [

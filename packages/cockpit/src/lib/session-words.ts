@@ -93,6 +93,7 @@ export interface SessionFacts {
   state: string;
   task: string;
   ok?: boolean;
+  aborted?: boolean;
   loop?: boolean;
   page?: string;
   component?: string;
@@ -168,6 +169,6 @@ export function whenLine(e: SessionFacts, now = Date.now()): string {
   const stop = e.stoppedAt ? Date.parse(e.stoppedAt) : Number.NaN;
   if (e.state === "running") return `rodando há ${span(now - start)}`;
   if (Number.isFinite(stop))
-    return `levou ${span(stop - start)} · ${e.ok === false ? "falhou" : "terminou"} há ${span(now - stop)}`;
+    return `levou ${span(stop - start)} · ${e.aborted ? "interrompido" : e.ok === false ? "falhou" : "terminou"} há ${span(now - stop)}`;
   return `começou há ${span(now - start)}`;
 }
