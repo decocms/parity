@@ -15,6 +15,7 @@ import { ASK, refusedText, taskLine, whenLine } from "../lib/session-words.ts";
 import { adminSeed, asksAdminToken, hubFetch, readOnly } from "../lib/session.ts";
 import { agentName } from "./agent-avatar.tsx";
 import { ReadOnlyNote } from "./hub-parts.tsx";
+import { SessionShots } from "./hub-card-shots.tsx";
 import { SessionLead } from "./hub-session-lead.tsx";
 import { eventLabel, eventWords } from "../lib/event-words.ts";
 import type { Kit } from "./hub-sessions.tsx";
@@ -266,7 +267,13 @@ function OwnerFoot({
 export function askKit(admin: string): Kit {
   return {
     Composer: (p) => <Composer {...p} admin={admin} />,
-    Lead: SessionLead,
+    // What the agent said it did, then the picture the hub took of its component when it ended.
+    Lead: (p) => (
+      <>
+        <SessionLead {...p} />
+        <SessionShots {...p} />
+      </>
+    ),
     Task: taskLine,
     Words: eventWords,
     Label: eventLabel,

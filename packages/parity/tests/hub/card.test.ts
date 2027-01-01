@@ -113,6 +113,55 @@ describe("component card detail", () => {
     expect(th[1]?.task).toBeUndefined();
   });
 
+  it("an old log with no pictures reads as before: none, and none being taken", () => {
+    const c = componentCard(dir, output, "Header", NOW);
+    expect(c).toMatchObject({ shots: [], shooting: false });
+  });
+
+  it("keeps every attempt's pictures, each with its agent, attempt and viewport, and drops a file the hub does not write", () => {
+    const shot = (min: number, extra: Record<string, unknown>) =>
+      line(min, "component-shot", { component: "Header", agent: "porter", side: "cand", viewport: "mobile", ...extra });
+    writeFileSync(
+      join(dir, "events.jsonl"),
+      `${[
+        shot(50, { id: "d-1", attempt: 1, file: "hub-shots/c-d-1-1-cand-mobile.jpg", target: "component" }),
+        shot(49, { id: "d-1", attempt: 1, side: "prod", why: "no-recording" }),
+        shot(20, { id: "d-2", attempt: 2, file: "hub-shots/c-d-2-2-cand-mobile.jpg", target: "page", why: "not-found" }),
+        shot(19, { id: "d-3", attempt: 3, file: "../migration.json" }),
+        shot(18, { id: "d-4", component: "Footer", file: "hub-shots/c-d-4-1-cand-mobile.jpg" }),
+        line(10, "component-shot-start", { id: "h-1", component: "Header", by: "owner" }),
+      ].join("\n")}\n`,
+    );
+    const c = componentCard(dir, output, "Header", NOW);
+    expect(c?.shots).toHaveLength(4);
+    expect(c?.shots.map((x) => [x.id, x.attempt, x.side, x.why ?? null])).toEqual([
+      ["d-1", 1, "cand", null],
+      ["d-1", 1, "prod", "no-recording"],
+      ["d-2", 2, "cand", "not-found"],
+      ["d-3", 3, "cand", null],
+    ]);
+    expect(c?.shots[3]?.file).toBeUndefined();
+    // A hand-asked picture with no end yet is being taken; its start is not a history line.
+    expect(c?.shooting).toBe(true);
+    expect(c?.timeline.some((t) => t.type === "component-shot-start")).toBe(false);
+  });
+
+  it("history rows carry what the web app words them from, and keep the raw line", () => {
+    writeFileSync(
+      join(dir, "events.jsonl"),
+      `${[
+        line(30, "port-start", { id: "p1", component: "Header", step: "port", attempt: 2 }),
+        line(29, "lessons-given", { component: "Header", ids: ["l1", "l2"] }),
+        line(10, "port-end", { id: "p1", component: "Header", step: "port", outcome: "failed", reason: "the gates failed" }),
+      ].join("\n")}\n`,
+    );
+    const t = (componentCard(dir, output, "Header", NOW)?.timeline ?? []).filter((x) => x.type !== "verification");
+    expect(t.map((x) => x.text)).toEqual(["port-start", "lessons-given", "port-end"]);
+    expect(t[0]).toMatchObject({ type: "port-start", step: "port", attempt: 2 });
+    expect(t[1]).toMatchObject({ type: "lessons-given", count: 2 });
+    expect(t[2]).toMatchObject({ type: "port-end", outcome: "failed", reason: "the gates failed" });
+  });
+
   it("an unknown component is null", () => {
     expect(componentCard(dir, output, "Nope", NOW)).toBeNull();
   });

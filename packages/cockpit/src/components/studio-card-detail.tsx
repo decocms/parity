@@ -18,10 +18,22 @@ import { readOnly } from "../lib/session.ts";
 import { ReadOnlyNote, Skeleton, StatusChip } from "./hub-parts.tsx";
 import { ClientNote } from "./hub-waiting.tsx";
 import { DesignImage } from "./design-pane.tsx";
-import { type CardDetail, type PrState, type QueueDetail, addTask, ago, canShots, componentShotUrl, contextOnce, loadCard, setComponentStatus, shotUrl, takeShot, tool } from "../lib/hub.ts";
+import { type CardDetail, type PrState, type QueueDetail, addTask, ago, contextOnce, loadCard, setComponentStatus, tool } from "../lib/hub.ts";
 import { COMPONENT_COLUMNS } from "../lib/fold.ts";
 
 const NOT_MEASURED = <span className="text-muted-foreground">{S.card.notMeasured}</span>;
+
+/**
+ * The web app's parts of a card (`hub-card-shots.tsx`), set by App.tsx: the pictures and the history in words. The MCP
+ * App loads no image (`canShots`) and has no room for them, so without these the card keeps its raw lines.
+ */
+export const cardParts: {
+  Shots?: (p: { c: CardDetail; onSide: () => void; onChanged: () => void }) => ReactNode;
+  rows?: (c: CardDetail) => Array<{ ts: string; node: ReactNode }>;
+  Raw?: (p: { c: CardDetail }) => ReactNode;
+} = {};
+/** "Pendente" is not what a card is while an agent works on it. */
+const live = (c: CardDetail, s: string) => (c.activeAgents.length && /^(pending|todo|queued)$/.test(s) ? "in-progress" : s);
 
 function Collapsible({ title, right, children, open = true }: { title: string; right?: ReactNode; children: ReactNode; open?: boolean }) {
   return (
@@ -55,7 +67,7 @@ function Header({ c }: { c: CardDetail }) {
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="min-w-0 break-all font-mono text-base font-semibold">{c.name}</h2>
-        <StatusChip tone={statusTone(c.status)}>{statusWord(c.status)}</StatusChip>
+        <StatusChip tone={statusTone(live(c, c.status))}>{statusWord(live(c, c.status))}</StatusChip>
         {c.scope === "global" && <StatusChip tone="neutral">global</StatusChip>}
       </div>
       {c.activeAgents.length > 0 ? (
@@ -69,29 +81,21 @@ function Header({ c }: { c: CardDetail }) {
         </div>
       ) : <p className="text-xs text-muted-foreground">{S.card.noAgent}</p>}
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-        <dt className="text-muted-foreground">Páginas</dt>
-        <dd className="flex flex-wrap gap-1">{c.pages.length ? c.pages.map((p) => <span key={p} className="rounded-md bg-muted px-1.5 py-0.5 font-mono">{p}</span>) : NOT_MEASURED}</dd>
+        {c.pages.length > 0 && <><dt className="text-muted-foreground">Páginas</dt>
+        <dd className="flex flex-wrap gap-1">{c.pages.map((p) => <span key={p} className="rounded-md bg-muted px-1.5 py-0.5 font-mono">{p}</span>)}</dd></>}
         <dt className="text-muted-foreground">Seletor</dt>
         <dd className="break-all font-mono">{c.selector ?? NOT_MEASURED}</dd>
-        <dt className="text-muted-foreground">Tipo</dt>
-        <dd className="break-all font-mono">{c.liveType ?? NOT_MEASURED}</dd>
+        {c.liveType && <><dt className="text-muted-foreground">Tipo</dt>
+        <dd className="break-all font-mono">{c.liveType}</dd></>}
       </dl>
     </div>
   );
 }
 
-function ProdCand({ c, prodUrl, candUrl, onSide }: { c: CardDetail; prodUrl: string | null; candUrl: string | null; onSide: () => void }) {
-  const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
-  const [shot, setShot] = useState<{ state: "idle" } | { state: "taking" } | { state: "ok"; path: string } | { state: "failed"; error: string }>({ state: "idle" });
+function ProdCand({ c, onSide, onChanged }: { c: CardDetail; onSide: () => void; onChanged: () => void }) {
+  const P = cardParts.Shots;
+  if (P) return <P c={c} onSide={onSide} onChanged={onChanged} />;
   const v = verdictOf(c);
-  const page = c.pages[0] ?? "/";
-  async function capture() {
-    if (!prodUrl || !candUrl) return;
-    setShot({ state: "taking" });
-    const join = (o: string) => { try { return new URL(page, o).href; } catch { return o; } };
-    const r = await takeShot({ prod: { url: join(prodUrl), selector: c.selector ?? undefined }, cand: { url: join(candUrl), selector: c.selector ?? undefined }, viewport });
-    setShot("error" in r ? { state: "failed", error: r.error } : { state: "ok", path: r.screenshot });
-  }
   return (
     <div className="space-y-3">
       <p className="text-sm">
@@ -99,28 +103,7 @@ function ProdCand({ c, prodUrl, candUrl, onSide }: { c: CardDetail; prodUrl: str
         {v ? <b className={v.label === "differs" ? "text-tone-warn" : v.label === "identical" ? "text-tone-ok" : ""}>{v.label}</b> : NOT_MEASURED}
         {v?.at && <span className="text-xs text-muted-foreground"> · {ago(v.at)} ago</span>}
       </p>
-      <div className="grid gap-2 sm:grid-cols-2">
-        <figure>
-          <figcaption className="mb-1 text-xs text-muted-foreground">produção (capturada na descoberta)</figcaption>
-          {c.hasShot && canShots() ? <img src={componentShotUrl(c.name)} alt={`${c.name} on prod`} className="max-h-48 w-full rounded-md border border-border object-contain" /> : <div className="rounded-md border border-dashed border-border p-4 text-xs">{NOT_MEASURED}</div>}
-        </figure>
-        <figure>
-          <figcaption className="mb-1 text-xs text-muted-foreground">os dois lados agora ({viewport})</figcaption>
-          {shot.state === "ok" && canShots() ? <img src={shotUrl(shot.path)} alt="both sides" className="max-h-48 w-full rounded-md border border-border object-contain" /> : (
-            <div className="rounded-md border border-dashed border-border p-4 text-xs">
-              {shot.state === "taking" ? "Capturando…" : shot.state === "failed" ? <span className="text-tone-warn">{shot.error}</span> : NOT_MEASURED}
-            </div>
-          )}
-        </figure>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <select value={viewport} onChange={(e) => setViewport(e.target.value as "desktop" | "mobile")} aria-label="Viewport" className="h-8 rounded-lg border border-input bg-background px-2 text-xs">
-          <option value="desktop">desktop</option>
-          <option value="mobile">mobile</option>
-        </select>
-        <Button size="xs" variant="outline" disabled={!prodUrl || !candUrl || shot.state === "taking" || readOnly()} title={readOnly() ? S.auth.readOnly : undefined} onClick={capture}>Capturar os dois lados</Button>
-        <Button size="xs" variant="outline" onClick={onSide}>Abrir lado a lado</Button>
-      </div>
+      <Button size="xs" variant="outline" onClick={onSide}>Abrir lado a lado</Button>
     </div>
   );
 }
@@ -225,7 +208,8 @@ function Conversation({ c, onSent }: { c: CardDetail; onSent: () => void }) {
         ),
       });
     }
-    for (const t of c.timeline) {
+    if (cardParts.rows) out.push(...cardParts.rows(c));
+    else for (const t of c.timeline) {
       out.push({
         ts: t.ts,
         node: (
@@ -256,6 +240,7 @@ function Conversation({ c, onSent }: { c: CardDetail; onSent: () => void }) {
   return (
     <div className="space-y-2">
       {rows.length ? <div className="max-h-[40vh] space-y-2 overflow-auto">{rows.map((r, i) => <div key={i}>{r.node}</div>)}</div> : <p className="text-sm">{NOT_MEASURED}</p>}
+      {cardParts.Raw && <cardParts.Raw c={c} />}
       {readOnly() ? <ReadOnlyNote /> : <>
       <textarea value={text} onChange={(e) => setText(e.target.value)} aria-label="Comentário" placeholder={asTask ? "Peça uma mudança neste componente…" : "Comente este componente…"} className="h-20 w-full resize-none rounded-lg border border-input bg-background p-2 text-sm outline-none focus:ring-2 focus:ring-ring/20" />
       <div className="flex flex-wrap items-center gap-2">
@@ -279,7 +264,7 @@ function QueueHeader({ c, q, status }: { c: CardDetail; q: QueueDetail; status: 
         {q.kind && <StatusChip tone="neutral">{q.kind}</StatusChip>}
         {q.severity && <StatusChip tone="neutral">{S.board.priority[({ critical: "urgent", high: "high", medium: "medium", low: "low" } as const)[q.severity as "critical"] ?? "medium"]}</StatusChip>}
         {q.round !== undefined && <StatusChip tone="neutral">rodada {q.round}</StatusChip>}
-        <StatusChip tone={statusTone(status)}>{statusWord(status)}</StatusChip>
+        <StatusChip tone={statusTone(live(c, status))}>{statusWord(live(c, status))}</StatusChip>
         {c.pages.map((p) => <span key={p} className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs">{p}</span>)}
       </div>
       {c.activeAgents.map((a) => (
@@ -324,7 +309,7 @@ function PrBlock({ pr }: { pr: NonNullable<QueueDetail["pr"]> }) {
 }
 
 /** A queue card is a unit of work, not a page region: PR, problem, what was done, route, runs. */
-function QueueBody({ c, q, prodUrl, candUrl, onSide, reload, onChanged }: { c: CardDetail; q: QueueDetail; prodUrl: string | null; candUrl: string | null; onSide: () => void; reload: () => void; onChanged: () => void }) {
+function QueueBody({ c, q, onSide, reload, onChanged }: { c: CardDetail; q: QueueDetail; onSide: () => void; reload: () => void; onChanged: () => void }) {
   return (
     <>
       <Collapsible title="Pull request">{q.pr ? (q.prs && q.prs.length > 1 ? q.prs.map((p) => <PrBlock key={p.number} pr={p} />) : <PrBlock pr={q.pr} />) : <p className="text-sm text-muted-foreground">Nenhum PR neste card.</p>}</Collapsible>
@@ -363,7 +348,7 @@ function QueueBody({ c, q, prodUrl, candUrl, onSide, reload, onChanged }: { c: C
           </ul>
         ) : <p className="text-sm">{NOT_MEASURED}</p>}
       </Collapsible>
-      {q.visual && <Collapsible title="Produção × candidata"><ProdCand c={c} prodUrl={prodUrl} candUrl={candUrl} onSide={onSide} /></Collapsible>}
+      {q.visual && <Collapsible title="Site atual × site novo"><ProdCand c={c} onSide={onSide} onChanged={() => { reload(); onChanged(); }} /></Collapsible>}
       <Collapsible title="Conversa e histórico" right={`${c.thread.length} comentário(s)`}><Conversation c={c} onSent={() => { reload(); onChanged(); }} /></Collapsible>
     </>
   );
@@ -374,7 +359,7 @@ const focusables = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>
 /** A text field holding something: Escape there belongs to the person typing, not to the drawer. */
 const typingDraft = (t: EventTarget | null) => (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) && t.value.trim() !== "";
 
-export function CardDetailPanel({ name, status, prodUrl, candUrl, onClose, onSide, onChanged }: {
+export function CardDetailPanel({ name, status, onClose, onSide, onChanged }: {
   name: string;
   /** The live status (plan + `status` events); the API's is the plan file's, which can lag. */
   status?: string;
@@ -452,7 +437,7 @@ export function CardDetailPanel({ name, status, prodUrl, candUrl, onClose, onSid
           <>
             {c.queue ? <QueueHeader c={c} q={c.queue} status={status ?? c.status} /> : <Header c={status ? { ...c, status } : c} />}
             <AskButton id={`card:${c.name}`} text={() => askCard({ ...c, status: status ?? c.status }, verdictOf(c)?.label)} />
-            {c.queue && <QueueBody c={c} q={c.queue} prodUrl={prodUrl} candUrl={candUrl} onSide={() => onSide(c)} reload={reload} onChanged={onChanged} />}
+            {c.queue && <QueueBody c={c} q={c.queue} onSide={() => onSide(c)} reload={reload} onChanged={onChanged} />}
             {!c.queue && c.questions.length > 0 && (
               <Collapsible title="Esperando você" right={`${c.questions.length}`}>
                 <div className="space-y-3">
@@ -476,7 +461,7 @@ export function CardDetailPanel({ name, status, prodUrl, candUrl, onClose, onSid
             )}
             {!c.queue && (
               <>
-                <Collapsible title="Produção × candidata"><ProdCand c={c} prodUrl={prodUrl} candUrl={candUrl} onSide={() => onSide(c)} /></Collapsible>
+                <Collapsible title="Site atual × site novo"><ProdCand c={c} onSide={() => onSide(c)} onChanged={() => { reload(); onChanged(); }} /></Collapsible>
                 <Collapsible title="O que está errado"><Wrong c={c} /></Collapsible>
                 {writes && <Collapsible title="Decisão" right="status · as-is · upgrade"><Decision key={c.status} c={c} onSaved={() => { reload(); onChanged(); }} /></Collapsible>}
                 <Collapsible title="Conversa e histórico" right={`${c.thread.length} comentário(s)`}><Conversation c={c} onSent={() => { reload(); onChanged(); }} /></Collapsible>

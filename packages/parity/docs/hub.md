@@ -1183,6 +1183,35 @@ per component.
 and the brief says not to run it), so the same components can be ported both ways. The hub reads it; no form offers
 it. QA, the gate and the deterministic step run either way.
 
+### The picture at the end of each task
+
+When a `porter` or a `fixer` ends with a commit, the hub itself (not the agent) photographs the component on the new
+site at that commit, mobile and desktop, before the task's preview stops (`src/hub/component-shot.ts`). The preview
+is the task's own, reused when the agent already serves that commit, else built there (`ensurePreview`); a run whose
+previews are deployed elsewhere is photographed on the commit's deploy. Production's side is cut from the recording
+by the plan's selector; with no recording yet, the card shows the capture's picture and says so. Live production is
+never loaded for it.
+
+Which element: the agent names it in its `PARITY_RESULT` (`"component": {"selector", "page"}`; the page may be the
+bench route). When absent or it matches nothing, production's selector, then `parity locate`'s finder by the
+component's name (one element, never the first of several); still nothing, the whole page, with `target: "page"` and
+`why: "not-found"`, never shown as the component.
+
+Each attempt keeps its pictures: `<dir>/hub-shots/c-<dispatch>-<attempt>-<side>-<viewport>.jpg` (JPEG, one pixel per
+CSS pixel, at most 2,400 px tall) and one `component-shot` event per side and viewport
+(`{id, agent, component, attempt?, sha?, page, viewport, side, target?, from?, file?, why?, detail?}`, `id` = the
+dispatch). A side with no picture says why in a code the web app words: `no-commit`, `no-branch`, `no-disk`,
+`no-room`, `no-preview`, `build-failed`, `timeout`, `page-failed`, `no-recording`, `not-in-recording`, `no-selector`,
+`error`. It waits at most about three minutes, build included, and failing to photograph never fails the task.
+
+The board's card shows "Site atual" and "Site novo" (side by side on a phone's picture, one above the other on a
+computer's), a Celular/Computador switch, when it was taken, by which agent and attempt, click to enlarge, and every
+earlier attempt. With no picture, one sentence says why. The agent's session shows the same pair. "Fotografar agora"
+(`POST /api/component-shot {component}`, **admin token**) takes it for a component that landed before this existed,
+on the branch it is on now (the open batch's, else the migration's), answered at once with a `component-shot-start`
+event. The pictures stay in `.parity`, served by `/hub-shots/c-*.jpg` behind the same gate and name check as the
+saved shots. The MCP App loads no image and shows the card as before.
+
 ### The transpiler
 
 `runTranspile` (`src/hub/transpile.ts`) runs the pair's mechanical transpiler, where the target adapter
@@ -2324,6 +2353,7 @@ Two appends, one screenshot and (behind the admin token) a launch or a design up
 | --- | --- | --- |
 | owner task (page form, `TASK_ADD`) | `<dir>/inbox.jsonl` | `{"id":"t-<ulid>","ts","text","from":"owner","via":"web\|mcp"}` plus optional `component`, `page`, `selector`, `side`, `viewport`, `screenshot` (`hub-shots/<name>.png` only) |
 | screenshot for a task (`POST /api/shot`) | `<dir>/hub-shots/s-<id>.png` | a PNG, prod and cand side by side |
+| a component's picture, now (`POST /api/component-shot`, **admin token**) | `<dir>/hub-shots/c-<id>-*.jpg` + `component-shot-start` and `component-shot` events | body `{"component"}`: a component the plan has (404 otherwise), one at a time (409); see "The picture at the end of each task" |
 | upload a Figma file (`POST /api/intake/design`, **admin token**) | `<drafts>/<slug>-<sha256:12>.fig` | the raw `.fig`, streamed, capped |
 | answer a parked question (`ANSWER_QUESTION`) | `<dir>/questions.jsonl` + a `question-answered` event | the line `/parity:decide` writes: `{"id","ts","status":"answered","answer","by":"user"}`, with the signed-in person as `by`; `revision` (from `QUESTIONS`) refuses the answer when the question changed, and an approval requires it. With sign-in, an approval is answered only by a signed-in admin, and the line carries the hub's `seal` (see Aprovações). The reply carries `goOn: true` when the answer means "go on" (`retry`, `done`, `merged`, `seen`, `advance`), the run ended on a person and no other blocking question is open: the web app then starts the run by the same route and checks as "Retomar", for someone who may |
 

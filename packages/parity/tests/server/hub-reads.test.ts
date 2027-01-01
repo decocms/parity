@@ -43,6 +43,7 @@ const WRITES = [
   "/api/chat/bot",
   "/api/chat/say",
   "/api/claude-accounts/",
+  "/api/component-shot",
   "/api/contract/confirm",
   "/api/coverage/waive",
   "/api/inventory/app",
