@@ -72,6 +72,7 @@ export const LEAD = {
   now: (step: string) => `Agora: ${step}`,
   last: (step: string, state: string) => `Último passo: ${step} (${state})`,
   notYet: "A migração ainda não começou nenhum passo.",
+  prompt: "Ver o começo do pedido que o agente recebeu",
   loopNote:
     "A migração é conduzida pelo código do hub, não por um agente: ele escolhe o próximo passo e chama os agentes que aparecem nesta lista.",
   state: {
@@ -98,6 +99,57 @@ export interface SessionFacts {
   round?: number;
   startedAt: string;
   stoppedAt?: string;
+}
+
+/** What each agent does, as a verb a person reads; an agent not listed says what its prompt names. */
+const DOES: Record<string, string> = {
+  scout: "Lê a loja atual",
+  porter: "Porta",
+  fixer: "Corrige",
+  reviewer: "Revisa o PR",
+  security: "Revisa a segurança do PR",
+  "card-reviewer": "Revisa os cards antes do quadro",
+  qa: "Confere o resultado",
+  triager: "Levanta o que falta",
+  hunter: "Procura defeitos",
+  runner: "Roda comandos",
+  builder: "Faz o build passar",
+  "cms-writer": "Escreve o conteúdo no CMS",
+  "catalog-migrator": "Migra o catálogo",
+  "perf-optimizer": "Melhora a velocidade",
+  fallbacker: "Ajusta o carregamento de uma seção",
+  "spa-strategist": "Decide como a navegação funciona",
+  deployer: "Publica o site",
+  reconciler: "Traz uma mudança da loja atual",
+  "parity-specialist": "Escolhe como medir",
+  briefer: "Prepara a tarefa de um card",
+  sweeper: "Varre a loja no ar",
+};
+/** The `task: <kind>` a setup step's prompt starts with, when the agent alone does not say it. */
+const KIND: Record<string, string> = {
+  "full-discovery": "Lê a loja atual: plataforma, código e jornada de compra",
+  "find-conventions": "Lê as regras do projeto novo",
+  hunt: "Procura defeitos que ninguém apontou",
+};
+
+/**
+ * A session's task in a line: what it does and on which page or component. Its prompt ("task: full-discovery ##
+ * Discovery Your task is…") is what the agent was told, not what a person asked: it stays one click away.
+ */
+export function taskLine(e: SessionFacts): string {
+  if (e.loop) return "Conduz a migração passo a passo";
+  const agent = e.agent.split(":").pop() ?? e.agent;
+  const kind = /^task: ([\w-]+)/.exec(e.task)?.[1];
+  const what =
+    (kind && KIND[kind]) ??
+    DOES[agent] ??
+    (e.task ? e.task.split(/\s+##\s|\n/)[0]?.replace(/^task:\s*/, "") : "") ??
+    "";
+  const on = [e.component && `componente ${e.component}`, e.page && `página ${e.page}`]
+    .filter(Boolean)
+    .join(", ");
+  const round = e.round !== undefined ? ` (rodada ${e.round})` : "";
+  return `${what}${on ? ` · ${on}` : ""}${round}` || "—";
 }
 
 const span = (ms: number) => {

@@ -136,6 +136,8 @@ export interface Kit {
   Refused?: (p: { call?: ChatItem; result: ChatItem; went: boolean }) => ReactNode;
   /** Under the session's header: what it is doing or did, in words. */
   Lead?: (p: { e: Entry }) => ReactNode;
+  /** The task in a line a person reads, instead of the start of the agent's prompt. */
+  Task?: (e: Entry) => string;
   /** How long it took and when it ended, said apart. */
   When?: (e: Entry) => string;
 }
@@ -145,7 +147,7 @@ export const SessionKit = createContext<Kit>({});
 const FOLD = 3;
 
 function Row({ e, sel, onPick, role }: { e: Entry; sel: Entry | undefined; onPick: (k: string) => void; role?: boolean }) {
-  const { When } = useContext(SessionKit);
+  const { Task, When } = useContext(SessionKit);
   return (
     <button
       type="button"
@@ -156,7 +158,7 @@ function Row({ e, sel, onPick, role }: { e: Entry; sel: Entry | undefined; onPic
       <span className="mt-1.5"><StatusDot status={DOT[stateOf(e)] ?? "idle"} size="size-2" /></span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm">{nameOf(e)}{role ? <span className="text-xs text-muted-foreground"> · {S.sessions.role[e.role] ?? e.role}</span> : null}</span>
-        <span className="block truncate text-xs text-muted-foreground">{e.task || "—"}</span>
+        <span className="block truncate text-xs text-muted-foreground">{Task ? Task(e) : e.task || "—"}</span>
         <span className="block text-xs text-muted-foreground">{e.state === "lost" ? lostText(e.halt) : When ? When(e) : `${S.sessions.state[stateOf(e)]} · ${age(e.ageMin)}`}</span>
         {e.unpublished?.map((w) => <span key={w.worktree} className="block text-xs text-tone-warn">{unpublishedText(w)}</span>)}
       </span>
@@ -166,7 +168,7 @@ function Row({ e, sel, onPick, role }: { e: Entry; sel: Entry | undefined; onPic
 
 /** The chosen session: its conversation with the composer under it, its events beside it. */
 function Detail({ e, beat, step }: { e: Entry; beat?: number; step?: ReactNode }) {
-  const { Lead, When } = useContext(SessionKit);
+  const { Lead, Task, When } = useContext(SessionKit);
   const { reload, ...conversation } = useChat(e, beat);
   const { chat } = conversation;
   const models = chat?.models ?? [];
@@ -188,7 +190,7 @@ function Detail({ e, beat, step }: { e: Entry; beat?: number; step?: ReactNode }
                 </span>
               )}
             </div>
-            <div className="truncate text-sm text-muted-foreground">{e.task || "—"}</div>
+            <div className="truncate text-sm text-muted-foreground">{Task ? Task(e) : e.task || "—"}</div>
             <div className="text-xs text-muted-foreground">
               {hhmm(e.startedAt)}{e.stoppedAt ? ` → ${hhmm(e.stoppedAt)}` : ""} · {When ? When(e) : age(e.ageMin)}
               {e.component ? ` · ${e.component}` : ""}{e.page ? ` · ${e.page}` : ""}{e.round !== undefined ? ` · rodada ${e.round}` : ""}

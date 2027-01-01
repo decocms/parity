@@ -54,5 +54,14 @@ function Migration({ e }: { e: Entry }) {
 
 export function SessionLead({ e }: { e: Entry }) {
   if (e.loop) return <Migration e={e} />;
-  return null;
+  // The header says the task in a line; what the agent was told, word for word, stays here.
+  if (!e.task || e.role === "system") return null;
+  return (
+    <details className="mt-2 text-xs text-muted-foreground" data-testid="task-prompt">
+      <summary className="cursor-pointer hover:text-foreground">{LEAD.prompt}</summary>
+      <p className="mt-1 whitespace-pre-wrap break-words rounded-md bg-muted p-2 font-mono">
+        {e.task}
+      </p>
+    </details>
+  );
 }

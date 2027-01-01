@@ -94,6 +94,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `<script>`, `<iframe>` and `<img>` sources and an inline address only when the script loads it (a file it fetches,
   an address it gives `src`/`url`/`fetch`, or the start of one it builds); a domain with the store's own name is never
   a third party. An inventory written before keeps its rows until the next crawl.
+* **An agent's task reads as a task.** Sessões showed the start of the agent's prompt ("task: full-discovery ##
+  Discovery Your task is…"). It now says what the agent does and on which component or page; the prompt is one
+  click away.
 * **"terminou · 47 min" read as how long a session took.** It was the time since it ended (it took 20 s). Sessões
   now says both: "levou 20 s · terminou há 47 min".
 * **Sessões opens on an agent, and the migration reads as itself.** It opened on an empty "orchestrator" that said it

@@ -239,6 +239,10 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
     for a task; its pane shows the step it is on and the setup steps with their state, in the overview's words
     (`setupSteps`), instead of a conversation (`reason: "loop"`). The screen opens on the agent running now, or
     else on the latest one, not on this entry.
+  - **The task in a line.** The list and the header say what the agent does and on which component or page
+    ("Porta · componente Header, página /", "Lê a loja atual: plataforma, código e jornada de compra"), not the
+    start of its prompt; the prompt as recorded is one click away ("Ver o começo do pedido que o agente recebeu").
+    An agent the screen has no verb for shows the first line of its prompt, never nothing.
   - **Time, said apart.** A session's line says how long it took and when it ended ("levou 20 s · terminou há 47
     min"; "rodando há 3 min" while it runs; "começou há …" when it never ended), never one bare number that reads
     as either.

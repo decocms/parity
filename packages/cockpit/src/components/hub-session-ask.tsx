@@ -11,7 +11,7 @@ import { Button } from "@ui/components/button.tsx";
 import { useEffect, useState } from "react";
 import { type ChatItem, type SessionsView, addTask, base } from "../lib/hub.ts";
 import { Md } from "../lib/md.tsx";
-import { ASK, refusedText, whenLine } from "../lib/session-words.ts";
+import { ASK, refusedText, taskLine, whenLine } from "../lib/session-words.ts";
 import { adminSeed, asksAdminToken, hubFetch, readOnly } from "../lib/session.ts";
 import { agentName } from "./agent-avatar.tsx";
 import { ReadOnlyNote } from "./hub-parts.tsx";
@@ -266,6 +266,7 @@ export function askKit(admin: string): Kit {
   return {
     Composer: (p) => <Composer {...p} admin={admin} />,
     Lead: SessionLead,
+    Task: taskLine,
     When: (e) => whenLine(e),
     OwnerFoot: (p) => <OwnerFoot {...p} admin={admin} />,
     // What the agent tried and was told no to, or did not find, in a sentence; the raw text is one click away.
