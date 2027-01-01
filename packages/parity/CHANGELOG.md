@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The overview answers first, and no longer hides what a person uses.** Three questions on top ("Está rodando?",
+  "O que me bloqueia?", "Quando termina?"), then the card with the setup steps (or the rounds' bar once they run),
+  the numbers as tiles, the milestones and "Pronto para ir ao ar?", then "Quanto já foi feito" and the score and
+  components over time. They were all behind "Detalhes". A tile or panel with nothing measured yet is left out; the
+  go-live list is one closed line during the setup. The coverage item with no run read carries `code: "no-runs"`
+  (additive), so its sentence with the paths stays behind "Ver o motivo técnico". See docs/hub.md.
 * **The first screen, read as a person reads it.** While the store is prepared, the card says first whether it needs
   you, what runs now and what comes next. A setup step that ran more than once says so, with why the try before
   stopped and the time of every try ("2ª tentativa; a 1ª parou após 30 min porque passou do tempo · 38 min no
