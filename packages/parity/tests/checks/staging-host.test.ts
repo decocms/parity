@@ -362,18 +362,19 @@ describe("html-structural-diff on a staging host", () => {
     const own = '<script src="https://load.metrics.acme.com/x.js"></script>'.repeat(3);
     const { prodPages, candPages } = pairWith(STAGING, "", own);
     const r = htmlStructuralDiff(makeContext({ prodPages, candPages }));
-    expect(r.issues.find((i) => i.id.startsWith("html-structural:counts:"))?.summary).toMatch(
-      /scripts: 2→5/,
-    );
+    expect(
+      r.issues.find((i) => i.id.startsWith("html-structural:scripts-informational:"))?.summary,
+    ).toMatch(/scripts: 2→5/);
+    expect(r.issues.some((i) => i.id === "html-structural:staging-vendors")).toBe(false);
   });
 
-  it("false-positive guard: first-party extra scripts on cand stay high", () => {
+  it("first-party extra scripts on cand are recorded on each page, never judged", () => {
     const { prodPages, candPages } = pairWith(STAGING, "", "<script>a</script>".repeat(3));
     const r = htmlStructuralDiff(makeContext({ prodPages, candPages }));
-    const counts = r.issues.filter((i) => i.id.startsWith("html-structural:counts:"));
-    expect(counts.length).toBe(2);
-    expect(counts.every((i) => i.severity === "high" && !i.inconclusive)).toBe(true);
-    expect(r.status).toBe("fail");
+    const info = r.issues.filter((i) => i.id.startsWith("html-structural:scripts-informational:"));
+    expect(info.length).toBe(2);
+    expect(info.every((i) => i.severity === "low" && i.inconclusive)).toBe(true);
+    expect(r.status).toBe("warn");
   });
 
   describe("inline scripts a tag manager wrote (`scripts: 81→7`)", () => {
@@ -412,9 +413,13 @@ describe("html-structural-diff on a staging host", () => {
       expect(info?.summary).toMatch(/scripts: 9→4/);
     });
 
-    it("inline scripts cand has MORE of are still counted", () => {
+    it("inline scripts cand has MORE of are still counted, as a note", () => {
       const { prodPages, candPages } = pairWith(LOCAL, own, own + "<script>x</script>".repeat(6));
-      expect(live(htmlStructuralDiff(makeContext({ prodPages, candPages }))).length).toBe(2);
+      const r = htmlStructuralDiff(makeContext({ prodPages, candPages }));
+      expect(live(r)).toEqual([]);
+      expect(
+        r.issues.filter((i) => i.id.startsWith("html-structural:scripts-informational:")).length,
+      ).toBe(2);
     });
 
     it("--cand-is-production: unchanged behaviour, the raw count is reported (a drop as info)", () => {

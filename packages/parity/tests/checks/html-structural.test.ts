@@ -148,10 +148,62 @@ describe("htmlStructuralDiff", () => {
       expect(high?.summary).not.toMatch(/scripts/);
     });
 
-    it("cand shipping many MORE scripts is still judged", () => {
+    it("FALSE POSITIVE: cand shipping many MORE scripts is recorded, not judged", () => {
       const r = run(baseHtml(scripts(3)), baseHtml(scripts(30)));
+      expect(r.status).toBe("warn");
+      expect(r.issues).toHaveLength(1);
+      expect(r.issues[0]).toMatchObject({ severity: "low", inconclusive: true });
+      expect(r.issues[0]?.summary).toMatch(/^Mais <script>.*scripts: 3→30/);
+    });
+
+    it("more scripts do not hide iframes or forms the same page lost", () => {
+      const r = run(
+        baseHtml(`${"<form></form>".repeat(4)}${"<iframe></iframe>".repeat(5)}`),
+        baseHtml(scripts(30)),
+      );
       expect(r.status).toBe("fail");
-      expect(r.issues[0]?.summary).toMatch(/scripts: 3→30/);
+      const high = r.issues.find((i) => i.severity === "high");
+      expect(high?.summary).toMatch(/forms: 4→0/);
+      expect(high?.summary).toMatch(/iframes: 5→0/);
+      expect(high?.summary).not.toMatch(/scripts/);
+    });
+  });
+
+  describe("names the controls behind the count", () => {
+    const details = (prodHtml: string, candHtml: string) =>
+      htmlStructuralDiff(
+        makeContext({
+          prodPages: [makePageCapture({ url: "https://x.com/", side: "prod", html: baseHtml(prodHtml) })],
+          candPages: [makePageCapture({ url: "https://x.com/", side: "cand", html: baseHtml(candHtml) })],
+        }),
+      ).issues.find((i) => i.severity === "high")?.details ?? "";
+
+    it("lists what only prod has, with type, name and the closest named container", () => {
+      const d = details(
+        `<button>Comprar</button>
+         <form id="newsletter" name="news"><div>
+           <input type="email" name="email" placeholder="Seu e-mail"><input type="text" name="first">
+           <input type="checkbox" id="terms" aria-label="Aceito"><button type="submit">Assinar</button>
+         </div></form>
+         <div aria-label="Filtros"><button>Cor</button><button>Tamanho</button><button><svg></svg></button></div>`,
+        "<button>comprar </button>",
+      );
+      expect(d).toContain('inputs only on prod (3): <input type=email> "Seu e-mail" [email] in <form "newsletter">');
+      expect(d).toContain('<input type=text> [first]');
+      expect(d).toContain('<input type=checkbox> "Aceito" [terms]');
+      expect(d).toContain('buttons only on prod (4): <button type=submit> "Assinar" in <form "newsletter">; <button> "Cor" in <div "Filtros">');
+      expect(d).toContain('<button> (no name) in <div "Filtros">');
+      expect(d).not.toContain("omprar"); // present on both
+    });
+
+    it("is bounded, and folds repeated controls", () => {
+      const d = details(
+        `${"<button>dot</button>".repeat(8)}${Array.from({ length: 30 }, (_, i) => `<button>b${i}</button>`).join("")}`,
+        "",
+      );
+      expect(d).toContain('<button> "dot" ×8');
+      expect(d).toContain("… +21 more");
+      expect(d.length).toBeLessThan(600);
     });
   });
 });
