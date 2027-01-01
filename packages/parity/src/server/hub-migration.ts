@@ -19,6 +19,7 @@ import { agentsReport } from "../timeline/agents.ts";
 import { timeReport } from "../commands/time.ts";
 import { costReport } from "../commands/cost.ts";
 import { readToolUsage } from "../commands/tools.ts";
+import { amountOf, ceilingView, setCeiling } from "../hub/run-ceiling.ts";
 import { capacityView, milestonesReport } from "../hub/milestones.ts";
 import { readiness } from "../hub/readiness.ts";
 import { routesPreviewFor, routesScopeView } from "../commands/routes.ts";
@@ -259,6 +260,28 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
       const r = requestBudget(opts.dir, body.fixRounds, body.reason, "hub");
       if (!r.ok) return sendJson(res, 400, { error: r.error });
       return sendJson(res, 200, { ok: true, id: r.id, fixRounds: r.fixRounds, wake: wakeSession(opts.dir) });
+    }
+    // The run's dollar ceiling (`run-ceiling.ts`) and what is spent against it. Changing it is the owner's, like the budget.
+    if (path === "/api/ceiling" && req.method === "GET") {
+      collectForHub(opts.dir);
+      return sendJson(res, 200, { ...ceilingView(opts.dir), canSet: mayAdmin && !req.headers[VIA_HUB] });
+    }
+    if (path === "/api/ceiling" && req.method === "POST") {
+      if (!admin) return sendJson(res, 403, { error: "the admin token is required to change the spending ceiling (x-parity-admin)" });
+      if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) {
+        return sendJson(res, 415, { error: "content-type must be application/json" });
+      }
+      let body: { maxUsd?: unknown } | null;
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        return sendJson(res, 400, { error: "invalid JSON" });
+      }
+      const amount = amountOf(body?.maxUsd);
+      if (amount === null) return sendJson(res, 400, { error: "maxUsd must be a positive amount in dollars, like 80 or 80,50" });
+      const r = setCeiling(opts.dir, amount, by === "hub" ? "hub admin token" : by);
+      if (!r) return sendJson(res, 409, { error: "migration.json is missing or cannot be read: nothing was changed" });
+      return sendJson(res, 200, { ...r.view, from: r.from, canSet: true });
     }
     // An app's decision (#1067) is the owner's, like the budget: the admin token, never the hub token.
     if (path === "/api/inventory/app" && req.method === "POST") {
@@ -826,7 +849,7 @@ export function remoteMigration(src: RemoteSource): Migration {
     // Only these headers go upstream: never the browser's cookie or Origin, and the remote's
     // token is added here, on this side.
     const headers: Record<string, string> = { ...auth };
-    if (path === "/api/capabilities" || path === "/api/routes" || path === "/api/contract") headers[VIA_HUB] = "1";
+    if (path === "/api/capabilities" || path === "/api/routes" || path === "/api/contract" || path === "/api/ceiling") headers[VIA_HUB] = "1";
     if (write) headers["content-type"] = "application/json";
     const ctl = new AbortController();
     res.on("close", () => ctl.abort());

@@ -6,9 +6,10 @@
 import { useEffect, useState } from "react";
 import type { AccountsView, AgentsReport, UsageSummary } from "../lib/hub.ts";
 import { base, loadAccounts } from "../lib/hub.ts";
-import { hubFetch } from "../lib/session.ts";
-import { type RoleCost, accountLines, usageLead } from "../lib/usage-words.ts";
+import { hubFetch, signedIn } from "../lib/session.ts";
+import { type RoleCost, accountLines, orgAccountLines, usageLead } from "../lib/usage-words.ts";
 import { agentName } from "./agent-avatar.tsx";
+import { CeilingNow } from "./hub-ceiling.tsx";
 import { UsageScreen } from "./hub-dashboard.tsx";
 import { ToolsPanel } from "./hub-tools.tsx";
 import { Section, Skeleton } from "./hub-parts.tsx";
@@ -22,19 +23,31 @@ async function loadRoleCost(): Promise<RoleCost | null> {
   }
 }
 
+/** Asked at the hub's root: the organization's credentials are not under a migration's address, where `loadAccounts` asks. */
+async function loadOrgAccounts(): Promise<AccountsView | null> {
+  const r = await hubFetch("/api/org-accounts").catch(() => null);
+  return r?.ok ? r.json().catch(() => null) : null;
+}
+
 export function UsageHome({
   usage,
   agents,
-}: { usage: UsageSummary | null; agents?: AgentsReport | null }) {
+  admin,
+}: { usage: UsageSummary | null; agents?: AgentsReport | null; admin: string }) {
   const [cost, setCost] = useState<RoleCost | null | undefined>(undefined);
   const [accounts, setAccounts] = useState<AccountsView | null | undefined>(undefined);
   // Read again with the usage the screen is given: that is this screen's beat.
   useEffect(() => {
     void loadRoleCost().then(setCost);
-    void loadAccounts().then((a) => setAccounts(a ?? null));
+    void (signedIn() ? loadOrgAccounts() : loadAccounts()).then((a) => setAccounts(a ?? null));
   }, [usage]);
   const lead = cost ? usageLead(cost, agentName) : null;
-  const lines = accounts?.configured ? accountLines(accounts.accounts) : [];
+  const org = signedIn();
+  const lines = org
+    ? orgAccountLines(accounts ?? null)
+    : accounts?.configured
+      ? accountLines(accounts.accounts)
+      : [];
   return (
     <div className="w-full space-y-4 p-3 sm:p-4 xl:p-6">
       <Section title="Uso de LLM desta migração">
@@ -71,7 +84,7 @@ export function UsageHome({
           )}
           <div>
             <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              A assinatura do Claude
+              {org ? "A credencial do Claude" : "A assinatura do Claude"}
             </h4>
             {accounts === undefined ? null : lines.length ? (
               <>
@@ -80,9 +93,11 @@ export function UsageHome({
                     <li key={l}>{l}</li>
                   ))}
                 </ul>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  É o uso da conta inteira, com tudo o que rodou nela, não só desta migração.
-                </p>
+                {lines.length > (org ? 1 : 0) && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    É o uso da conta inteira, com tudo o que rodou nela, não só desta migração.
+                  </p>
+                )}
               </>
             ) : (
               <p className="text-muted-foreground">
@@ -94,6 +109,7 @@ export function UsageHome({
           </div>
         </div>
       </Section>
+      <CeilingNow admin={admin} />
       <details className="rounded-xl border border-border bg-card">
         <summary className="cursor-pointer px-4 py-3 text-sm font-medium">
           Detalhes técnicos: arquivos, tabela de preços, por função e por rodada

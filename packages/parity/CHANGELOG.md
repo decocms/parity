@@ -29,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   one second. See "Facts made before the porter starts" in
   docs/migrate.md.
 
+* **The hub shows the spend against the run's ceiling, and an admin changes it there.** The overview and Uso de LLM
+  say what the migration spent of `budget.maxUsd` at list price, a floor as a floor, running agents apart, an
+  unreadable log as unreadable. "Mudar o teto" writes a new one before the run stops at it, and closes the question
+  when it already had. Uso de LLM also names the organization's Claude credential that runs the migration, instead of
+  saying the hub has no account.
 * **The plan of a VTEX IO store is made of the sections it declares.** A large store was planned from the HTML of
   its pages: 23 rows, nine of them one header menu under other names, the product page with no gallery, price or buy
   button, while the inventory had read the store's own block tree. The capture now reads each page's declared
