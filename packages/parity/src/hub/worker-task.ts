@@ -24,7 +24,15 @@ import { dirname, join } from "node:path";
 import { emitEvent } from "../events.ts";
 import { getPackageVersion } from "../util/version.ts";
 import { closedApprovals } from "./approval-seal.ts";
-import { GOLDEN_AT, HERE, PARITY_AT, SOURCE_AT, safeRel } from "./container-brief.ts";
+import {
+  COMMITS_CAP,
+  GIVEN_CAP,
+  GOLDEN_AT,
+  HERE,
+  PARITY_AT,
+  SOURCE_AT,
+  safeRel,
+} from "./container-brief.ts";
 import { git } from "./dispatch-git.ts";
 import { withGitAccess } from "./org-git.ts";
 import {
@@ -169,11 +177,6 @@ export function piecesOf(text: string, task: string): { pieces: Piece[]; refused
   refused += Math.max(0, pieces.length - PIECES_CAP);
   return { pieces: pieces.slice(0, PIECES_CAP).map(({ at: _, ...p }) => p), refused };
 }
-
-/** A file it gives back, and the text of a result: what keeps its one line under the hub's cap. */
-export const GIVEN_CAP = 4 << 20;
-/** The commits a joined worker gives back, as a bundle: the hub reads no more than this of one. */
-export const COMMITS_CAP = 64 << 20;
 
 export async function runWorkerTask(
   raw: Buffer,

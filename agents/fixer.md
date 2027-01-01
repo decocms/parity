@@ -97,7 +97,14 @@ The card's `Como verificar` / regression test is the check you run before the PR
    moves the card after the gates. For a GitHub issue, the body starts `Closes #<n>`.
 
 End your reply with one prefixed line:
-`PARITY_RESULT: {"refsUsed": ["<path|library>"], "ok": true, "pr_url": "...", "branch": "<branch_prefix>/<n>-<slug>", "base": "<base_branch>", "files_changed": ["..."], "gates": "pass|fail", "selfCheck": {"measured": true, "verdict": "identical|differs|inconclusive", "corrections": 0, "remaining": ["<difference left, and why>"], "pages": [{"path": "/", "loads": true}]}}`
+`PARITY_RESULT: {"refsUsed": ["<path|library>"], "ok": true, "pr_url": "...", "branch": "<branch_prefix>/<n>-<slug>", "base": "<base_branch>", "files_changed": ["..."], "gates": "pass|fail", "component": {"selector": "<your component's root on your side>", "page": "<a path that renders it>"}, "selfCheck": {"measured": true, "verdict": "identical|differs|inconclusive", "corrections": 0, "remaining": ["<difference left, and why>"], "pages": [{"path": "/", "loads": true}]}}`
+
+`component` is what the hub photographs when your task ends: your component's root
+element on your side (one element, e.g. `[data-section="acme-header"]`) and a page
+that renders it (the bench route `/__parity/bench?...` when no page does yet). The
+hub takes the picture at your commit, mobile and desktop, beside production's from
+the recording, and keeps it on the card. Leave it out and it looks for the
+component by name, then photographs the whole page and says it was not found.
 
 ## Measure with `parity probe`, not with your own script
 

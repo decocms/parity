@@ -183,7 +183,8 @@ export async function runRunLoop(
   recoverGolden(dir);
   // A preview on record now was left by a holder that died: only the lease's holder serves them, and it found
   // the lease free. Closed by pid and directory (`preview-run.ts`); the branch's comes back when a step needs it.
-  await stopPreviews(dir).catch(() => []);
+  // A person's live preview is the hub's, not the lease holder's (component-live.ts): it outlives a pause.
+  await stopPreviews(dir, { skip: "live" }).catch(() => []);
   const holds = () => {
     try {
       return JSON.parse(readFileSync(lock, "utf8")).token === rec.token;
@@ -520,7 +521,7 @@ export async function runRunLoop(
   const feedback = recorded + recordFeedbackSignals(dir);
   emitEvent(dir, "run-loop-end", { id: runId, ...end, feedback: feedback || undefined });
   // Before the lease goes: the next holder must not find a server of ours and take it for a left-over to judge on.
-  await stopPreviews(dir).catch(() => []);
+  await stopPreviews(dir, { skip: "live" }).catch(() => []);
   releaseLock(lock, rec.token);
   await ledger?.close();
   return { ...end, questions: openIds(), decisions, runId, feedback };

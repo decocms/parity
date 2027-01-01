@@ -152,7 +152,11 @@ const EFFECTS: Record<string, string> = {
 const STOP_CONFIRM = new Set(["stop"]);
 
 /** Why a step ended, said plainly; the raw reason stays under "Detalhes técnicos". */
-const PLAIN: Array<[RegExp, string]> = [
+const PLAIN: Array<[RegExp, string | ((m: RegExpExecArray) => string)]> = [
+  [
+    /spawn (?:\S*\/)?([\w.-]+) ENOENT/,
+    (m) => `o programa ${m[1]} não está instalado na máquina que roda a migração`,
+  ],
   [/heap out of memory|out of memory|ENOMEM|allocation failed/i, "o parity ficou sem memória"],
   [
     /exit (null|13[47]|139)|SIGKILL|SIGSEGV|SIGABRT|node::|core dumped|segmentation/i,
@@ -166,7 +170,11 @@ const PLAIN: Array<[RegExp, string]> = [
 ];
 export function plainReason(reason: string | undefined): string {
   if (!reason?.trim()) return "";
-  return PLAIN.find(([re]) => re.test(reason))?.[1] ?? "";
+  for (const [re, said] of PLAIN) {
+    const m = re.exec(reason);
+    if (m) return typeof said === "string" ? said : said(m);
+  }
+  return "";
 }
 
 /**
@@ -572,7 +580,8 @@ export const WORDS = {
   },
   "porting-gate": {
     title: "As checagens do repositório não respondem",
-    why: (x) => `Elas não deram veredito ${tries(x.c.count)}, então nenhum componente entra.`,
+    why: (x) =>
+      `Elas não deram veredito ${tries(x.c.count)}, então nenhum componente entra. ${reasonSaid(x)}`.trim(),
     todo: 'Veja o motivo em "Detalhes técnicos", resolva e toque em "Tentar de novo".',
     own: true,
   },
@@ -1092,6 +1101,9 @@ function causeOf(q: AskedQuestion, code: QuestionCode | null): QuestionCause {
   if (code === "run-step-failed") {
     c.step = /^run: ([\w-]+)$/.exec(b)?.[1];
     if (failed) [c.count, c.reason] = [Number(failed[1]), failed[2]];
+  } else if (code === "porting-gate") {
+    const m = /no verdict (\d+) times? in a row[\s\S]*?The last time: ([\s\S]*)$/.exec(text);
+    if (m) [c.count, c.reason] = [Number(m[1]), m[2]];
   } else if (code === "run-page-failed") {
     const m =
       /^(\d+) loops of .+? failed or lost the page, the last with: ([\s\S]*?)\. Fix what stops it/.exec(

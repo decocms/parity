@@ -610,6 +610,62 @@ export const RUN_PHASES: readonly string[] = [
   "done",
 ];
 
+/**
+ * The plan's pages in the order the run works them: the active milestone's, the others', then the rest by kind. Out
+ * of `runRoute` so the hub's board lists the pages in the order the router takes them (`plan-board.ts`).
+ */
+export function pageOrderOf(
+  state: Pick<RunState, "plan" | "slices" | "milestones" | "activeMilestone">,
+): PlanPage[] {
+  const sliced = !!state.slices?.length;
+  const byPath = new Map((state.plan?.pages ?? []).map((p) => [normPath(p.path), p]));
+  const order = new Set<PlanPage>();
+  const byKind = (pages: PlanPage[]) =>
+    sorted(
+      pages,
+      (p) => rank(p, sliced ? SLICE_ORDER : KIND_ORDER),
+      (p) => normPath(p.path),
+    );
+  const active = state.milestones.filter((m) => m.id === state.activeMilestone);
+  for (const m of [...active, ...state.milestones.filter((m) => !active.includes(m))]) {
+    const own = m.resolved.flatMap((path) => byPath.get(normPath(path)) ?? []);
+    for (const p of sliced ? [...own.slice(0, 1), ...byKind(own.slice(1))] : own) order.add(p);
+  }
+  for (const p of byKind([...byPath.values()])) order.add(p);
+  return [...order];
+}
+
+/**
+ * The phases before the pages, each with the steps it runs, walked from `discovery` through the same tables
+ * `runRoute` reads (`BY_STEPS`, `BY_PORTING`), so a list of what the run will do cannot drift from what it does. A
+ * phase's steps and its `next` are asked of `state` as the router would ask them now: a fork not taken yet (the
+ * framework upgrade) is walked the way the record says today. The inventory and production's recording are not
+ * phases: they run beside them (`inventory()` before the plan, `golden()` once the plan names its pages), and are
+ * placed there. The walk ends where the pages start (`LOOP_PHASES`), at a phase a person does, or at `optimization`.
+ */
+export function runOutline(state: RunState): Array<{ phase: string; steps: RunStep[] }> {
+  const out: Array<{ phase: string; steps: RunStep[] }> = [];
+  const seen = new Set<string>();
+  let phase = "discovery";
+  while (!seen.has(phase)) {
+    seen.add(phase);
+    const spec = BY_STEPS[phase];
+    const then = BY_PORTING[phase];
+    if (spec) {
+      const steps: RunStep[] =
+        typeof spec.steps === "function" ? spec.steps(state) : [...spec.steps];
+      if (phase === "reconcile") steps.splice(steps.indexOf("plan"), 0, "inventory");
+      if (steps.includes("plan")) steps.splice(steps.indexOf("plan") + 1, 0, "golden");
+      out.push({ phase, steps });
+      phase = spec.next(state);
+    } else if (then) {
+      out.push({ phase, steps: ["porting"] });
+      phase = then(state);
+    } else break;
+  }
+  return out;
+}
+
 export function runRoute(state: RunState): RunDecision {
   const { now } = state;
   const deferred: Deferred[] = [];
@@ -1266,22 +1322,7 @@ export function runRoute(state: RunState): RunDecision {
   // ---- the pages, one at a time ------------------------------------------------------------
   /** The plan's pages in the order they are worked: the active milestone's, the others', then the rest by kind. */
   function pageOrder(): PlanPage[] {
-    const sliced = !!state.slices?.length;
-    const byPath = new Map((state.plan?.pages ?? []).map((p) => [normPath(p.path), p]));
-    const order = new Set<PlanPage>();
-    const byKind = (pages: PlanPage[]) =>
-      sorted(
-        pages,
-        (p) => rank(p, sliced ? SLICE_ORDER : KIND_ORDER),
-        (p) => normPath(p.path),
-      );
-    const active = state.milestones.filter((m) => m.id === state.activeMilestone);
-    for (const m of [...active, ...state.milestones.filter((m) => !active.includes(m))]) {
-      const own = m.resolved.flatMap((path) => byPath.get(normPath(path)) ?? []);
-      for (const p of sliced ? [...own.slice(0, 1), ...byKind(own.slice(1))] : own) order.add(p);
-    }
-    for (const p of byKind([...byPath.values()])) order.add(p);
-    return [...order];
+    return pageOrderOf(state);
   }
   function unclosed(p: PlanPage, but: unknown): boolean {
     const scope = state.routes.state === "valid" ? state.routes.scope : null;

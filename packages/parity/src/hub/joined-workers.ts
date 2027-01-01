@@ -29,6 +29,7 @@ import { type CapacityInputs, capacityExitCode, decideCapacity } from "../comman
 import { emitEvent } from "../events.ts";
 import { CLAIM_RENEW_MS, CLAIM_TTL_MS } from "../migrate/plan.ts";
 import { TASK, openSpan, spanLine } from "../timeline/spans.ts";
+import { COMMITS_CAP, GIVEN_CAP } from "./container-brief.ts";
 import {
   TASK_MAX_MS,
   type TaskPayload,
@@ -47,7 +48,7 @@ import {
   machineState,
 } from "./machines.ts";
 import { type Relay, startRelay } from "./model-relay.ts";
-import { COMMITS_CAP, GIVEN_CAP, type TaskOutput, piecesOf, takeBack } from "./worker-task.ts";
+import { type TaskOutput, piecesOf, takeBack } from "./worker-task.ts";
 import {
   type LocalWorkerOptions,
   type TaskLease,

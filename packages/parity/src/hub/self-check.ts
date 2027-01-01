@@ -45,7 +45,17 @@ const OVERLAY_KEYS = new Set(["minicartTrigger", "searchTrigger"]);
 const q = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
 const at = (base: string, path: string) => new URL(path, base).href;
 
+/** What the hub photographs when the task ends (`component-shot.ts`), whether the check runs or not. */
+const PICTURE = [
+  "## The picture of your component",
+  'When your task ends with a commit, the hub photographs your component at that commit, mobile and desktop, beside production\'s from the recording, and keeps it on the card. Name it in your PARITY_RESULT: `"component": {"selector": "<your component\'s root on your side, one element>", "page": "<a path that renders it; the bench route when no page does yet>"}`. Without it the hub looks for it by name, then photographs the whole page and says it was not found.',
+].join("\n");
+
 export function selfCheckBrief(o: SelfCheckInput): string {
+  return `${checkBrief(o)}\n\n${PICTURE}`;
+}
+
+function checkBrief(o: SelfCheckInput): string {
   const result = (why: string) =>
     `Put \`"selfCheck": {"measured": false, "why": "${why}"}\` in your PARITY_RESULT. Never call it passed.`;
   if (!o.on)

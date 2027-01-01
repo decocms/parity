@@ -373,15 +373,8 @@ export function homeState(i: HomeInput): HomeState {
         lines: i.events
           ? [
               ...plugin,
-              ...(beside
-                ? [
-                    "Nada precisa de você agora: a gravação e os componentes andam juntos.",
-                    `Nenhuma página é comparada antes de a gravação terminar.${next ? ` Depois: ${next}.` : ""}`,
-                  ]
-                : [
-                    `Nada precisa de você agora.${now ? ` Agora: ${now}.` : ""}`,
-                    `Depois: ${next ? `${next}; então ` : ""}começa a migração das páginas.`,
-                  ]),
+              `Nada precisa de você agora.${beside ? " A gravação e os componentes andam juntos." : now ? ` Agora: ${now}.` : ""}`,
+              `Depois: ${next ? `${next}; então ` : ""}começa a migração das páginas.`,
             ]
           : [...plugin, "Não deu para ler o registro dos passos agora."],
         since: run?.since ?? null,

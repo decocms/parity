@@ -161,6 +161,29 @@ describe("a joined worker's copy of the recording", () => {
     await store.clear();
   });
 
+  it("keeps a whole download whose padding `tar` leaves unread (GNU tar ends at the archive's own end)", async () => {
+    const dir = hubDir();
+    const id = goldenId(dir) as string;
+    const real = await serve(dir);
+    const answer = await real.download(id);
+    const whole = Buffer.from(await answer.arrayBuffer());
+    const padded = await serve(dir, (_d, _w, res) => {
+      res.writeHead(200, {
+        "x-parity-golden": id,
+        "x-parity-golden-files": String(answer.headers.get("x-parity-golden-files")),
+        "x-parity-golden-bytes": String(answer.headers.get("x-parity-golden-bytes")),
+      });
+      // Far more than a pipe holds, so the writer always meets a reader that has gone.
+      res.end(Buffer.concat([whole, Buffer.alloc(8 << 20)]));
+    });
+    const store = goldenStore(join(tmp.path, "worker"), padded.download);
+    const got = await store.take(id);
+    if (!("at" in got)) throw new Error(got.missing);
+    expect(readFileSync(join(got.at, "marker.txt"), "utf8")).toBe("first");
+    got.release();
+    await store.clear();
+  });
+
   it("streams a 200 MB recording without the hub's memory growing by its size", async () => {
     const dir = hubDir();
     const big = openSync(join(dir, "golden", "files", "big.png"), "w");

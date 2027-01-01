@@ -41,6 +41,7 @@ export const PLAN = {
   added: "Entram",
   removed: "Saem",
   folded: "Viram parte de outra",
+  reopened: "Já escritas, voltam para completar",
   apply: "Aplicar",
   cancel: "Deixar como está",
   applied: "Plano refeito.",

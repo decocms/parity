@@ -114,6 +114,20 @@ describe("declaredPlan: one row per port, every section listed", () => {
     expect(kind["acme-countdown"]).toBe("unmatched");
   });
 
+  it("a header one page has alone is that page's row, not the store's shell", () => {
+    const blog = acmeHelp()
+      .replaceAll("acme-header", "blog-header")
+      .replaceAll("acme.store@1.2.0/Header", "acme.blog@1.0.0/BlogHeader");
+    const two = declaredPlan([...pages, page("/blog", "other", blog)]);
+    const headers = two.rows.filter((r) => r.role === "header");
+    expect(headers.map((h) => [h.pages, h.scope])).toEqual([
+      [3, "global"],
+      [1, "page"],
+    ]);
+    expect(two.pages[3]?.components).toContain(headers[1]?.name);
+    expect(two.rows.filter((r) => r.role === "footer").map((r) => r.scope)).toEqual(["global"]);
+  });
+
   it("keeps a section with no element as a row with no selector, marked", () => {
     expect(row("acme-countdown")).toMatchObject({ selector: null, unmatched: true });
   });
