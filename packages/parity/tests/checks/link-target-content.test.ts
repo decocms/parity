@@ -70,6 +70,25 @@ describe("link-target-content", () => {
     expect((await linkTargetContent(ctx())).issues).toEqual([]);
   });
 
+  it("FALSE POSITIVE: the shapes of an inlined SVG sprite are not items", async () => {
+    const sprite = `<svg>${'<g class="icon"><path d="M0 0"/></g>'.repeat(89)}</svg>`;
+    serve(`<main>${sprite}<p>Texto</p></main>`, "<main><p>Texto</p></main>");
+    expect(measureTarget(`<main>${sprite}</main>`).items).toBe(0);
+    const r = await linkTargetContent(ctx());
+    expect(r.issues).toEqual([]);
+    expect(r.status).toBe("pass");
+  });
+
+  it("cards that hold an icon are still counted: a lost listing with a sprite on both sides fails", async () => {
+    const page = (n: number) =>
+      `<main><svg>${"<g></g>".repeat(89)}</svg><ul>${'<li class="card"><svg><g></g></svg>x</li>'.repeat(n)}</ul></main>`;
+    serve(page(60), page(3));
+    const r = await linkTargetContent(ctx());
+    expect(r.issues.find((i) => i.id === "link-target:content-drop:/onde-encontrar")?.summary).toContain(
+      "prod 60 → cand 3",
+    );
+  });
+
   it("a target cand does not serve is inconclusive, not a content drop and not a pass", async () => {
     serve(stores(50), "", 500);
     const r = await linkTargetContent(ctx());
