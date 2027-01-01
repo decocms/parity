@@ -168,15 +168,22 @@ export function renderTools(r: ToolUsageReport): string {
 const asParityDir = (d: string) =>
   existsSync(join(d, "events.jsonl")) || basename(d) === ".parity" ? d : join(d, ".parity");
 
-/** The report with this process's CLI registry and agent files: the CLI's and the hub's one way in. */
-export function readToolUsage(sources: Array<{ dir: string; id?: string }>): ToolUsageResult {
+/**
+ * The report with this process's CLI registry and agent files: the CLI's and the hub's one way in. `samples`: the
+ * hub's screen, behind its token, opens each line on the calls behind it; the CLI's report, which is pasted and
+ * filed, carries none.
+ */
+export function readToolUsage(
+  sources: Array<{ dir: string; id?: string }>,
+  o: { samples?: boolean } = {},
+): ToolUsageResult {
   let kit: string | null = null;
   try {
     kit = agentKitRoot();
   } catch {
     /* no agent files: no "told" map, said in the report by its empty lists */
   }
-  return toolUsage(sources, { registry: registry(), kit });
+  return toolUsage(sources, { registry: registry(), kit, samples: o.samples });
 }
 
 export function toolsCommand(dirs: string[], opts: ToolsOptions): number {

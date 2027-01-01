@@ -798,7 +798,7 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
   // Reads every dispatch's steps ledger: recomputed when events.jsonl moves (a dispatch starts or stops), not per poll.
   const toolsOnce = memoizeBySignature(
     () => fileSignature(opts.dir, ["events.jsonl"]),
-    () => readToolUsage([{ dir: opts.dir, id: opts.id }]),
+    () => readToolUsage([{ dir: opts.dir, id: opts.id }], { samples: true }),
     SUMMARY_TTL_MS,
   );
 

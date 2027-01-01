@@ -44,6 +44,10 @@ You receive:
   `parity open-states compare` (below). `closedEmpty` with no opening means the
   row only shows after something opens it and nobody recorded what: find it on
   the live page before porting a shell.
+- **"Read these first"**: files parity already made for this component, both viewports: its markup as a
+  tree, production's CSS for its classes per media query with `@font-face`, its links as data, its images'
+  sizes, the store's JS behind its form. Read them before anything else; do not rebuild them with scripts.
+  A `not made:` line says why one is missing and which command reads it live.
 - `target`: `{name, dir}` — the target repo and tech
 - `cand_url`, `pages`: the candidate to gate against and the page paths this component appears on (for `parity gate`, below)
 - `conventions`: the target repo's rules (CRITICAL — obey these, not parity's)
