@@ -119,6 +119,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The recording of a large store is no longer killed at 30 minutes.** `parity run` was given time for its pages, but
+  the hub's own process limit stayed at 30 minutes and stopped it with everything captured, on each try. Both now
+  follow the pages asked for, for every `parity run` the hub starts, and a step that ran out of time says so instead of
+  showing the last progress line.
 * **A computer registered on the Máquinas screen of a hub with sign-in can join (#1071).** The screen sent only the
   name, so the credential had no organization and every migration refused it ("a valid machine credential for this
   migration is required"). It now belongs to the organization of the person who registers it.
