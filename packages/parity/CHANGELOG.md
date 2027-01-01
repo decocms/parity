@@ -93,8 +93,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   missing, the run stops as `inconclusive` and names them, in place of spending rounds on pages at the target.
 - **Recording a large store no longer runs out of memory.** A run kept the full HTML of every page as text to its
   end: a store with about 10 million characters per page passed the 4 GB a process may have at 42 pages, after 27
-  minutes and with nothing saved. Pages are held compressed and opened when a check reads them, and a recording keeps
-  them as files instead of one JSON (format 2; format 1 is still read). A step that dies this way says "the process
+  minutes and with nothing saved. Pages, their box trees and the large answers the checks asked for are held
+  compressed and opened when a check reads them, and a recording keeps them as files instead of one JSON, which for
+  that store was longer than a string may be (format 2; format 1 is still read). A step that dies this way says "the process
   ran out of memory" instead of the last lines of a stack trace.
 - **hub:** a card for a change of the source carries the change itself (`.parity/qa/drift/*.patch`). An agent in a container gets the source at the migration's cut, without history, and could not run the card's `git diff` (#907, #1071).
 * **A joined worker runs a command that writes, and its commits come back (#1071).** A command task reached a joined

@@ -22,7 +22,16 @@ import {
   type StepCapture,
   Viewport,
 } from "../types/schema.ts";
-import { HTML_FIELDS, type HtmlField, lazyHtml, packedHtml, withoutHtml } from "./packed-html.ts";
+import {
+  type HtmlField,
+  PACKED_FIELDS,
+  type PackedField,
+  lazyField,
+  packFields,
+  isPacked,
+  packedField,
+  withoutPacked,
+} from "./packed-html.ts";
 
 /**
  * A recorded, replayable copy of exactly what `runAllChecks` was handed: the
@@ -32,19 +41,21 @@ import { HTML_FIELDS, type HtmlField, lazyHtml, packedHtml, withoutHtml } from "
  *
  * Layout under `dir`:
  *   context.json   RecordedContext, without the documents (they were inline until version 2)
- *   files/*.gz     each page's rendered and server HTML, read when a check asks for it
+ *   files/*.gz     each page's rendered and server HTML and its box tree, read when a check asks for it
  *   fetch.json     what the live-fetching checks saw (see `recordFetch`), written after the checks
+ *   fetch/*.gz     the body of each of those answers, when it is large
  *   files/NNNN-*   every referenced screenshot / probe image, paths in context.json relative to dir
  *
  * It holds full page HTML and screenshots of the captured sites. Never commit one.
  */
 const FORMAT_VERSION = 1;
 /**
- * 2: a page's two documents are gzip files beside the context (`packedHtml`), not strings in it. Inline, a large store's
- * 42 pages were more text than one JSON string may hold. An older parity refuses 2 by its number, which it must: it
- * would read pages with no HTML and judge them. This one reads both.
+ * 2: a page's documents and box tree, and a large answer in the fetch log, are gzip files beside the JSON (`packed`),
+ * not values in it. Inline, a large store's 42 pages were more text than one string may hold. An older parity refuses
+ * 2 by its number, which it must: it would read pages with no HTML and judge them. This one reads both.
  */
-const CONTEXT_VERSION = 2;
+const PACKED_VERSION = 2;
+const FormatVersion = z.union([z.literal(FORMAT_VERSION), z.literal(PACKED_VERSION)]);
 
 // --- schemas for types that only existed as interfaces ----------------------------------------
 // Each is paired with a two-way assignability assertion below, so adding a field to the
@@ -125,9 +136,9 @@ const ProdVariesSchema = z
   .passthrough();
 
 const RecordedContext = z.object({
-  formatVersion: z.union([z.literal(FORMAT_VERSION), z.literal(CONTEXT_VERSION)]),
-  /** Where each document is: `prodPages.3.html`, `candFlows.0.pages.2.serverHtml` → a file under the recording. */
-  packedHtml: z.record(z.string(), z.string()).optional(),
+  formatVersion: FormatVersion,
+  /** Where each packed value is: `prodPages.3.html`, `visualProbes.7.boxTree` → a file under the recording. */
+  packed: z.record(z.string(), z.string()).optional(),
   recordedAt: z.string(),
   parityVersion: z.string().optional(),
   prodUrl: z.string(),
@@ -236,10 +247,15 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
   const packedFiles: Record<string, string> = {};
   // By content: the repeat of a page, and a flow's page that is also in the page list, are written once.
   const written = new Map<string, string>();
-  const page = (c: PageCapture, at: string): PageCapture => {
-    for (const f of HTML_FIELDS) {
-      const gz = packedHtml(c, f);
-      if (!gz) continue;
+  /** Writes what `c` holds packed. Returns what it does not: an empty document means "not read", and stays so. */
+  const putPacked = (c: object, at: string) => {
+    const empty: Record<string, unknown> = {};
+    for (const f of PACKED_FIELDS) {
+      const gz = packedField(c, f);
+      if (!gz) {
+        if (f in c) empty[f] = (c as Record<string, unknown>)[f];
+        continue;
+      }
       const sha = createHash("sha256").update(gz).digest("hex");
       let dest = written.get(sha);
       if (!dest) {
@@ -249,13 +265,17 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
       }
       packedFiles[`${at}.${f}`] = dest;
     }
-    const { harPath, tracePath, ...rest } = withoutHtml(c);
+    return empty;
+  };
+  const page = (c: PageCapture, at: string): PageCapture => {
+    const empty = putPacked(c, at);
+    const { harPath, tracePath, ...rest } = withoutPacked(c);
     if (harPath) omitted.har++;
     if (tracePath) omitted.trace++;
     // The extra-vitals pass captures with `skipScreenshot`, so its path names a file that was never
     // written: that is not a lost artifact, and listing it would make every recording read as
     // having missing files.
-    return { ...rest, screenshotPath: rel(c.screenshotPath, c.pass === "extra") };
+    return { ...rest, ...empty, screenshotPath: rel(c.screenshotPath, c.pass === "extra") };
   };
   // `detail` (z.record(unknown)) is copied as-is. Checked every writer under src/engine/flows/
   // (simple, cart-interactions, purchase-journey, spa-navigation, checkout, sweep-probe) and
@@ -289,8 +309,8 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
   const { pin: _pin, ...rc } = ctx.rc;
 
   const recorded: RecordedContext = {
-    formatVersion: CONTEXT_VERSION,
-    packedHtml: packedFiles,
+    formatVersion: PACKED_VERSION,
+    packed: packedFiles,
     recordedAt: new Date().toISOString(),
     ...(meta.parityVersion ? { parityVersion: meta.parityVersion } : {}),
     prodUrl: meta.prodUrl,
@@ -315,14 +335,17 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
     ...(ctx.capabilitiesOff ? { capabilitiesOff: ctx.capabilitiesOff } : {}),
     ...(ctx.visualProbes
       ? {
-          visualProbes: [...ctx.visualProbes].map(([k, v]): [string, CaptureResult] => [
-            rel(k),
-            {
-              ...v,
-              side: { ...v.side, screenshot: relOpt(v.side.screenshot) ?? null },
-              repeatScreenshot: relOpt(v.repeatScreenshot) ?? null,
-            },
-          ]),
+          visualProbes: [...ctx.visualProbes].map(([k, v], i): [string, CaptureResult] => {
+            putPacked(v, `visualProbes.${i}`);
+            return [
+              rel(k),
+              {
+                ...withoutPacked(v),
+                side: { ...v.side, screenshot: relOpt(v.side.screenshot) ?? null },
+                repeatScreenshot: relOpt(v.repeatScreenshot) ?? null,
+              },
+            ];
+          }),
         }
       : {}),
     missingFiles: missing,
@@ -337,12 +360,12 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
 /** The document a raw `context.json` page holds, whichever version wrote it. For a reader of one page (`card-pack.ts`). */
 export function recordedHtml(
   dir: string,
-  ctx: { packedHtml?: Record<string, string> },
+  ctx: { packed?: Record<string, string> },
   at: string,
   page: Partial<Record<HtmlField, unknown>>,
   field: HtmlField,
 ): string | undefined {
-  const file = ctx.packedHtml?.[`${at}.${field}`];
+  const file = ctx.packed?.[`${at}.${field}`];
   if (file) return gunzipSync(readFileSync(join(dir, file))).toString("utf8");
   const inline = page[field];
   return typeof inline === "string" && inline ? inline : undefined;
@@ -363,9 +386,9 @@ export function loadCheckContext(dir: string): LoadedRecording {
   if (!existsSync(file)) throw new Error(`${dir} holds no recording (${CONTEXT_FILE} not found)`);
   const raw = JSON.parse(readFileSync(file, "utf8")) as { formatVersion?: unknown };
   // Checked before the schema so a future format reports its version, not a zod diff.
-  if (raw.formatVersion !== FORMAT_VERSION && raw.formatVersion !== CONTEXT_VERSION) {
+  if (raw.formatVersion !== FORMAT_VERSION && raw.formatVersion !== PACKED_VERSION) {
     throw new Error(
-      `${file}: unsupported recording formatVersion ${JSON.stringify(raw.formatVersion)} (this parity reads ${FORMAT_VERSION} and ${CONTEXT_VERSION})`,
+      `${file}: unsupported recording formatVersion ${JSON.stringify(raw.formatVersion)} (this parity reads ${FORMAT_VERSION} and ${PACKED_VERSION})`,
     );
   }
   const r = RecordedContext.parse(raw);
@@ -373,16 +396,17 @@ export function loadCheckContext(dir: string): LoadedRecording {
   const root = resolve(dir);
   const abs = (p: string) => (p === "" || isAbsolute(p) ? p : join(root, p));
   const absOpt = <T extends string | null | undefined>(p: T): T => (p ? (abs(p) as T) : p);
-  const page = (c: PageCapture, at: string): PageCapture => {
-    const out = { ...c, screenshotPath: abs(c.screenshotPath) };
-    for (const f of HTML_FIELDS) {
-      const file = r.packedHtml?.[`${at}.${f}`];
-      if (file) lazyHtml(out, f, () => readFileSync(join(root, file)));
+  const unpacked = <T extends object>(out: T, at: string): T => {
+    for (const f of PACKED_FIELDS) {
+      const file = r.packed?.[`${at}.${f}`];
+      if (file) lazyField(out, f, () => readFileSync(join(root, file)));
     }
     return out;
   };
+  const page = (c: PageCapture, at: string): PageCapture =>
+    unpacked({ ...c, screenshotPath: abs(c.screenshotPath) }, at);
   // Said here, not when a check opens the page: one that is gone would stop the run in the middle of its checks.
-  for (const file of new Set(Object.values(r.packedHtml ?? {})))
+  for (const file of new Set(Object.values(r.packed ?? {})))
     if (!existsSync(join(root, file)))
       throw new Error(`${dir} is an incomplete recording: ${file} is missing`);
   const step = (s: StepCapture): StepCapture => ({
@@ -404,7 +428,7 @@ export function loadCheckContext(dir: string): LoadedRecording {
       `${dir} is an incomplete recording: ${FETCH_FILE} is missing (the run stopped during checks?)`,
     );
   }
-  const fetchLog = FetchLogSchema.parse(JSON.parse(readFileSync(fetchFile, "utf8")));
+  const fetchLog = loadFetchLog(root, fetchFile);
 
   return {
     ctx: {
@@ -422,13 +446,16 @@ export function loadCheckContext(dir: string): LoadedRecording {
       ...(r.capabilitiesOff ? { capabilitiesOff: r.capabilitiesOff } : {}),
       visualProbes: r.visualProbes
         ? new Map(
-            r.visualProbes.map(([k, v]): [string, CaptureResult] => [
+            r.visualProbes.map(([k, v], i): [string, CaptureResult] => [
               abs(k),
-              {
-                ...v,
-                side: { ...v.side, screenshot: absOpt(v.side.screenshot) },
-                repeatScreenshot: absOpt(v.repeatScreenshot),
-              },
+              unpacked(
+                {
+                  ...v,
+                  side: { ...v.side, screenshot: absOpt(v.side.screenshot) },
+                  repeatScreenshot: absOpt(v.repeatScreenshot),
+                },
+                `visualProbes.${i}`,
+              ),
             ]),
           )
         : undefined,
@@ -472,11 +499,26 @@ const FetchEntry = z.object({
 });
 type FetchEntry = z.infer<typeof FetchEntry>;
 
-const FetchLogSchema = z.object({
-  formatVersion: z.literal(FORMAT_VERSION),
-  entries: z.array(FetchEntry),
+export type FetchLog = { formatVersion: 1 | 2; entries: FetchEntry[] };
+
+/** An answer's body larger than this is held packed, and is a file of its own in the recording. */
+const LARGE_BODY = 64 * 1024;
+/** As written: a large body is `{file, as}`, its gzip under the recording. */
+const StoredFetchLog = z.object({
+  formatVersion: FormatVersion,
+  entries: z.array(
+    FetchEntry.extend({
+      body: z
+        .union([
+          z.object({ file: z.string(), as: z.enum(["text", "base64"]) }),
+          z.object({ text: z.string() }),
+          z.object({ base64: z.string() }),
+        ])
+        .nullable()
+        .optional(),
+    }),
+  ),
 });
-export type FetchLog = z.infer<typeof FetchLogSchema>;
 
 /**
  * Not recorded, ever: request headers (Cookie / Authorization / the side-pin headers carry
@@ -535,6 +577,8 @@ export async function recordFetch<T>(fn: () => Promise<T>): Promise<{ result: T;
         } catch {
           entry.body = { base64: buf.toString("base64") };
         }
+        // The checks ask for a page many times, and the log keeps every answer to the end.
+        if (buf.length > LARGE_BODY) packFields(entry.body);
       }
     } catch (err) {
       entry.bodyError = (err as Error).message;
@@ -543,14 +587,48 @@ export async function recordFetch<T>(fn: () => Promise<T>): Promise<{ result: T;
   }) as typeof fetch;
   try {
     const result = await fn();
-    return { result, log: { formatVersion: FORMAT_VERSION, entries } };
+    return { result, log: { formatVersion: PACKED_VERSION, entries } };
   } finally {
     globalThis.fetch = orig;
   }
 }
 
 export function saveFetchLog(dir: string, log: FetchLog): void {
-  writeFileSync(join(dir, FETCH_FILE), JSON.stringify(log), "utf8");
+  const written = new Map<string, string>();
+  const entries = log.entries.map((e) => {
+    const as: PackedField | undefined = e.body ? ("text" in e.body ? "text" : "base64") : undefined;
+    const gz = as && isPacked(e.body as object, as) ? packedField(e.body as object, as) : undefined;
+    if (!as || !gz) return e;
+    const sha = createHash("sha256").update(gz).digest("hex");
+    let file = written.get(sha);
+    if (!file) {
+      mkdirSync(join(dir, "fetch"), { recursive: true });
+      file = `fetch/${String(written.size + 1).padStart(4, "0")}.gz`;
+      writeFileSync(join(dir, file), gz);
+      written.set(sha, file);
+    }
+    return { ...e, body: { file, as } };
+  });
+  writeFileSync(
+    join(dir, FETCH_FILE),
+    JSON.stringify({ formatVersion: PACKED_VERSION, entries }),
+    "utf8",
+  );
+}
+
+function loadFetchLog(dir: string, file: string): FetchLog {
+  const log = StoredFetchLog.parse(JSON.parse(readFileSync(file, "utf8")));
+  const entries = log.entries.map((e): FetchEntry => {
+    const b = e.body;
+    if (!b || !("file" in b)) return e as FetchEntry;
+    const at = join(dir, b.file);
+    // As the documents: said when the recording is opened, not in the middle of the checks.
+    if (!existsSync(at)) throw new Error(`${dir} is an incomplete recording: ${b.file} is missing`);
+    const body = {} as { text: string } | { base64: string };
+    lazyField(body, b.as, () => readFileSync(at));
+    return { ...e, body };
+  });
+  return { formatVersion: log.formatVersion, entries };
 }
 
 /** Thrown by a replayed fetch for a request the recording never saw. Never an empty 200. */
