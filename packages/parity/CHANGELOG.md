@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **QA answers when only the heights differ.** Two images of different sizes never compare, so a PR whose findings were
+  all measured as fixed got `inconclusive` twice and the run asked a person. QA now measures the positions on prod, on the
+  base and on the PR, and refuses only what moved further from prod.
 * **One unknown word no longer loses a whole triage.** An agent that named an evidence's kind its own way ("log") had its
   file refused, every finding in it lost, and the run stopped with a question. The kind is now read from the path.
 
