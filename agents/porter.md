@@ -139,6 +139,7 @@ viewports; the hand-written scripts it replaces took a 27 s median, 79 s at p90)
 | Does this console message appear? | `--console --match '<regex>'` |
 | Which requests matched, with what status? | `--requests --match '<regex>'` |
 | Where is this element, what is its style? | `--select '<css>'` or `--text-anchor '<visible text>'` (`--ancestors 3`) |
+| Several elements or pages? | ONE call: repeat `--select '<a>' --select '<b>'` and `--page <p1> --page <p2>` (one browser, one load per page). Never a shell loop over probe |
 | Does this click work, what blocks it? | `--click '<css>'` or `--click 'text:<visible text>'` |
 | What markup does a page or element have, and how does it differ from prod? | not probe: `parity html --url <url> [--selector '<css>']`, or `--prod <url> --cand <url> --selector '<css>' --diff`, instead of a hand `curl` + grep. It is the DOM after load, deferred sections resolved; what the server sends before any script is still `curl` |
 

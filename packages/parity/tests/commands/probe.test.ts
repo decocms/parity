@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import {
   type SideRead,
   buildViewportReport,
+  combinedExit,
   exitCodeFor,
   goldenSide,
   parseScroll,
@@ -330,5 +331,114 @@ describe("the short output", () => {
     const full = JSON.parse(readFileSync(path, "utf8"));
     expect(full.viewports.mobile.links.missingOnCand[0].item).toBe("/b");
     rmSync(path);
+  });
+});
+
+describe("several questions in one call (agents looped the command over selectors and pages)", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const el = (w: number) => ({
+    found: 1,
+    first: {
+      tag: "div",
+      rect: { x: 0, y: 0, w, h: 10 },
+      visible: true,
+      text: "t",
+      styles: {},
+      links: [],
+      ancestors: [],
+    },
+  });
+  const run = async (
+    flags: Parameters<typeof probeCommand>[0],
+    deps: Parameters<typeof probeCommand>[1],
+  ) => {
+    const out: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((s: string) => void out.push(s));
+    const exit = await probeCommand(flags, deps);
+    return { exit, out };
+  };
+
+  it("reads every --select on the same load, and judges each", async () => {
+    const live = vi.fn(async (a: { side: "prod" | "cand" }) => ({
+      ...side("live", "<div></div>"),
+      element: el(100) as never,
+      more: [{ target: ".b", element: el(a.side === "prod" ? 100 : 180) as never }],
+    }));
+    const launch = vi.fn(async () => ({ close: async () => undefined }) as never);
+    const { exit, out } = await run(
+      {
+        cand: "http://c.test",
+        prod: "http://p.test",
+        selects: [".a", ".b"],
+        viewports: "mobile",
+        json: true,
+      },
+      { live: live as never, launch },
+    );
+    // One live read per side, not one per selector.
+    expect(live).toHaveBeenCalledTimes(2);
+    expect(launch).toHaveBeenCalledTimes(1);
+    const json = JSON.parse(out.join(""));
+    const els = json.viewports.mobile.elements;
+    expect(els).toHaveLength(2);
+    expect(els.map((e: { target: string }) => e.target)).toEqual([".a", ".b"]);
+    expect(els[0].verdict).toBe("match");
+    expect(els[1].verdict).toBe("differs");
+    // The second selector's difference decides the exit: it is not hidden behind the first's match.
+    expect(exit).toBe(1);
+  });
+
+  it("false positive: a second selector that matches nothing is inconclusive, never a match", async () => {
+    const live = vi.fn(async () => ({
+      ...side("live", "<div></div>"),
+      element: el(100) as never,
+      more: [{ target: ".gone", element: { found: 0, first: null } as never }],
+    }));
+    const { exit, out } = await run(
+      {
+        cand: "http://c.test",
+        prod: "http://p.test",
+        selects: [".a", ".gone"],
+        viewports: "mobile",
+      },
+      { live: live as never, launch: async () => ({ close: async () => undefined }) as never },
+    );
+    expect(exit).toBe(2);
+    expect(out.join("\n")).toMatch(/element \.gone inconclusive/);
+  });
+
+  it("several --page share one browser and print one answer each", async () => {
+    const seen: string[] = [];
+    const live = vi.fn(async (a: { url: string }) => {
+      seen.push(a.url);
+      return side("live", a.url.includes("/x") ? "<a href='/z'>z</a>" : "<a href='/a'>a</a>");
+    });
+    const close = vi.fn(async () => undefined);
+    const launch = vi.fn(async () => ({ close }) as never);
+    const { exit, out } = await run(
+      { cand: "http://c.test", pages: ["/", "/x"], links: true, viewports: "mobile" },
+      { live: live as never, launch },
+    );
+    expect(seen).toEqual(["http://c.test/", "http://c.test/x"]);
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(out.filter((l) => l.startsWith("probe "))).toHaveLength(2);
+    expect(exit).toBe(0);
+  });
+
+  it("a refused flag set is said once, not once per page", async () => {
+    const { exit, out } = await run(
+      { cand: "http://c.test", pages: ["/", "/x", "/y"], requests: true },
+      { live: vi.fn() as never, launch: vi.fn() as never },
+    );
+    expect(exit).toBe(2);
+    expect(out).toHaveLength(1);
+  });
+
+  it("combinedExit: a difference on any page wins, then an unjudged page, and nothing is never a pass", () => {
+    expect(combinedExit([0, 2, 1])).toBe(1);
+    expect(combinedExit([0, 2])).toBe(2);
+    expect(combinedExit([0, 0])).toBe(0);
+    expect(combinedExit([])).toBe(2);
   });
 });

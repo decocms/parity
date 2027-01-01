@@ -100,6 +100,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   "Fotografar agora" (admin) takes it for a component that landed before. The card's history now reads in plain
   Portuguese (raw lines under "Detalhes técnicos"), its status is "Em andamento" while an agent works, and Páginas /
   Tipo are left out when nothing is recorded.
+* **`parity probe` answers several questions in one call.** `--select` and `--page` repeat: every selector is read
+  on the same load, and several pages share one browser. Agents looped the command over selectors, paying a process,
+  a browser and a page load each (five selectors: 21.6 s in a loop, 4.2 s in one call, the same findings).
 * **Pages are ported while production is still being recorded.** Porting and the green build no longer wait for the
   recording: a porter builds from the plan's capture. They start beside it where a computer has room (the hub's own,
   or a joined one); otherwise they wait, and the wait says so. What judges a page against production waits for the
