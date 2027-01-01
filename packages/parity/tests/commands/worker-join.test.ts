@@ -70,4 +70,63 @@ describe("parity worker join: where the credential may go", () => {
     expect(lines.join("\n")).not.toContain(CREDENTIAL.slice(5));
     expect(lines.join("\n")).toContain("unauthorized");
   });
+
+  it("answers a task under the id it was lent to, also while it joins again under another", async () => {
+    // The order that lost the answer, forced: forgotten by the hub with a task in hand, it asks to join again (the
+    // hub holds that), and the task ends before the new id comes.
+    let delivered: (b: Record<string, unknown>) => void = () => {};
+    const answer = new Promise<Record<string, unknown>>((done) => {
+      delivered = done;
+    });
+    let rejoining: () => void = () => {};
+    const rejoin = new Promise<void>((done) => {
+      rejoining = done;
+    });
+    const asked: string[] = [];
+    const hub = createServer(async (req, res) => {
+      let text = "";
+      for await (const c of req) text += c;
+      const op = String(req.url).split("/").at(-1) as string;
+      asked.push(op);
+      const json = (code: number, body: unknown) =>
+        res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
+      if (op === "join") {
+        if (asked.filter((x) => x === "join").length === 1)
+          return json(200, { worker: "w-first", leaseMs: 60_000 });
+        rejoining();
+        await answer;
+        return json(401, { error: "enough" });
+      }
+      if (op === "poll") {
+        if (asked.filter((x) => x === "poll").length > 1) return json(410, { gone: true });
+        res.writeHead(200, {
+          "content-type": "application/octet-stream",
+          "x-parity-lease": "lease-1",
+        });
+        return res.end(`${JSON.stringify({ task: { id: "t-1" }, goldenCopy: "a".repeat(64) })}\n`);
+      }
+      // The task's recording, asked for before it runs: answered only once the worker has lost its id.
+      if (op === "golden") {
+        await rejoin;
+        return json(404, { error: "none" });
+      }
+      if (op === "deliver") delivered(JSON.parse(text));
+      return json(200, {});
+    });
+    await new Promise<void>((done) => hub.listen(0, "127.0.0.1", done));
+    try {
+      const code = joinWorker({
+        hub: `http://127.0.0.1:${(hub.address() as AddressInfo).port}`,
+        migration: "acme",
+        env: { PARITY_MACHINE_TOKEN: CREDENTIAL },
+        browser: false,
+        waitMs: 50,
+        log: () => {},
+      });
+      expect(await answer).toMatchObject({ worker: "w-first", lease: "lease-1" });
+      expect(await code).toBe(1);
+    } finally {
+      await new Promise<void>((done) => hub.close(() => done()));
+    }
+  }, 20_000);
 });
