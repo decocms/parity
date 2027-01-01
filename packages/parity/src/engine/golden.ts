@@ -10,6 +10,7 @@ import {
   createReplayFetch,
   loadCheckContext,
 } from "../storage/capture-store.ts";
+import { copyPacked } from "../storage/packed-html.ts";
 import type { FlowCapture, PageCapture, Run, StepCapture, Viewport } from "../types/schema.ts";
 
 /**
@@ -319,10 +320,8 @@ export function mergeGoldenContext(
     if (isVisualPage(p)) return plan.visualKeys.has(pairKeyOf(p));
     return !inDroppedFlow.has(pageId(p)) || inKeptFlow.has(pageId(p));
   };
-  const page = (p: PageCapture): PageCapture => ({
-    ...p,
-    screenshotPath: relocate(p.screenshotPath),
-  });
+  const page = (p: PageCapture): PageCapture => 
+    copyPacked(p, { screenshotPath: relocate(p.screenshotPath) });
   const step = (s: StepCapture): StepCapture => ({
     ...s,
     screenshotPath: relocate(s.screenshotPath),
@@ -350,11 +349,13 @@ export function mergeGoldenContext(
     const keptShots = new Set(keptPages.filter(isVisualPage).map((p) => p.screenshotPath));
     for (const [k, v] of rec.ctx.visualProbes ?? []) {
       if (!keptShots.has(k)) continue;
-      visualProbes.set(relocate(k), {
-        ...v,
-        side: { ...v.side, screenshot: v.side.screenshot ? relocate(v.side.screenshot) : null },
-        repeatScreenshot: v.repeatScreenshot ? relocate(v.repeatScreenshot) : null,
-      });
+      visualProbes.set(
+        relocate(k),
+        copyPacked(v, {
+          side: { ...v.side, screenshot: v.side.screenshot ? relocate(v.side.screenshot) : null },
+          repeatScreenshot: v.repeatScreenshot ? relocate(v.repeatScreenshot) : null,
+        }),
+      );
     }
     for (const [k, v] of live.visualProbes) visualProbes.set(k, v);
   }

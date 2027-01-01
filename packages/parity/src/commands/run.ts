@@ -10,6 +10,7 @@ import {
   saveCheckContext,
   saveFetchLog,
 } from "../storage/capture-store.ts";
+import { packFields } from "../storage/packed-html.ts";
 import { getPackageVersion } from "../util/version.ts";
 import type { CheckContext } from "../checks/index.ts";
 import { type CaptureResult, probeFullPage } from "./heatmap.ts";
@@ -1917,13 +1918,13 @@ async function runCommandInner(
                   const probeStart = Date.now();
                   visualProbes.set(
                     screenshotPath,
-                    await probeFullPage(
+                    packFields(await probeFullPage(
                       page,
                       screenshotPath,
                       // Prod's second frame is the noise floor that licenses a
                       // zero-tolerance diff; cand needs none.
                       task.side === "prod" ? screenshotPath.replace(/\.png$/, "-repeat.png") : null,
-                    ),
+                    )),
                   );
                   // The box tree / heatmap read is part of this capture's cost, after capturePage.
                   if (cap.timings) cap.timings.stages.boxTree = Date.now() - probeStart;

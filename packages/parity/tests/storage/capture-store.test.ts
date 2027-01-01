@@ -310,7 +310,7 @@ describe("save → load", () => {
     expect(recordedHtml(dir, raw, "prodPages.1", raw.prodPages[1], "html")).toBe(html);
 
     // As version 1 wrote it: the same pages with their HTML inline.
-    const v1 = { ...raw, formatVersion: 1, packedHtml: undefined };
+    const v1 = { ...raw, formatVersion: 1, packed: undefined };
     for (const side of ["prodPages", "candPages"] as const)
       v1[side] = raw[side].map((p: object, i: number) => ({ ...p, html: ctx[side][i]?.html }));
     const old = join(tmp(), "old");
@@ -319,7 +319,14 @@ describe("save → load", () => {
     expect(loadCheckContext(old).ctx.prodPages[1]?.html).toBe(html);
     expect(recordedHtml(old, v1, "prodPages.1", v1.prodPages[1], "html")).toBe(html);
 
-    rmSync(join(dir, raw.packedHtml["prodPages.1.html"]));
+    // The box trees too: 168 of them as one JSON would be longer than a string may be.
+    expect(raw.visualProbes[0][1].boxTree).toBeUndefined();
+    const probe = [...(ctx.visualProbes?.values() ?? [])][0];
+    const back = [...(loadCheckContext(dir).ctx.visualProbes?.values() ?? [])][0];
+    expect(probe?.boxTree?.found).toBe(true);
+    expect(back?.boxTree).toEqual(probe?.boxTree);
+
+    rmSync(join(dir, raw.packed["prodPages.1.html"]));
     expect(() => loadCheckContext(dir)).toThrow(
       /incomplete recording: files\/.*html\.gz is missing/,
     );
@@ -454,6 +461,32 @@ describe("recordFetch / replayFetch", () => {
     expect(get.headers.get("content-type")).toBe("text/plain");
     expect(s3).toBe(s2);
     expect(live[6]).toContain("ECONNRESET");
+  });
+
+  it("a large answer is a file of its own, written once, and replays the same", async () => {
+    const page = `<html>é${"<p>x</p>".repeat(20_000)}</html>`;
+    const orig = globalThis.fetch;
+    globalThis.fetch = (async (u: string) =>
+      new Response(String(u).endsWith("/big") ? page : "small")) as typeof fetch;
+    const dir = join(tmp(), "rec");
+    try {
+      const { log } = await recordFetch(async () => {
+        for (const p of ["big", "big", "small"]) await (await fetch(`https://example.com/${p}`)).text();
+      });
+      saveCheckContext(dir, build(tmp()), META);
+      saveFetchLog(dir, log);
+    } finally {
+      globalThis.fetch = orig;
+    }
+    expect(readdirSync(join(dir, "fetch"))).toHaveLength(1);
+    const text = readFileSync(join(dir, "fetch.json"), "utf8");
+    expect(text).toContain('{"text":"small"}');
+    expect(text.length).toBeLessThan(5_000);
+    const replayed = createReplayFetch(loadCheckContext(dir).fetchLog);
+    for (const _ of [1, 2])
+      expect(await (await replayed("https://example.com/big")).text()).toBe(page);
+    rmSync(join(dir, "fetch"), { recursive: true });
+    expect(() => loadCheckContext(dir)).toThrow(/incomplete recording: fetch\/0001\.gz is missing/);
   });
 
   it("throws the named error for an unrecorded request, and restores fetch", async () => {
