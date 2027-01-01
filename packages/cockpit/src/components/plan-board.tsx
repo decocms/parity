@@ -227,16 +227,16 @@ export function PortingNow({ beat }: { beat: unknown }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: `beat` (the event log) is the trigger
   useEffect(() => {
     // The plan's board reads the run's whole record: once per 15 s is enough for a line, however fast events come.
-    if (Date.now() - at < 15_000 && plan) return;
-    let on = true;
-    void loadPlanBoard().then((p) => {
-      if (!on) return;
-      setPlan(p);
-      setAt(Date.now());
-    });
-    return () => {
-      on = false;
-    };
+    // Later, never skipped: the event inside the 15 s may be the last one for minutes, while an agent writes.
+    const t = setTimeout(
+      () =>
+        void loadPlanBoard().then((p) => {
+          setPlan(p);
+          setAt(Date.now());
+        }),
+      plan ? Math.max(0, 15_000 - (Date.now() - at)) : 0,
+    );
+    return () => clearTimeout(t);
   }, [beat]);
   const line = portingLine(plan?.porting ?? null, plan);
   return line ? <p className="mt-1.5 text-sm font-medium text-foreground" data-testid="porting-now">{line}</p> : null;

@@ -124,7 +124,8 @@ const ROLE: Record<string, string> = {
 
 export function roleWords(role: string | undefined, name: string): string {
   const r = (role ?? name).toLowerCase();
-  if (ROLE[r]) return ROLE[r];
+  // A second header is another component ("header-2"): told apart, or the board shows one card twice.
+  if (ROLE[r]) return `${ROLE[r]}${/-(\d+)$/.exec(name)?.[1]?.replace(/^/, " ") ?? ""}`;
   const sub = /^(.+)-submenu$/.exec(r);
   if (sub) return `Submenu ${sub[1]?.replace(/[-_]+/g, " ")}`;
   const plain = (role ?? name).replace(/[-_]+/g, " ").trim();
