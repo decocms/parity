@@ -6,4 +6,4 @@
 @source "../vendor/decocms-ui/components/{badge,button,tooltip}.tsx";
 /* Tailwind scans the whole source tree, not the App's imports: a screen only the web app draws would put its classes
    here too. The App imports none of these (the test above fails if it starts to and a class goes missing). */
-@source not "./components/{hub-open-overview,hub-settings,hub-accounts,hub-usage,hub-session-ask,hub-empty,hub-scenarios,hub-measure,hub-step-line,hub-question}.tsx";
+@source not "./components/{hub-open-overview,hub-settings,hub-accounts,hub-usage,hub-session-ask,hub-empty,hub-scenarios,hub-measure,hub-step-line,hub-question,plan-board,hub-card-shots,hub-live,hub-ceiling}.tsx";

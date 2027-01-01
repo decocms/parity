@@ -12,7 +12,7 @@ import { key } from "../migrate/plan.ts";
 import { readProdVaries, variesLine, variesOfPage } from "../migrate/prod-varies.ts";
 import { CONTEXT_FILE } from "../storage/capture-store.ts";
 import { discoverRuns } from "../storage/fs.ts";
-import { defaultOutput, readJson } from "./data.ts";
+import { defaultOutput, readEvents, readJson } from "./data.ts";
 import type { Json, StepOutcome } from "./page-loop-record.ts";
 import { findingOf } from "./router-input.ts";
 import type { Decision, RouterCard } from "./router.ts";
@@ -479,6 +479,21 @@ export const goldenDir = (dir: string, pages: string[] = []): string | undefined
   const has = Array.isArray(held) && new Set(held.map(normPath));
   return has && pages.some((p) => !has.has(normPath(p))) ? undefined : join(dir, "golden");
 };
+/**
+ * Production's recording is being made now and none is held: porting runs beside it (`BESIDE_GOLDEN` in
+ * `run-router.ts`), and what would judge against it says "not yet" rather than measure live production in its place.
+ * By the log: a start with no end after it. One a killed hub left reads so until the next loop starts it again, which
+ * that loop does before anything else.
+ */
+export function goldenPending(dir: string): boolean {
+  if (existsSync(join(dir, "golden", CONTEXT_FILE))) return false;
+  let started = false;
+  for (const e of readEvents(dir))
+    if (e.type === "golden-start" || (e.type === "run-step-start" && e.step === "golden"))
+      started = true;
+    else if (e.type === "golden-end") started = false;
+  return started;
+}
 // `page` may be a comma list (`--pages`): a measurement asked by hand for a milestone (`measure-now.ts`) is one run.
 const golden = (dir: string, page: string) => {
   const at = goldenDir(dir, page.split(","));

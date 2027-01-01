@@ -165,9 +165,11 @@ export interface RunState {
   stepStarts?: Partial<Record<RunStep, number>>;
   /**
    * Whether this machine has room for a heavy step beside production's recording (`machineCapacity`), read only while
-   * the recording runs; absent = not read, which is never room. `why`: what the reading said.
+   * the recording runs; absent = not read, which is never room. `why`: what the reading said. `joined`: how many more
+   * porters the joined computers can take now (`joinBoard.free`): room for porting, not for the setup's install and
+   * build, which run on the hub itself.
    */
-  room?: { ok: boolean; why: string };
+  room?: { ok: boolean; why: string; joined?: number };
   /**
    * Each porting, from its `porting-start` / `porting-end`, oldest first; no `end` = it was killed. `questions`:
    * the ones open when it ended, which it may be waiting on although another part of the run parked them.
@@ -569,8 +571,12 @@ const NEEDS_INVENTORY: ReadonlySet<string> = new Set([
   ...LOOP_PHASES,
 ]);
 /**
- * The phases production's recording runs beside (#908): none of their steps reads it (`goldenDir` is read by the page
- * loop, porting, the verification and the card packs only). Leaving them for any other phase waits for it to end.
+ * The phases production's recording runs beside (#908): none of their steps judges against it. Porting and the green
+ * build are among them: a porter builds from the plan's capture, which exists before the recording starts, and its
+ * batch is merged on the reviewer, the build and the target's gates, none of which reads it. What does read it (the
+ * porter's self check, QA, the page loop's measurement, the heatmap, the card packs, the verification) says "not yet"
+ * inside porting (`selfCheckBrief`'s `recording`) and lives past it, in phases that wait. Leaving these phases for any
+ * other waits for it to end, so no page's gate runs on live production while the rest measures from the recording.
  */
 const BESIDE_GOLDEN: ReadonlySet<string> = new Set([
   "reconcile",
@@ -580,6 +586,8 @@ const BESIDE_GOLDEN: ReadonlySet<string> = new Set([
   "workflows",
   "transpile",
   "migrate-script",
+  "porting",
+  "build-green",
 ]);
 /**
  * The install and the build of the setup: the transpiler's (its commands install the scaffold's dependencies) and the
@@ -601,6 +609,62 @@ export const RUN_PHASES: readonly string[] = [
   "optimization",
   "done",
 ];
+
+/**
+ * The plan's pages in the order the run works them: the active milestone's, the others', then the rest by kind. Out
+ * of `runRoute` so the hub's board lists the pages in the order the router takes them (`plan-board.ts`).
+ */
+export function pageOrderOf(
+  state: Pick<RunState, "plan" | "slices" | "milestones" | "activeMilestone">,
+): PlanPage[] {
+  const sliced = !!state.slices?.length;
+  const byPath = new Map((state.plan?.pages ?? []).map((p) => [normPath(p.path), p]));
+  const order = new Set<PlanPage>();
+  const byKind = (pages: PlanPage[]) =>
+    sorted(
+      pages,
+      (p) => rank(p, sliced ? SLICE_ORDER : KIND_ORDER),
+      (p) => normPath(p.path),
+    );
+  const active = state.milestones.filter((m) => m.id === state.activeMilestone);
+  for (const m of [...active, ...state.milestones.filter((m) => !active.includes(m))]) {
+    const own = m.resolved.flatMap((path) => byPath.get(normPath(path)) ?? []);
+    for (const p of sliced ? [...own.slice(0, 1), ...byKind(own.slice(1))] : own) order.add(p);
+  }
+  for (const p of byKind([...byPath.values()])) order.add(p);
+  return [...order];
+}
+
+/**
+ * The phases before the pages, each with the steps it runs, walked from `discovery` through the same tables
+ * `runRoute` reads (`BY_STEPS`, `BY_PORTING`), so a list of what the run will do cannot drift from what it does. A
+ * phase's steps and its `next` are asked of `state` as the router would ask them now: a fork not taken yet (the
+ * framework upgrade) is walked the way the record says today. The inventory and production's recording are not
+ * phases: they run beside them (`inventory()` before the plan, `golden()` once the plan names its pages), and are
+ * placed there. The walk ends where the pages start (`LOOP_PHASES`), at a phase a person does, or at `optimization`.
+ */
+export function runOutline(state: RunState): Array<{ phase: string; steps: RunStep[] }> {
+  const out: Array<{ phase: string; steps: RunStep[] }> = [];
+  const seen = new Set<string>();
+  let phase = "discovery";
+  while (!seen.has(phase)) {
+    seen.add(phase);
+    const spec = BY_STEPS[phase];
+    const then = BY_PORTING[phase];
+    if (spec) {
+      const steps: RunStep[] =
+        typeof spec.steps === "function" ? spec.steps(state) : [...spec.steps];
+      if (phase === "reconcile") steps.splice(steps.indexOf("plan"), 0, "inventory");
+      if (steps.includes("plan")) steps.splice(steps.indexOf("plan") + 1, 0, "golden");
+      out.push({ phase, steps });
+      phase = spec.next(state);
+    } else if (then) {
+      out.push({ phase, steps: ["porting"] });
+      phase = then(state);
+    } else break;
+  }
+  return out;
+}
 
 export function runRoute(state: RunState): RunDecision {
   const { now } = state;
@@ -1030,7 +1094,7 @@ export function runRoute(state: RunState): RunDecision {
             do: "wait",
             for: "step",
             on: ["golden"],
-            reason: `${then} reads production's recording, which is running`,
+            reason: `${then} waits for production's recording, which is running: the pages are judged against it`,
             facts: about,
           })
         : null;
@@ -1149,17 +1213,32 @@ export function runRoute(state: RunState): RunDecision {
     const about = {
       porting: last ? { id: last.id, end: last.end ?? null, why: last.why ?? null } : null,
     };
-    const again = (reason: string, extra: Record<string, unknown> = {}) =>
-      say({
+    const again = (reason: string, extra: Record<string, unknown> = {}): RunDecision => {
+      // Beside production's recording only where a computer has room: the hub's own, or a joined one (`room.joined`).
+      // The porters' previews build, and the recording's browsers already take memory; without room, it waits.
+      const room = state.room;
+      if (state.running?.includes("golden") && !room?.ok && !(room?.joined ?? 0))
+        return say({
+          do: "wait",
+          for: "step",
+          on: ["golden"],
+          reason: `porting waits for production's recording to end: no computer has room for both (${room?.why ?? "capacity not read"})`,
+          facts: { ...about, room: room?.why ?? null },
+        });
+      return say({
         do: "run",
         step: "porting",
         attempt: runs.length + 1,
         reason,
         facts: { ...about, ...extra },
       });
+    };
     if (!last) return again("porting did not run in this phase yet");
     const ended = last.stopMs ?? last.startMs;
-    if (last.end === "stop" && last.why === "ported")
+    if (last.end === "stop" && last.why === "ported") {
+      // Ported beside the recording: every page's gate comes after it, so the run waits for it here.
+      const gold = BESIDE_GOLDEN.has(phase) && !BESIDE_GOLDEN.has(then) ? golden(true, then) : null;
+      if (gold) return gold;
       return say({
         do: "step",
         step: "phase",
@@ -1167,6 +1246,7 @@ export function runRoute(state: RunState): RunDecision {
         reason: `${last.id}: ${last.reason ?? ""}`,
         facts: about,
       });
+    }
     // A wait for a person, or the owner's "no" to it: what moves it is an answer given after it ended, to a
     // question that was open then or that porting asked (its own are `porting: ...`).
     if (last.end === "waiting" || (last.end === "stop" && last.why === "owner")) {
@@ -1242,22 +1322,7 @@ export function runRoute(state: RunState): RunDecision {
   // ---- the pages, one at a time ------------------------------------------------------------
   /** The plan's pages in the order they are worked: the active milestone's, the others', then the rest by kind. */
   function pageOrder(): PlanPage[] {
-    const sliced = !!state.slices?.length;
-    const byPath = new Map((state.plan?.pages ?? []).map((p) => [normPath(p.path), p]));
-    const order = new Set<PlanPage>();
-    const byKind = (pages: PlanPage[]) =>
-      sorted(
-        pages,
-        (p) => rank(p, sliced ? SLICE_ORDER : KIND_ORDER),
-        (p) => normPath(p.path),
-      );
-    const active = state.milestones.filter((m) => m.id === state.activeMilestone);
-    for (const m of [...active, ...state.milestones.filter((m) => !active.includes(m))]) {
-      const own = m.resolved.flatMap((path) => byPath.get(normPath(path)) ?? []);
-      for (const p of sliced ? [...own.slice(0, 1), ...byKind(own.slice(1))] : own) order.add(p);
-    }
-    for (const p of byKind([...byPath.values()])) order.add(p);
-    return [...order];
+    return pageOrderOf(state);
   }
   function unclosed(p: PlanPage, but: unknown): boolean {
     const scope = state.routes.state === "valid" ? state.routes.scope : null;

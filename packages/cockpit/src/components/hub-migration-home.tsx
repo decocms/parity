@@ -293,6 +293,7 @@ function StateCard({
   rounds,
   onRefresh,
   lineOf,
+  porting,
 }: {
   home: HomeState;
   ctl: RunControl;
@@ -300,6 +301,7 @@ function StateCard({
   rounds: { used: number; total: number } | null;
   onRefresh: () => void;
   lineOf?: LineOf;
+  porting?: ReactNode;
 }) {
   const [more, setMore] = useState(false);
   const [budget, setBudget] = useState(false);
@@ -339,6 +341,7 @@ function StateCard({
           <h2 className="text-xl font-semibold leading-tight tracking-tight sm:text-2xl">
             {home.title}
           </h2>
+          {porting}
           {home.lines.map((l) => (
             <p key={l} className="mt-1.5 text-sm text-muted-foreground">
               {l}
@@ -900,7 +903,10 @@ export function MigrationHome({
   measure,
   lineOf,
   open,
+  porting,
 }: {
+  /** While porting runs, how many components are done and which is written now: from the web app only (plan-board.tsx). */
+  porting?: ReactNode;
   home: HomeState;
   ctl: RunControl;
   hub: HubOverview | null;
@@ -939,6 +945,7 @@ export function MigrationHome({
         }
         onRefresh={refresh}
         lineOf={lineOf}
+        porting={porting}
       />
       {hub && (
         <>

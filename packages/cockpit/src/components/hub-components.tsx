@@ -6,6 +6,7 @@ import type { HubEvent, LibComponent, PlanOverview, SiteIndexSummary } from "../
 import { SEGMENTS, headline, libraryRows, measureComponents } from "../lib/progress.ts";
 import { Empty, SplitBar, StatusChip } from "./hub-parts.tsx";
 import { statusTone, statusWord } from "../lib/strings.ts";
+import { cardParts } from "./studio-card-detail.tsx";
 
 const VERDICT: Record<string, string> = { pass: "text-tone-ok", fail: "text-tone-bad", inconclusive: "text-muted-foreground" };
 
@@ -86,7 +87,7 @@ export function ComponentsScreen({ plan, library, events, index }: { plan: PlanO
           <tbody>
             {shown.map((r) => (
               <tr key={r.name} className="border-t border-border">
-                <td className="px-3 py-1.5 font-mono text-xs">{r.name}</td>
+                <td className="px-3 py-1.5 font-mono text-xs">{r.name} {cardParts.Live && <cardParts.Live name={r.name} status={r.status} verdict={r.verdict} />}</td>
                 <td className="px-3 py-1.5"><StatusChip tone={statusTone(r.status)}>{statusWord(r.status)}</StatusChip></td>
                 <td className="px-3 py-1.5 text-xs tabular-nums">{r.reach === null ? "—" : r.reach}{r.reach === 1 && <Badge variant="outline" className="ml-1 text-xs">página única</Badge>}</td>
                 <td className="px-3 py-1.5 text-xs text-muted-foreground">{r.scope === "global" ? "global" : r.pages.slice(0, 2).join(", ") || "não visto"}{r.pages.length > 2 && r.scope !== "global" ? ` +${r.pages.length - 2}` : ""}</td>

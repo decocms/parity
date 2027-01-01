@@ -95,6 +95,7 @@ import {
 } from "../migrate/vtex/runtime.ts";
 import { rootOf } from "../migrate/vtex/decofile.ts";
 import { captureInteractions } from "../migrate/interactions.ts";
+import { declaredOnPage } from "../migrate/declared-live.ts";
 import type {
   ComponentViewportVariant,
   MigratedComponent,
@@ -900,8 +901,24 @@ async function capturePages(
         );
       }
 
-      const detected = await detectComponents(page, { llm: cfg.llm });
-      return { page, close, fetchImage, response, deferral, detected };
+      // A page whose platform declares its sections is made of them, each at its own element: the detector guesses
+      // components from the HTML and, on a real store, named one header menu nine ways while the product page's
+      // gallery and buy button got no row (`declared-plan.ts`). Sections with no element are kept on the page, not
+      // captured: there is nothing to cut.
+      const declared = await declaredOnPage(page, viewport);
+      const visual = declared?.sections.filter(
+        (s) => s.selector && !s.kind && (s.box === undefined ? !s.empty : !!s.box),
+      );
+      const detected = visual?.length
+        ? visual.map((s) => ({
+            role: s.slot ?? s.name,
+            selector: s.selector as string,
+            boundingBox: s.box ?? null,
+            liveType: s.id,
+            nameFrom: "manifest" as const,
+          }))
+        : await detectComponents(page, { llm: cfg.llm });
+      return { page, close, fetchImage, response, deferral, detected, declared: visual?.length ? declared : null };
     } catch (e) {
       await close();
       throw e;
@@ -924,7 +941,7 @@ async function capturePages(
     const got = await ready[i]!;
     if ("error" in got) throw got.error;
     if (!got.of) continue;
-    const { page, close, fetchImage, response, deferral } = got.of;
+    const { page, close, fetchImage, response, deferral, declared } = got.of;
     let detected = got.of.detected;
     const pageComponents: MigratedComponent[] = [];
     // Everything captured on THIS page, globals included (they are captured on
@@ -1012,6 +1029,7 @@ async function capturePages(
         ...(target.kindEvidence ? { kindEvidence: target.kindEvidence } : {}),
         ...(target.template ? { template: target.template } : {}),
         ...(deferral ? { deferral } : {}),
+        ...(declared ? { declared: [declared] } : {}),
       };
       pages.push(captured);
 

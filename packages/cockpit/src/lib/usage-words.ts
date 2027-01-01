@@ -7,7 +7,8 @@
  * an agent on a Claude account) is a list price: on a subscription nobody is charged it.
  */
 import type { CostPart } from "../../../parity/src/timeline/cost.ts";
-import type { AccountView } from "./hub.ts";
+import { isSubscriptionSource, orgInUse } from "./accounts.ts";
+import type { AccountView, AccountsView } from "./hub.ts";
 
 /** `/api/cost?by=role`: the same report the overview's "Custo e tempo" reads, split by who made the calls. */
 export type RoleCost =
@@ -123,4 +124,28 @@ export function accountLines(accounts: AccountView[], now = Date.now()): string[
       }
       return `${a.label}: sem leitura ainda.`;
     });
+}
+
+/**
+ * Signed in, a migration runs on its organization's own credential, never on the hub's pool: which one it is now, as
+ * the settings say it ("Quem roda as migrações de ..."), or that none serves. `null`: the list could not be read.
+ */
+export function orgAccountLines(view: AccountsView | null, now = Date.now()): string[] {
+  if (!view?.configured) return ["Não foi possível ler as credenciais da organização agora."];
+  const use = orgInUse(view, now);
+  const a = view.accounts.find((x) => x.label === use.current);
+  if (!a)
+    return [
+      view.accounts.length
+        ? "Nenhuma credencial da organização serve agora: veja em Configurações."
+        : "A organização ainda não tem credencial do Claude: um admin adiciona uma em Configurações.",
+    ];
+  if (!isSubscriptionSource(a.source))
+    return [
+      `${a.label}: API key da organização, cobrada por uso. É ela que roda os agentes desta migração.`,
+    ];
+  return [
+    `${a.label}: assinatura da organização. É ela que roda os agentes desta migração.`,
+    ...accountLines([a], now),
+  ];
 }

@@ -1,5 +1,5 @@
 import { allLinksOutOfScope, scopeHrefs } from "./lib/route-scope.ts";
-import * as cheerio from "cheerio";
+import { loadHtml } from "../diff/load-html.ts";
 import { politeFetch } from "../engine/noise.ts";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
@@ -147,7 +147,7 @@ export function extractFooterLinks(
 ): string[] {
   const out: string[] = [];
   try {
-    const $ = cheerio.load(page.html ?? "");
+    const $ = loadHtml(page.html ?? "");
     const baseHost = (() => {
       try {
         return new URL(page.url).host;

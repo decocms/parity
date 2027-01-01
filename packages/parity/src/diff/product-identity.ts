@@ -1,5 +1,6 @@
-import * as cheerio from "cheerio";
+import { fromDocument } from "../storage/packed-html.ts";
 import { extractJsonLd } from "./jsonld.ts";
+import { loadHtml } from "./load-html.ts";
 
 /**
  * Do two product pages show the same product (#1067, #482)? A migration whose candidate runs on another catalog, or
@@ -48,7 +49,10 @@ const pathOf = (href: string | undefined): string => {
   }
 };
 
-function identityOf(html: string): Identity | null {
+// Asked by server-html-parity and again by the scoring, for the same pages.
+const identityOf = (html: string): Identity | null => fromDocument(html, readIdentity);
+
+function readIdentity(html: string): Identity | null {
   // Most pages of a run are not product pages: do not parse what cannot say a product.
   if (!/Product|itemprop="(sku|productID|gtin|mpn)|retailer_item_id/.test(html)) return null;
   const ld = extractJsonLd(html);
@@ -65,7 +69,7 @@ function identityOf(html: string): Identity | null {
     }
     name = typeof p.name === "string" ? p.name.replace(/\s+/g, " ").trim().toLowerCase() : "";
   }
-  const $ = cheerio.load(html);
+  const $ = loadHtml(html);
   // Microdata and Open Graph product ids: a store with no JSON-LD can still say which product it shows.
   // A shelf marks up every card the same way, so a field with two values says which products are LISTED, not which
   // one the page shows: then none of them counts, or a listing would read as one product and two shelves as another.

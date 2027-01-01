@@ -50,13 +50,14 @@ export const progressFile = (dir: string, step: string) => join(folder(dir), `${
 export function progressTo(file: string, everyMs = 1000) {
   let last = Number.NEGATIVE_INFINITY;
   let timer: NodeJS.Timeout | undefined;
-  let next: StepProgress;
+  let next: StepProgress | undefined;
   // Where this count began (`since`, with `from` done then): the pace of "n of m" is read from it, not from the step's
   // start. A recording walks its flows for minutes before it counts a page, and starts a new count per pass.
   let count: { what: string; total: number; since: string; from: number } | undefined;
   const write = () => {
     timer = undefined;
     last = performance.now();
+    if (!next) return;
     try {
       mkdirSync(dirname(file), { recursive: true });
       const label = next.label && clean(next.label);
@@ -84,7 +85,14 @@ export function progressTo(file: string, everyMs = 1000) {
     file,
     /** The last one said within a second is still written when it ends: it may be the one that takes minutes. */
     say(p: StepProgress) {
+      const turned = next !== undefined && next.what !== p.what;
       next = p;
+      // Another kind of work is written at once: the checks of a large store hold the thread for minutes from their
+      // first line, so a write left to the timer came after them, and the screen stood at the last photo.
+      if (turned) {
+        clearTimeout(timer);
+        return write();
+      }
       if (timer) return;
       const wait = last + everyMs - performance.now();
       if (wait <= 0) write();

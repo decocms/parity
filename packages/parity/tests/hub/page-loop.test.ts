@@ -53,6 +53,71 @@ const loop = (over: Partial<PageLoopDeps> = {}, signal?: AbortSignal, page = "/"
   runPageLoop({ dir: s.dir, page, signal }, { ...s.deps, ...over });
 const short = (ds: string[]) => ds.map((d) => d.replace(/^(dispatch|run) /, ""));
 
+describe("the picture at the end of a fix", () => {
+  const isFixer = (e: { type: string }) =>
+    String((e as Record<string, unknown>).agent)
+      .split(":")
+      .pop() === "fixer";
+  const fixers = () => s.events("agent-start").filter(isFixer);
+  const shotsOf = (id: unknown) => s.events("component-shot").filter((e) => e.id === id);
+
+  it("a fixer that committed leaves its component's picture, on the deploy of its commit", async () => {
+    s = site();
+    s.scores.splice(0, 1, 71, 100);
+    // The hub's clone of the target is the directory `.parity` is in.
+    const root = join(s.dir, "..");
+    git(root, "init", "-q");
+    git(root, "remote", "add", "origin", s.remote);
+    const asked: string[] = [];
+    s.github.preview = async (sha) => {
+      asked.push(sha);
+      return { url: "https://pr-7.example.com" };
+    };
+    s.agents.fixer = [
+      () => {
+        const branch = String(s.tasks.at(-1)?.branch);
+        git(s.work, "checkout", "-q", "-B", branch);
+        writeFileSync(join(s.work, "shelf.txt"), "fixed\n");
+        git(s.work, "add", "-A");
+        git(s.work, "commit", "-qm", "fix");
+        git(s.work, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+        return 'PARITY_RESULT: {"ok": true, "component": {"selector": ".acme-shelf"}}';
+      },
+    ];
+    await loop();
+    expect(fixers().length).toBeGreaterThan(0);
+    const cand = shotsOf(fixers()[0]?.id).filter((e) => e.side === "cand");
+    expect(cand.map((e) => e.viewport)).toEqual(["mobile", "desktop"]);
+    for (const e of cand) {
+      expect(e).toMatchObject({ agent: "fixer", component: "Shelf", target: "component" });
+      expect(git(s.remote, "cat-file", "-t", String(e.sha))).toBe("commit");
+    }
+    expect(asked).toContain(cand[0]?.sha);
+    expect(s.shots[0]).toMatchObject({ said: { selector: ".acme-shelf" }, prodSelector: ".shelf" });
+  });
+
+  it("a fixer that committed nothing says so, and photographs nothing", async () => {
+    s = site();
+    s.scores.splice(0, 1, 71, 100);
+    await loop();
+    expect(fixers().length).toBeGreaterThan(0);
+    for (const f of fixers()) {
+      const shots = shotsOf(f.id);
+      expect(shots).toHaveLength(2);
+      for (const e of shots) expect(e).toMatchObject({ side: "cand", why: "no-commit" });
+    }
+  });
+
+  it("no other agent is photographed", async () => {
+    s = site();
+    s.scores.splice(0, 1, 71, 100);
+    await loop();
+    const others = s.events("agent-start").filter((e) => !isFixer(e));
+    expect(others.length).toBeGreaterThan(0);
+    for (const o of others) expect(shotsOf(o.id)).toEqual([]);
+  });
+});
+
 describe("replay", () => {
   const same = (out: { decisions: string[] }) => {
     const again = [...asked].map((line) => {

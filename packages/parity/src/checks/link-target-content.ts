@@ -1,5 +1,5 @@
 import { type RoutesScope, inScope } from "../scope/routes.ts";
-import * as cheerio from "cheerio";
+import { loadHtml } from "../diff/load-html.ts";
 import { politeFetch } from "../engine/noise.ts";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
@@ -30,7 +30,7 @@ export interface TargetMeasure {
  * WITH its content. Exported for the tests.
  */
 export function measureTarget(html: string): TargetMeasure {
-  const $ = cheerio.load(html);
+  const $ = loadHtml(html);
   $("script,style,noscript,template,header,footer,nav,[role=navigation],[role=banner],[role=contentinfo]").remove();
   const main = $("main,[role=main]").first();
   const scope = main.length ? main : $("body");

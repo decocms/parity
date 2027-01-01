@@ -152,7 +152,11 @@ const EFFECTS: Record<string, string> = {
 const STOP_CONFIRM = new Set(["stop"]);
 
 /** Why a step ended, said plainly; the raw reason stays under "Detalhes técnicos". */
-const PLAIN: Array<[RegExp, string]> = [
+const PLAIN: Array<[RegExp, string | ((m: RegExpExecArray) => string)]> = [
+  [
+    /spawn (?:\S*\/)?([\w.-]+) ENOENT/,
+    (m) => `o programa ${m[1]} não está instalado na máquina que roda a migração`,
+  ],
   [/heap out of memory|out of memory|ENOMEM|allocation failed/i, "o parity ficou sem memória"],
   [
     /exit (null|13[47]|139)|SIGKILL|SIGSEGV|SIGABRT|node::|core dumped|segmentation/i,
@@ -166,7 +170,11 @@ const PLAIN: Array<[RegExp, string]> = [
 ];
 export function plainReason(reason: string | undefined): string {
   if (!reason?.trim()) return "";
-  return PLAIN.find(([re]) => re.test(reason))?.[1] ?? "";
+  for (const [re, said] of PLAIN) {
+    const m = re.exec(reason);
+    if (m) return typeof said === "string" ? said : said(m);
+  }
+  return "";
 }
 
 /**
@@ -572,7 +580,8 @@ export const WORDS = {
   },
   "porting-gate": {
     title: "As checagens do repositório não respondem",
-    why: (x) => `Elas não deram veredito ${tries(x.c.count)}, então nenhum componente entra.`,
+    why: (x) =>
+      `Elas não deram veredito ${tries(x.c.count)}, então nenhum componente entra. ${reasonSaid(x)}`.trim(),
     todo: 'Veja o motivo em "Detalhes técnicos", resolva e toque em "Tentar de novo".',
     own: true,
   },
@@ -599,6 +608,25 @@ export const WORDS = {
   },
 
   // ---- the setup steps ----
+  "plan-thin": {
+    title: "O plano tem pouco do que a loja mostra em algumas páginas",
+    why: "Portar assim termina com essas páginas faltando partes: o plano é o que os agentes constroem.",
+    todo: 'A lista das páginas e do que falta está em "O plano", no início. Escolha abaixo.',
+    yours: false,
+    answers: {
+      redo: {
+        label: "Refazer o plano",
+        effect:
+          "O plano é refeito das seções que a loja declara, do que já está gravado, sem visitar a loja. O que foi portado fica.",
+      },
+      continue: {
+        label: "Seguir assim",
+        effect:
+          "A migração porta com o plano como está; essas páginas vão terminar faltando partes.",
+      },
+      stop: { label: "Parar aqui", effect: "A migração espera até alguém mudar o plano." },
+    },
+  },
   "content-write": {
     title: "Posso escrever o conteúdo das páginas no CMS?",
     why: "O contrato não autoriza escrever no CMS. Cada página vira um commit num ramo de trabalho, nunca no principal.",
@@ -1005,6 +1033,7 @@ const BY_BLOCKS: Array<[RegExp, QuestionCode | ((q: AskedQuestion) => QuestionCo
         ? "porting-component-unknown"
         : "porting-component-failed",
   ],
+  [/^plan: thin$/, "plan-thin"],
   [/^content: cms-write$/, "content-write"],
   [/^content: cms login$/, "content-login"],
   [/^content: tokens$/, "content-tokens"],
@@ -1072,6 +1101,9 @@ function causeOf(q: AskedQuestion, code: QuestionCode | null): QuestionCause {
   if (code === "run-step-failed") {
     c.step = /^run: ([\w-]+)$/.exec(b)?.[1];
     if (failed) [c.count, c.reason] = [Number(failed[1]), failed[2]];
+  } else if (code === "porting-gate") {
+    const m = /no verdict (\d+) times? in a row[\s\S]*?The last time: ([\s\S]*)$/.exec(text);
+    if (m) [c.count, c.reason] = [Number(m[1]), m[2]];
   } else if (code === "run-page-failed") {
     const m =
       /^(\d+) loops of .+? failed or lost the page, the last with: ([\s\S]*?)\. Fix what stops it/.exec(

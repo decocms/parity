@@ -9,6 +9,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The hub shows the spend against the run's ceiling, and an admin changes it there.** The overview and Uso de LLM
+  say what the migration spent of `budget.maxUsd` at list price, a floor as a floor, running agents apart, an
+  unreadable log as unreadable. "Mudar o teto" writes a new one before the run stops at it, and closes the question
+  when it already had. Uso de LLM also names the organization's Claude credential that runs the migration, instead of
+  saying the hub has no account.
+* **The plan of a VTEX IO store is made of the sections it declares.** A large store was planned from the HTML of
+  its pages: 23 rows, nine of them one header menu under other names, the product page with no gallery, price or buy
+  button, while the inventory had read the store's own block tree. The capture now reads each page's declared
+  sections and finds each one's element (the render runtime's wrapper, the block's `blockClass`, the header and
+  footer by order); the plan gets one row per port (same component, and for a layout block the same structure of
+  what it holds, whatever the store named it), the header and footer one row each with their declared pieces, and
+  every section listed on its page with what it is (visual, hidden, head tag, tracker, unmatched). On the real store:
+  75 rows from 146 declared sections, every one matched on both viewports. A deco page and a store with no declared
+  sections are planned as before.
+* **The plan is judged before anyone ports.** Each page records how much of it the rows hold (declared sections, and
+  the share of its height per viewport). A page under 80% of its sections or 75% of its height stops the plan step
+  with a question that names the pages and what is missing: redo the plan, continue as it is, or stop. The hub's
+  overview shows the same judgement under "O plano".
+* **`parity plan redo` and "Refazer o plano".** The rows of a running migration's plan are rebuilt from what is on
+  disk (the recording of production, or a capture that read the declared sections), merged into the plan on record:
+  what was ported or decided stays, pages keep their status and navigation, a guessed row nobody ported is folded
+  into its section's row or left as `vanished` with its reason. What it would change is shown first; the hub's
+  control is admin only and refused while agents work. Written from the recording, each row's capture is recorded at
+  every viewport there, desktop included.
+* **"Ver e testar": a finished component alive on the new site.** On Componentes and the board's card, a component
+  with something built opens a full-screen view of the new site running at its commit (its own port branch before it
+  lands, the batch's, then the migration's), interactive, beside the current store's through the hub's proxy or its
+  recorded picture, at 390, 768, 1440 or any width, alone, side by side or overlaid. It is mounted by the target's
+  bench route when it answers, fed the CMS block the port wrote, else shown on its page, walked to and outlined, and
+  said so. One preview per migration: the build's step and time are shown, two people on one commit share it, it stops
+  five minutes after the last look, asks `parity capacity`, waits for room when asked, and an agent that needs the room
+  takes it back, said on screen. "Tem um problema" becomes the card's comment in the inbox with width and commit;
+  "Está certo" approves nothing. Framed sandboxed on the panes' own origin only; its doors are admin-only.
+* **The board shows the whole plan.** The browser hub's Quadro listed only the one component an agent was on, so a
+  plan that mapped 200 tasks read as one. It now lists every step the run will take, in its order, from the routers'
+  own code: setup, each component, the batch's review and merge, install and build, each page's measurement, QA, fixes
+  and close, and go-live. "A fazer" is in the run's order with "próximo" on what the router runs next; a waiting card
+  says what it waits for, a landed component what it misses, and each says which agent will do it. Grouped by page or
+  by kind, filtered by kind of task, a count per lane and the tail collapsed. While porting runs, the overview says
+  how many components are written and which one is being written now. The MCP App keeps its board. See "Board" in
+  docs/hub.md.
+* **The picture of each agent task's component, on its card.** When a porter or a fixer ends with a commit, the hub
+  photographs the component on the new site at that commit (mobile and desktop) beside production's from the
+  recording, keeps every attempt under `.parity/hub-shots/` with a `component-shot` event, and says why when there is
+  no picture. The agent names its root in `PARITY_RESULT` (`component: {selector, page}`); without it the hub looks
+  for it by name, then photographs the whole page and says so. The board's card shows the pair with a mobile/desktop
+  switch, when, which agent and attempt, click to enlarge and the earlier attempts; the agent's session shows it too;
+  "Fotografar agora" (admin) takes it for a component that landed before. The card's history now reads in plain
+  Portuguese (raw lines under "Detalhes técnicos"), its status is "Em andamento" while an agent works, and Páginas /
+  Tipo are left out when nothing is recorded.
+* **Pages are ported while production is still being recorded.** Porting and the green build no longer wait for the
+  recording: a porter builds from the plan's capture. They start beside it where a computer has room (the hub's own,
+  or a joined one); otherwise they wait, and the wait says so. What judges a page against production waits for the
+  recording: a porter's self check says "not yet: production is being recorded", and leaving the green build waits for
+  the recording's end (or the answer to its parked question), so no page gate runs on live production. The overview
+  says both things at once.
 * **A joined computer keeps one copy of production's recording.** A joined worker used to get the recording inside
   each task, held in memory on both ends and capped at 512 MB: a large store's recording passed it, and the agents on
   that computer read live production instead, which changes between two reads. The worker now downloads the recording
@@ -111,6 +167,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **The checks of a recording run in a sixth of the time, with the same result (#908).** On a store whose pages are
+  some ten million characters, mostly inline scripts, the checks of 42 pages × 2 viewports took 23.5 minutes and now
+  take under 4, at a lower memory peak. The HTML parser no longer reads a large inline script one character at a time
+  (the same tree, checked against the old parse), a page's DOM snapshot and JSON-LD are read once and shared by the
+  checks that ask for them, and the guard that skips pages with no HTML no longer unpacks every page to ask.
 * **Production is recorded beside the rest of the setup (#908).** The recording (`golden`), 20 minutes or more on a
   large store, no longer holds up the template, the conventions, the workflows, the transpiler and the scaffold: none
   of them reads it, and porting, the green build and everything after still wait for its end. The transpiler's install
@@ -119,13 +180,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-* **The recording of a large store is no longer killed at 30 minutes.** `parity run` was given time for its pages, but
-  the hub's own process limit stayed at 30 minutes and stopped it with everything captured, on each try. Both now
-  follow the pages asked for, for every `parity run` the hub starts, and a step that ran out of time says so instead of
-  showing the last progress line.
-* **A computer registered on the Máquinas screen of a hub with sign-in can join (#1071).** The screen sent only the
-  name, so the credential had no organization and every migration refused it ("a valid machine credential for this
-  migration is required"). It now belongs to the organization of the person who registers it.
+* **What the first resume of a large store showed.** A header or footer only one page has is that page's row: it was
+  planned as the store's shell, ported alone before everything else, and named like the real one on the board (a
+  second one now reads "Cabeçalho 2"). The overview's "N of M written" line no longer stays behind after the last
+  event before a long wait. A gate that cannot run because the machine lacks a program (`yarn`) says so in the
+  question, instead of only under the technical details.
+* **The recording says when it is checking.** Its screen stood at "captura 167 de 168" for the minutes the checks took,
+  which read as stuck. The step now turns to "conferindo as fotos: 12 de 57 verificações" at once.
+* **A joined computer's late answer is always on record.** One that woke after its lease ended, and answered while it
+  was joining again, sent the answer with no id: the hub refused it unread and the migration's log did not say so.
 * **Resuming a migration in the hub, said for a person.** "Tentar de novo" (and "Já fiz", "Já fiz o merge",
   "Entendi", "Aceitar a rodada e seguir") on the question a run stopped on now starts the run again, by the same route
   and checks as "Retomar", for someone who may start it; a refused start is said on the card, and no start happens
@@ -137,6 +200,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   a `run-loop-end` and the next start as a stop). A site opened from the hub says in its tab's title which one it is
   ("Site atual ·", "Site novo ·"), and "Ver site" says when there is no new site yet. The recording of the store says
   which of its five parts it is in, and counts photos.
+
+* **The preview of a deco Next target whose build generates its content first.** The template's build script is
+  `yarn generate && next build --webpack`, and the hub only accepted a script that starts with `next build`. Every
+  preview was refused, so the agents that port and fix never saw, measured or photographed their own component.
+* **A joined computer gets the work of a large store (#1071).** A page's brief carries the store's capture, which is
+  80 MB on a store with 42 templates, over the 64 MB a task could take: every task stayed on the hub's own computer. The
+  cap is 256 MB. And its copy of the recording is no longer thrown away, about once in six, for the padding that Linux's
+  `tar` leaves unread.
+* **The recording of a large store is no longer killed at 30 minutes.** `parity run` was given time for its pages, but
+  the hub's own process limit stayed at 30 minutes and stopped it with everything captured, on each try. Both now
+  follow the pages asked for, for every `parity run` the hub starts, and a step that ran out of time says so instead of
+  showing the last progress line.
+* **A computer registered on the Máquinas screen of a hub with sign-in can join (#1071).** The screen sent only the
+  name, so the credential had no organization and every migration refused it ("a valid machine credential for this
+  migration is required"). It now belongs to the organization of the person who registers it.
 * **Time in a run-loop step is work.** "Custo e tempo" and `parity time` read a plan that captured routes for 30
   minutes as "30min parada": a step writes nothing between its start and its end, and a silence over 30 minutes was
   an `unknown` stop. A step from its `run-step-start` to its end is now work; a named stop inside it (a usage limit)

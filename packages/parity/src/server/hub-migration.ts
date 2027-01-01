@@ -3,7 +3,7 @@ import { checklistEvidence, checklistView } from "../qa/checklist.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { NODE_ID, clampScale, designOf, renderCached } from "../design/open.ts";
 import type { ApprovalSeal } from "../hub/approval-seal.ts";
 import { approvalsView } from "../hub/approvals.ts";
@@ -19,6 +19,7 @@ import { agentsReport } from "../timeline/agents.ts";
 import { timeReport } from "../commands/time.ts";
 import { costReport } from "../commands/cost.ts";
 import { readToolUsage } from "../commands/tools.ts";
+import { amountOf, ceilingView, setCeiling } from "../hub/run-ceiling.ts";
 import { capacityView, milestonesReport } from "../hub/milestones.ts";
 import { readiness } from "../hub/readiness.ts";
 import { routesPreviewFor, routesScopeView } from "../commands/routes.ts";
@@ -26,10 +27,18 @@ import { decideApp } from "../migrate/app-decisions.ts";
 import { loadCoverage } from "../migrate/coverage.ts";
 import { inventoryView } from "../hub/inventory-step.ts";
 import { capabilitiesView, previewCapabilities, writeCapabilities } from "../scope/capabilities.ts";
-import { writeRoutesScope } from "../scope/routes.ts";
+import { filterInScope, resolveRoutesScope, writeRoutesScope } from "../scope/routes.ts";
+import { parityProcess } from "../hub/page-loop.ts";
+import { inventoryProgress, loadInventory } from "../migrate/inventory.ts";
+import { loadPlan } from "../migrate/plan.ts";
+import { judgePlan } from "../migrate/plan-judge.ts";
+import { agentsAtWork } from "../migrate/plan-redo.ts";
 import { liveProgress } from "../step-progress.ts";
 import { readTasks } from "../task/inbox.ts";
 import { wakeSession } from "../task/wake.ts";
+import { liveSay, liveStart, liveStop, liveView } from "../hub/component-live.ts";
+import { readPreviews } from "../hub/preview-run.ts";
+import { shootNow } from "../hub/component-shot.ts";
 import { SHOT_VIEWPORTS, type ShotViewport, shootPair } from "../hub/shot.ts";
 import { HUB_UI_MIME, HUB_UI_URI, hubTools } from "../hub/tools.ts";
 import { hubAppHtml } from "../hub/app.ts";
@@ -165,8 +174,10 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
     () => discoverPreviews({ planDir: opts.dir, state: readState() as Record<string, unknown> | null, candUrl: opts.candUrl }),
     probePort,
   );
+  // The hub's own previews (preview-run.ts) are on record with their port: the live one opens before any rescan.
   const allowProxy = (h: string) =>
     proxyHosts.has(h) ||
+    readPreviews(opts.dir).some((p) => p.pid && hostOf(p.url) === h) ||
     tracker.origins().some((o) => o === h || o.replace(/^127\.0\.0\.1/, "localhost") === h);
   const rpcOpts = (via: "web" | "mcp", by?: string) => ({
     tools: hubTools(ctx, via, by, seal),
@@ -250,6 +261,28 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
       if (!r.ok) return sendJson(res, 400, { error: r.error });
       return sendJson(res, 200, { ok: true, id: r.id, fixRounds: r.fixRounds, wake: wakeSession(opts.dir) });
     }
+    // The run's dollar ceiling (`run-ceiling.ts`) and what is spent against it. Changing it is the owner's, like the budget.
+    if (path === "/api/ceiling" && req.method === "GET") {
+      collectForHub(opts.dir);
+      return sendJson(res, 200, { ...ceilingView(opts.dir), canSet: mayAdmin && !req.headers[VIA_HUB] });
+    }
+    if (path === "/api/ceiling" && req.method === "POST") {
+      if (!admin) return sendJson(res, 403, { error: "the admin token is required to change the spending ceiling (x-parity-admin)" });
+      if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) {
+        return sendJson(res, 415, { error: "content-type must be application/json" });
+      }
+      let body: { maxUsd?: unknown } | null;
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        return sendJson(res, 400, { error: "invalid JSON" });
+      }
+      const amount = amountOf(body?.maxUsd);
+      if (amount === null) return sendJson(res, 400, { error: "maxUsd must be a positive amount in dollars, like 80 or 80,50" });
+      const r = setCeiling(opts.dir, amount, by === "hub" ? "hub admin token" : by);
+      if (!r) return sendJson(res, 409, { error: "migration.json is missing or cannot be read: nothing was changed" });
+      return sendJson(res, 200, { ...r.view, from: r.from, canSet: true });
+    }
     // An app's decision (#1067) is the owner's, like the budget: the admin token, never the hub token.
     if (path === "/api/inventory/app" && req.method === "POST") {
       if (!admin) return sendJson(res, 403, { error: "the admin token is required to decide an app (x-parity-admin)" });
@@ -323,6 +356,42 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
         return sendJson(res, 400, { error: (e as Error).message });
       }
     }
+    // The plan judged before anyone ports (`plan-judge.ts`), and its redo from what is on disk (`plan-redo.ts`). The
+    // judgement and what a redo would change take the hub token; writing the redo takes the admin token, like
+    // the route list, and `plan redo` itself refuses while an agent holds a page. A redo reads every recorded page
+    // (half a minute on a real store): it runs as its own process, so the hub keeps answering meanwhile.
+    // Asked as the plan itself (`?judgement`), a read the browser makes: a route of its own would have to be named in
+    // the MCP bundle's list of browser-only reads, and that bundle has no byte left.
+    if (path === "/api/plan" && url.searchParams.has("judgement") && req.method === "GET") {
+      const plan = loadPlan(opts.dir);
+      const routes = resolveRoutesScope(opts.dir);
+      const paths =
+        plan && routes.state === "valid" ? new Set(filterInScope(plan.pages, routes.scope, (p) => p.path).kept.map((p) => p.path)) : undefined;
+      // The inventory's sections with no row, whatever made the plan: on a plan measured before it recorded coverage,
+      // the one number that says how little of the store it holds.
+      const inv = loadInventory(opts.dir);
+      const progress = inv && plan ? inventoryProgress(inv, plan) : null;
+      const all = new Set(inv?.templates.flatMap((t) => [...t.sections, ...t.viewportOnly]) ?? []);
+      const unplanned = new Set(progress?.templates.flatMap((t) => t.unplanned) ?? []);
+      return sendJson(res, 200, {
+        ...judgePlan(plan ?? { pages: [] }, paths),
+        ...(progress?.measured && all.size ? { declared: { sections: all.size, planned: all.size - unplanned.size } } : {}),
+        hasPlan: !!plan,
+        atWork: agentsAtWork(opts.dir, plan),
+        canRedo: mayAdmin && !req.headers[VIA_HUB],
+      });
+    }
+    if ((path === "/api/plan/redo" || path === "/api/plan/redo/preview") && req.method === "POST") {
+      const apply = path === "/api/plan/redo";
+      if (apply && !admin) return sendJson(res, 403, { error: "the admin token is required to redo the plan (x-parity-admin)" });
+      const dir = resolve(opts.dir);
+      const ran = await parityProcess(dir)(["plan", "redo", "--json", "--dir", dir, ...(apply ? ["--apply"] : [])], new AbortController().signal, { timeoutMs: 10 * 60_000 });
+      try {
+        return sendJson(res, 200, JSON.parse(ran.out));
+      } catch {
+        return sendJson(res, 500, { error: `parity plan redo ${ran.exit === null ? "did not run to an end" : `exited ${ran.exit}`}: ${(ran.err || ran.out).trim().slice(-400)}` });
+      }
+    }
     // What the migration turns on and off (`.parity/capabilities.json`): same shape and same gate as
     // the route list. The body is a CHANGE (`{enabled: {<cap>: bool}, reason?}`), so a stale screen
     // never overwrites a decision it did not touch.
@@ -373,14 +442,67 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
       }
     }
 
-    // A saved shot, by the name `/api/shot` returned. Nothing else under hub-shots is reachable.
-    const shotName = /^\/hub-shots\/(s-[\w-]+\.png)$/.exec(path)?.[1];
+    // A saved shot, by the name `/api/shot` returned, or a component's picture at the end of a task (`c-*.jpg`, a
+    // `component-shot` event's file). Nothing else under hub-shots is reachable.
+    const shotName = /^\/hub-shots\/(s-[\w-]+\.png|c-[\w-]+\.jpg)$/.exec(path)?.[1];
     if (shotName && (req.method === "GET" || req.method === "HEAD")) {
       const f = join(opts.dir, "hub-shots", shotName);
       if (!existsSync(f)) return sendJson(res, 404, { error: "no such shot" });
+      const type = shotName.endsWith(".jpg") ? "image/jpeg" : "image/png";
       return void res
-        .writeHead(200, { "content-type": "image/png", "cache-control": "no-store" })
+        .writeHead(200, { "content-type": type, "cache-control": "no-store", "x-content-type-options": "nosniff" })
         .end(readFileSync(f));
+    }
+    // "Fotografar agora": the picture a task leaves, of a component that landed before the hub took them. It starts
+    // work (a preview build, a browser), so it is the owner's, like the other doors that do.
+    if (path === "/api/component-shot" && req.method === "POST") {
+      if (!admin) return sendJson(res, 403, { error: "the admin token is required to take a picture (x-parity-admin)" });
+      if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) {
+        return sendJson(res, 415, { error: "content-type must be application/json" });
+      }
+      let body: Record<string, unknown>;
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        return sendJson(res, 400, { error: "invalid JSON" });
+      }
+      if (typeof body.component !== "string" || !body.component) return sendJson(res, 400, { error: "component is required" });
+      const r = shootNow(opts.dir, { repoDir: dirname(opts.dir), component: body.component, by: by === "hub" ? "hub admin token" : by });
+      return "error" in r ? sendJson(res, r.status, { error: r.error }) : sendJson(res, 202, { id: r.id });
+    }
+
+    // "Ver e testar": the component alive on the new site (component-live.ts). Reading is for whoever sees the run, and
+    // `looking` keeps it up; starting, stopping and saying what is wrong start or hand work, so they are the owner's.
+    if (path === "/api/live" && req.method === "GET") {
+      return sendJson(res, 200, liveView(opts.dir, url.searchParams.get("component") ?? undefined, { looking: url.searchParams.get("looking") === "1" }));
+    }
+    if (/^\/api\/live\/(start|stop|say)$/.test(path) && req.method === "POST") {
+      if (!admin) return sendJson(res, 403, { error: "the admin token is required to open or stop a live preview (x-parity-admin)" });
+      if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) {
+        return sendJson(res, 415, { error: "content-type must be application/json" });
+      }
+      let body: Record<string, unknown>;
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        return sendJson(res, 400, { error: "invalid JSON" });
+      }
+      const who = by === "hub" ? "hub admin token" : by;
+      if (path === "/api/live/stop") return sendJson(res, 200, { stopped: await liveStop(opts.dir) });
+      if (typeof body.component !== "string" || !body.component) return sendJson(res, 400, { error: "component is required" });
+      if (path === "/api/live/start") {
+        const r = await liveStart(opts.dir, { component: body.component, by: who, wait: body.wait === true }, { repoDir: dirname(opts.dir) });
+        return "error" in r ? sendJson(res, r.status, { error: r.error, code: r.code }) : sendJson(res, 202, r.live);
+      }
+      if (body.verdict !== "ok" && body.verdict !== "problem") return sendJson(res, 400, { error: "verdict is ok or problem" });
+      const r = liveSay(opts.dir, {
+        ...{ component: body.component, verdict: body.verdict, by: who },
+        ...(typeof body.text === "string" ? { text: body.text.slice(0, 4_000) } : {}),
+        ...(typeof body.width === "number" ? { width: body.width } : {}),
+        ...(typeof body.sha === "string" ? { sha: body.sha } : {}),
+        ...(typeof body.page === "string" && body.page.startsWith("/") ? { page: body.page.slice(0, 300) } : {}),
+      });
+      return "error" in r ? sendJson(res, r.status, { error: r.error }) : sendJson(res, 200, r);
     }
 
     if (path === "/api/shot" && req.method === "POST") return shot(req, res);
@@ -392,7 +514,7 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
 
     // The compare panes. Fetches the allow-listed origins and nothing else. The hub's own
     // credentials (bearer, its auth cookie) never go upstream; the site's own cookies do.
-    const forward = (target: string, assetPrefix: string, forceMobile: boolean) => {
+    const forward = (target: string, assetPrefix: string, forceMobile: boolean, scrollTo?: string) => {
       req.headers.authorization = undefined;
       const kept = (req.headers.cookie ?? "")
         .split(";")
@@ -403,7 +525,7 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
       // (an iframe, whose title nobody sees) is served as the site serves it.
       const tab = req.headers["sec-fetch-dest"] === "document";
       const tabTitle = tab ? (hostOf(target) === hostOf(prodUrl) ? "Site atual · " : "Site novo · ") : undefined;
-      return proxyRequest(req, res, target, { forceMobile, allowHost: allowProxy, proxyBase: scope, assetPrefix, cockpit, tabTitle });
+      return proxyRequest(req, res, target, { forceMobile, allowHost: allowProxy, proxyBase: scope, assetPrefix, cockpit, tabTitle, ...(scrollTo ? { scrollTo: scrollTo.slice(0, 500) } : {}) });
     };
     if (path === "/proxy") {
       const target = url.searchParams.get("url");
@@ -418,7 +540,8 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
       if (t.hostname === "localhost") t.hostname = "127.0.0.1";
       // Refuse before choosing a prefix: the prefix is built from the host.
       if (!allowProxy(t.host)) return send(res, 403, "host not allowed", "text/plain");
-      return forward(target, assetPrefixFor(scope, t), url.searchParams.get("viewport") === "mobile");
+      // `scrollTo`: the live view's component, found and outlined on its page once it loads.
+      return forward(target, assetPrefixFor(scope, t), url.searchParams.get("viewport") === "mobile", url.searchParams.get("scrollTo") ?? undefined);
     }
     // The same origin, addressed by path: `/p/<scheme>/<host>/<path>` — what the page's relative and
     // root-relative URLs resolve to once `<base>` points here.
@@ -679,7 +802,7 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
 }
 
 /** What a remote hub may be asked, by this hub, on a browser's behalf. Anything else is a 404 here. */
-const REMOTE_GET = /^\/(?:api\/[\w./%-]+|events|proxy|p\/https?\/[\w.:-]+(?:\/.*)?|hub-shots\/s-[\w-]+\.png)$/;
+const REMOTE_GET = /^\/(?:api\/[\w./%-]+|events|proxy|p\/https?\/[\w.:-]+(?:\/.*)?|hub-shots\/(?:s-[\w-]+\.png|c-[\w-]+\.jpg))$/;
 
 /** Tells a remote hub that the reader is behind this one, where only `write` below gets through. */
 const VIA_HUB = "x-parity-via-hub";
@@ -726,7 +849,7 @@ export function remoteMigration(src: RemoteSource): Migration {
     // Only these headers go upstream: never the browser's cookie or Origin, and the remote's
     // token is added here, on this side.
     const headers: Record<string, string> = { ...auth };
-    if (path === "/api/capabilities" || path === "/api/routes" || path === "/api/contract") headers[VIA_HUB] = "1";
+    if (path === "/api/capabilities" || path === "/api/routes" || path === "/api/contract" || path === "/api/ceiling") headers[VIA_HUB] = "1";
     if (write) headers["content-type"] = "application/json";
     const ctl = new AbortController();
     res.on("close", () => ctl.abort());

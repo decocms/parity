@@ -241,6 +241,9 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
 
   /** One task, start to answer. Its folder is removed after it, whatever happened. */
   const run = async (lease: string, body: Buffer, stop: AbortController) => {
+    // The id the lease was given to. The loop empties `worker` when the hub forgot it and joins again under another:
+    // an answer sent meanwhile carried no id, and the hub refused it unread (400) instead of recording it as late.
+    const holder = worker;
     const nl = body.indexOf(10);
     const input = JSON.parse(body.subarray(0, nl).toString("utf8")) as TaskInput;
     // The relay is the hub's address: it is reached the way the hub is.
@@ -251,7 +254,7 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
     const dir = mkdtempSync(join(root, "t-"));
     const renew = async () => {
       try {
-        const r = await post("renew", { worker, lease });
+        const r = await post("renew", { worker: holder, lease });
         if (r.status === 410) stop.abort(new Error("the hub ended this lease"));
       } catch {
         /* the next one may get through; past the lease the hub gives the task to another */
@@ -285,7 +288,12 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
         const until = Date.now() + leaseMs;
         do {
           try {
-            const r = await post("deliver", { worker, lease, output: out }, undefined, 300_000);
+            const r = await post(
+              "deliver",
+              { worker: holder, lease, output: out },
+              undefined,
+              300_000,
+            );
             if (r.status >= 500) throw new NoAnswer();
             if (r.status !== 200)
               log(`worker: the hub did not take the answer of ${input.task.id}: ${await said(r)}`);

@@ -39,6 +39,7 @@ import { withHealthyCand } from "./lib/cand-degraded.ts";
 import { withRouteScope } from "./lib/route-scope.ts";
 import type { RoutesScope } from "../scope/routes.ts";
 import { type CapabilitiesOff, offOwner } from "../scope/capabilities.ts";
+import { stepProgress } from "../step-progress.ts";
 import { withCapturedPairs } from "./lib/captured.ts";
 import { withHtmlSnapshot } from "./lib/html-snapshot.ts";
 import { withSameVariant } from "./lib/variant-guard.ts";
@@ -451,6 +452,7 @@ export async function runAllChecks(
   const push = (r: CheckResult, i: number) => {
     rank.set(r, i);
     results.push(r);
+    stepProgress({ what: "checks", done: rank.size, total: checksToRun.length });
   };
   await Promise.all(
     checksToRun.map(async (check, i) => {

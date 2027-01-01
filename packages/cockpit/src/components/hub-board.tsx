@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { type ComponentProps, type ComponentType, useEffect, useMemo, useState } from "react";
 import { foldActive, foldStatuses } from "../lib/fold.ts";
 import type { Read } from "../lib/app-screens.ts";
 import { type CardDetail, type HubEvent, type HubOverview, type HunterQueueItem, type LibComponent, type OwnerTask, loadQueue } from "../lib/hub.ts";
@@ -14,7 +14,9 @@ import { oneOf } from "../lib/url-state.ts";
 import { useUrlState } from "../lib/use-url-state.ts";
 
 /** One tab, two lenses on the same plan: components by status, or pages by how much of each is settled. */
-export function BoardScreen({ hub, plan, library, events, tasks, pages, urls, onOpenPage, onSide, onChanged, start, read }: {
+export function BoardScreen({ hub, plan, library, events, tasks, pages, urls, onOpenPage, onSide, onChanged, start, read, work: Work = StudioBoard }: {
+  /** The web hub's board, the whole plan (plan-board.tsx); the MCP bundle has no room for it and keeps `StudioBoard`. */
+  work?: ComponentType<ComponentProps<typeof StudioBoard>>;
   /** The lens to open on, and what the plan's read answered (see PagesScreen). */
   start?: "work" | "components";
   read?: Read;
@@ -83,7 +85,7 @@ export function BoardScreen({ hub, plan, library, events, tasks, pages, urls, on
       {lens === "work" ? (
         <div className="flex md:min-h-0 md:flex-1">
           {/* The card opens as a drawer over the board (fixed), so the lanes keep their width. */}
-          <div className="flex min-w-0 flex-1 flex-col"><StudioBoard cards={cards} pages={pages} agents={agents} loading={queue === null || !hub} onOpen={(c) => openCard(c.ref)} /></div>
+          <div className="flex min-w-0 flex-1 flex-col"><Work cards={cards} pages={pages} agents={agents} loading={queue === null || !hub} onOpen={(c) => openCard(c.ref)} /></div>
           {open && <CardDetailPanel name={open} status={foldStatuses(library.map((c) => ({ name: c.name, status: c.status ?? "pending" })), events).get(open)?.status} prodUrl={urls.prodUrl} candUrl={urls.candUrl} onClose={() => openCard(null)} onSide={onSide} onChanged={onChanged} />}
         </div>
       ) : lens === "components" ? (

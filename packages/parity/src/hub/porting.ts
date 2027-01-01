@@ -44,6 +44,7 @@ import { type ParkInput, answerQuestion, parkQuestion, readQuestions } from "../
 import { openSteps } from "../steps/ledger.ts";
 import type { MigrationBundle } from "../types/migrate.ts";
 import { type Merger, ghMerger, hubMerge } from "./auto-merge.ts";
+import { recordComponentShots, saidComponent } from "./component-shot.ts";
 import { bindWorker } from "./container-worker.ts";
 import { contractGate } from "./contract.ts";
 import { readEvents, readJson } from "./data.ts";
@@ -56,6 +57,7 @@ import { type Json, closeAgent, resultOf } from "./page-loop-record.ts";
 import {
   AGENT_LIMITS,
   goldenDir,
+  goldenPending,
   productionVaries,
   selfCheckOf,
   selfCheckOn,
@@ -76,8 +78,8 @@ import {
   type TaskResult,
   type Worker,
   type WorkerTask,
+  componentBranch,
   lendTo,
-  slugOf,
 } from "./worker.ts";
 
 /** Every one throws when GitHub does not answer: that is not "no PR". */
@@ -96,6 +98,8 @@ export interface PortingDeps {
   merger?: Merger;
   /** The clone of the target that the worker's checkouts belong to. */
   repoDir: string;
+  /** The picture of each port's component at its commit (`component-shot.ts`); injected by tests. */
+  shots?: typeof recordComponentShots;
   /** The rest is injected by tests. */
   admits?: () => boolean;
   pollMs?: number;
@@ -228,7 +232,6 @@ export async function runPorting(
     if (!sha) throw new Error("the target's base branch is not on the remote");
     return sha;
   };
-  const componentBranch = (b: { branch: string }, name: string) => `${b.branch}-${slugOf(name)}`;
   /** Where `port` did its work: under the batch it started on, which is not the open one after a merge. */
   const branchOfPort = (port: string, name: string, b: { branch: string }) => {
     const events = readEvents(dir);
@@ -404,10 +407,15 @@ export async function runPorting(
     const b = await batch();
     const branch = componentBranch(b, d.component);
     // Made here and not by the worker, which starts a new branch at the target's base.
-    if (!(await g.remote(branch))) await g.push(b.sha, branch);
+    let from = await g.remote(branch);
+    if (!from) {
+      await g.push(b.sha, branch);
+      from = b.sha;
+    }
     // Its own preview, reserved and not built: the porter serves each of its commits there (`parity preview up`).
     // None when nothing can serve it, or when the run measures ports without the self check (`selfCheck: false`).
-    const on = selfCheckOn(s.state) && !localPreviewOff(s.state);
+    // Nor while production is being recorded: the check waits for the recording, and a preview would build for nothing.
+    const on = selfCheckOn(s.state) && !localPreviewOff(s.state) && !goldenPending(dir);
     const key = keyOfTask(branch);
     const preview = on ? await reservePreview(dir, { key, kind: "task", branch }) : undefined;
     const prompt = porterPrompt(dir, deps.repoDir, s, {
@@ -417,8 +425,9 @@ export async function runPorting(
     const about = { batch: b.id, step: "port", component: d.component, slot: d.slot };
     const limits = AGENT_LIMITS.porter as { maxTurns: number; maxBudgetUsd: number };
     start(about, async (id) => {
+      let out: TaskResult | undefined;
       try {
-        const out = await lend(
+        out = await lend(
           {
             ...{ id, isolation: `port-slot-${d.slot}`, branch, write: true },
             job: {
@@ -433,8 +442,24 @@ export async function runPorting(
           selfCheck: selfCheckOf(resultOf(out.text), on),
         };
       } finally {
+        // Its picture, before its preview goes: a person sees what it made, whatever it reported.
+        const shot = out && !signal.aborted;
+        if (shot) {
+          const tip = await g.tip(branch).catch(() => null);
+          await (deps.shots ?? recordComponentShots)(
+            dir,
+            {
+              ...{ id, agent: "porter", component: d.component, attempt: d.attempt, branch },
+              sha: tip && tip !== from ? tip : null,
+              said: saidComponent(resultOf(out?.text)),
+              prodSelector: s.plan.components.find((c) => c.name === d.component)?.selector,
+              pages: pagesOf(s, [d.component]),
+            },
+            { repoDir: deps.repoDir, signal },
+          );
+        }
         // Ended or parked, the task's preview goes: the batch is measured after its merge, not here.
-        if (preview) await stopPreview(dir, key).catch(() => false);
+        if (preview || shot) await stopPreview(dir, key).catch(() => false);
       }
     });
   }
@@ -1306,6 +1331,7 @@ export function porterPrompt(
     selfCheckBrief({
       ...{ agent: "porter", on: selfCheckOn(state), preview: d.preview, planDir: dir },
       ...{ goldenDir: goldenDir(dir, paths), prodUrl: state.source?.prodUrl ?? plan.url },
+      recording: goldenPending(dir),
       ...{ component: row.name, selector: row.selector },
       pages: pages.map((p) => ({ path: p.path, kind: p.kind })),
       interactions: captured?.interactions,

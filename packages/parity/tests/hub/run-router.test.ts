@@ -495,18 +495,19 @@ describe("production's recording beside the setup (#908)", () => {
     );
   });
 
-  it("nothing that reads the recording starts before it ended", () => {
+  // Changed on purpose: leaving the setup for porting or the green build waited for the recording. A porter builds from
+  // the plan's capture, so they run beside it now, and what judges a page waits instead (the test below).
+  it("nothing that judges against the recording starts before it ended; porting and the green build do", () => {
     const at = { phaseAtMs: min(6), running, room };
-    // Leaving the setup, for porting or the green build: it waits.
-    const d = runRoute(base({ ...at, phase: "transpile", steps: setupDone }));
-    expect(line(d)).toBe("wait step [golden]");
-    expect(d.reason).toContain("porting");
+    expect(next({ ...at, phase: "transpile", steps: setupDone })).toBe("step phase → porting");
     const script = { ...setupDone, scaffold: [end(11, "done")] };
     expect(next({ ...at, phase: "migrate-script", steps: script, pair: deco })).toBe(
-      "wait step [golden]",
+      "step phase → build-green",
     );
-    // A phase that reads it, set by hand while it runs, waits too.
-    for (const phase of ["porting", "build-green", "fix", "triage"])
+    for (const phase of ["porting", "build-green"])
+      expect(next({ ...at, phase, steps: setupDone }), phase).toBe("porting #1");
+    // A phase that judges pages, set by hand while it runs, waits.
+    for (const phase of ["fix", "triage"])
       expect(next({ ...at, phase, steps: setupDone }), phase).toBe("wait step [golden]");
     // Ended: the setup goes on to porting.
     const recorded = { ...setupDone, golden: [end(12, "done")] };
@@ -544,6 +545,93 @@ describe("production's recording beside the setup (#908)", () => {
     expect(next({ ...at, running: [], room: full, steps: recorded })).toBe("transpile #1");
   });
 
+  describe("porting beside it", () => {
+    type Port = RunState["porting"][number];
+    const ported = (id: string, at: number): Port => ({
+      ...{ id, startMs: min(at), stopMs: min(at + 5) },
+      ...{ end: "stop", why: "ported", reason: "nothing in scope is pending" },
+    });
+    const at = { phaseAtMs: min(11), running, steps: setupDone };
+
+    it("runs where a computer has room: the hub's own, or a joined one", () => {
+      const d = runRoute(base({ ...at, phase: "porting", room }));
+      expect(line(d)).toBe("porting #1");
+      const joined = { ...full, joined: 1 };
+      expect(next({ ...at, phase: "porting", room: joined })).toBe("porting #1");
+      expect(next({ ...at, phase: "build-green", room: joined })).toBe("porting #1");
+    });
+
+    it("with no room anywhere it waits, and says why", () => {
+      const d = runRoute(base({ ...at, phase: "porting", room: { ...full, joined: 0 } }));
+      expect(line(d)).toBe("wait step [golden]");
+      expect(d.reason).toBe(
+        "porting waits for production's recording to end: no computer has room for both (0 slot(s), limited by memory)",
+      );
+      // A capacity nobody read is no room either; a retry after a failure waits the same way.
+      expect(next({ ...at, phase: "porting" })).toBe("wait step [golden]");
+      const failed: Port = { id: "p1", startMs: min(12), stopMs: min(13), end: "failed" };
+      expect(next({ ...at, phase: "porting", room: full, porting: [failed] })).toBe(
+        "wait step [golden]",
+      );
+      // Once it ended, nothing asks the machine.
+      const recorded = { ...setupDone, golden: [end(12, "done")] };
+      expect(next({ ...at, running: [], room: full, phase: "porting", steps: recorded })).toBe(
+        "porting #1",
+      );
+    });
+
+    it("no page's gate is decided before the recording is in, and it is the next step after", () => {
+      // Ported while it records: porting goes on to the green build, and leaving that waits for the recording.
+      expect(next({ ...at, phase: "porting", room, porting: [ported("p1", 12)] })).toBe(
+        "step phase → build-green",
+      );
+      const green = { ...at, phase: "build-green", phaseAtMs: min(18), room };
+      const d = runRoute(base({ ...green, porting: [ported("p2", 19)] }));
+      expect(line(d)).toBe("wait step [golden]");
+      expect(d.reason).toContain("the pages are judged against it");
+      // Whatever phase a person sets by hand, no page loop starts while it records.
+      for (const phase of ["content", "triage", "fix", "parity"])
+        expect(next({ ...at, phase, room }), phase).toBe("wait step [golden]");
+      // In: the build goes on, and the first page's gate is what comes next.
+      const recorded = { ...setupDone, golden: [end(24, "done")] };
+      expect(next({ ...green, running: [], steps: recorded, porting: [ported("p2", 19)] })).toBe(
+        "step phase → content",
+      );
+      expect(next({ phase: "triage", phaseAtMs: min(30), steps: recorded })).toBe("page / #1");
+    });
+
+    it("a recording that fails twice parks its question; porting goes on, and the gates wait on the answer", () => {
+      const starts = { stepStarts: { golden: min(5) } };
+      const twice = { ...setupDone, golden: [end(12, "failed"), end(14, "failed", "no browser")] };
+      const d = runRoute(base({ ...at, ...starts, running: [], phase: "porting", steps: twice }));
+      expect(line(d)).toBe("park run: golden");
+      const open = [q("q-g", "run: golden", 15)];
+      const parked = { ...at, ...starts, running: [], steps: twice, questions: open };
+      // What is written stays, and porting goes on writing.
+      expect(next({ ...parked, phase: "porting" })).toBe("porting #1");
+      // Its gates wait on the answer: at the end of the green build, and in any page phase.
+      const green = { ...parked, phase: "build-green", phaseAtMs: min(18) };
+      expect(next({ ...green, porting: [ported("p2", 19)] })).toBe("wait answer [q-g]");
+      expect(next({ ...parked, phase: "triage" })).toBe("wait answer [q-g]");
+    });
+
+    it("a hub restarted in this window starts the recording again, then goes on porting", () => {
+      // Both were killed with the hub: a recording started with no end, a porting started with no end.
+      const killed = {
+        ...{ phase: "porting", phaseAtMs: min(11), steps: setupDone },
+        ...{ stepStarts: { golden: min(6), porting: min(12) } },
+        porting: [{ id: "p1", startMs: min(12) }],
+      };
+      const d = runRoute(base(killed));
+      expect(line(d)).toBe("golden #1");
+      expect(d.reason).toContain("left no end");
+      // The next ask, with the recording running again: porting goes on from its record.
+      const again = runRoute(base({ ...killed, running, room }));
+      expect(line(again)).toBe("porting #2");
+      expect(again.reason).toContain("ended without a record");
+    });
+  });
+
   it("a failure is tried again, then asked, as before; the setup goes on and leaving it waits on the answer", () => {
     const at = { phaseAtMs: min(6), stepStarts: { golden: min(5) } };
     const once = { ...planned, golden: [end(7, "failed", "boom")] };
@@ -557,7 +645,18 @@ describe("production's recording beside the setup (#908)", () => {
     const later = { ...at, phaseAtMs: min(10), questions: open };
     expect(next({ ...later, phase: "workflows", steps: twice })).toBe("workflows #1");
     const all = { ...setupDone, golden: twice.golden };
-    expect(next({ ...later, phase: "transpile", steps: all })).toBe("wait answer [q-g]");
+    // Changed on purpose: porting runs beside the question now; leaving the green build is what waits on it.
+    expect(next({ ...later, phase: "transpile", steps: all })).toBe("step phase → porting");
+    const ported = {
+      id: "p1",
+      startMs: min(11),
+      stopMs: min(12),
+      end: "stop" as const,
+      why: "ported",
+    };
+    expect(next({ ...later, phase: "build-green", steps: all, porting: [ported] })).toBe(
+      "wait answer [q-g]",
+    );
     expect(
       next({
         ...later,

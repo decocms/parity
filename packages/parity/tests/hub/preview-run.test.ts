@@ -65,6 +65,16 @@ describe("whether the hub serves a run's previews, and how", () => {
         ["bun", "run", "build"],
         ["node_modules/.bin/next", "start", "--port", "4100", "--hostname", "127.0.0.1"],
       ]);
+      // The deco Next template's own scripts: its build generates the content before `next build` runs.
+      write({ build: "yarn generate && next build --webpack", start: "next start" });
+      expect(
+        recipeOf(state({ target: { platform: "faststore-deco-file" } }), t.path),
+      ).toMatchObject({ build: ["bun", "run", "build"] });
+      // A build that only names it is not one.
+      write({ build: "node scripts/next-build.js", start: "next start" });
+      expect(
+        recipeOf(state({ target: { platform: "faststore-deco-file" } }), t.path),
+      ).toMatchObject({ reason: expect.stringMatching(/build script/) });
       // A start script it does not recognise is a reason, never a dev server.
       write({ build: "next build", start: "node server.js", dev: "next dev" });
       expect(
@@ -275,6 +285,33 @@ describe.skipIf(!hasNpm)("a preview of one commit", () => {
     other("branch");
     // It went as far as the build, which this commit breaks.
     expect(await full()).toMatchObject({ failed: expect.any(String) });
+  }, 90_000);
+
+  it("an agent's preview with no room takes the place of a person's live one, and says so", async () => {
+    const sha = commit({ BREAK: "1" });
+    const live = { key: "live", kind: "live", pid: 1, cwd: join(dir, "nowhere") };
+    const other = { key: "other", kind: "task", pid: 1, cwd: join(dir, "nowhere") };
+    writeFileSync(join(dir, "previews.json"), JSON.stringify({ previews: [live, other] }));
+    const got = await ensurePreview(dir, {
+      ...{ key, kind: "task", sha, repoDir: repo, admits: () => false },
+    });
+    // It went as far as the build (which this commit breaks) instead of being refused for no room.
+    expect(got).toMatchObject({ failed: expect.any(String) });
+    expect(readPreviews(dir).map((p) => p.key)).not.toContain("live");
+    const said = readFileSync(join(dir, "events.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+    expect(said.filter((e) => e.type === "component-live")).toMatchObject([
+      { state: "stopped", why: "agent-needed", for: key },
+    ]);
+    // A person's live preview never takes anyone's place the same way: with no room it is refused.
+    writeFileSync(join(dir, "previews.json"), JSON.stringify({ previews: [other] }));
+    const mine = await ensurePreview(dir, {
+      ...{ key: "live", kind: "live", sha, repoDir: repo, admits: () => false },
+    });
+    expect(mine).toMatchObject({ refused: expect.stringMatching(/no room/) });
+    expect(readPreviews(dir).map((p) => p.key)).toEqual(["other"]);
   }, 90_000);
 
   it("a commit that is not a commit starts nothing", async () => {

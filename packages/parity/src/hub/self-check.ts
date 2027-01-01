@@ -23,6 +23,8 @@ export interface SelfCheckInput {
   preview?: { url: string; key: string };
   planDir: string;
   goldenDir?: string;
+  /** Production's recording is being made now (`goldenPending`): nothing is measured until it is in. */
+  recording?: boolean;
   prodUrl?: string;
   component: string;
   /** Prod's selector of the component, from the plan. */
@@ -41,7 +43,17 @@ const OVERLAY_KEYS = new Set(["minicartTrigger", "searchTrigger"]);
 const q = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
 const at = (base: string, path: string) => new URL(path, base).href;
 
+/** What the hub photographs when the task ends (`component-shot.ts`), whether the check runs or not. */
+const PICTURE = [
+  "## The picture of your component",
+  'When your task ends with a commit, the hub photographs your component at that commit, mobile and desktop, beside production\'s from the recording, and keeps it on the card. Name it in your PARITY_RESULT: `"component": {"selector": "<your component\'s root on your side, one element>", "page": "<a path that renders it; the bench route when no page does yet>"}`. Without it the hub looks for it by name, then photographs the whole page and says it was not found.',
+].join("\n");
+
 export function selfCheckBrief(o: SelfCheckInput): string {
+  return `${checkBrief(o)}\n\n${PICTURE}`;
+}
+
+function checkBrief(o: SelfCheckInput): string {
   const result = (why: string) =>
     `Put \`"selfCheck": {"measured": false, "why": "${why}"}\` in your PARITY_RESULT. Never call it passed.`;
   if (!o.on)
@@ -49,6 +61,13 @@ export function selfCheckBrief(o: SelfCheckInput): string {
       "## Self check: off",
       "This run measures ports without it, to compare. Do not run it.",
       result("off for this run"),
+    ].join("\n");
+  // Not "no recording": live production in its place would be judged by another ruler than every gate after it.
+  if (o.recording && !o.goldenDir)
+    return [
+      "## Self check: not yet",
+      "Production is being recorded right now, and your component is measured against that recording, never against live production. Hand over without the check: the page's own gate measures it once the recording is in.",
+      result("not yet: production is being recorded"),
     ].join("\n");
   if (!o.preview || !o.goldenDir || !o.prodUrl || !o.selector)
     return [

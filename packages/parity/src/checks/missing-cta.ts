@@ -1,4 +1,5 @@
-import * as cheerio from "cheerio";
+import type * as cheerio from "cheerio";
+import { loadHtml } from "../diff/load-html.ts";
 import type { CheckResult, Issue, Viewport } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { unitCounts } from "./lib/counts.ts";
@@ -110,7 +111,7 @@ function noisy(el: El, $: cheerio.CheerioAPI): boolean {
  * hidden at the viewport on both sides is on neither list.
  */
 export function listCtas(html: string, viewport: Viewport): Cta[] {
-  const $ = cheerio.load(html);
+  const $ = loadHtml(html);
   const vw = WIDTH[viewport];
   const out = new Map<string, Cta>();
   $("button, [role=button], input[type=submit], input[type=button], a[href]").each((_, node) => {
