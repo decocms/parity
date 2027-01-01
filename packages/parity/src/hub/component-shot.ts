@@ -133,7 +133,10 @@ export interface ShotDeps {
   budgetMs?: number;
 }
 
-/** The `component` a PARITY_RESULT names, when it is one; anything else is as if it named none. */
+/**
+ * The `component` a PARITY_RESULT names, when it is one; anything else is as if it named none. `//host/x` is another
+ * site's address, not a path of this one.
+ */
 export function saidComponent(said: unknown): ComponentShotTask["said"] {
   const c = (said as { component?: unknown } | null)?.component;
   if (!c || typeof c !== "object") return undefined;
@@ -142,7 +145,7 @@ export function saidComponent(said: unknown): ComponentShotTask["said"] {
     ...(typeof selector === "string" && selector.trim()
       ? { selector: selector.trim().slice(0, 300) }
       : {}),
-    ...(typeof page === "string" && page.startsWith("/") ? { page: page.slice(0, 300) } : {}),
+    ...(typeof page === "string" && /^\/(?![/\\])/.test(page) ? { page: page.slice(0, 300) } : {}),
   };
   return Object.keys(out).length ? out : undefined;
 }
@@ -221,7 +224,9 @@ export async function recordComponentShots(
     browser = deps.shoot && !deps.browser ? null : await (deps.browser ?? launchBrowser)();
     const files = join(dir, "hub-shots");
     mkdirSync(files, { recursive: true });
-    const golden = goldenDir(dir, [page]);
+    // Production has no bench route: a component photographed there is cut from a page the plan has it on.
+    const prodPages = [...new Set([page, ...t.pages])];
+    const golden = goldenDir(dir);
     const rec = golden ? loadGolden(golden) : null;
     const fromCapture = !golden && componentShot(dir, t.component) !== null;
     const selectors = [t.said?.selector, t.prodSelector].filter((s): s is string => !!s);
@@ -260,12 +265,7 @@ export async function recordComponentShots(
       else if ("error" in rec)
         put({ viewport, side: "prod", why: "no-recording", detail: rec.error.slice(0, 300) });
       else {
-        const p = prodFromRecording(
-          rec.rec,
-          pathAndQuery(new URL(page, "http://x").href),
-          viewport,
-          t.prodSelector,
-        );
+        const p = prodFromPages(rec.rec, prodPages, viewport, t.prodSelector);
         if ("jpeg" in p) {
           const file = fileOf(t, "prod", viewport);
           writeFileSync(join(files, file), p.jpeg);
@@ -299,6 +299,21 @@ function race<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
     signal.addEventListener("abort", stop, { once: true });
     p.then(ok, fail).finally(() => signal.removeEventListener("abort", stop));
   });
+}
+
+/** `prodFromRecording` on the first of `pages` that shows it; the last page's reason when none does. */
+export function prodFromPages(
+  rec: Parameters<typeof goldenPage>[0],
+  pages: string[],
+  viewport: Vp,
+  selector?: string | null,
+): ReturnType<typeof prodFromRecording> {
+  let got: ReturnType<typeof prodFromRecording> = { why: "not-in-recording" };
+  for (const at of pages) {
+    got = prodFromRecording(rec, pathAndQuery(new URL(at, "http://x").href), viewport, selector);
+    if ("jpeg" in got) break;
+  }
+  return got;
 }
 
 /** Production's component, cut from the recorded frame by its box (`goldenSection`), as a bounded JPEG. */

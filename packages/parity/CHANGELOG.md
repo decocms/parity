@@ -141,6 +141,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 * **The recording says when it is checking.** Its screen stood at "captura 167 de 168" for the minutes the checks took,
   which read as stuck. The step now turns to "conferindo as fotos: 12 de 57 verificações" at once.
+* **A joined computer's late answer is always on record.** One that woke after its lease ended, and answered while it
+  was joining again, sent the answer with no id: the hub refused it unread and the migration's log did not say so.
 * **Resuming a migration in the hub, said for a person.** "Tentar de novo" (and "Já fiz", "Já fiz o merge",
   "Entendi", "Aceitar a rodada e seguir") on the question a run stopped on now starts the run again, by the same route
   and checks as "Retomar", for someone who may start it; a refused start is said on the card, and no start happens
@@ -156,6 +158,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **The preview of a deco Next target whose build generates its content first.** The template's build script is
   `yarn generate && next build --webpack`, and the hub only accepted a script that starts with `next build`. Every
   preview was refused, so the agents that port and fix never saw, measured or photographed their own component.
+* **A joined computer gets the work of a large store (#1071).** A page's brief carries the store's capture, which is
+  80 MB on a store with 42 templates, over the 64 MB a task could take: every task stayed on the hub's own computer. The
+  cap is 256 MB. And its copy of the recording is no longer thrown away, about once in six, for the padding that Linux's
+  `tar` leaves unread.
 * **The recording of a large store is no longer killed at 30 minutes.** `parity run` was given time for its pages, but
   the hub's own process limit stayed at 30 minutes and stopped it with everything captured, on each try. Both now
   follow the pages asked for, for every `parity run` the hub starts, and a step that ran out of time says so instead of

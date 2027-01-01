@@ -12,7 +12,7 @@ export const Q = {
   eta: "3 · Quando termina?",
   step: (n: number, total: number, label: string) => `Passo ${n} de ${total}: ${label.toLowerCase()}, há `,
   /** Porting beside production's recording: "Gravando a loja atual há 51m e, ao mesmo tempo, …". */
-  beside: ["Gravando a loja atual há ", " e, ao mesmo tempo, escrevendo os componentes das páginas. "] as const,
+  beside: ["Gravando a loja atual há ", " e, ao mesmo tempo, escrevendo os componentes das páginas. Nenhuma página é comparada antes de a gravação terminar. "] as const,
   round: (r: number, total?: number) => `Rodada ${r}${total ? ` de ${total}` : ""}.`,
   lastEvent: (t: string) => `Último evento às ${t}.`,
   nothing: "Nada te bloqueia",
