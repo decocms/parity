@@ -1,10 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { isClaudeAgentSdkAvailable } from "../../src/llm/providers/claude-agent-sdk.ts";
 
-vi.mock("node:os", async (orig) => ({
-  ...(await orig<typeof import("node:os")>()),
-  homedir: () => "/nonexistent-home",
-}));
+// The setup file mocks it for every other test; its empty HOME is a machine with no login.
+vi.unmock("../../src/llm/providers/claude-agent-sdk.ts");
 afterEach(() => vi.unstubAllEnvs());
 
 it("a handed subscription token is a login, on a machine with none; no token is not", () => {
