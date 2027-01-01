@@ -23,11 +23,11 @@ import { activityRows } from "./hub-activity.tsx";
 import { Empty, ReadOnlyNote, Skeleton, StatusChip, StatusDot } from "./hub-parts.tsx";
 import { lostText, unpublishedText } from "../lib/time.ts";
 
-const DOT: Record<string, string> = { running: "running", halted: "paused", lost: "stopped", finished: "idle", failed: "stopped" };
+const DOT: Record<string, string> = { running: "running", halted: "paused", lost: "stopped", finished: "idle", failed: "stopped", aborted: "paused" };
 /** The entry of a run the hub's code drives is the migration itself, not the persona of an agent (sessions.ts's `loop`). */
 const nameOf = (e: Entry) => (e.loop ? S.sessions.theRun : agentName(e.agent));
 /** A session that ended and said it failed is not one that ended: it never reads "terminou". */
-const stateOf = (e: { state: string; ok?: boolean }) => (e.state === "finished" && e.ok === false ? "failed" : e.state);
+const stateOf = (e: { state: string; ok?: boolean; aborted?: boolean }) => (e.state === "finished" && e.aborted ? "aborted" : e.state === "finished" && e.ok === false ? "failed" : e.state);
 const age = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)}h ${min % 60}m`);
 /** `claude-opus-5-5` → `Opus 5.5`; anything else as it came. */
 const modelName = (id: string) => {

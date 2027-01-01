@@ -12,7 +12,7 @@ export const S = {
   stream: { live: "Ao vivo", reconnecting: "Reconectando", polling: "Atualizando sozinho" } as Record<string, string>,
   sessions: {
     role: { loop: "Migração", orchestrator: "Orquestrador", porter: "Porter", fixer: "Fixer", reviewer: "Revisão", qa: "QA", triager: "Triager", hunter: "Caça", runner: "Runner", other: "Outros", system: "Sistema" } as Record<string, string>,
-    state: { running: "rodando", finished: "terminou", failed: "falhou", lost: "perdido (sessão encerrada)", halted: "parado" } as Record<string, string>,
+    state: { running: "rodando", finished: "terminou", failed: "falhou", aborted: "interrompido", lost: "perdido (sessão encerrada)", halted: "parado" } as Record<string, string>,
     // "Subagente", not "nada": the orchestrator entry can be `rodando` right below this card.
     theRun: "A migração",
     nothingRunning: "Nenhum subagente rodando agora",

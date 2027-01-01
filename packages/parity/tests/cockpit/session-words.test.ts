@@ -28,6 +28,9 @@ describe("how long it took, and when, said apart", () => {
         Date.parse("2027-01-01T02:53:21.000Z"),
       ),
     ).toBe("levou 1 h 21 min · falhou há 2 min");
+    expect(
+      whenLine(s({ stoppedAt: "2027-01-01T01:51:41.000Z", ok: false, aborted: true }), NOW),
+    ).toBe("levou 20 s · interrompido há 47 min");
     expect(whenLine(s({ state: "running" }), Date.parse("2027-01-01T01:54:21.000Z"))).toBe(
       "rodando há 3 min",
     );

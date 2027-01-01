@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **An agent a pause stopped reads "interrompido", not "falhou".** Its task runs again by itself, and the sessions list
+  showed it in red like one that broke.
 * **A fix the reviewer asked for lands when it is in another of the component's files.** The landing wanted the
   component's own file in every port's commits, so a one-line fix beside it was refused and the porter paid again.
 * **A page is done at 95 when nobody recorded another score.** No form and no contract ever wrote `parity.target`, so a
