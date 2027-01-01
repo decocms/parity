@@ -33,7 +33,12 @@ afterEach(() => {
 const MENU = '<a href="/sale">Sale</a><a href="/shoes">Shoes</a>';
 const html = (o: { nav?: string; main?: string; footer?: string }) =>
   `<html><body><header><nav><ul>${o.nav ?? MENU}</ul></nav></header><main>${o.main ?? ""}</main><footer>${o.footer ?? '<a href="/help">Help</a>'}</footer></body></html>`;
-const page = (side: "prod" | "cand", path: string, body: string, over: Partial<PageCapture> = {}) => {
+const page = (
+  side: "prod" | "cand",
+  path: string,
+  body: string,
+  over: Partial<PageCapture> = {},
+) => {
   const url = `${side === "prod" ? PROD : CAND}${path}`;
   return makePageCapture({ side, url, finalUrl: url, html: body, ...over });
 };
@@ -89,8 +94,12 @@ describe("link-destination: where a link leads, against production's link of the
   it("FALSE POSITIVE: a renamed entry, tracking, a trailing slash, an absolute URL and an encoded path", async () => {
     serve();
     const r = await run(
-      { nav: `<a href="${PROD}/sale/?utm_source=menu">Sale</a><a href="/caf%C3%A9">Coffee</a><a href="/shoes">Shoes</a>` },
-      { nav: '<a href="/sale">Sale</a><a href="/café">Coffee</a><a href="/shoes">All our shoes</a>' },
+      {
+        nav: `<a href="${PROD}/sale/?utm_source=menu">Sale</a><a href="/caf%C3%A9">Coffee</a><a href="/shoes">Shoes</a>`,
+      },
+      {
+        nav: '<a href="/sale">Sale</a><a href="/café">Coffee</a><a href="/shoes">All our shoes</a>',
+      },
     );
     expect(r.issues).toEqual([]);
     expect(r.status).toBe("pass");
@@ -114,12 +123,13 @@ describe("link-destination: where a link leads, against production's link of the
     expect((await run({}, nav)).issues).toHaveLength(1);
   });
 
-  it("production's answer not recorded: the candidate's own redirect settles it, else it is filed and said", async () => {
-    const answer = (cand: Answers) => {
-      serve({}, cand);
+  it("a redirect the recording never asked is asked of production; with no answer it is inconclusive", async () => {
+    const answer = (prod: Answers | "down", cand: Answers = {}) => {
+      serve(prod === "down" ? {} : prod, cand);
       const inner = globalThis.fetch;
       globalThis.fetch = (async (i: RequestInfo | URL, init?: RequestInit) => {
-        if (String(i).startsWith(PROD)) throw new Error("not recorded");
+        if (String(i).startsWith(PROD) && (prod === "down" || init?.cache !== "reload"))
+          throw new Error("not recorded");
         return inner(i, init);
       }) as typeof fetch;
     };
@@ -127,7 +137,16 @@ describe("link-destination: where a link leads, against production's link of the
     answer({ "/sale": "/new-sale" });
     expect((await run({}, nav)).issues).toEqual([]);
     answer({});
-    expect((await run({}, nav)).issues[0]?.details).toContain("is not known here");
+    const wrong = (await run({}, nav)).issues;
+    expect(wrong).toMatchObject([{ severity: "high" }]);
+    expect(wrong[0]).not.toHaveProperty("inconclusive");
+    // A bot wall is not an answer, and neither is silence: nobody is charged for it.
+    for (const silent of ["down", { "/sale": 403 }] as const) {
+      answer(silent);
+      expect((await run({}, nav)).issues).toMatchObject([{ severity: "low", inconclusive: true }]);
+    }
+    answer("down", { "/sale": "/new-sale" }); // the candidate carries the redirect itself
+    expect((await run({}, nav)).issues).toEqual([]);
   });
 
   it("FALSE POSITIVE: a shelf with other products, and the page's own filters", async () => {
@@ -215,7 +234,11 @@ describe("a dead link in the header or the footer is filed under the home", () =
     serve({ "/shoes": 404 }, { "/sale": 404, "/shoes": 404, "/help": 404 });
     const nav = await navLinksHealth(ctx());
     const of = (id: string) => nav.issues.find((i) => i.id === id);
-    expect(of("nav:broken:/sale")).toMatchObject({ severity: "high", page: "/::mobile", waitsFor: "/sale" });
+    expect(of("nav:broken:/sale")).toMatchObject({
+      severity: "high",
+      page: "/::mobile",
+      waitsFor: "/sale",
+    });
     expect(of("nav:broken:/shoes")?.severity).toBe("low");
     expect(of("nav:broken:/shoes")).not.toHaveProperty("page");
     const footer = await footerLinksHealth(ctx());

@@ -1,9 +1,9 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { ALL_CHECKS_BY_NAME } from "../checks/index.ts";
-import { type CapabilitiesOff, offOwner } from "../scope/capabilities.ts";
 import type { CaptureResult } from "../commands/heatmap.ts";
 import { type Platform, detectPlatform } from "../learned/platform.ts";
+import { type CapabilitiesOff, offOwner } from "../scope/capabilities.ts";
 import {
   type LoadedRecording,
   UnrecordedFetchError,
@@ -143,7 +143,9 @@ export function planGoldenRun(rec: LoadedRecording, input: GoldenPlanInput): Gol
   const recordedOff = rec.ctx.capabilitiesOff ?? {};
   if (rec.meta.checkNames || Object.keys(recordedOff).length > 0) {
     const all = Object.keys(ALL_CHECKS_BY_NAME);
-    const recorded = new Set((rec.meta.checkNames ?? all).filter((n) => !offOwner(recordedOff, "checks", n)));
+    const recorded = new Set(
+      (rec.meta.checkNames ?? all).filter((n) => !offOwner(recordedOff, "checks", n)),
+    );
     const wanted = input.checkNames ?? new Set(all);
     const uncovered = [...wanted]
       .filter((n) => !recorded.has(n) && !offOwner(input.capabilitiesOff, "checks", n))
@@ -323,7 +325,7 @@ export function mergeGoldenContext(
     if (isVisualPage(p)) return plan.visualKeys.has(pairKeyOf(p));
     return !inDroppedFlow.has(pageId(p)) || inKeptFlow.has(pageId(p));
   };
-  const page = (p: PageCapture): PageCapture => 
+  const page = (p: PageCapture): PageCapture =>
     copyPacked(p, { screenshotPath: relocate(p.screenshotPath) });
   const step = (s: StepCapture): StepCapture => ({
     ...s,
@@ -391,7 +393,9 @@ export function installGoldenFetch(
   const stale = new Set<string>();
   const mine = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (originOf(raw) !== prodOrigin) return orig(input, init);
+    // `reload`: the caller asks for production as it is now, having found no answer in the recording, and only for
+    // what does not compare one day with another (`checks/link-destination.ts`: where an address redirects).
+    if (originOf(raw) !== prodOrigin || init?.cache === "reload") return orig(input, init);
     try {
       return await replay(input, init);
     } catch (err) {

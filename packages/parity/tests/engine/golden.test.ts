@@ -453,6 +453,14 @@ describe("withGoldenFetch", () => {
     expect(stale).toEqual([]);
   });
 
+  it("`reload` is production as it is now: fetched, and not stale", async () => {
+    globalThis.fetch = (async () => new Response("live")) as unknown as typeof fetch;
+    const { result, stale } = await withGoldenFetch(log, PROD, async () =>
+      (await fetch(`${PROD}/unseen`, { cache: "reload" })).text(),
+    );
+    expect([result, stale]).toEqual(["live", []]);
+  });
+
   it("an unrecorded prod request is reported stale, thrown, and never fetched", async () => {
     const real = vi.fn(async () => new Response("live"));
     globalThis.fetch = real as unknown as typeof fetch;

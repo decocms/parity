@@ -1,5 +1,5 @@
-import { loadHtml } from "../diff/load-html.ts";
 import { normalizeHref } from "../diff/inventory.ts";
+import { loadHtml } from "../diff/load-html.ts";
 import { politeFetch } from "../engine/noise.ts";
 import { inScope } from "../scope/routes.ts";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
@@ -33,7 +33,8 @@ const PRICE = /(?:r\$|us\$|\$|€|£)\s*\d/i;
 const GENERIC =
   /^(compr\w*|ver|veja|saiba|confira|conheca|descubra|aproveite|clique|acesse|leia|shop|buy|see|view|learn|read|discover|explore|click|more|mais|aqui|here|banner|imagem|image)\b(\s+(agora|mais|tudo|todos|todas|aqui|now|more|all|here|o|a|os|as|\d+))*$|^\d+$/;
 /** Controls that one build links and another opens in a drawer: the flows judge them, not the list of links. */
-const CONTROL = /cart|checkout|sacola|carrinho|login|sign-?in|account|minha-conta|wishlist|favorit/i;
+const CONTROL =
+  /cart|checkout|sacola|carrinho|login|sign-?in|account|minha-conta|wishlist|favorit/i;
 /** Carry the page the visitor is on, so they differ between two pages and not between two destinations. */
 const RETURN_PARAM = /^(return_?url|redirect(_?ur[il])?)$/i;
 
@@ -123,7 +124,12 @@ export function readLinks(page: PageCapture, own: string[]): Read {
     const label = labelOf(el);
     const name = norm(label);
     // A shelf's cards are the catalog's: which products show, and at what address, is not a link gone wrong.
-    if (!name || label.length > 80 || PRICE.test(label) || (region === "content" && productPathShape(to))) {
+    if (
+      !name ||
+      label.length > 80 ||
+      PRICE.test(label) ||
+      (region === "content" && productPathShape(to))
+    ) {
       out.unnamed++;
       return;
     }
@@ -175,18 +181,31 @@ export function pairLinks(prod: Link[], cand: Link[]) {
 }
 
 /** Where a URL ends after its redirects; null = not known (no answer, or a recording that never asked). */
-async function follow(url: string): Promise<{ status: number; url: string } | null> {
+async function follow(
+  url: string,
+  // `force-cache`: a golden run answers from the recording, and one that never saw this request is not stale for it.
+  cache: RequestCache = "force-cache",
+): Promise<{ status: number; url: string } | null> {
   try {
     const res = await politeFetch(
       url,
-      // `force-cache`: a golden run answers from the recording, and one that never saw this request is not stale for it.
-      { method: "HEAD", redirect: "follow", cache: "force-cache" },
+      { method: "HEAD", redirect: "follow", cache },
       { timeoutMs: probeTimeoutMs(url, 8_000) },
     );
     return { status: res.status, url: res.url || url };
   } catch {
     return null;
   }
+}
+
+/**
+ * The same for production's address. A recording holds the pages it captured, not the redirects of the links in them,
+ * so one that never asked is completed by production itself: only for a link that already differs, and only for where
+ * it leads. A refusal (403, 429, 5xx) is not an answer.
+ */
+async function followProd(url: string) {
+  const at = (await follow(url)) ?? (await follow(url, "reload"));
+  return at && (at.status < 400 || at.status === 404 || at.status === 410) ? at : null;
 }
 
 const isHome = (p: PageCapture) => {
@@ -223,7 +242,8 @@ export async function linkDestination(ctx: CheckContext): Promise<CheckResult> {
         .flatMap((h) => [h, h.replace(/^www\./, ""), `www.${h.replace(/^www\./, "")}`]),
     ),
   ];
-  const judgedHere = (l: Link) => !ctx.scope || !l.to.startsWith("/") || inScope(pathOf(l.to), ctx.scope);
+  const judgedHere = (l: Link) =>
+    !ctx.scope || !l.to.startsWith("/") || inScope(pathOf(l.to), ctx.scope);
   const { pairs } = pairCaptures(ctx.prodPages, ctx.candPages);
   const seenChrome = new Set<string>();
   const homes: Array<{ key: string; prod: Read; cand: Read }> = [];
@@ -255,7 +275,7 @@ export async function linkDestination(ctx: CheckContext): Promise<CheckResult> {
         // The header of the phone and of the desktop are one menu.
         if (a.region !== "content" && seenChrome.has(id)) return null;
         seenChrome.add(id);
-        const [inProd, inCand] = await Promise.all([follow(a.url), follow(b.url)]);
+        const [inProd, inCand] = await Promise.all([followProd(a.url), follow(b.url)]);
         const endsAt = (f: { url: string } | null) => f && destination(f.url, own);
         // Production's address redirects to the candidate's, or the other way round: one place, two addresses.
         if (endsAt(inProd) === b.to || endsAt(inCand) === a.to) return null;
@@ -264,27 +284,36 @@ export async function linkDestination(ctx: CheckContext): Promise<CheckResult> {
           leftOut++; // already broken in production: another destination is no regression
           return null;
         }
-        // Production's answer is not in the recording: the candidate may carry the same redirect.
+        // Production did not say: the candidate may carry the same redirect.
         if (!inProd && a.to.startsWith("/")) {
-          const ported = await follow(new URL(new URL(a.url).pathname + new URL(a.url).search, cand.finalUrl || cand.url).toString());
+          const ported = await follow(
+            new URL(
+              new URL(a.url).pathname + new URL(a.url).search,
+              cand.finalUrl || cand.url,
+            ).toString(),
+          );
           if (ported && endsAt(ported) === b.to) return null;
         }
+        // Not known where production's own address ends, so not known that this is another place.
+        const unknown = !inProd && a.to.startsWith("/");
         const where = a.region === "nav" ? "Header" : a.region === "footer" ? "Footer" : "Content";
         return {
           id,
-          severity: a.region === "content" ? "medium" : "high",
+          severity: unknown ? "low" : a.region === "content" ? "medium" : "high",
+          ...(unknown ? { inconclusive: true } : {}),
           category: "functional",
           check: NAME,
           page: key,
           rootCause: id,
           summary: `${where} link "${a.label}" should go to ${a.to}, goes to ${b.to}`,
-          details: `Production: ${a.url}\nCandidate: ${b.url}${a.container ? `\nUnder: ${a.container}` : ""}${inProd ? "" : "\nProduction's answer for its address is not known here: if it redirects to the candidate's, this is not a defect."}`,
+          details: `Production: ${a.url}\nCandidate: ${b.url}${a.container ? `\nUnder: ${a.container}` : ""}${unknown ? "\nProduction did not answer for its address: if it redirects to the candidate's, this is not a defect." : ""}`,
           suggestedFix: `Point "${a.label}" at ${a.to}.`,
         };
       }),
     );
     const live = found.filter((i): i is Issue => i !== null);
-    const [content, chrome] = [live.filter((i) => i.severity === "medium"), live.filter((i) => i.severity !== "medium")];
+    const inContent = (i: Issue) => i.id.startsWith(`${NAME}:wrong:${key}:`);
+    const [content, chrome] = [live.filter(inContent), live.filter((i) => !inContent(i))];
     issues.push(...chrome, ...content.slice(0, MAX_LISTED));
     // A page whose every link differs has one cause (another URL scheme), so the rest cost one finding together.
     if (content.length > MAX_LISTED)
@@ -293,7 +322,10 @@ export async function linkDestination(ctx: CheckContext): Promise<CheckResult> {
         id: `${NAME}:overflow:${key}`,
         rootCause: `${NAME}:overflow:${key}`,
         summary: `${content.length - MAX_LISTED} more content link(s) lead somewhere else on ${key}`,
-        details: content.slice(MAX_LISTED).map((i) => i.summary).join("\n"),
+        details: content
+          .slice(MAX_LISTED)
+          .map((i) => i.summary)
+          .join("\n"),
       });
   }
 
@@ -322,8 +354,10 @@ export async function linkDestination(ctx: CheckContext): Promise<CheckResult> {
     // A whole list gone beside a closed menu: the candidate may only write it when the menu opens.
     const later = (l: Link) =>
       closed && !!l.list && inProd.filter((x) => x.list === l.list).every((x) => !has(x));
-    const answers = await Promise.all(gone.map(async (l) => ({ l, at: await follow(l.url) })));
-    const kept = answers.filter(({ at }) => at?.status !== 404 && at?.status !== 410).map(({ l }) => l);
+    const answers = await Promise.all(gone.map(async (l) => ({ l, at: await followProd(l.url) })));
+    const kept = answers
+      .filter(({ at }) => at?.status !== 404 && at?.status !== 410)
+      .map(({ l }) => l);
     leftOut += gone.length - kept.length;
     for (const [inconclusive, ls] of [
       [false, kept.filter((l) => !later(l))],
@@ -331,7 +365,10 @@ export async function linkDestination(ctx: CheckContext): Promise<CheckResult> {
     ] as const) {
       if (!ls.length) continue;
       const id = `${NAME}:${inconclusive ? "not-seen" : "gone"}:${region}`;
-      const names = ls.slice(0, 5).map((l) => `"${l.label}"`).join(", ");
+      const names = ls
+        .slice(0, 5)
+        .map((l) => `"${l.label}"`)
+        .join(", ");
       issues.push({
         id,
         severity: inconclusive ? "low" : "high",
@@ -350,7 +387,13 @@ export async function linkDestination(ctx: CheckContext): Promise<CheckResult> {
   const none = compared === 0 && live.length === 0;
   return {
     name: NAME,
-    status: live.some((i) => i.severity === "high") ? "fail" : issues.length ? "warn" : none ? "skipped" : "pass",
+    status: live.some((i) => i.severity === "high")
+      ? "fail"
+      : issues.length
+        ? "warn"
+        : none
+          ? "skipped"
+          : "pass",
     severity: "high",
     durationMs: Date.now() - start,
     summary: none
