@@ -1,11 +1,12 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type Question, answerQuestion, readQuestions } from "../questions.ts";
 import { appendChatMessage } from "../task/inbox.ts";
 import type { WakeResult } from "../task/wake.ts";
 import { asksNewMigration, classify, nameMatch, statusBlock } from "./chat-talk.ts";
 import { readEvents, runState } from "./data.ts";
+import { wordsLine } from "./question-words.ts";
 
 /**
  * The parity bot in deco.chat: one thread per migration where the bot posts parked questions,
@@ -311,8 +312,19 @@ const MAX_POSTS_PER_HOUR = 12;
 
 /** What one question looks like in a post. Pure. */
 function describe(q: Question, n: number | null): string {
-  const head = `${n === null ? "•" : `${n}.`} ${q.kind === "hard-stop" ? "[bloqueia] " : ""}${clip(q.question ?? q.id, 400)}${q.blocks ? ` (trava: ${clip(q.blocks, 120)})` : ""}`;
-  const opts = (q.options ?? []).map((o, i) => `${i + 1}) ${clip(o, 120)}`).join("  ");
+  // The hub's words: what stopped and why, what to do, and each option by what it does (its value beside it, which
+  // is what a typed answer matches). The sentence as written stays when it is the content to decide on.
+  const { line, known, words } = wordsLine(q);
+  const said = known
+    ? `${line}${words.body ? `\n   ${clip(q.question ?? "", 400)}` : ""}\n   ${words.todo}`
+    : clip(line, 400);
+  const head = `${n === null ? "•" : `${n}.`} ${q.kind === "hard-stop" ? "[bloqueia] " : ""}${said}${!known && q.blocks ? ` (trava: ${clip(q.blocks, 120)})` : ""}`;
+  const opts = words.answers
+    .map(
+      (a, i) =>
+        `${i + 1}) ${a.label === a.value ? clip(a.value, 120) : `${a.label} (${clip(a.value, 120)})`}`,
+    )
+    .join("  ");
   return opts ? `${head}\n   opções: ${opts}` : head;
 }
 

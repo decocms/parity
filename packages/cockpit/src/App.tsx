@@ -25,7 +25,7 @@ import { routeWords } from "./lib/home.ts";
 import { StepLine } from "./components/hub-step-line.tsx";
 import { AskCard } from "./components/hub-question.tsx";
 import { AskedCard } from "./components/hub-waiting.tsx";
-import { stepLeft, stepLine, stepRetry } from "./lib/step-line.ts";
+import { stepFailed, stepLeft, stepLine, stepRetry } from "./lib/step-line.ts";
 import { StatusChip, StatusDot, useDetailsDismiss } from "./components/hub-parts.tsx";
 import { S } from "./lib/strings.ts";
 import { pickRootMigration } from "./lib/migrations.ts";
@@ -263,9 +263,12 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
     const before = prevOpen.current;
     prevOpen.current = openQ;
     if (before !== null && openQ > before && notif === "granted") {
-      new Notification(S.attention.notifyTitle, { body: S.attention.bar(openQ), tag: "parity-questions" });
+      // The newest question's own words: "1 pergunta esperando você" said nothing of what it is.
+      const newest = questions.filter((q) => q.status === "open").at(-1)?.words;
+      const body = newest ? `${newest.title}${newest.why ? ` — ${newest.why}` : ""}` : S.attention.bar(openQ);
+      new Notification(S.attention.notifyTitle, { body, tag: "parity-questions" });
     }
-  }, [openQ, notif]);
+  }, [openQ, notif, questions]);
   // Every question card of the web app is the one with words (`hub-question.tsx`), found by id in this list.
   const askCard = useCallback(
     (id: string, done: () => void, big?: boolean) => {
@@ -379,7 +382,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
         </nav>
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">
           <AskedCard.Provider value={askCard}>
-          {screen === "overview" && <MigrationHome home={home} ctl={ctl} hub={hub} plan={plan} library={library} events={events} eventsRead={eventsRead} questions={questions} onRefresh={refresh} onOpen={openLink} lineOf={(s) => <StepLine text={stepLine(s, events, progress)} left={stepLeft(s, progress)} note={stepRetry(s, events)} />} measure={<><MeasureNow pages={pages} admin={readOnly() ? "" : ctl.admin} /><DriftNow admin={readOnly() ? "" : ctl.admin} /></>} open={hub ? (ms) => openOverview({ hub, home, plan, library, events, questions, usage, onRefresh: refresh, onOpen: openLink, onComponents: () => openLink("components"), onUsage: () => setScreen("usage") }, ms) : undefined} />}
+          {screen === "overview" && <MigrationHome home={home} ctl={ctl} hub={hub} plan={plan} library={library} events={events} eventsRead={eventsRead} questions={questions} onRefresh={refresh} onOpen={openLink} lineOf={(s) => <StepLine text={stepLine(s, events, progress)} left={stepLeft(s, progress)} note={stepRetry(s, events) ?? stepFailed(s, events, questions)} />} measure={<><MeasureNow pages={pages} admin={readOnly() ? "" : ctl.admin} /><DriftNow admin={readOnly() ? "" : ctl.admin} /></>} open={hub ? (ms) => openOverview({ hub, home, plan, library, events, questions, usage, onRefresh: refresh, onOpen: openLink, onComponents: () => openLink("components"), onUsage: () => setScreen("usage") }, ms) : undefined} />}
           {screen === "board" && (
             <BoardScreen
               hub={hub}

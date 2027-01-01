@@ -54,7 +54,7 @@ export function ThreeQuestions({ hub, home, questions, ms, onRefresh }: { hub: H
   const live = home.kind === "working" || home.kind === "setting-up";
   const budgetOut = v.blockers.some((x) => x.kind === "budget");
 
-  const block = blockAnswer(home, v, open);
+  const block = blockAnswer(home, v, open, ((w) => (w && w.code !== "agent" && w.code !== "unknown" ? w.title : undefined))(questions.find((q) => q.status === "open")?.words));
 
   const eta = v.eta;
   const etaHead = eta.kind === "range" || eta.kind === "done" ? eta.text : eta.kind === "loading" ? eta.qualifier : Q.noEta;

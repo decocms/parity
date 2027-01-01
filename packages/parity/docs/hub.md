@@ -1495,6 +1495,30 @@ for rounds with nobody aware. So the hub tells you in two places:
 parity hub --dir lookbook=~/migrations/lookbook/target/.parity --notify-url "$SLACK_WEBHOOK" --public-url https://hub.example.com
 ```
 
+### How a question reads (#908)
+
+The run writes each question in English, for the routers, the CLI and the agents that read it back; that sentence
+is the record and stays as it was written. The hub says it in Portuguese, the same words on the overview, the
+question list, the chat bot, the alert webhook and the browser notification:
+
+- **what stopped**, with the step by its screen name ("Gravação da loja atual parou"), and **why** in one sentence
+  ("Falhou 2 vezes seguidas. Da última vez, o processo do parity caiu sem dizer por quê.");
+- **what to do**, or "Não é nada do seu lado" when an answer is all it takes. A cause that is parity's own (out of
+  memory, a crash with no message, our own tool's timeout) is said as such, with "Uma atualização do parity
+  costuma resolver";
+- **each answer by what it does**: "Tentar de novo", "Parar a migração", "Refazer a partir da loja no ar", with
+  one line on what it causes. The value sent is still the option (`retry`, `stop`, `from-capture`). A fixed option
+  answers in one click; "Parar a migração" asks to confirm. Free text comes first where it is the real answer (the
+  new site's URL, the source's path, a new ceiling), and is one link away elsewhere;
+- **Detalhes técnicos**: the question as written, its id and what it blocks.
+
+Every writer of `questions.jsonl` names the question's shape (`code`, additive on the line) and, where it has them,
+`cause: {step, count, reason}`. `QUESTIONS` returns the words beside each question (`words`), so the MCP App and an
+agent in the chat get them too. A line written before `code` is read by what it blocks; a shape with no words is
+shown as written. `src/hub/question-words.ts` has one entry per shape, and `tests/hub/question-words.test.ts`
+counts them against the park sites in the source. A setup step that failed says on its line whether the run tries it
+again ("o processo do parity caiu; vai tentar de novo") or waits for an answer.
+
 ### The parity bot in deco.chat
 
 A deco.chat **channel bot** is the two-way version of the webhook: each migration gets one thread in

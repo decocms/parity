@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A question the run asks reads like a person wrote it.** The hub says what stopped (the step by its screen name),
+  why in one sentence, what to do or that it is nothing of yours, and each answer by what it does ("Tentar de novo",
+  "Parar a migração", which asks to confirm); one click answers a fixed option. A cause that is parity's own (out of
+  memory, a crash with no message) is said so, with an update of parity as what usually solves it. The English
+  question stays under "Detalhes técnicos". The same words on the overview, the chat bot, the alert webhook and the
+  browser notification; a failed setup step says whether it will be tried again. Each park line carries `code` and
+  `cause` (additive), and `QUESTIONS` returns `words`. See docs/hub.md.
 * **Configurações says which Claude account runs the organization's migrations.** Signed in, "Contas do Claude"
   opens with the credential in use now (and the next one if it is refused or expires), read the way the server
   picks it; for a subscription, its week and 5-hour session as Anthropic measured them, or "Ler agora", never an
