@@ -1,10 +1,20 @@
 import { readFileSync } from "node:fs";
+import { FLOW_DEPENDENT_CHECKS } from "../checks/index.ts";
+import { CHECK_GROUP, groupOfFinding } from "../checks/modules.ts";
 import { namesComponent } from "../diff/decision-match.ts";
 import { FAIL_SCORE_CAP, capTriggers, computeScore } from "../engine/verdict.ts";
 import { discoverRuns } from "../storage/fs.ts";
 import type { ExpectedDivergence, Issue, Run } from "../types/schema.ts";
 import { compared, hostOf, measuredThisProd, normPath } from "./coverage.ts";
-import type { PageReading, Together } from "./milestones.ts";
+import {
+  type GroupScores,
+  PAGE_GROUPS,
+  type PageGroup,
+  type PageReading,
+  type Together,
+  averageOf,
+  belowTarget,
+} from "./milestones.ts";
 import { type MigrationPlan, type PlanPage, loadPlan } from "./plan.ts";
 import { loadSiteIndex } from "./site-index.ts";
 
@@ -13,9 +23,10 @@ type RawRun = Record<string, any>;
 
 /**
  * The latest measured score of each path for milestone targets: the newest paired run against this
- * store's prod that compared the page on both sides on every viewport it measured. Same ruler as the
- * run's headline score — `computeScore` over the page's own findings, held at the cap by a live
- * critical on it — so a page's number and the run's can be read side by side.
+ * store's prod that compared the page on both sides on every viewport it measured. One score per group
+ * (`PAGE_GROUPS`), each by the run's own ruler: `computeScore` over the page's findings of that group, held at the
+ * cap by a live critical among them. Computed here, at read time, from each finding's check, so a report of any age
+ * has them. Findings of the `goLive` group are in no page's score.
  *
  * Differences from `scoreOfRecord` (`./score.ts`, which the cockpit bundle imports: this lives apart so it does not drag the whole check registry in with `engine/verdict.ts`), on purpose: a `--pages` run counts (the fix loop re-measures
  * one page at a time, and that IS the page's latest record), and the "declared closing run" does not
@@ -48,9 +59,13 @@ export function pageScoresOfRecord(
     for (const path of paths) {
       if (out.has(path) || seen.get(normPath(path))?.state !== "covered") continue;
       const waiting = [...new Set(waitingOn(r, path, plan, built).map((i) => i.waitsFor as string))];
+      const groups = scoresIn(r, path, plan, accept, built);
+      const left = leftOut(r);
       out.set(path, {
-        score: scoreIn(r, path, plan, accept, built),
+        score: averageOf(groups),
+        groups,
         runId: id,
+        ...(left.length ? { left } : {}),
         ...(waiting.length ? { waiting } : {}),
       });
     }
@@ -60,7 +75,7 @@ export function pageScoresOfRecord(
 
 /**
  * "All together" (the owner's rule: the pages reach the target TOGETHER): the newest eligible run
- * that compared EVERY path, and how many of them are at `target` in THAT run. Per-page records can
+ * that compared EVERY path, and how many of them are at target (`belowTarget`) in THAT run. Per-page records can
  * come from different rounds, and a fix to a shared component (header, footer, card) can regress a
  * page nobody re-measured: a page that read 97 three rounds ago still reads 97 there. Only one run
  * that saw them all judges them side by side. No such run: `runId: null`, nothing at target. The
@@ -78,7 +93,7 @@ export function togetherOfRecord(
   if (total === 0) return { runId: null, atTarget: 0, total };
   for (const { id, r, seen, plan } of eligibleRuns(dir, output, keep)) {
     if (!paths.every((p) => seen.get(normPath(p))?.state === "covered")) continue;
-    const atTarget = paths.filter((p) => (scoreIn(r, p, plan) ?? -1) >= target).length;
+    const atTarget = paths.filter((p) => !belowTarget({ groups: scoresIn(r, p, plan) }, target).length).length;
     return { runId: id, atTarget, total };
   }
   return { runId: null, atTarget: 0, total };
@@ -186,25 +201,77 @@ export const productsOn = (
     (p: RawRun) => typeof p?.page === "string" && normPath(p.page) === normPath(path),
   );
 
-/** One page's score in one run that compared it; `null` when that run has no usable verdict. */
-function scoreIn(
+const NOT_MEASURED: GroupScores = { visual: null, behaviour: null, seo: null };
+
+/** The ids the capture guards (`checks/lib/`) give a page they withheld from a check. */
+const WITHHELD = /:(not-captured|left-scope|variant-mismatch|cand-degraded):/;
+/** The page's HTML was not read: what every check of a group stands on, whatever a status code alone could say. */
+const UNREAD = /:snapshot-missing:/;
+
+/**
+ * Did this run judge `group` on this page? From its own record: a check of the group judged it when it filed a live
+ * finding on it, or ran (not skipped, not excluded, not thrown) with something compared and did not say it could not
+ * judge this page. One is enough.
+ *
+ * A check's counts are the run's, not the page's, so over several pages a check that ran counts for each page it did
+ * not file as withheld. The page loop measures one page a run, where the two are the same; and every group has a
+ * check that reads every page (a test holds that), so the choice decides nothing about a page on its own.
+ */
+function judged(r: RawRun, path: string, group: PageGroup): boolean {
+  const on = issuesOn(r, path).filter((i) => groupOfFinding(i) === group);
+  if (on.some((i) => UNREAD.test(i.id))) return false;
+  if (on.some((i) => !i.inconclusive)) return true;
+  return (Array.isArray(r.checks) ? r.checks : []).some((c: RawRun) => {
+    if (CHECK_GROUP[c?.name] !== group || c.status === "skipped" || c.compared === 0) return false;
+    if (c.excluded && !c.excluded.part) return false;
+    // It failed and found nothing: it threw (`capTriggers`).
+    if (c.status === "fail" && !c.issues?.length) return false;
+    // A check that counts says with an inconclusive finding that it could not judge that unit (`lib/counts.ts`).
+    return !on.some(
+      (i) => i.check === c.name && (typeof c.compared === "number" || WITHHELD.test(i.id)),
+    );
+  });
+}
+
+/** See `PageReading.left`. Only of a run that walked no flow: one that did says itself which it skipped, and why. */
+const leftOut = (r: RawRun): string[] =>
+  Array.isArray(r.flows) && !r.flows.length && Array.isArray(r.checks)
+    ? r.checks
+        .filter(
+          (c: RawRun) =>
+            FLOW_DEPENDENT_CHECKS.has(c?.name) &&
+            c.status === "skipped" &&
+            !c.excluded &&
+            CHECK_GROUP[c.name] !== "goLive",
+        )
+        .map((c: RawRun) => c.name as string)
+    : [];
+
+/** One page's scores in one run that compared it; all `null` when that run has no usable verdict. */
+function scoresIn(
   r: RawRun,
   path: string,
   plan: MigrationPlan | null,
   accept: ExpectedDivergence[] = [],
   built: Built = [],
-): number | null {
+): GroupScores {
   const v = r.verdict;
-  if (!v || v.status === "inconclusive" || typeof v.score !== "number") return null;
+  if (!v || v.status === "inconclusive" || typeof v.score !== "number") return NOT_MEASURED;
   // Two different products and nothing comparable left (#1067): every finding was the product's values, so a 100
   // here would be a pass nobody measured.
-  if (productsOn(r, path)?.comparable === false) return null;
+  if (productsOn(r, path)?.comparable === false) return NOT_MEASURED;
   const waiting = new Set(waitingOn(r, path, plan, built));
   const mine = issuesOn(r, path).filter(
     (i) =>
       !waiting.has(i) &&
       (i.severity === "critical" || !accept.some((rule) => namesComponent(rule, i))),
   );
-  const { score } = computeScore(mine, { pagesAnalyzed: Math.max(1, r.viewports?.length ?? 1) });
-  return capTriggers([], mine).length ? Math.min(score, FAIL_SCORE_CAP) : score;
+  const pagesAnalyzed = Math.max(1, r.viewports?.length ?? 1);
+  const of = (group: PageGroup): number | null => {
+    if (!judged(r, path, group)) return null;
+    const issues = mine.filter((i) => groupOfFinding(i) === group);
+    const { score } = computeScore(issues, { pagesAnalyzed });
+    return capTriggers([], issues).length ? Math.min(score, FAIL_SCORE_CAP) : score;
+  };
+  return Object.fromEntries(PAGE_GROUPS.map((g) => [g, of(g)])) as GroupScores;
 }

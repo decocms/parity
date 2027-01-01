@@ -31,6 +31,7 @@ import { type Question, answerQuestion, readQuestions } from "../../src/question
 import { isScenarioPass, writeScenarioPass } from "../helpers/scenario-pass.ts";
 import { INIT, failure, fakeSdk, git, rig, success } from "./dispatch.rig.ts";
 import { LOGIC, roomyInput } from "./page-loop.rig.ts";
+import { JUDGED } from "../helpers/page-groups.ts";
 
 vi.unmock("../../src/llm/providers/claude-agent-sdk.ts");
 
@@ -155,7 +156,7 @@ function report(pages: Page[], scoreOf: (p: Page) => number, flows: string[] = [
     ...{ timestamp: new Date().toISOString(), viewports: ["mobile"], issues },
     ...{ prodUrl: PROD, candUrl: CAND, flowCaptures: [side("prod"), side("cand"), ...went] },
     // Perf judged and clean: the closing run's perf leg has a reading to stand on.
-    checks: [{ name: "web-vitals-mobile", status: "pass" }],
+    checks: [...JUDGED, { name: "web-vitals-mobile", status: "pass" }],
     verdict: { status: low >= 95 ? "pass" : "warn", score: low },
   });
   return id;

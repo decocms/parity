@@ -178,7 +178,7 @@ describe("hub data", () => {
     const o = overviewWithWhere(dir, join(dir, "parity-output"), NOW);
     const facts = ("where" in o ? (o.where?.now ?? []) : []).map((p) => p.facts);
     expect(facts).toHaveLength(2);
-    expect(facts[0]).toContain(`nota ${own}, meta 95`);
+    expect(facts[0]).toContain(`nota ${own} · Visual 80 de 95 · Funcionamento não medido · SEO não medido`);
     expect(facts[1]).toContain("ainda sem nota");
   });
 

@@ -12,6 +12,7 @@
 import { loadMilestones } from "../commands/milestones.ts";
 import type { MigrationEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
+import { type PageReading, groupsSaid } from "../migrate/milestones.ts";
 import { pageScoresOfRecord } from "../migrate/page-score.ts";
 import { type MigrationPlan, type PlanPage, key, loadPlan } from "../migrate/plan.ts";
 import { type Question, readQuestions } from "../questions.ts";
@@ -60,7 +61,10 @@ export interface WhereInput {
   /** The event log's word, for a run the plugin conducts. */
   logged: string;
   /** By normalized path; no entry = never measured, `score: null` = measured with no verdict. */
-  measured: Record<string, { score?: number | null; target: number | null; waiting?: string[] }>;
+  measured: Record<
+    string,
+    Partial<Pick<PageReading, "score" | "groups" | "left" | "waiting">> & { target: number | null }
+  >;
 }
 
 const STEPS = ["Preparação", "Componentes e páginas", "Revisão final", "No ar"];
@@ -202,12 +206,13 @@ export function whereView(i: WhereInput): WhereView {
   const facts = (p: PlanPage) => {
     const m = i.measured[normPath(p.path)];
     const goal = m?.target == null ? "" : `, meta ${m.target}`;
+    // The average only shows progress: the groups beside it say what is missing, and no one target holds the average.
     const score =
       m?.score === undefined
-        ? "ainda sem nota"
+        ? `ainda sem nota${goal}`
         : m.score === null
-          ? "a última medição não deu nota"
-          : `nota ${m.score}`;
+          ? `a última medição não deu nota${goal}`
+          : `nota ${m.score}${m.groups ? ` · ${groupsSaid(m.groups, m.target)}` : goal}`;
     const cards = cardsOf(p);
     // Closed by a fix, left for later, or accepted as it is: three ends, and only the first one solves anything.
     const later = cards.filter((c) => !c.merged && c.status === "deferred").length;
@@ -230,7 +235,11 @@ export function whereView(i: WhereInput): WhereView {
     const waits = w.length
       ? ` · links à espera de ${w.slice(0, 3).join(", ")}${w.length > 3 ? ` e mais ${w.length - 3}` : ""}`
       : "";
-    return `${score}${goal} · ${found}${waits}`;
+    // The page loop walks no flow: a 100 in behaviour is without these, and must not read as if they had been tried.
+    const left = m?.left?.length
+      ? " · o que depende de navegar pela loja (compra, busca) é conferido na revisão final"
+      : "";
+    return `${score} · ${found}${waits}${left}`;
   };
   const says = (l: WhereInput["live"][number]) => {
     if (l.does === "qa")
@@ -331,7 +340,7 @@ function readRuns(dir: string, output: string, state: Record<string, any>, paths
     paths.map((p) => [
       normPath(p),
       {
-        score: read.get(p)?.score,
+        ...{ score: read.get(p)?.score, groups: read.get(p)?.groups, left: read.get(p)?.left },
         target: targetOf(milestones, state, p),
         waiting: read.get(p)?.waiting,
       },

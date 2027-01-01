@@ -27,7 +27,7 @@ export const J = {
   noBrowser: "sem navegador: não pega tarefas que abrem páginas",
   ownAccount: "usa a conta dele",
   hubAccount: "usa a conta do hub",
-  ownAccountHint: "O hub roda com assinatura do Claude, e não com chave de API? Acrescente --own-account ao segundo comando: a assinatura do hub não sai dele, e o outro computador usa o login do Claude que já tem. Sem isso ele só roda código, sem agentes.",
+  ownAccountHint: "Este computador não precisa de login do Claude: o hub escolhe a conta, com o limite e o horário dela, e a empresta junto com cada tarefa. Num hub sem login pelo Studio que roda com assinatura, acrescente --own-account ao segundo comando para ele usar o login que já tem; sem isso ele só roda código, sem agentes.",
   queued: (n: number) => (n === 1 ? "1 tarefa esperando um computador livre" : `${n} tarefas esperando um computador livre`),
   removeAfter: "Tirar depois desta tarefa",
   removeNow: "Tirar agora",

@@ -53,7 +53,10 @@ describe("onde a migração está", () => {
         { does: "measure", page: "/shoes", cards: [] },
       ],
       measured: {
-        "/": { score: 77, target: 95 },
+        "/": {
+          ...{ score: 92, groups: { visual: 85, behaviour: 100, seo: 92 }, target: 95 },
+          left: ["purchase-journey-flow"],
+        },
         "/blue-sneaker/p": { score: null, target: 95 },
         "/shoes": { target: 95 },
       },
@@ -62,7 +65,8 @@ describe("onde a migração está", () => {
       {
         name: "Página inicial",
         path: "/",
-        facts: "nota 77, meta 95 · 1 de 3 problemas resolvidos, 1 deixado para depois",
+        facts:
+          "nota 92 · Visual 85 de 95 · Funcionamento 100 · SEO 92 de 100 · 1 de 3 problemas resolvidos, 1 deixado para depois · o que depende de navegar pela loja (compra, busca) é conferido na revisão final",
         doing: "um agente corrige “O título da vitrine está menor”",
       },
       {

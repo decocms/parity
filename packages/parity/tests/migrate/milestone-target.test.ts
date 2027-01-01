@@ -6,6 +6,7 @@ import { loadMilestones, milestonesCommand } from "../../src/commands/milestones
 import { milestonesReport } from "../../src/hub/milestones.ts";
 import { parseIntake } from "../../src/intake/schema.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
+import { JUDGED } from "../helpers/page-groups.ts";
 
 const PROD = "https://prod.example.com";
 const PATHS = Array.from({ length: 15 }, (_, i) => `/blog/p${i + 1}`);
@@ -44,6 +45,7 @@ describe("milestone target: how far the pages are from it", () => {
       candUrl: "https://cand.example.com",
       viewports: ["desktop"],
       verdict: { status: "warn", score: 90 },
+      checks: JUDGED,
       pagePairs: pages.map((p) => ({
         viewport: "desktop",
         requested: { prod: p, cand: p },
@@ -195,7 +197,9 @@ describe("milestone target: how far the pages are from it", () => {
 
   it("a live critical holds the page at the cap even with nothing else wrong", () => {
     run("10", PATHS, [{ page: "/blog/p4::desktop", severity: "critical" }]);
-    expect(read().pages.find((p) => p.path === "/blog/p4")!.score).toBeLessThanOrEqual(79);
+    const page = read().pages.find((p) => p.path === "/blog/p4")!;
+    expect(page).toMatchObject({ atTarget: false });
+    expect(Number(page.said?.match(/Visual (\d+) de/)?.[1])).toBeLessThanOrEqual(79);
   });
 
   it("an entry the plan cannot resolve keeps the milestone open even when every resolved page is at target", () => {

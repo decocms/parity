@@ -19,6 +19,7 @@ import type { Run } from "../../src/hub/target-repo.ts";
 import { answerQuestion, parkQuestion, readQuestions } from "../../src/questions.ts";
 import { isScenarioPass, writeScenarioPass } from "../helpers/scenario-pass.ts";
 import { card, site as rig } from "./page-loop.rig.ts";
+import { JUDGED } from "../helpers/page-groups.ts";
 
 /** The rig's site with the inventory on record: these tests are about the run after it (its own are at the end). */
 const site = (...a: Parameters<typeof rig>) => {
@@ -97,7 +98,11 @@ function measure(id: string, page: string, score: number) {
   s.put(`runs/${id}/report.json`, {
     ...{ timestamp: new Date().toISOString(), viewports: ["mobile"], issues },
     ...{ prodUrl: "https://shop.example.com", candUrl: "https://cand.example.com" },
-    ...{ flowCaptures: [side("prod"), side("cand")], verdict: { status: "warn", score } },
+    ...{
+      flowCaptures: [side("prod"), side("cand")],
+      verdict: { status: "warn", score },
+      checks: JUDGED,
+    },
   });
 }
 

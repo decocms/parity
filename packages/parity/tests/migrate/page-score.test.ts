@@ -5,6 +5,7 @@ import { loadCoverage } from "../../src/migrate/coverage.ts";
 import { pageScoresOfRecord } from "../../src/migrate/page-score.ts";
 import { scoreOfRecord } from "../../src/migrate/score.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
+import { JUDGED } from "../helpers/page-groups.ts";
 
 const PROD = "https://www.example.com";
 /** The host the migration's own recording was made against: not the plan's. */
@@ -24,6 +25,7 @@ describe("page scores from runs measured with --golden", () => {
       candUrl: "https://cand.example.com",
       viewports: ["desktop"],
       verdict: { status: "warn", score: 88 },
+      checks: JUDGED,
       pagePairs: [
         { viewport: "desktop", requested: { prod: "/" }, measured: { prod: "/", cand: "/" } },
       ],
@@ -59,7 +61,7 @@ describe("page scores from runs measured with --golden", () => {
   it("counts a run against the recording this migration installed, whose prod host is the recording's", () => {
     // What `parity run --golden` writes: the recording's prod, and where it read it.
     run("10", { prodUrl: RECORDED, golden: { dir: join(dir, "golden"), recordedAt: "x" } });
-    expect(score()).toEqual({ score: expect.any(Number), runId: "10" });
+    expect(score()).toMatchObject({ score: expect.any(Number), runId: "10" });
     expect(all()).toEqual({ page: "10", coverage: ["covered"], site: "10" });
   });
 
@@ -102,6 +104,80 @@ describe("page scores from runs measured with --golden", () => {
     expect(read([])).toBe(without);
     run("12", { prodUrl: PROD, issues: [issue("critical", "footer#main is gone")] });
     expect(read()).toBe(read([]));
+  });
+
+  describe("one score per group", () => {
+    beforeEach(() => json(join(dir, "migration.json"), {}));
+    const finding = (check: string, over: Record<string, unknown> = {}) => ({
+      ...{ id: `${check}:/:x`, severity: "medium", category: "functional", check },
+      ...{ page: "/::desktop", summary: "x", ...over },
+    });
+    const ran = (name: string, over: Record<string, unknown> = {}) => ({
+      ...{ name, status: "pass", issues: [], ...over },
+    });
+    const read = (issues: unknown[], checks: unknown[] = JUDGED, over = {}) => {
+      run("10", { prodUrl: PROD, issues, checks, ...over });
+      return score();
+    };
+
+    it("a finding costs its own group only; the average is rounded down", () => {
+      const r = read([finding("meta-seo-parity", { severity: "low", category: "seo" })]);
+      expect(r?.groups).toMatchObject({ visual: 100, behaviour: 100 });
+      expect(r?.groups.seo).toBeLessThan(100);
+      expect(r?.score).toBeLessThan(100);
+    });
+
+    it("go-live findings cost no group; a live critical caps its own group only", () => {
+      const live = finding("web-vitals-mobile", { severity: "critical", category: "performance" });
+      expect(read([live])?.groups).toEqual({ visual: 100, behaviour: 100, seo: 100 });
+      const g = read([finding("console-errors-baseline", { severity: "critical" })])?.groups;
+      expect(g).toMatchObject({ visual: 100, seo: 100 });
+      expect(g?.behaviour).toBeLessThanOrEqual(79);
+    });
+
+    it("an inconclusive finding costs nothing, and a group with no other word is not measured", () => {
+      const held = finding("meta-seo-parity", {
+        id: "meta:variant-mismatch:/",
+        inconclusive: true,
+      });
+      expect(read([held])?.groups).toEqual({ visual: 100, behaviour: 100, seo: null });
+      // Another check of the group judged the page.
+      const more = [...JUDGED, ran("http-status-parity")];
+      expect(read([held], more)?.groups.seo).toBe(100);
+      // A check that files an undecided DIFFERENCE judged the page all the same.
+      const undecided = finding("html-structural-diff", { inconclusive: true });
+      expect(read([undecided])?.groups.visual).toBe(100);
+    });
+
+    it.each([
+      ["no check of it in the report", []],
+      ["its checks skipped", [ran("meta-seo-parity", { status: "skipped" })]],
+      ["its checks turned off", [ran("meta-seo-parity", { excluded: { by: "profile" } })]],
+      ["nothing compared", [ran("meta-seo-parity", { compared: 0 })]],
+      ["its check threw", [ran("meta-seo-parity", { status: "fail" })]],
+    ])("a group nothing judged is null, never 100: %s", (_, seo) => {
+      const r = read([], [...JUDGED.slice(0, 2), ...seo]);
+      expect(r?.groups).toEqual({ visual: 100, behaviour: 100, seo: null });
+      expect(r?.score).toBe(66);
+    });
+
+    it("an old report has its groups at read time, from each finding's check or category", () => {
+      const old = [
+        finding("visual-regression-keyframes", { category: "visual", severity: "high" }),
+        finding("a-check-since-renamed", { category: "seo" }),
+      ];
+      const g = read(old, JUDGED)?.groups;
+      expect(g?.behaviour).toBe(100);
+      expect(g?.visual).toBeLessThan(100);
+      expect(g?.seo).toBeLessThan(100);
+    });
+
+    it("says what no flow judged only when the run walked none", () => {
+      const checks = [...JUDGED, ran("purchase-journey-flow", { status: "skipped" })];
+      expect(read([], checks, { flows: [] })?.left).toEqual(["purchase-journey-flow"]);
+      expect(read([], checks, { flows: ["plp"] })).not.toHaveProperty("left");
+      expect(read([], checks)).not.toHaveProperty("left");
+    });
   });
 
   it("with no golden recorded, a run on another host is skipped as before", () => {

@@ -29,6 +29,7 @@ import { DEFAULT_WINDOW_MS } from "../agent-runtime/token-pool.mjs";
 import { type CapacityInputs, capacityExitCode, decideCapacity } from "../commands/capacity.ts";
 import { emitEvent } from "../events.ts";
 import { CLAIM_RENEW_MS, CLAIM_TTL_MS } from "../migrate/plan.ts";
+import type { OrgCredential } from "../server/hub-accounts.ts";
 import { TASK, openSpan, spanLine } from "../timeline/spans.ts";
 import { COMMITS_CAP, GIVEN_CAP } from "./container-brief.ts";
 import {
@@ -77,6 +78,8 @@ export interface JoinCaps {
    * the login: it stays on the worker. Kept only where `join` says it may be.
    */
   ownAccount?: boolean;
+  /** It knows how to run an agent on a login the hub lends with the task. One of an older version would not. */
+  takesLent?: boolean;
   /** What it measured, sent again with every poll: the hub judges it, by that machine's mode. Absent = unknown. */
   room?: CapacityInputs;
 }
@@ -145,6 +148,9 @@ interface Joined {
   wake: Set<() => void>;
 }
 
+/** An account of the hub's in use by a task elsewhere. */
+type Lent = Extract<OrgCredential, { label: string }>;
+
 /** What the screen and the events call a worker: never its host name, which it did not give. */
 const labelOf = (w: Pick<Joined, "id">) => `joined-${w.id}`;
 
@@ -152,8 +158,11 @@ interface Offer {
   lease: string;
   dir: string;
   task: WorkerTask;
-  /** `ownAccount`: the hub's credential cannot go through the relay, so only a worker with its own account fits. */
-  needs: { browser: boolean; role: string; ownAccount?: boolean };
+  /**
+   * For an agent whose credential cannot go through the relay (a subscription login). `lent`: the hub sends the login
+   * with the task, to a worker that may have it. `ownAccount`: only a worker with its own account fits.
+   */
+  needs: { browser: boolean; role: string; ownAccount?: boolean; lent?: boolean };
   /** The line and the bytes after it; emptied once handed over. */
   payload: Buffer[];
   holder?: Joined;
@@ -338,6 +347,7 @@ export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
   };
   const fits = (w: Joined, needs: Offer["needs"]) =>
     !w.leaving &&
+    (!needs.lent || !!w.caps.takesLent) &&
     (!needs.ownAccount || (!!w.caps.ownAccount && !((w.restUntil ?? 0) > now()))) &&
     (!needs.browser || w.caps.browser) &&
     (!w.caps.roles.length || w.caps.roles.includes(needs.role));
@@ -414,10 +424,12 @@ export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
       joinedAt: iso(w.joinedAt),
       seenAt: iso(w.seenAt),
       leaving: w.leaving,
-      account: w.caps.ownAccount ? ("own" as const) : ("hub" as const),
+      account: w.caps.ownAccount && !w.caps.takesLent ? ("own" as const) : ("hub" as const),
       ...((w.restUntil ?? 0) > now() ? { limitedUntil: iso(w.restUntil as number) } : {}),
       tasks: [...w.held.values()].map((off) => heldView(off.task, off.takenAt ?? now())),
-      ...(unlendable.has(w.dir) && !w.caps.ownAccount ? { commandsOnly: true as const } : {}),
+      ...(unlendable.has(w.dir) && !w.caps.ownAccount && !w.caps.takesLent
+        ? { commandsOnly: true as const }
+        : {}),
     };
   };
 
@@ -487,6 +499,8 @@ export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
       if (scope && !roles.length)
         throw new Error("this machine's credential takes none of the roles the worker offers");
       // Here and not only on the worker: the worker is somebody else's process, and it is the hub that routes.
+      // The hub's own subscription goes to a registered machine of the one organization it may work for, and no other.
+      const lent = caps.takesLent === true && !!machine.org && machine.subscription === true;
       const own =
         caps.ownAccount === true &&
         (machine.org === null || (!!machine.org && machine.subscription === true));
@@ -498,6 +512,7 @@ export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
           ...caps,
           roles,
           ownAccount: own,
+          takesLent: lent,
         },
         joinedAt: now(),
         seenAt: now(),
@@ -912,8 +927,20 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
     release: () => void,
   ) {
     let payload: TaskPayload;
+    /** The hub's account it runs on there, chosen as for an agent here: by its share, its hours and its limit. */
+    let lent: Lent | undefined;
     try {
-      payload = await taskInput(o, t, true, needs.ownAccount);
+      payload = await taskInput(o, t, true, needs.ownAccount || needs.lent);
+      if (needs.lent && !("argv" in t.job)) {
+        const c = o.credential?.({ role: t.job.agent, model: loadAgent(t.job.agent).model });
+        if (!c || "error" in c) throw new Error(c?.error ?? "no account to lend");
+        lent = c;
+        payload.input.ownAccount = undefined;
+        // `undefined` = not to be set there, and a worker's environment has none of them: only what has a value goes.
+        payload.input.lent = Object.fromEntries(
+          Object.entries(c.env).filter((e): e is [string, string] => !!e[1]),
+        );
+      }
     } catch (e) {
       emitEvent(dir, "worker-kept-here", { id: t.id, reason: (e as Error).message.slice(0, 300) });
       return "kept" as const;
@@ -1004,6 +1031,8 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
           // Its own account is out, not the hub's: that worker rests, and `run` hands the task to another.
           if (needs.ownAccount && result.status === "limited" && result.limit === "usage")
             board.rest(w.id, result.resetAt);
+          // The hub's: it rests for every machine, and `run` starts the task again on the next one.
+          if (lent && result.limit === "usage") lent.limited?.(result.resetAt);
           // The commits first: a fix that did not reach the remote is not done, whatever its own line says.
           if (typeof out?.commits === "string" && t.write && t.branch) {
             const why = await landCommits(o, t.branch, id, out.commits);
@@ -1114,27 +1143,34 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
       release();
     }
   };
-  const lendable = () => {
-    const yes = !("error" in modelKey(o.credential));
-    board.lendable(dir, yes);
-    return yes;
+  /** How an agent's model credential reaches a joined computer: the relay, else lent, else that computer's own. */
+  const way = (base: Offer["needs"]): Offer["needs"] => {
+    const relayed = !("error" in modelKey(o.credential));
+    board.lendable(dir, relayed);
+    if (relayed) return base;
+    const c = o.credential?.();
+    const needs = { ...base, lent: true };
+    return c && "env" in c && c.env.CLAUDE_CODE_OAUTH_TOKEN && board.canServe(dir, needs)
+      ? needs
+      : { ...base, ownAccount: true };
   };
 
   return {
     elsewhere(agent) {
       const load = board.load(dir);
       if (!load) return null;
-      const needs = { ...needsOfAgent(agent), ...(lendable() ? {} : { ownAccount: true }) };
+      const needs = way(needsOfAgent(agent));
       return { ...load, free: board.free(dir, needs).total };
     },
     async run(t, lease) {
       if (!board.load(dir)) return here(t, lease);
       const agent = !("argv" in t.job);
-      // The relay first: the hub's credential is the one the migration runs on, under its money and its models. A
-      // worker's own account serves only an agent the relay cannot carry (the hub on a subscription login).
-      const needs = { ...needsOf(t), ...(!agent || lendable() ? {} : { ownAccount: true }) };
+      // The relay first: the hub's credential is the one the migration runs on, under its money and its models. Then
+      // the hub's subscription, lent. A worker's own account serves only an agent neither can carry.
       let stays = opensHubPage(t);
       for (let tries = 0; ; ) {
+        // Asked at each turn: the account of the last try may rest by now.
+        const needs = agent ? way(needsOf(t)) : needsOf(t);
         if (!stays && tries < MAX_WORKERS_PER_DIR && board.canServe(dir, needs)) {
           const there = board.free(dir, needs).best;
           // With room nowhere a task waits for a joined one, until the hub's own has some (`recall`); one
@@ -1143,12 +1179,13 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
             tries++;
             const r = await remote(t, lease, needs);
             if (r === "kept") stays = true;
+            // An account of the hub's at its limit rests there (`accept`), and the next turn takes another.
             // A worker's own account out is that worker's limit, not the run's: the loops pause a whole run on `limited`,
             // so it never reaches them from here. The worker rests (`accept`), and the task goes to another computer.
             else if (
               r !== "fallback" &&
               !(
-                needs.ownAccount &&
+                (needs.ownAccount || needs.lent) &&
                 r.status === "limited" &&
                 r.limit === "usage" &&
                 !lease.signal.aborted

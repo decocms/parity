@@ -31,6 +31,8 @@ export interface PlanCard {
   hidden?: boolean;
   score?: number | null;
   target?: number | null;
+  /** The groups of `score` in words, from the server. */
+  said?: string;
 }
 export interface PlanBoardData {
   plan: "ok" | "none" | "empty";
@@ -180,7 +182,7 @@ export function cardLines(c: PlanCard, byId: Map<string, PlanCard>): string[] {
   }
   if (c.kind === "fix" && c.lane === "todo") out.push("quantas rodadas, só se sabe depois de medir e do QA");
   if (c.step === "gate" && c.lane !== "done" && c.target != null)
-    out.push(c.score != null ? `nota ${c.score}, meta ${c.target}` : `meta ${c.target}`);
+    out.push(c.score != null ? c.said ? `nota ${c.score} · ${c.said}` : `nota ${c.score}, meta ${c.target}` : `meta ${c.target}`);
   const who = personaName(c.agent);
   if (who) out.push(c.working ? `fazendo agora: ${who}` : c.lane === "todo" ? `vai fazer: ${who}` : `feito por: ${who}`);
   return out;

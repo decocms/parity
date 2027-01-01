@@ -14,6 +14,7 @@ import {
 } from "../../src/hub/run-router.ts";
 import type { MigrationPlan } from "../../src/migrate/plan.ts";
 import type { Question } from "../../src/questions.ts";
+import { scored } from "../helpers/page-groups.ts";
 
 const T0 = Date.parse("2026-02-01T10:00:00Z");
 const min = (n: number) => T0 + n * 60_000;
@@ -32,7 +33,7 @@ const plan = (pages = ["/", "/b"]): MigrationPlan =>
 /** Each page measured once at minute 0, at 100, against a target of 95. */
 const measuredAt100 = (pages = ["/", "/b"]): RunState["measured"] =>
   Object.fromEntries(
-    pages.map((p) => [p, { target: 95, reading: { score: 100, runId: "r-0", atMs: min(0) } }]),
+    pages.map((p) => [p, { target: 95, reading: { ...scored(100), runId: "r-0", atMs: min(0) } }]),
   );
 /** The plan with `done` pages the run loop closed, on the minute-0 measurement. */
 const closedPlan = (done: string[], pages = ["/", "/b"]): MigrationPlan => {
@@ -1569,29 +1570,48 @@ describe("a page at its target", () => {
   it("is not written done on a loop's word alone: a measurement on record has to show it", () => {
     const loops = [loop("l1", "/", 10, "stop", "target")];
     expect(next({ loops, measured: {} })).toBe("park run: page /");
-    const low = { "/": { target: 95, reading: { score: 80, runId: "r-0", atMs: min(0) } } };
+    const low = { "/": { target: 95, reading: { ...scored(80), runId: "r-0", atMs: min(0) } } };
     expect(next({ loops, measured: low })).toBe("park run: page /");
   });
 
   it("is reopened when a later run measures it below target, and its loop runs again", () => {
-    const fell = { target: 95, reading: { score: 82, runId: "r-9", atMs: min(100) } };
+    const fell = { target: 95, reading: { ...scored(82), runId: "r-9", atMs: min(100) } };
     const loops = [loop("l1", "/", 10, "stop", "target")];
     const d = runRoute(
       base({ plan: closedPlan(["/"]), loops, measured: { ...measuredAt100(), "/": fell } }),
     );
     expect(d).toMatchObject({
       ...{ do: "step", step: "reopen", page: "/", to: "code" },
-      reading: { run: "r-9", score: 82, target: 95 },
+      reading: {
+        ...{ run: "r-9", score: 94, target: 95 },
+        below: [{ group: "visual", score: 82, target: 95 }],
+      },
     });
-    expect(d.reason).toMatch(/closed at 100 in r-0.*r-9.*82, below its target 95/);
+    expect(d.reason).toMatch(/closed at 100 in r-0.*r-9.*below its target: visual 82 of 95/);
     // Reopened, its last loop's "target" is older than the measurement: the page is worked again.
     expect(next({ loops, measured: { ...measuredAt100(), "/": fell } })).toBe("page / #2");
   });
 
+  it("a page whose average is at target and a group is not is never written done; a hole reopens nothing", () => {
+    const loops = [loop("l1", "/", 10, "stop", "target")];
+    const at = (r: ReturnType<typeof scored>, m: number) => ({
+      ...measuredAt100(),
+      "/": { target: 95, reading: { ...r, runId: "r-9", atMs: min(m) } },
+    });
+    const d = runRoute(base({ loops, measured: at(scored(100, 100, 92), 5) }));
+    expect(d.do).toBe("park");
+    expect(JSON.stringify(d)).toContain("seo 92 of 100");
+    const done = { plan: closedPlan(["/"]), loops };
+    expect(next({ ...done, measured: at(scored(100, 100, null), 100) })).toBe("page /b #1");
+    expect(runRoute(base({ ...done, measured: at(scored(100, 100, 92), 100) }))).toMatchObject({
+      step: "reopen",
+    });
+  });
+
   it("stays done on a measurement from before it closed, or at target", () => {
     const loops = [loop("l1", "/", 10, "stop", "target")];
-    const old = { target: 95, reading: { score: 82, runId: "r-0", atMs: min(0) } };
-    const ok = { target: 95, reading: { score: 96, runId: "r-9", atMs: min(100) } };
+    const old = { target: 95, reading: { ...scored(82), runId: "r-0", atMs: min(0) } };
+    const ok = { target: 95, reading: { ...scored(96), runId: "r-9", atMs: min(100) } };
     for (const m of [old, ok])
       expect(
         next({ plan: closedPlan(["/"]), loops, measured: { ...measuredAt100(), "/": m } }),
@@ -1601,7 +1621,7 @@ describe("a page at its target", () => {
   it("a person's done is not reopened, and its number is said, not counted at target", () => {
     const p = plan();
     (p.pages[0] as (typeof p.pages)[number]).status = "done";
-    const low = { target: 95, reading: { score: 82, runId: "r-9", atMs: min(100) } };
+    const low = { target: 95, reading: { ...scored(82), runId: "r-9", atMs: min(100) } };
     const d = runRoute(
       base({
         plan: p,

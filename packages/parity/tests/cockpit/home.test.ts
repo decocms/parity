@@ -378,6 +378,13 @@ describe("the first screen: one state, one sentence, one action", () => {
     expect(refusalWords(why)).toBe("O contrato é supervisionado: o hub só conduz uma migração autônoma.");
   });
 
+  it("paused with questions open can be resumed without answering them; waiting for them cannot", () => {
+    const q = [{ id: "q1", status: "open", question: "Retry?" }];
+    const at = (state: "paused" | "waiting") =>
+      homeState(input({ hub: hub({ phase: "fix" }), run: run(state), questions: q as never }));
+    expect(at("paused")).toMatchObject({ kind: "waiting", action: { do: "resume", label: "Retomar" } });
+    expect(at("waiting")).toMatchObject({ kind: "waiting", action: null });
+  });
   it("stopped: why, since when, and the button that solves it", () => {
     const paused = homeState(
       input({
@@ -622,6 +629,19 @@ describe("the table of pages", () => {
       next: "migrar 2 seções",
       notCovered: [],
     });
+  });
+  it("ready is the server's word, group by group: a visual 96 is, a higher average short of a group is not", () => {
+    const row = (...scores: Array<{ value: number; said: string; atTarget: boolean }>) =>
+      pageRows({
+        inventory: { kinds: {} },
+        progress: progress(
+          scores.map((s, i) => t(`p${i}`, "pdp", { pending: 0, score: { ...s, page: "/p", runId: "r" } })),
+        ),
+      })?.[0];
+    const ok = { value: 98, said: "Visual 96", atTarget: true };
+    const short = { value: 99, said: "SEO 98 de 100", atTarget: false };
+    expect(row(ok)).toMatchObject({ score: 98, said: "Visual 96", next: "pronta" });
+    expect(row(ok, short)).toMatchObject({ score: 99, said: "SEO 98 de 100", next: "corrigir as diferenças" });
   });
   it("a score that leaves a section out says which, once per kind, with its app (#1067)", () => {
     const off = [

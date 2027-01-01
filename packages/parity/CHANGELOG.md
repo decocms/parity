@@ -9,10 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **Every Claude account shows its own limits.** Only the one in use did. Each subscription of the organization now shows its
+  week and its 5-hour session as Anthropic measures them, with when each resets, read when the screen opens.
+* **The hub lends its Claude account to the computers that work for it, again.** As the plugin's hub did: a joined computer
+  needs no Claude login. Each agent task carries the account the hub chose for it, and a limit met there takes that
+  account out for every machine. Only for the operator's own organization and the machines registered for it.
 * **An organization's Claude accounts take turns, each within its own rules.** What the plugin's hub had for its pool works
   for the accounts that run migrations: a share of the 5-hour session and of the week, the hours it may work, pause, and
   the agents and models it is kept for. The share is judged by Anthropic's own reading of the account. At a usage limit
   the work goes on with the next account after a minute instead of waiting for the reset.
+* **A page's score is three: visual, behaviour and SEO, each with its own target.** One average held a broken link to the
+  same 95 as a font, and did not say where to act. `parity.target` is now the visual target; behaviour and SEO need 100. A
+  page is ready when every group reaches its own, in the page loop, milestones, the closing verification and readiness, all
+  by one function; a group nothing judged is "não medido" and never ready. Analytics, third parties, web vitals, cache and
+  network volume are in no page's score. The screens show the average with the three beside it, and the triager is told each
+  finding's group. Old reports and states are read as they are. Pages closed by the old average can come back to work.
 * **`parity preview up` waits for its place by itself.** With the machine full it waits up to `--wait` seconds (60 by
   default), says so on one line and, with no place at the end, exits 2 with what to do. Agents wrote that loop by hand in
   some 150 commands of one run. `--no-wait` answers at once.
@@ -34,9 +45,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A paused run with questions open can be resumed.** The overview only offered the answers, though the questions were of
+  some pages and the rest could go on.
 * **The hub signs in with a Claude account for the organization's migrations again.** The list that runs the migrations
   only took a pasted token; signing in and taking this computer's login had stayed with the machine's accounts, which run
   none. Both are in "Adicionar credencial" for the operator's own organization. Other organizations still use API keys.
+* **`heatmap --selector --golden` no longer charges a component for what floated over it.** A cookie notice or a buy bar
+  fixed to the screen is in production's recorded frame, drawn over the component, and no fix could reproduce it: a card
+  came back twice and stopped for a person. Those areas are left out, named in the reason, and the candidate is photographed
+  without its own. A difference beside them still fails; a clean rest is `inconclusive` when much was hidden.
+* **Five findings that were the check's own, not the page's, cost nothing now.** They held good pages under 100. More links or
+  buttons than production is recorded, and only what is missing counts; on a local candidate, widgets that scripts add to
+  `<body>` after load (accessibility bar, cookie notice) are set apart and named; a banner count of 0 on a page too long to
+  read to the end is not a count; a sort option we guessed that changes nothing is not judged without production; a console
+  error production logs too, or a message of the browser itself, is reported only.
 * **`parity heatmap` says its verdict and what differs first**, and the verdict again last: the text was cut with `head`
   or `tail`, and the verdict was only at the end. Nothing left the output; `--json` is the same.
 * **`parity tools` no longer counts an answer as a failure.** `probe`, `heatmap` and the other comparisons exit 1 when they
