@@ -1,0 +1,183 @@
+import { type Browser, chromium } from "playwright";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  type RawTrigger,
+  classifyOpener,
+  openOne,
+  rankTriggers,
+  scanRawTriggers,
+} from "../../src/engine/open-states.ts";
+import { serveStore } from "../helpers/open-states-page.ts";
+
+const raw = (over: Partial<RawTrigger>): RawTrigger => ({
+  path: "html > body > button",
+  selector: "button",
+  tag: "button",
+  label: "",
+  hint: "",
+  href: null,
+  submits: false,
+  hasPopup: null,
+  expanded: null,
+  controls: null,
+  togglesCheckbox: false,
+  summary: false,
+  hoverPanel: false,
+  inHeader: true,
+  ...over,
+});
+
+describe("classifyOpener", () => {
+  it("opens what declares it opens, by the words of what it opens", () => {
+    expect(
+      classifyOpener(raw({ label: "Abrir menu", hint: "abrir menu", expanded: "false" })),
+    ).toEqual({
+      opener: true,
+      kind: "menu",
+      action: "click",
+    });
+    expect(classifyOpener(raw({ hint: "sacola vtex-minicart-open" }))).toMatchObject({
+      kind: "minicart",
+    });
+    expect(classifyOpener(raw({ hint: "guia de tamanhos" }))).toMatchObject({ kind: "size-guide" });
+    expect(classifyOpener(raw({ hint: "", hasPopup: "dialog" }))).toMatchObject({ kind: "modal" });
+    expect(classifyOpener(raw({ tag: "label", togglesCheckbox: true, hint: "" }))).toMatchObject({
+      kind: "disclosure",
+    });
+  });
+
+  it("hovers a mega menu's item even when it is a link, and never clicks it", () => {
+    expect(classifyOpener(raw({ tag: "li", hoverPanel: true, href: null }))).toEqual({
+      opener: true,
+      kind: "megamenu",
+      action: "hover",
+    });
+  });
+
+  it("never exercises a buy, a submit, a login or a link that leaves, even with an opener's word", () => {
+    // "carrinho" is the minicart's word too: the refusal comes first.
+    expect(classifyOpener(raw({ hint: "adicionar ao carrinho" }))).toEqual({
+      opener: false,
+      why: "buys",
+    });
+    expect(classifyOpener(raw({ hint: "buscar", submits: true }))).toEqual({
+      opener: false,
+      why: "submits",
+    });
+    expect(classifyOpener(raw({ tag: "a", hint: "entrar /login", href: "/login" }))).toEqual({
+      opener: false,
+      why: "logs-in",
+    });
+    expect(classifyOpener(raw({ tag: "a", hint: "menu do blog", href: "/blog" }))).toEqual({
+      opener: false,
+      why: "navigates",
+    });
+    // A `#` link is a script's handle: it may open.
+    expect(classifyOpener(raw({ tag: "a", hint: "menu", href: "#" }))).toMatchObject({
+      opener: true,
+    });
+  });
+});
+
+describe("rankTriggers", () => {
+  it("puts the menu first, bounds disclosures, and says it cut the rest", () => {
+    const many = Array.from({ length: 6 }, (_, i) =>
+      raw({ path: `p${i}`, label: `faq ${i}`, expanded: "false" }),
+    );
+    const out = rankTriggers([...many, raw({ label: "Menu", hint: "menu", path: "m" })], 2);
+    expect(out.openers).toHaveLength(2);
+    expect(out.openers[0]?.kind).toBe("menu");
+    expect(out.truncated).toBe(true);
+  });
+});
+
+describe("scanRawTriggers on a store page", () => {
+  let browser: Browser;
+  let store: Awaited<ReturnType<typeof serveStore>>;
+  beforeAll(async () => {
+    browser = await chromium.launch();
+    store = await serveStore();
+  });
+  afterAll(async () => {
+    await browser?.close();
+    await store?.close();
+  });
+
+  it("finds the drawer, the mega menu and the minicart, and refuses the rest", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.goto(store.origin);
+    const scan = rankTriggers(await scanRawTriggers(page), 12);
+    const kinds = scan.openers.map((o) => `${o.kind}:${o.action}:${o.raw.label}`);
+    expect(scan.openers.length).toBeGreaterThanOrEqual(3);
+    expect(kinds).toContain("menu:click:Abrir menu");
+    expect(kinds).toContain("megamenu:hover:Novidades");
+    expect(kinds).toContain("minicart:click:Sacola");
+    const refused = scan.refused.map((r) => `${r.why}:${r.raw.label}`);
+    expect(refused).toContain("buys:Adicionar ao carrinho");
+    expect(refused).toContain("submits:Buscar");
+    // Neither ever offered as an opening.
+    expect(kinds.join()).not.toMatch(/Adicionar|Buscar|Entrar|Ofertas/);
+    await page.close();
+  });
+});
+
+describe("openOne", () => {
+  let browser: Browser;
+  let store: Awaited<ReturnType<typeof serveStore>>;
+  beforeAll(async () => {
+    browser = await chromium.launch();
+    store = await serveStore();
+  });
+  afterAll(async () => {
+    await browser?.close();
+    await store?.close();
+  });
+
+  const open = async (selector: string, action: "click" | "hover", width = 1440) => {
+    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    const reload = async () => {
+      await page.goto(store.origin);
+    };
+    await reload();
+    const out = await openOne(page, store.origin, { selector, action }, { reload });
+    await page.close();
+    return out;
+  };
+
+  it("opens a portal drawer that was an empty shell, with its second level, and says how it closes", async () => {
+    const r = await open("#hamburger", "click", 390);
+    expect(r.status).toBe("open");
+    if (r.status !== "open") return;
+    expect(r.links.filter((l) => l.level === 1).map((l) => l.href)).toEqual([
+      "/roupas",
+      "/calcados",
+      "/acessorios",
+    ]);
+    expect(r.levels).toHaveLength(1);
+    expect(r.levels[0]?.links.map((l) => l.href)).toEqual(["/roupas/camisetas", "/roupas/calcas"]);
+    expect(r.emptyWhenClosed).toBe(true);
+    expect(r.facts.escapeCloses).toBe(true);
+    expect(r.boxTree?.length).toBeGreaterThan(0);
+  });
+
+  it("opens a mega menu on hover", async () => {
+    const r = await open("html > body > header > ul > li", "hover");
+    expect(r.status).toBe("open");
+    if (r.status !== "open") return;
+    expect(r.links.map((l) => l.text)).toEqual(["Linha A", "Linha B", "Linha C"]);
+    expect(r.facts.focusOpens).not.toBeNull();
+  });
+
+  it("opens the minicart", async () => {
+    const r = await open("#cart", "click");
+    expect(r.status).toBe("open");
+    if (r.status !== "open") return;
+    expect(r.text).toContain("Sua sacola está vazia");
+    expect(r.emptyWhenClosed).toBe(false);
+  });
+
+  it("a trigger that leaves the page is not an opening", async () => {
+    const r = await open("#promo", "click");
+    expect(r).toMatchObject({ status: "navigates" });
+  });
+});
