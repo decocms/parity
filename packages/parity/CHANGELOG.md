@@ -70,6 +70,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **An optimize run counts the pages nobody measured after a kept round too (#1069).** A round leaves out a page the
   baseline could not measure, so it vanished from the count and the target read as reached. When only such pages are
   missing, the run stops as `inconclusive` and names them, in place of spending rounds on pages at the target.
+- **Recording a large store no longer runs out of memory.** A run kept the full HTML of every page as text to its
+  end: a store with about 10 million characters per page passed the 4 GB a process may have at 42 pages, after 27
+  minutes and with nothing saved. Pages are held compressed and opened when a check reads them, and a recording keeps
+  them as files instead of one JSON (format 2; format 1 is still read). A step that dies this way says "the process
+  ran out of memory" instead of the last lines of a stack trace.
 - **hub:** a card for a change of the source carries the change itself (`.parity/qa/drift/*.patch`). An agent in a container gets the source at the migration's cut, without history, and could not run the card's `git diff` (#907, #1071).
 * **A joined worker runs a command that writes, and its commits come back (#1071).** A command task reached a joined
   worker with the code bundle itself as its remote, which has no default branch: a task that writes failed before it

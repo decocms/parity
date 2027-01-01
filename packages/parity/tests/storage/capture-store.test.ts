@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runAllChecks } from "../../src/checks/index.ts";
@@ -10,13 +10,14 @@ import {
   createReplayFetch,
   loadCheckContext,
   recordFetch,
+  recordedHtml,
   replayFetch,
   saveCheckContext,
   saveFetchLog,
 } from "../../src/storage/capture-store.ts";
 import { makeClickProbe, overlayPoint } from "../helpers/make-click-probe.ts";
-import { deferred, hero, probe as fvProbe, section } from "../helpers/make-first-viewport.ts";
 import { makeContext } from "../helpers/make-context.ts";
+import { deferred, probe as fvProbe, hero, section } from "../helpers/make-first-viewport.ts";
 import { makePageCapture, makePairedPages } from "../helpers/make-page-capture.ts";
 import { mockFetch } from "../helpers/mock-fetch.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -294,10 +295,40 @@ describe("save → load", () => {
     expect(loadCheckContext(d2).ctx.visualProbes?.size).toBe(0);
   });
 
+  it("keeps the documents out of context.json, reads a version 1 recording, and refuses one whose document is gone", () => {
+    const src = tmp();
+    const dir = join(tmp(), "rec");
+    const ctx = build(src);
+    saveCheckContext(dir, ctx, META);
+    saveFetchLog(dir, { formatVersion: 1, entries: [] });
+    const file = join(dir, CONTEXT_FILE);
+    const raw = JSON.parse(readFileSync(file, "utf8"));
+    const html = ctx.prodPages[1]?.html as string;
+    expect(html.length).toBeGreaterThan(20);
+    expect(raw.prodPages).toHaveLength(2);
+    expect(raw.prodPages[1].html).toBeUndefined();
+    expect(recordedHtml(dir, raw, "prodPages.1", raw.prodPages[1], "html")).toBe(html);
+
+    // As version 1 wrote it: the same pages with their HTML inline.
+    const v1 = { ...raw, formatVersion: 1, packedHtml: undefined };
+    for (const side of ["prodPages", "candPages"] as const)
+      v1[side] = raw[side].map((p: object, i: number) => ({ ...p, html: ctx[side][i]?.html }));
+    const old = join(tmp(), "old");
+    cpSync(dir, old, { recursive: true });
+    writeFileSync(join(old, CONTEXT_FILE), JSON.stringify(v1));
+    expect(loadCheckContext(old).ctx.prodPages[1]?.html).toBe(html);
+    expect(recordedHtml(old, v1, "prodPages.1", v1.prodPages[1], "html")).toBe(html);
+
+    rmSync(join(dir, raw.packedHtml["prodPages.1.html"]));
+    expect(() => loadCheckContext(dir)).toThrow(
+      /incomplete recording: files\/.*html\.gz is missing/,
+    );
+  });
+
   it("rejects an unknown formatVersion and an incomplete recording", () => {
     const dir = tmp();
-    writeFileSync(join(dir, CONTEXT_FILE), JSON.stringify({ formatVersion: 2 }));
-    expect(() => loadCheckContext(dir)).toThrow(/formatVersion 2/);
+    writeFileSync(join(dir, CONTEXT_FILE), JSON.stringify({ formatVersion: 3 }));
+    expect(() => loadCheckContext(dir)).toThrow(/formatVersion 3/);
     const dir2 = join(tmp(), "rec");
     saveCheckContext(dir2, makeContext(), META);
     expect(() => loadCheckContext(dir2)).toThrow(/incomplete/);

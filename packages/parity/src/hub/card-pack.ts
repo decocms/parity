@@ -31,7 +31,7 @@ import { skillPart } from "../llm/skill.ts";
 import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { readWholeSteps } from "../steps/ledger.ts";
-import { CONTEXT_FILE } from "../storage/capture-store.ts";
+import { CONTEXT_FILE, recordedHtml } from "../storage/capture-store.ts";
 import { readShell } from "../timeline/shell-usage.ts";
 import { withoutHubPaths } from "./container-brief.ts";
 import { readJson } from "./data.ts";
@@ -209,7 +209,7 @@ function prodFiles(dir: string, cards: string[], page: string): string[] {
     const rec = readJson<Json>(ctx);
     const want = normPath(page);
     const done = new Set<string>();
-    for (const p of (rec?.prodPages ?? []) as Json[]) {
+    for (const [i, p] of ((rec?.prodPages ?? []) as Json[]).entries()) {
       if (p.status === 0 || typeof p.url !== "string") continue;
       let key = p.pairKey as string | undefined;
       try {
@@ -219,9 +219,10 @@ function prodFiles(dir: string, cards: string[], page: string): string[] {
       }
       if (normPath(key) !== want || done.has(p.viewport)) continue;
       done.add(p.viewport);
-      if (typeof p.serverHtml === "string" && p.serverHtml)
-        write(join(at, `${p.viewport}.server.html`), p.serverHtml);
-      if (typeof p.html === "string" && p.html) write(join(at, `${p.viewport}.dom.html`), p.html);
+      const server = recordedHtml(golden, rec as Json, `prodPages.${i}`, p, "serverHtml");
+      if (server) write(join(at, `${p.viewport}.server.html`), server);
+      const dom = recordedHtml(golden, rec as Json, `prodPages.${i}`, p, "html");
+      if (dom) write(join(at, `${p.viewport}.dom.html`), dom);
     }
     mkdirSync(at, { recursive: true });
   }
