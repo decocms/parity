@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A porter starts with the facts it used to rebuild by hand.** Two porters of one store spent about half of their
+  turns on throwaway scripts that rebuilt the same things. The hub now makes them by code before the porter starts and
+  names them in its brief under "Read these first": the component's markup at mobile AND desktop as a readable tree,
+  production's CSS cut to its classes per media query with its `@font-face`, its links and labels as data, its images'
+  intrinsic sizes, and where the store's published JS handles its form. From the recording when it holds the page,
+  otherwise from the capture, and each file says which; stylesheets and scripts are downloaded once per migration and
+  shared by every component. Bounded in bytes, count and time; a fact that could not be made says why (an unreachable
+  stylesheet is named). On a made-up footer the brief grew by ~1 KB of paths and replaced a 31 KB markup string and a
+  68 KB stylesheet with an 8 KB tree and 0.6 KB of matching rules. See "Facts made before the porter starts" in
+  docs/migrate.md.
+
 * **Pages are ported while production is still being recorded.** Porting and the green build no longer wait for the
   recording: a porter builds from the plan's capture. They start beside it where a computer has room (the hub's own,
   or a joined one); otherwise they wait, and the wait says so. What judges a page against production waits for the

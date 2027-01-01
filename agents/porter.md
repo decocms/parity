@@ -34,6 +34,10 @@ You receive:
   page, the section order and prop keys. Read your component's entry FIRST — it
   is a map of which files to open, so you are not grepping for them.
 - `capture`: the component's entry from the bundle (HTML, computed styles, Tailwind, interactions)
+- **"Read these first"**: files parity already made for this component, both viewports: its markup as a
+  tree, production's CSS for its classes per media query with `@font-face`, its links as data, its images'
+  sizes, the store's JS behind its form. Read them before anything else; do not rebuild them with scripts.
+  A `not made:` line says why one is missing and which command reads it live.
 - `target`: `{name, dir}` — the target repo and tech
 - `cand_url`, `pages`: the candidate to gate against and the page paths this component appears on (for `parity gate`, below)
 - `conventions`: the target repo's rules (CRITICAL — obey these, not parity's)
