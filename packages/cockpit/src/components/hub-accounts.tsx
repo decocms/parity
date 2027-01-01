@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Terminal, ChevronDown, Edit05, PauseCircle, PlayCircle, Plus, RefreshCw01, Trash01 } from "@untitledui/icons";
 import { Button, buttonVariants } from "@ui/components/button.tsx";
 import {
@@ -370,41 +370,40 @@ const OPERATOR_ONLY = <p className="text-meta">Só quem opera este hub vê as co
 
 const hm = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 
+/** Reasons that end by themselves. */
+const RESTING = new Set<string>(["limited", "outside-window", "cap-5h", "cap-week"]);
+
+/** One subscription's week and 5-hour session as Anthropic measured them: its last reading, with its time, never an estimate. */
+function AccountUse({ a }: { a: AccountView }) {
+  if (!isSubscriptionSource(a.source) || a.live?.invalid) return null;
+  if (!a.live) return <p className="text-meta mt-3">Uso da semana e das 5 horas: lendo na Anthropic…</p>;
+  return (
+    <div className="mt-3 grid gap-2" data-testid={`use-${a.label}`}>
+      <div className="grid gap-3 sm:grid-cols-2 sm:gap-6">
+        <Meter label="Semana" pct={null} cap={a.capWeek} used={0} real={a.live.d7} />
+        <Meter label="Sessão de 5 horas" pct={null} cap={a.cap5h} used={0} real={a.live.h5} />
+      </div>
+      <p className="text-meta">lido na Anthropic às {hm(a.live.at)}</p>
+    </div>
+  );
+}
+
 /**
  * The credential an organization's migrations spend now, and how much of it is used. The use is Anthropic's own reading
  * from the last "Verificar", and only while fresh: this screen never shows an estimate in its place. Who reads it is
  * who may check it, the organization's admins; a member sees which one runs, as the list below already told them.
  */
-/** Reasons that end by themselves. */
-const RESTING = new Set<string>(["limited", "outside-window", "cap-5h", "cap-week"]);
-
-function ClaudeNow({ view, canWrite, run, org }: { view: AccountsView; canWrite: boolean; run: Run; org: string }) {
+function ClaudeNow({ view, org }: { view: AccountsView; org: string }) {
   const use = orgInUse(view);
   const a = view.accounts.find((x) => x.label === use.current);
   if (!a) return <p className="surface p-4 text-sm text-tone-warn" data-testid="org-in-use">{use.skipped.some((x) => RESTING.has(x.why)) ? `Nenhuma conta pode trabalhar agora: as migrações de ${org} esperam a primeira que voltar.` : `Nenhuma conta serve agora: as migrações de ${org} não começam até um admin adicionar ou reativar uma.`}</p>;
   const sub = isSubscriptionSource(a.source);
-  const live = a.live?.fresh && !a.live.invalid ? a.live : null;
   return (
     <div className="surface grid gap-3 p-4" data-testid="org-in-use">
       <p className="text-sm">
         Agora: <b>{a.label}</b> <span className="text-muted-foreground">· {sub ? "assinatura do Claude" : "API key, cobrada por uso"}</span>
       </p>
-      {!sub ? (
-        <p className="text-meta">Uma API key não tem limite de 5 horas nem da semana: cada chamada é cobrada.</p>
-      ) : canWrite && live ? (
-        <>
-          <div className="grid gap-3 sm:grid-cols-2 sm:gap-6">
-            <Meter label="Semana" pct={null} cap={a.capWeek} used={0} real={live.d7} />
-            <Meter label="Sessão de 5 horas" pct={null} cap={a.cap5h} used={0} real={live.h5} />
-          </div>
-          <p className="text-meta">lido na Anthropic às {hm(live.at)}</p>
-        </>
-      ) : canWrite ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="text-meta">{a.live ? `Uso da semana e das 5 horas: a última leitura, às ${hm(a.live.at)}, já passou.` : "Uso da semana e das 5 horas: ainda não lido."}</p>
-          <Button size="sm" variant="outline" onClick={() => void run("POST", `/probe/${a.label}`, undefined, "Uso lido na Anthropic.")}>Ler agora</Button>
-        </div>
-      ) : null}
+      {!sub && <p className="text-meta">Uma API key não tem limite de 5 horas nem da semana: cada chamada é cobrada.</p>}
       {use.next ? <p className="text-meta">Quando ela não puder mais, o hub passa para {use.next}.</p> : <p className="text-meta">Não há outra conta para continuar quando ela chegar ao limite.</p>}
     </div>
   );
@@ -420,6 +419,16 @@ export function OrgAccounts({ admin, text: given }: { admin: string; text: OrgCr
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  // Every account's use is on the screen without a click: one whose reading is missing or old is read once, one after
+  // the other (each answer is the whole list).
+  const read = useRef(new Set<string>());
+  useEffect(() => {
+    if (!canWrite || given.base !== "/api/org-accounts") return;
+    const a = view?.accounts.find((x) => isSubscriptionSource(x.source) && !x.live?.fresh && !read.current.has(x.label));
+    if (!a) return;
+    read.current.add(a.label);
+    void accountsCall(admin, "POST", `/probe/${a.label}`, undefined, given.base).then((r) => setView((v) => ("accounts" in r ? r : v && { ...v })));
+  }, [view, canWrite, admin, given.base, setView]);
   if (view === undefined) return <RowsSkeleton />;
   if (!view?.configured) return <Unavailable view={view} />;
   const edited = view.accounts.find((a) => a.label === editing);
@@ -435,13 +444,13 @@ export function OrgAccounts({ admin, text: given }: { admin: string; text: OrgCr
         {view.accounts.length > 0 && add}
       </div>
       <Outcome msg={msg} />
-      {claude && view.accounts.length > 0 && <ClaudeNow view={view} canWrite={canWrite} run={run} org={me()?.org.name ?? ""} />}
+      {claude && view.accounts.length > 0 && <ClaudeNow view={view} org={me()?.org.name ?? ""} />}
       {view.accounts.length === 0 ? (
         <div className="surface"><EmptyState title={`${text.unit === "token" ? "Nenhum token" : `Nenhuma ${text.unit}`} ainda`} description={text.empty} buttonComponent={add || undefined} /></div>
       ) : (
         <ul className="flex flex-col gap-2">
           {view.accounts.map((a) => (
-            <li key={a.label} className="surface flex items-center gap-3 p-4">
+            <li key={a.label} className="surface flex items-start gap-3 p-4">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span className="truncate text-sm font-medium">{a.label}</span>
@@ -449,6 +458,7 @@ export function OrgAccounts({ admin, text: given }: { admin: string; text: OrgCr
                   {use?.current === a.label && <StatusChip tone="info">em uso</StatusChip>}
                 </div>
                 <p className="text-meta mt-0.5 sm:truncate">{[claude ? (isSubscriptionSource(a.source) ? "assinatura" : "API key") : text.unit, lastUsedText({ ...a, lastMachine: null }), expiresText(a.expiresAt), ...(claude ? [capText(a), ...rulesText(a), a.roles.length > 0 && `só para ${a.roles.map(roleName).join(", ")}`] : []), skipped.get(a.label) && `não usada: ${skipped.get(a.label)}`].filter(Boolean).join(" · ")}</p>
+                {canWrite && claude && <AccountUse a={a} />}
               </div>
               {canWrite && (
                 <div className="flex shrink-0 items-center gap-0.5">

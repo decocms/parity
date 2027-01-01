@@ -2831,9 +2831,9 @@ admin of the active organization adds, checks and removes; a member sees the nam
   work starts on the next. Only when none may work does the run wait, until the first is back.
 - **The screen says which one runs** ("Quem roda as migrações de Acme"): the credential in use now, marked "em uso" in
   the list, and the next one if it is refused or expires, read the way the server picks (`orgInUse` in
-  `packages/cockpit/src/lib/accounts.ts`, held to `credentialFor` by a test). A credential passed over says why. For a
-  subscription, the organization's admins see its week and its 5-hour session as Anthropic measured them at the last
-  check while that reading is fresh, and "Ler agora" otherwise: never an estimate. An API key says it has no such
+  `packages/cockpit/src/lib/accounts.ts`, held to `credentialFor` by a test). A credential passed over says why. On each
+  subscription, the organization's admins see its week and its 5-hour session as Anthropic measured them, with the time
+  of the reading: never an estimate. Opening the screen reads the ones with none or an old one (one token each). An API key says it has no such
   limit. With sign-in, the machine's own accounts are drawn apart ("Contas desta máquina", for who operates the hub
   only), saying what they serve; what does not use the organization's credential yet is said once, at the end.
 

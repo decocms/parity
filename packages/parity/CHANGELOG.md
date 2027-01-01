@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **Every Claude account shows its own limits.** Only the one in use did. Each subscription of the organization now shows its
+  week and its 5-hour session as Anthropic measures them, with when each resets, read when the screen opens.
 * **The hub lends its Claude account to the computers that work for it, again.** As the plugin's hub did: a joined computer
   needs no Claude login. Each agent task carries the account the hub chose for it, and a limit met there takes that
   account out for every machine. Only for the operator's own organization and the machines registered for it.
