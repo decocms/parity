@@ -107,7 +107,7 @@ export function recordFeedback(
 ): { ok: true; value: Feedback } | { ok: false; error: string } {
   const parsed = Line.safeParse({
     // Unique, not a line count: agents record concurrently, and two reading the same count would share an id.
-    id: `fb-${Date.now().toString(36)}-${randomBytes(2).toString("hex")}`,
+    id: `fb-${Date.now().toString(36)}-${randomBytes(6).toString("hex")}`,
     ts: new Date().toISOString(),
     trigger: input.trigger,
     agent: input.agent ?? process.env.PARITY_AGENT ?? "agent",

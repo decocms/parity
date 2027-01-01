@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `--subscription-org` too, and for no other organization. A writer on a joined computer builds its preview there; a
   judge of a page the hub serves on its own loopback stays on the hub, where it used to be sent to a computer that
   could not open it. See "Workers that join" in docs/hub.md.
+* **The first screen, read as a person reads it.** While the store is prepared, the card says first whether it needs
+  you, what runs now and what comes next. A setup step that ran more than once says so, with why the try before
+  stopped and the time of every try ("2ª tentativa; a 1ª parou após 30 min porque passou do tempo · 38 min no
+  total"), and a running count says how long is left at its own pace ("faltam cerca de 12 min"), never before 3
+  items and a minute. **Apps da loja** opens with one line per group (own, platform, third parties: how many, what
+  the hub suggests); only what differs from that, what a person decided and what needs a person stay in sight, the
+  rest behind a closed "Ver os N apps". See docs/hub.md.
 * **A setup step says what it does now, and what it found.** On a migration's first screen each step has a second
   line: "página 3 de 24 · /smartphones" while the plan captures, the page or sitemap the inventory reads, the capture
   the recording is at, the command an install or a build runs; once done, what it found ("733 rotas, 42 modelos de
@@ -66,6 +73,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **Time in a run-loop step is work.** "Custo e tempo" and `parity time` read a plan that captured routes for 30
+  minutes as "30min parada": a step writes nothing between its start and its end, and a silence over 30 minutes was
+  an `unknown` stop. A step from its `run-step-start` to its end is now work; a named stop inside it (a usage limit)
+  is still a stop, and a step its loop never ended covers nothing after the loop went away.
+* **A live run no longer reads as dead to a hub started in another language.** A lock's process start time came from
+  `ps -o lstart=`, which names the day and month in the caller's locale: the hub judged the run dead and offered to
+  start it again. `ps` now runs with `LC_ALL=C`; a lock written before, in another locale, is matched on its numbers
+  (day, time, year), so a run already going when the hub updates is not taken for dead.
+* **Third parties are what a page loads.** The inventory listed as "serviço de terceiro, reaproveitar" addresses an
+  inline script only mentions: a link in a comment, a documentation page in a warning, a monitoring library's
+  placeholder host, a page a script navigates to, and the store's own support site under another suffix. It now keeps
+  `<script>`, `<iframe>` and `<img>` sources and an inline address only when the script loads it (a file it fetches,
+  an address it gives `src`/`url`/`fetch`, or the start of one it builds); a domain with the store's own name is never
+  a third party. An inventory written before keeps its rows until the next crawl.
 * **Two ports in parallel no longer conflict on the target's registry files (#1078).** On `faststore-deco-file` and
   `tanstack-deco` every port adds an import and an entry to the same files and regenerates `.deco/schema.gen.json`,
   so nearly every pair of parallel ports ended as a conflict and was ported again. A target now declares those files

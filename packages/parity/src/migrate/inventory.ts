@@ -283,14 +283,33 @@ export interface PageStructure {
 const PLATFORM_HOST =
   /(?:^|\.)(?:vtex(?:assets|img|commercestable|commercebeta|local|-io)?|myvtex|vtexcommerce|vtexcrm|vtexinternal)\.(?:com|com\.br|net|app)$/i;
 
+/** A path that is a resource a script loads, not a page a person opens. */
+const LOADED_FILE = /\.(?:m?js|css|json|png|gif|jpe?g|webp|svg|woff2?)$/i;
+/** What a script does with the address right before it: loads it (`x.src =`, `fetch(`, `url:`, `open("GET", `). */
+const LOAD_SINK =
+  /(?:\bsrc|\burl|\bendpoint|\bfetch|\bimport|\bsendBeacon|\bopen\s*\(\s*["'][a-z]+["']\s*,)\s*[=:(]?\s*$/i;
+
+/** JS comments out, strings kept: a `//` right after a quote or a `:` is inside an address, not a comment. */
+const stripComments = (js: string) =>
+  js.replace(
+    /\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|(^|[^:"'`\\])\/\/[^\n]*/g,
+    (_m, pre?: string) => pre ?? "",
+  );
+
 /**
- * The hosts outside the store a page loads from: each `<script src>` (a widget, a tag) and each absolute
- * address written inside an inline script (the public endpoint a widget's own code calls, with the ids it
- * sends). Links and images are not services the new site calls, so `href`/`img` are not read. Same
- * registrable domain as the store, and the platform's own CDN, are not third parties.
+ * The hosts outside the store a page loads from: each `<script src>` (a widget, a tag), `<iframe src>` and
+ * `<img src>` (a pixel, an embed), and each address an inline script loads (the public endpoint a widget's own code
+ * calls, with the ids it sends). An inline address counts only when it is a whole string literal the script loads:
+ * a file it fetches, an address it assigns to `src`/`url` or passes to `fetch`, or the start of one it builds (`"…/"
+ * + id`). Any other address in a script is text, not a call: a link in a comment, a documentation page in a warning,
+ * a library's placeholder host (`"http://custom.transaction"`, a monitoring tool's default page name), a page the
+ * script navigates to. Each was listed as a third party to reuse. Links are not services the new site calls, so `href`
+ * is not read. The store's own domains (the same registrable domain, or the same name under another suffix: its
+ * support site on `.com` beside a `.com.br` store) and the platform's CDN are not third parties.
  */
 export function thirdPartyHosts(html: string, storeHost: string): PageHost[] {
   const own = registrableDomain(storeHost.replace(/^www\./i, "").toLowerCase());
+  const ownName = own.split(".")[0];
   const out = new Map<string, PageHost>();
   const add = (raw: string, kind: PageHost["kind"]) => {
     let u: URL;
@@ -301,21 +320,39 @@ export function thirdPartyHosts(html: string, storeHost: string): PageHost[] {
     }
     if (!/^https?:$/.test(u.protocol)) return;
     const host = u.hostname.toLowerCase();
-    if (registrableDomain(host) === own || PLATFORM_HOST.test(host) || !host.includes(".")) return;
+    const domain = registrableDomain(host);
+    if (
+      domain === own ||
+      domain.split(".")[0] === ownName ||
+      PLATFORM_HOST.test(host) ||
+      !host.includes(".")
+    )
+      return;
     const prev = out.get(host);
     // A script tag is stronger evidence than an address in code: it is what the widget IS.
     if (prev && (prev.kind === "script" || kind === "endpoint")) return;
     out.set(host, { host, kind, url: `${u.origin}${u.pathname}${u.search}`.slice(0, MAX_URL) });
   };
+  const srcOf = (attrs: string | undefined) => attrs?.match(/\bsrc\s*=\s*["']([^"']+)["']/i)?.[1];
+  for (const [, attrs] of html.matchAll(/<(?:iframe|img)\b([^>]*)>/gi)) {
+    const src = srcOf(attrs);
+    if (src) add(src, "endpoint");
+  }
   for (const [, attrs, body] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
-    const src = attrs?.match(/\bsrc\s*=\s*["']([^"']+)["']/i)?.[1];
+    const src = srcOf(attrs);
     if (src) add(src, "script");
     // JSON blobs the platform inlines (the block tree, the state) are content, not calls the page makes.
-    else if (body && !/^\s*[{[]|__RUNTIME__|__STATE__/.test(body) && body.length < 200_000)
-      for (const [m] of body.matchAll(
-        /(?:https?:)?\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[^\s"'`<>)\\]*)?/gi,
-      ))
-        add(m, "endpoint");
+    else if (body && !/^\s*[{[]|__RUNTIME__|__STATE__/.test(body) && body.length < 200_000) {
+      const js = stripComments(body);
+      for (const m of js.matchAll(
+        /(["'`])((?:https?:)?\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:[/?#][^\s"'`<>\\]*)?)\1(\s*\+)?/gi,
+      )) {
+        const url = m[2] as string;
+        const path = url.replace(/^(?:https?:)?\/\/[^/?#]+/i, "").replace(/[?#].*$/, "");
+        const before = js.slice(Math.max(0, (m.index ?? 0) - 40), m.index);
+        if (m[3] || LOADED_FILE.test(path) || LOAD_SINK.test(before)) add(url, "endpoint");
+      }
+    }
   }
   return [...out.values()];
 }

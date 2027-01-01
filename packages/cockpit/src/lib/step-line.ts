@@ -1,10 +1,74 @@
-import type { StepProgress } from "../../../parity/src/step-progress.ts";
+import type { StepProgressRead } from "../../../parity/src/step-progress.ts";
 import { SETUP_STEPS, type SetupStep } from "./home.ts";
 import type { HubEvent } from "./hub.ts";
 import { STEP as W } from "./strings.ts";
 
 /** `GET /api/step-progress`: by step, only what a live process wrote. */
-export type StepsProgress = Record<string, StepProgress & { at: string }>;
+export type StepsProgress = Record<string, StepProgressRead>;
+
+// Web-only words (the MCP bundle has no step line and no room): a try, why it stopped, time left.
+const mins = (ms: number) => {
+  const m = Math.round(ms / 60_000);
+  return m < 1 ? "menos de 1 min" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
+};
+const WHY: Array<[RegExp, string]> = [
+  [/too long|timed? ?out|timeout/i, "passou do tempo"],
+  [/usage limit|rate limit|limit reached/i, "a conta chegou ao limite de uso"],
+  [/github|credential|permission|403|401/i, "faltou acesso ao GitHub"],
+];
+const whyStopped = (reason: unknown) =>
+  typeof reason !== "string" ? "foi interrompida" : (WHY.find(([re]) => re.test(reason))?.[1] ?? "deu erro");
+
+/**
+ * The counted work left of a running step, at its own pace: not before 3 items and a minute counted, nor once it fell
+ * behind that pace. Its own line, apart from `stepLine`, which is cut to its box on a phone.
+ */
+const ESTIMATE_MIN_ITEMS = 3;
+const ESTIMATE_MIN_MS = 60_000;
+export function stepLeft(s: SetupStep, progress: StepsProgress | null | undefined, now = Date.now()): string | null {
+  const p = progress?.[s.id];
+  // Only this try's count (as `stepLine`): a file an earlier try left is not this one's pace.
+  if (s.state !== "running" || !p || (s.startedAt && Date.parse(p.at) < Date.parse(s.startedAt))) return null;
+  if (p.done === undefined || p.total === undefined || p.since === undefined || p.from === undefined) return null;
+  const counted = p.done - p.from;
+  const spent = Date.parse(p.at) - Date.parse(p.since);
+  if (p.done >= p.total || counted < ESTIMATE_MIN_ITEMS || !(spent >= ESTIMATE_MIN_MS)) return null;
+  const rest = (spent / counted) * (p.total - p.done) - Math.max(0, now - Date.parse(p.at));
+  return rest > 0 ? `faltam cerca de ${mins(rest)}` : null;
+}
+
+/**
+ * A step that ran more than once, said whole: which try this is, why the one before stopped and after how long, and
+ * the time of every try together. The duration beside the step is this try's alone: "8min, pronto" over a first try
+ * that ran 30 minutes and failed hid the failure and most of the time. Null for a first try.
+ */
+export function stepRetry(s: SetupStep, events: HubEvent[] | null, now = Date.now()): string | null {
+  const def = SETUP_STEPS.find((x) => x.id === s.id);
+  if (!def || !events) return null;
+  const tries: Array<{ from: number; end: HubEvent | null }> = [];
+  for (const e of events) {
+    if (e.type === def.start || (e.type === "run-step-start" && e.step === s.id)) {
+      // A step that writes its own start as well as the loop's: one try, not two.
+      const last = tries.at(-1);
+      if (last && !last.end && Date.parse(e.ts) - last.from < 1000) continue;
+      tries.push({ from: Date.parse(e.ts), end: null });
+    } else if (e.type === def.end && tries.length) {
+      const t = tries.at(-1);
+      if (t) t.end = e;
+    }
+  }
+  if (tries.length < 2) return null;
+  const prev = tries.at(-2) as (typeof tries)[number];
+  const first = tries[0] as (typeof tries)[number];
+  const cur = tries.at(-1) as (typeof tries)[number];
+  const prevMs = (prev.end ? Date.parse(prev.end.ts) : cur.from) - prev.from;
+  const endMs = cur.end ? Date.parse(cur.end.ts) : s.state === "running" ? now : null;
+  const n = tries.length;
+  return [
+    `${n}ª tentativa; a ${n - 1}ª parou após ${mins(prevMs)} porque ${prev.end ? whyStopped(prev.end.reason) : "foi interrompida"}`,
+    ...(endMs === null ? [] : [`${mins(endMs - first.from)} no total`]),
+  ].join(" · ");
+}
 
 /**
  * The second line of a setup step: what it does now while it runs, what it found once done. Null = nothing known, and
