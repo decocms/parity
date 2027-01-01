@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **Uncommitted files are the newest agent's, not every agent's.** The sessions screen repeated "19 arquivos não
+  commitados" on each finished agent of a shared worktree while the next one worked there, and counted the empty files
+  the agent's sandbox leaves.
 * **On a Linux machine the porter tests its work again.** Claude Code's isolation there leaves `.git/worktrees` and
   `node_modules/.bin` read-only and ends every server with its command, so `parity preview up` failed and each port was
   handed over unmeasured. The hub now installs the packages before the agent starts, and `parity preview up` asks the

@@ -91,6 +91,40 @@ describe("unpublished work in the agents' worktrees", () => {
     ]);
   });
 
+  it("does not count what the agent's sandbox and parity leave, and does count a real change", async () => {
+    const at = wt("port-slot-0", "port/hero");
+    for (const f of ["package-lock.json", ".yarnrc"]) writeFileSync(join(at, f), "");
+    mkdirSync(join(at, ".parity", "logs"), { recursive: true });
+    writeFileSync(join(at, ".parity", "logs", "x.log"), "x");
+    expect(await unpublishedIn(dir)).toEqual([]);
+    writeFileSync(join(at, ".yarnrc"), "registry x"); // one with something in it is somebody's
+    writeFileSync(join(at, "b.txt"), "");
+    expect(await unpublishedIn(dir)).toEqual([
+      { worktree: "port-slot-0", branch: "port/hero", ahead: 0, dirty: 2 },
+    ]);
+  });
+
+  it("credits a slot's worktree to the newest agent in it, not to each one that used it", () => {
+    const t0 = Date.parse("2026-01-01T10:00:00Z");
+    const ev = (min: number, type: string, id: string): MigrationEvent => ({
+      ...{ ts: new Date(t0 + min * 60_000).toISOString(), type, id, agent: "parity:porter" },
+      worktree: "/x/.parity/worktrees/port-slot-0",
+    });
+    const w = { worktree: "port-slot-0", branch: "port/b", ahead: 0, dirty: 3 };
+    const left = (events: MigrationEvent[], at: number) =>
+      sessionsView(events, t0 + at * 60_000, { items: [w], readAt: "x" })
+        .groups.flatMap((g) => g.entries)
+        .filter((e) => e.agent === "parity:porter")
+        .map((e) => [e.state, e.unpublished?.length ?? 0]);
+    const first = [ev(0, "agent-start", "d-1"), ev(1, "agent-stop", "d-1")];
+    const second = [ev(2, "agent-start", "d-2")];
+    expect(left(first, 2)).toEqual([["finished", 1]]);
+    // The second one works there now: nothing in it is the first one's.
+    expect(left([...first, ...second], 3).map((x) => x[1])).toEqual([0, 0]);
+    const ended = left([...first, ...second, ev(4, "agent-stop", "d-2")], 5);
+    expect(ended.map((x) => x[1]).sort()).toEqual([0, 1]);
+  });
+
   it("the overview carries it, minus worktrees a running agent is still working in", async () => {
     const wip = wt("port-header", "port/header");
     writeFileSync(join(wip, "h.txt"), "x");

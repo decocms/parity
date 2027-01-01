@@ -129,6 +129,16 @@ export function sessionsView(
   // Each time parsed once, not once per run: runs × events parses were most of this view (#872).
   const times = events.map((e) => Date.parse(e.ts));
 
+  const newest = new Map(
+    unpublished.map((w) => [
+      w,
+      runs.reduce<(typeof runs)[number] | undefined>(
+        (a, r) => (belongsTo(w, r) && (!a || r.startMs >= a.startMs) ? r : a),
+        undefined,
+      ),
+    ]),
+  );
+
   for (const r of runs.slice(-MAX_RUNS)) {
     const end = r.stopMs ?? now;
     const ids = new Set([r.id, r.agentId].filter(Boolean));
@@ -147,7 +157,10 @@ export function sessionsView(
     const state = r.stopMs !== undefined ? "finished" : live(r as Run) ? "running" : "lost";
     const halt = state === "lost" ? lostCause(events, r) : undefined;
     // A running agent's uncommitted work is just work in progress; only one that stopped has left it behind.
-    const left = state === "running" ? [] : unpublished.filter((w) => belongsTo(w, r));
+    // A slot's worktree is used by one agent after the other: what is in it now is the newest one's, and every
+    // earlier run of it said "19 files not committed" while the next one worked.
+    const left =
+      state === "running" ? [] : unpublished.filter((w) => newest.get(w) === r);
     entries.push({
       key: r.key,
       agent: r.agent,

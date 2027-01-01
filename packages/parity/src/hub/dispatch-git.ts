@@ -250,14 +250,16 @@ const KEEP_OUT = [
  */
 const BOX_FILES =
   /^(\.env(\..+)?|\.npmrc|\.yarnrc(\.yml)?|bunfig\.toml|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|\.git(modules|config)|\.mcp\.json|\.ripgreprc|\.(bash|z)rc|\.bash_profile|\.z?profile)$/;
+export const isBoxFile = (root: string, file: string): boolean => {
+  if (!BOX_FILES.test(file)) return false;
+  const s = lstatSync(join(root, file), { throwIfNoEntry: false });
+  return Boolean(s?.isFile() && s.size === 0);
+};
 export async function sweepBoxFiles(root: string): Promise<void> {
   // No exclude rules: the store's .gitignore hides half of them, and an ignored one still changes an install.
   const loose = await git(root, ["ls-files", "--others", "-z", "--", ":(glob)*"]);
   for (const f of loose.out.split("\0"))
-    if (BOX_FILES.test(f)) {
-      const s = lstatSync(join(root, f), { throwIfNoEntry: false });
-      if (s?.isFile() && s.size === 0) rmSync(join(root, f), { force: true });
-    }
+    if (isBoxFile(root, f)) rmSync(join(root, f), { force: true });
 }
 
 /** Commit everything but `KEEP_OUT`. Returns why it could not. */
