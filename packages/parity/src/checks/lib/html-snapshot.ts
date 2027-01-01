@@ -1,3 +1,4 @@
+import { hasDocument } from "../../storage/packed-html.ts";
 import type { CheckResult, Issue, PageCapture, Side } from "../../types/schema.ts";
 import type { Check, CheckContext } from "../index.ts";
 import { addWithheld } from "./counts.ts";
@@ -10,7 +11,7 @@ import { captureKey, pairCaptures } from "./pairing.ts";
  * is empty. `htmlSnapshotFailed` is the capture saying so explicitly.
  */
 export function htmlUnread(page: PageCapture): boolean {
-  return page.htmlSnapshotFailed === true || !page.html;
+  return page.htmlSnapshotFailed === true || !hasDocument(page, "html");
 }
 
 /**

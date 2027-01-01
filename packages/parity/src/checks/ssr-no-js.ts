@@ -1,4 +1,4 @@
-import * as cheerio from "cheerio";
+import { loadHtml } from "../diff/load-html.ts";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import { isLocalhost } from "../util/localhost.ts";
 import type { CheckContext } from "./index.ts";
@@ -96,7 +96,7 @@ async function fetchSsrText(url: string): Promise<string | null> {
     const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(probeTimeoutMs(url, 15_000)) });
     if (!res.ok) return null;
     const html = await res.text();
-    const $ = cheerio.load(html);
+    const $ = loadHtml(html);
     $("script, style, noscript, template").remove();
     return $("body").text().replace(/\s+/g, " ").trim();
   } catch {

@@ -90,6 +90,56 @@ export function packedField(cap: Holder, field: PackedField): Buffer | undefined
 /** Whether `cap` holds this field packed. */
 export const isPacked = (cap: Holder, field: PackedField): boolean => !!packs.get(cap)?.[field];
 
+/**
+ * Whether `cap[field]` is a non-empty document, without opening it. A guard that asks `!page.html` of every page
+ * before each check gunzipped the whole run once per check and pushed the pages the checks were reading out of
+ * `open`: a minute of a 42-page replay. Packed is not the same as non-empty (the setter packs ""), so the answer is
+ * the gzip trailer's ISIZE, the byte length of what it holds: 0 only for "". Kept per packed value, which a recording
+ * reads from disk.
+ */
+const nonEmpty = new WeakMap<Packed, boolean>();
+export function hasDocument(cap: Holder, field: HtmlField): boolean {
+  const p = packs.get(cap)?.[field];
+  if (p === undefined) return Boolean((cap as Values)[field]);
+  let known = nonEmpty.get(p);
+  if (known === undefined) {
+    const gz = typeof p === "function" ? p() : p;
+    known = gz.length >= 4 && gz.readUInt32LE(gz.length - 4) > 0;
+    nonEmpty.set(p, known);
+  }
+  return known;
+}
+
+/**
+ * `fn(doc)` kept for as long as the capture holds that document, for a `fn` whose result depends on the document
+ * alone. Checks parse the same page again and again: `snapshotDom` alone from eleven places, each parse of a
+ * ten-million-character page a tenth of a second plus the young-generation collections its tree costs. That was
+ * about half of a 42-page replay. The result hangs off the packed value, not the string: a string cannot be a weak
+ * key, a Map keyed by ten-million-character strings would keep them alive, and the packed value goes when its
+ * capture does. A document this module did not open (a plain string, a fetched body) is computed every time, as before.
+ *
+ * Callers must treat the result as read-only: every caller gets the same object.
+ */
+const derived = new WeakMap<Packed, Map<(doc: string) => unknown, unknown>>();
+export function fromDocument<T>(doc: string, fn: (doc: string) => T): T {
+  if (!doc) return fn(doc);
+  for (const [p, v] of open) {
+    // Same instance almost always: `open` handed it out. Another capture with the same text compares by content,
+    // and gets the same answer, which is what `fn` depending on the document alone means.
+    if (v !== doc) continue;
+    let of = derived.get(p);
+    if (!of) {
+      of = new Map();
+      derived.set(p, of);
+    }
+    if (of.has(fn)) return of.get(fn) as T;
+    const r = fn(doc);
+    of.set(fn, r);
+    return r;
+  }
+  return fn(doc);
+}
+
 /** A shallow copy without these fields. A spread would open them all and keep them. */
 export function withoutPacked<T extends Holder>(cap: T): Omit<T, PackedField> {
   const out = {} as Record<string, unknown>;

@@ -1,4 +1,4 @@
-import * as cheerio from "cheerio";
+import { loadHtml } from "../diff/load-html.ts";
 import { diffDom, snapshotDom } from "../diff/dom.ts";
 import { hostsOf, linkInventory, multisetDiff } from "../diff/inventory.ts";
 import type { CheckResult, Issue } from "../types/schema.ts";
@@ -310,7 +310,7 @@ function embeds(
   tag: "scripts" | "iframes",
   site: Set<string | null>,
 ): { firstParty: number; inline: number; vendor: Map<string, number> } {
-  const $ = cheerio.load(html);
+  const $ = loadHtml(html);
   let firstParty = 0;
   let inline = 0;
   const vendor = new Map<string, number>();

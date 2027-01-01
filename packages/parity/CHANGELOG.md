@@ -111,6 +111,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **The checks of a recording run in a sixth of the time, with the same result (#908).** On a store whose pages are
+  some ten million characters, mostly inline scripts, the checks of 42 pages × 2 viewports took 23.5 minutes and now
+  take under 4, at a lower memory peak. The HTML parser no longer reads a large inline script one character at a time
+  (the same tree, checked against the old parse), a page's DOM snapshot and JSON-LD are read once and shared by the
+  checks that ask for them, and the guard that skips pages with no HTML no longer unpacks every page to ask.
 * **Production is recorded beside the rest of the setup (#908).** The recording (`golden`), 20 minutes or more on a
   large store, no longer holds up the template, the conventions, the workflows, the transpiler and the scaffold: none
   of them reads it, and porting, the green build and everything after still wait for its end. The transpiler's install
@@ -131,6 +136,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   ("Site atual ·", "Site novo ·"), and "Ver site" says when there is no new site yet. The recording of the store says
   which of its five parts it is in, and counts photos.
 
+* **A joined computer gets the work of a large store (#1071).** A page's brief carries the store's capture, which is
+  80 MB on a store with 42 templates, over the 64 MB a task could take: every task stayed on the hub's own computer. The
+  cap is 256 MB. And its copy of the recording is no longer thrown away, about once in six, for the padding that Linux's
+  `tar` leaves unread.
 * **The recording of a large store is no longer killed at 30 minutes.** `parity run` was given time for its pages, but
   the hub's own process limit stayed at 30 minutes and stopped it with everything captured, on each try. Both now
   follow the pages asked for, for every `parity run` the hub starts, and a step that ran out of time says so instead of
