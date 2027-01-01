@@ -369,12 +369,12 @@ describe("a PR merged by a person while its fixer works", () => {
 });
 
 describe("what the deterministic step holds a card to", () => {
-  const argv = (kinds: Array<string | undefined>, state: object) => {
+  const argv = (kinds: Array<string | undefined>, state: object, id?: string) => {
     const d = { do: "run", step: "deterministic", page: "/", round: 0 } as never;
     const x = {
       ...{ dir: "/x/.parity", state, preview: "http://pr.localhost:1", rows: [] },
       plan: { url: "https://example.com", components: [{ name: "Footer", selector: "footer" }] },
-      cards: kinds.map((kind) => ({ component: "Footer", kind })),
+      cards: kinds.map((kind) => ({ component: "Footer", kind, ...(id ? { id } : {}) })),
     } as never;
     return (planStep(d, x) as { parity: string[][] }).parity[0]?.join(" ");
   };
@@ -383,6 +383,9 @@ describe("what the deterministic step holds a card to", () => {
   it("a card about logic answers for what its PR added over the base branch, not for what was there", () => {
     for (const kinds of [["logic"], ["perf"], ["logic", "sensitive"]])
       expect(argv(kinds, main)).toContain("--base http://main.localhost:1/ --selector footer");
+    // A missing accessible name in the same PR as the head tags: the section's fonts are not what it is about.
+    expect(argv(["logic", "content"], main, "triage:content:/:name")).toContain("--base");
+    expect(argv(["logic", "content"], main, "triage:visual:/:order")).not.toContain("--base");
     // No base to read: production alone, which only refuses more.
     expect(argv(["logic"], {})).not.toContain("--base");
   });
@@ -1292,6 +1295,30 @@ describe("the hub's own merge (#1078)", () => {
       "build",
       "route-check",
     ]);
+  });
+
+  it("sends a PR that conflicts back to its writer, judges the new head, and asks nobody", async () => {
+    s = site({ ...hubMerges, queue: [card("C-1")] });
+    s.scores.splice(0, 1, 100);
+    const { m, merged } = merger();
+    let reads = 0;
+    const out = await loop({
+      merger: { ...m, read: async (r, n) => ({ ...(await m.read(r, n)), mergeable: ++reads > 1 }) },
+    });
+    const steps = ["build", "reviewer", "qa", "route-check", "merge"].map((x) => `${x} [C-1] r0 #1`);
+    expect(short(out.decisions)).toEqual([
+      "fixer [C-1] r0 #1",
+      ...steps,
+      "fixer [C-1] r0 #1",
+      ...steps,
+      "measure [] r0 #1",
+    ]);
+    expect(merged).toHaveLength(1);
+    expect(readQuestions(s.dir).filter((q) => q.step === "merge")).toEqual([]);
+    const stop = readJsonl<{ type: string; [k: string]: unknown }>(join(s.dir, "events.jsonl")).find(
+      (e) => e.type === "step-stop" && e.step === "merge",
+    );
+    expect(stop).toMatchObject({ outcome: "changes", reason: expect.stringMatching(/conflicts with trunk.*Merge origin\//) });
   });
 
   it("asks a person, with the reason, when the head moved after the review", async () => {

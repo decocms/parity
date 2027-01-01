@@ -410,7 +410,14 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
       // can tell: it fails on what the PR added, and answers "inconclusive" when the base cannot be read. A card about
       // how the section looks, or one that does not say, is held to production itself: on the base its own finding is
       // there too, and subtracting it would pass a fix that changed nothing.
-      const base = x.cards.every((c) => /^(logic|perf|sensitive)$/.test(c.kind ?? "")) && cand;
+      // A content finding (a head tag, a label, an accessible name) is one of the first: QA, which no merge of the hub
+      // goes without, is what says the content is there. A content card about a visual finding is not.
+      const base =
+        x.cards.every(
+          (c) =>
+            /^(logic|perf|sensitive)$/.test(c.kind ?? "") ||
+            (c.kind === "content" && /^triage:content:/.test(c.id ?? "")),
+        ) && cand;
       return {
         json: true,
         parity: [...new Set(selectors as string[])].map((s) => [
