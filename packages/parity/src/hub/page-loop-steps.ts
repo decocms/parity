@@ -241,6 +241,7 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
           ),
         ]
       : []),
+    ...(d.agent === "qa" && d.facts.noChange ? ["", skillPart("dispatch", "not-there")] : []),
     ...(before.length ? ["", "What came back from the last attempt:", ...before] : []),
     "",
     `Conventions (target repo): ${JSON.stringify(state.conventions?.rules ?? [])}`,

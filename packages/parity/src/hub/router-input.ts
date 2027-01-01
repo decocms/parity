@@ -7,11 +7,11 @@ import { judgedNothing } from "../agent-runtime/parity-result.mjs";
 import type { CapacityReport } from "../commands/capacity.ts";
 import { stagnation } from "../commands/loop.ts";
 import { loadMilestones } from "../commands/milestones.ts";
-import { targetScoreOf } from "../migrate/milestones.ts";
 import { findGate, recorded } from "../commands/route.ts";
 import { oneLine } from "../commands/summary.ts";
 import type { MigrationEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
+import { targetScoreOf } from "../migrate/milestones.ts";
 import { issuesOn, pageScoresOfRecord, setAsideOn } from "../migrate/page-score.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { type Question, readQuestions } from "../questions.ts";
@@ -115,6 +115,7 @@ function runsOf(
   );
   const alive = liveRule(events, now);
   const verdicts = events.filter((e) => e.type === "review-verdict");
+  const unchanged = new Set(events.flatMap((e) => (e.type === "no-change" ? [e.id] : [])));
   const agents = pairRuns(events)
     .runs.filter((r) => !paused.has(r.id))
     .map((r): RouterRun => {
@@ -155,6 +156,7 @@ function runsOf(
         ...(outcome === "changes" && Array.isArray(v?.keys) && v.keys.length
           ? { findings: v.keys.map(String) }
           : {}),
+        ...(r.id && unchanged.has(r.id) ? { noChange: true } : {}),
       };
     });
   const own = events.flatMap((e): RouterRun[] => {
