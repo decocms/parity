@@ -61,7 +61,7 @@ export interface RunAccess {
  * The events a step ends a try with. The verification and the go-live write their own shapes (their `-start` is no
  * end); the router reads a wait for those from the open question itself (`run-router.ts`, `github`).
  */
-const ENDS: Record<Exclude<RunStep, "porting">, readonly string[]> = {
+export const ENDS: Record<Exclude<RunStep, "porting">, readonly string[]> = {
   ...(Object.fromEntries(Object.entries(STEP_ENDS).map(([k, v]) => [k, [v.event]])) as Record<
     StepId,
     string[]

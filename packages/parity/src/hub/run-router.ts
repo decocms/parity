@@ -164,6 +164,11 @@ export interface RunState {
   /** Each step's last start by the run loop (`run-step-start`): a start that left no end is still on record here. */
   stepStarts?: Partial<Record<RunStep, number>>;
   /**
+   * When a try of each step ended because the run stopped (`run-step-paused`, written by the run loop just after the
+   * step's own end): such a try is no failure, and does not count toward two in a row. Absent from an older log.
+   */
+  paused?: Partial<Record<RunStep, number[]>>;
+  /**
    * Whether this machine has room for a heavy step beside production's recording (`machineCapacity`), read only while
    * the recording runs; absent = not read, which is never room. `why`: what the reading said. `joined`: how many more
    * porters the joined computers can take now (`joinBoard.free`): room for porting, not for the setup's install and
@@ -973,7 +978,9 @@ export function runRoute(state: RunState): RunDecision {
     const about = { [step]: last ? { at: last.atMs, status: last.status } : null };
     let why = !last
       ? `${step} did not run in this phase yet`
-      : `the last ${step} failed: ${last.reason ?? ""}`;
+      : pausedTry(step, ends, ends.length - 1)
+        ? `the last ${step} was paused: it runs again`
+        : `the last ${step} failed: ${last.reason ?? ""}`;
     if (last?.status === "waiting") {
       const parks = PARKS[step];
       const q = last.question
@@ -1061,7 +1068,9 @@ export function runRoute(state: RunState): RunDecision {
       step: "inventory",
       attempt: ends.length + 1,
       reason: last
-        ? `the last inventory failed: ${last.reason ?? ""}`
+        ? pausedTry("inventory", ends, ends.length - 1)
+          ? "the last inventory was paused: it runs again"
+          : `the last inventory failed: ${last.reason ?? ""}`
         : "the inventory did not run yet: it is the run's first step",
       facts: about,
     });
@@ -1113,7 +1122,9 @@ export function runRoute(state: RunState): RunDecision {
       step: "golden",
       attempt: ends.length + 1,
       reason: last
-        ? `the last recording of production failed: ${last.reason ?? ""}`
+        ? pausedTry("golden", ends, ends.length - 1)
+          ? "the last recording of production was paused: it runs again"
+          : `the last recording of production failed: ${last.reason ?? ""}`
         : started
           ? "production's recording was started and left no end: it is started again"
           : "the plan names its pages: production is recorded beside the rest of the setup",
@@ -1144,6 +1155,12 @@ export function runRoute(state: RunState): RunDecision {
     });
   }
   /** Bounded as a page is: twice in a row, then a person, whose "retry" counts from its answer. Null = go on. */
+  /** Was the `i`th try ended by a pause: a marker of its step at or after it, and before the next try. */
+  function pausedTry(step: RunStep, ends: ReadonlyArray<{ atMs: number }>, i: number): boolean {
+    const from = ends[i]?.atMs ?? Number.POSITIVE_INFINITY;
+    const to = ends[i + 1]?.atMs ?? Number.POSITIVE_INFINITY;
+    return (state.paused?.[step] ?? []).some((t) => t >= from && t < to);
+  }
   function failedTwice(
     step: RunStep,
     ends: Array<{ atMs: number; failed: boolean; reason?: string }>,
@@ -1159,8 +1176,10 @@ export function runRoute(state: RunState): RunDecision {
       githubAnswered(),
     );
     let failed = 0;
-    for (const d of [...ends].reverse()) {
-      if (!d.failed || d.atMs < since) break;
+    for (let i = ends.length - 1; i >= 0; i--) {
+      const d = ends[i] as (typeof ends)[number];
+      // A paused try is not a failure, and the count starts again after it, as after a try that went through.
+      if (!d.failed || d.atMs < since || pausedTry(step, ends, i)) break;
       failed++;
     }
     if (failed < MAX_FAILED) return null;

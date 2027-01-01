@@ -69,6 +69,10 @@ describe("parity worker join: where the credential may go", () => {
     expect(lines.length).toBeGreaterThanOrEqual(3);
     expect(lines.join("\n")).not.toContain(CREDENTIAL.slice(5));
     expect(lines.join("\n")).toContain("unauthorized");
+    // The hub says no with the same words whatever the cause; here the causes and the way out are said.
+    const said = lines.find((l) => l.includes("unauthorized")) ?? "";
+    for (const why of ["revoked", "expired", "another", "--migration", "Configurações > Máquinas"])
+      expect(said, why).toContain(why);
   });
 
   it("answers a task under the id it was lent to, also while it joins again under another", async () => {

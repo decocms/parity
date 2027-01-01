@@ -53,10 +53,13 @@ export function stepLeft(s: SetupStep, progress: StepsProgress | null | undefine
 export function stepRetry(s: SetupStep, events: HubEvent[] | null, now = Date.now()): string | null {
   const def = SETUP_STEPS.find((x) => x.id === s.id);
   if (!def || !events) return null;
-  const tries: Array<{ from: number; end: HubEvent | null; last: number }> = [];
+  const tries: Array<{ from: number; end: HubEvent | null; last: number; paused?: boolean }> = [];
   for (const e of events) {
     const at = Date.parse(e.ts);
-    if (e.type === def.start || (e.type === "run-step-start" && e.step === s.id)) {
+    if (e.type === PAUSED && e.step === s.id) {
+      const t = tries.at(-1);
+      if (t) t.paused = true;
+    } else if (e.type === def.start || (e.type === "run-step-start" && e.step === s.id)) {
       // A step that writes its own start as well as the loop's: one try, not two.
       const last = tries.at(-1);
       if (last && !last.end && at - last.from < 1000) continue;
@@ -76,9 +79,51 @@ export function stepRetry(s: SetupStep, events: HubEvent[] | null, now = Date.no
   const n = tries.length;
   const done = cur.end !== null || s.state === "running";
   return [
-    `${n}ª tentativa; a ${n - 1}ª parou após ${mins(worked(prev, n - 2))} porque ${prev.end ? whyStopped(prev.end.reason) : "foi interrompida"}`,
+    prev.paused
+      ? `${n}ª tentativa; a ${n - 1}ª foi pausada após ${mins(worked(prev, n - 2))}`
+      : `${n}ª tentativa; a ${n - 1}ª parou após ${mins(worked(prev, n - 2))} porque ${prev.end ? whyStopped(prev.end.reason) : "foi interrompida"}`,
     ...(done ? [`${mins(tries.reduce((a, t, i) => a + Math.max(0, worked(t, i)), 0))} no total`] : []),
   ].join(" · ");
+}
+
+/** What the run loop writes after the end of a step's try that the run's stop ended (`run-loop.ts`). */
+const PAUSED = "run-step-paused";
+
+/**
+ * The log as the overview's state reads it: the end a paused try wrote (most often "failed", "exit null") reads as
+ * waiting, so its row says "esperando", with the time it worked, and the card does not say it failed: it waits for
+ * someone to resume the run. Only here, in the web app: the MCP bundle has no room for it, and the router already counts
+ * such a try as no failure (`pausedTry`).
+ */
+export function pausedAsWaiting(events: HubEvent[]): HubEvent[] {
+  const ends = new Set<HubEvent>();
+  for (let i = 0; i < events.length; i++) {
+    const m = events[i] as HubEvent;
+    if (m.type !== PAUSED) continue;
+    const def = SETUP_STEPS.find((x) => x.id === m.step);
+    for (let j = i - 1; j >= 0 && def; j--) {
+      const e = events[j] as HubEvent;
+      if (e.type === def.end && !(def.done as readonly string[]).includes(String(e.status)))
+        ends.add(e);
+      if (
+        e.type === def.end ||
+        e.type === def.start ||
+        (e.type === "run-step-start" && e.step === def.id)
+      )
+        break;
+    }
+  }
+  return ends.size ? events.map((e) => (ends.has(e) ? { ...e, status: "waiting" } : e)) : events;
+}
+
+/** A step whose last try the run's stop ended: how long it had worked, and what happens next. Null otherwise. */
+export function stepPaused(s: SetupStep, events: HubEvent[] | null): string | null {
+  if (s.state !== "waiting" || !s.startedAt || !events) return null;
+  const from = Date.parse(s.startedAt);
+  const mark = events.find((e) => e.type === PAUSED && e.step === s.id && Date.parse(e.ts) >= from);
+  return mark
+    ? `pausada após ${mins(Date.parse(mark.ts) - from)}; recomeça quando a migração for retomada`
+    : null;
 }
 
 /**

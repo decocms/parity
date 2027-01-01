@@ -45,6 +45,7 @@ import { HUB_UI_MIME, HUB_UI_URI, hubTools } from "../hub/tools.ts";
 import { hubAppHtml } from "../hub/app.ts";
 import { type ToolResult, dispatch, fail } from "../mcp/rpc.ts";
 import { componentDetail, componentShot, migrationOverview } from "./cockpit-actions.ts";
+import { recordedPage, recordedSectionShot, recordedShot, recordedView } from "../hub/recorded.ts";
 import { type CockpitContext, cockpitApi } from "./cockpit-api.ts";
 import { cockpitWriteRoute } from "./cockpit.ts";
 import { COCKPIT_HTML } from "./cockpit-html.ts";
@@ -246,6 +247,22 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
       const buf = scenarioShot(opts.dir, output, url.searchParams.get("run") ?? "", url.searchParams.get("file") ?? "");
       if (!buf) return sendJson(res, 404, { error: "no such scenario screenshot in that run" });
       return void res.writeHead(200, { "content-type": "image/png", "cache-control": cached(300), "x-content-type-options": "nosniff" }).end(buf);
+    }
+    // The recording of the current store, while it runs and after (`hub/recorded.ts`): read only, looked up by name.
+    if (path.startsWith("/api/recorded") && (req.method === "GET" || req.method === "HEAD")) {
+      const q = (k: string) => url.searchParams.get(k) ?? "";
+      if (path === "/api/recorded") return sendJson(res, 200, await recordedView(opts.dir));
+      if (path === "/api/recorded/page") {
+        const v = await recordedPage(opts.dir, q("path"));
+        return v ? sendJson(res, 200, v) : sendJson(res, 404, { error: "no such page in the plan" });
+      }
+      const buf =
+        path === "/api/recorded/shot" ? await recordedShot(opts.dir, q("path"), q("vp"), q("part"))
+        : path === "/api/recorded/section" ? await recordedSectionShot(opts.dir, q("name"))
+        : undefined;
+      if (buf === undefined) return sendJson(res, 404, { error: "no such route" });
+      if (!buf) return sendJson(res, 404, { error: "no such picture yet" });
+      return void res.writeHead(200, { "content-type": "image/jpeg", "cache-control": cached(300), "x-content-type-options": "nosniff" }).end(buf);
     }
     // The one owner-only write besides tasks: it moves the limit that stops the run, so it takes the
     // admin token (the one that launches), not the hub token every agent-facing surface holds.

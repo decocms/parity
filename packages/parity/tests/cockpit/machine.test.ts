@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { fitChip, headerMachine, machineChips } from "../../../cockpit/src/lib/machine.ts";
-import { fitText, hasText, joinCommands, tasksText } from "../../../cockpit/src/lib/machines-text.ts";
+import {
+  J,
+  fitText,
+  hasText,
+  joinCommands,
+  joinDefault,
+  tasksText,
+} from "../../../cockpit/src/lib/machines-text.ts";
 import { type CapacityInputs, decideCapacity, defaultParams } from "../../src/commands/capacity.ts";
 
 /** The view the hub serves, built with the real `decideCapacity` so a chip and the command cannot drift. */
@@ -196,5 +203,27 @@ describe("one computer, in words (Máquinas)", () => {
     });
     expect(at("http://192.168.1.20:4400").commands[1]).toBe("parity worker join --hub http://192.168.1.20:4400 --migration acme --private-http");
     expect(at("http://localhost:4400").tunnel).toBe("ssh -N -R 4400:127.0.0.1:4400 outro-computador");
+  });
+  it("joins the migration that runs by default, not the first of the list", () => {
+    const list = [
+      { id: "store-a", runState: null },
+      { id: "store-b", run: "paused" as const, runState: null },
+      { id: "store-c", run: "running" as const, runState: null },
+    ];
+    expect(joinDefault(list)).toBe("store-c");
+    // A run conducted elsewhere (a plugin session) reads as running in the log only.
+    const logged = [
+      { id: "store-a", runState: null },
+      { id: "store-b", runState: { status: "running" as const, lastEventAt: null, ageMin: null } },
+    ];
+    expect(joinDefault(logged as never)).toBe("store-b");
+    expect(joinDefault([{ id: "store-a", runState: null }])).toBe("store-a");
+    expect(joinDefault([])).toBeUndefined();
+  });
+  it("says why a joined computer has no task while the setup runs on the hub's", () => {
+    expect(J.hubOnly(true)).toBe(
+      "sem tarefa agora: a preparação roda no computador do hub; recebe agentes quando a migração das páginas começar",
+    );
+    expect(J.hubOnly(false)).toContain("roda no computador do hub");
   });
 });

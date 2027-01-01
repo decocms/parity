@@ -28,6 +28,7 @@ import { LiveButton } from "./components/hub-live.tsx";
 import { askKit } from "./components/hub-session-ask.tsx";
 import { emptyNotes } from "./components/hub-empty.tsx";
 import { PlanBoard, PortingNow } from "./components/plan-board.tsx";
+import { RecordedLink, RecordedNow } from "./components/hub-recorded.tsx";
 import { eventLabel, eventWords } from "./lib/event-words.ts";
 import { HeaderRunButton, MigrationHome, useHome } from "./components/hub-migration-home.tsx";
 import { openOverview } from "./components/hub-open-overview.tsx";
@@ -36,7 +37,7 @@ import { routeWords } from "./lib/home.ts";
 import { StepLine } from "./components/hub-step-line.tsx";
 import { AskCard } from "./components/hub-question.tsx";
 import { AskedCard } from "./components/hub-waiting.tsx";
-import { stepFailed, stepLeft, stepLine, stepRetry } from "./lib/step-line.ts";
+import { pausedAsWaiting, stepFailed, stepLeft, stepLine, stepPaused, stepRetry } from "./lib/step-line.ts";
 import { EmptyNote, StatusChip, StatusDot, useDetailsDismiss } from "./components/hub-parts.tsx";
 import { S } from "./lib/strings.ts";
 import { pickRootMigration } from "./lib/migrations.ts";
@@ -251,7 +252,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
   const st = hub?.runState.status;
   const store = name || (urls.prodUrl ? new URL(urls.prodUrl).host : "A migração");
   // `hub` is a new object on every refresh: the run and the contract are read again on the same beat.
-  const { ctl, home } = useHome({ name: store, hub: hub ?? (hubFailed ? null : undefined), questions, questionsRead, events, eventsRead, onChanged: () => void refresh(), beat: hub });
+  const { ctl, home } = useHome({ name: store, hub: hub ?? (hubFailed ? null : undefined), questions, questionsRead, events: pausedAsWaiting(events), eventsRead, onChanged: () => void refresh(), beat: hub });
   // What the running steps do now: read only while the first screen lists one, and not by an event (there is none).
   const stepsRun = screen === "overview" && (home.steps ?? []).some((s) => s.state === "running");
   const progress = usePoll(() => (stepsRun ? loadStepProgress() : Promise.resolve(null)), stepsRun, 3_000);
@@ -406,7 +407,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
         </nav>
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">
           <AskedCard.Provider value={askCard}>
-          {screen === "overview" && <MigrationHome porting={<PortingNow beat={events} />} home={home} ctl={ctl} hub={hub} plan={plan} library={library} events={events} eventsRead={eventsRead} questions={questions} onRefresh={refresh} onOpen={openLink} lineOf={(s) => <StepLine text={stepLine(s, events, progress)} left={stepLeft(s, progress)} note={stepRetry(s, events) ?? stepFailed(s, events, questions)} />} measure={<><CeilingNow admin={readOnly() ? "" : ctl.admin} /><PlanNow admin={readOnly() ? "" : ctl.admin} /><OpeningsNow admin={readOnly() ? "" : ctl.admin} /><MeasureNow pages={pages} admin={readOnly() ? "" : ctl.admin} /><DriftNow admin={readOnly() ? "" : ctl.admin} /></>} open={hub ? (ms) => openOverview({ hub, home, plan, library, events, questions, usage, onRefresh: refresh, onOpen: openLink, onComponents: () => openLink("components"), onUsage: () => setScreen("usage"), resume: readOnly() ? undefined : { go: () => (ctl.admin ? void ctl.start() : document.getElementById("waiting-on-you")?.scrollIntoView({ behavior: "smooth", block: "center" })), busy: ctl.busy !== null } }, ms) : undefined} />}
+          {screen === "overview" && <MigrationHome porting={<PortingNow beat={events} />} home={home} ctl={ctl} hub={hub} plan={plan} library={library} events={events} eventsRead={eventsRead} questions={questions} onRefresh={refresh} onOpen={openLink} lineOf={(s) => <StepLine text={stepLine(s, events, progress)} left={stepLeft(s, progress)} note={stepPaused(s, events) ?? stepRetry(s, events) ?? stepFailed(s, events, questions)} more={s.id === "golden" && s.state !== "pending" ? <RecordedLink /> : undefined} />} measure={<><RecordedNow step={home.steps?.find((s) => s.id === "golden")} /><CeilingNow admin={readOnly() ? "" : ctl.admin} /><PlanNow admin={readOnly() ? "" : ctl.admin} /><OpeningsNow admin={readOnly() ? "" : ctl.admin} /><MeasureNow pages={pages} admin={readOnly() ? "" : ctl.admin} /><DriftNow admin={readOnly() ? "" : ctl.admin} /></>} open={hub ? (ms) => openOverview({ hub, home, plan, library, events, questions, usage, onRefresh: refresh, onOpen: openLink, onComponents: () => openLink("components"), onUsage: () => setScreen("usage"), resume: readOnly() ? undefined : { go: () => (ctl.admin ? void ctl.start() : document.getElementById("waiting-on-you")?.scrollIntoView({ behavior: "smooth", block: "center" })), busy: ctl.busy !== null } }, ms) : undefined} />}
           {screen === "board" && (
             <BoardScreen
               work={PlanBoard}

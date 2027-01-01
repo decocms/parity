@@ -436,6 +436,13 @@ export async function runRunLoop(
           // Several steps write only their end: without a start on the log, the hub cannot say which setup steps run
           // side by side nor for how long (the cockpit's live list of the setup).
           emitEvent(dir, "run-step-start", { id: runId, step: d.step, attempt: d.attempt });
+          // A try that ends because the run stopped (a person's pause, the hub shutting down) wrote its end as the step
+          // saw it, most often a failure ("exit null"): said after it, so it is not counted as one (`paused` in the
+          // router's state) and the screens say "pausada", not that parity crashed.
+          const paused = (at: { step: string; attempt: number }) => {
+            if (signal.aborted) emitEvent(dir, "run-step-paused", { id: runId, ...at });
+          };
+          const at = { step: d.step, attempt: d.attempt };
           if (BACKGROUND.has(d.step)) {
             const id = d.step;
             running.set(
@@ -452,9 +459,17 @@ export async function runRunLoop(
                       });
                   },
                 )
-                .finally(() => running.delete(id)),
+                .finally(() => {
+                  paused(at);
+                  running.delete(id);
+                }),
             );
-          } else await step(signal);
+          } else
+            try {
+              await step(signal);
+            } finally {
+              paused(at);
+            }
         } else if (d.do === "step" && (d.step === "round" || d.step === "advance")) roundStep(d);
         else if (d.do === "step" && d.step === "candidate") {
           // A person's answer: written where every reader of the candidate looks (`candidateOf`), never over one
