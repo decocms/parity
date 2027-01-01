@@ -19,6 +19,8 @@ import { Wizard } from "./components/hub-wizard.tsx";
 import { GeneralChat } from "./components/hub-general-chat.tsx";
 import { UsageHome } from "./components/hub-usage.tsx";
 import { SessionKit, SessionsScreen } from "./components/hub-sessions.tsx";
+import { CardAdmin, CardShots, RawHistory, historyRows } from "./components/hub-card-shots.tsx";
+import { cardParts } from "./components/studio-card-detail.tsx";
 import { askKit } from "./components/hub-session-ask.tsx";
 import { emptyNotes } from "./components/hub-empty.tsx";
 import { PlanBoard, PortingNow } from "./components/plan-board.tsx";
@@ -95,6 +97,8 @@ const screenFromUrl = (): Screen => readParam(location.search, "v", SCREEN);
 // A personal preference, not part of a link. Applied before the first paint: index.html ships dark.
 /** "Ver site": the site now on the air and the migrated one, said as the overview says them (web only). */
 const SITE = { prod: "Site atual (no ar)", cand: "Site novo", none: "Site novo: ainda não existe", down: "Site novo: nenhum está no ar agora" };
+// The card's pictures and history in words: web only, the MCP App has no room for them (studio-card-detail.tsx).
+Object.assign(cardParts, { Shots: CardShots, rows: historyRows, Raw: RawHistory });
 const THEME_KEY = "parity.theme";
 const THEME = oneOf(["dark", "light"] as const, "dark");
 document.documentElement.classList.toggle("dark", THEME.parse(readStored(THEME_KEY)) === "dark");
@@ -298,6 +302,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
   return (
     <TooltipProvider delayDuration={0}>
       <SessionKit.Provider value={kit}>
+      <CardAdmin.Provider value={admin}>
       <EmptyNote.Provider value={notes}>
       <div className="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
         <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-1.5 sm:h-12 sm:flex-nowrap sm:px-4 sm:py-0">
@@ -445,6 +450,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
       </div>
       <ChatDrawer open={chatOpen} onClose={() => setChatOpen(false)} sessions={sessions} />
       </EmptyNote.Provider>
+      </CardAdmin.Provider>
       </SessionKit.Provider>
     </TooltipProvider>
   );

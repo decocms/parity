@@ -1,4 +1,3 @@
-import { normPath } from "../migrate/coverage.ts";
 /**
  * The whole plan as the board's cards (#908): every step the run will take, in the order it takes them, each in the
  * lane its record puts it. Under V1 the hub conducts the plan, so the plan IS the work: a board that showed only what
@@ -12,6 +11,7 @@ import { normPath } from "../migrate/coverage.ts";
  *
  * Pure but for `loadPlanBoard`, which reads the record the run loop reads.
  */
+import { normPath } from "../migrate/coverage.ts";
 import type { PlanPage } from "../migrate/plan.ts";
 import { type PortingInput, loadPorting } from "./porting-input.ts";
 import { type PortingDecision, routePorting } from "./porting-router.ts";
@@ -450,7 +450,8 @@ export function planBoard({ run, porting, live }: PlanBoardInput): PlanBoard {
       if (done) return "done";
       if (step === "measure") return reading ? "done" : looping ? "doing" : "todo";
       if (!looping || !reading) return "todo";
-      if (step === "qa") return below ? "done" : "doing";
+      // Below the target its fixes come first: QA has not judged it, and a card never says it did.
+      if (step === "qa") return below ? "todo" : "doing";
       if (step === "fix") return below ? "doing" : "todo";
       return "todo";
     };

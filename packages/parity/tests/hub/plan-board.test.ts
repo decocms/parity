@@ -257,6 +257,23 @@ describe("next is the router's answer", () => {
 });
 
 describe("a finished run, an empty plan, no plan", () => {
+  it("a page below its target is being fixed: QA has not judged it, so its card never says done", () => {
+    const p = plan([], [{ path: "/", kind: "home", components: [] }]);
+    const lanes = (score: number) => {
+      const r = run(p, {
+        phase: "fix",
+        loops: [{ page: "/", startMs: min(20) }] as never,
+        measured: { "/": { target: 90, reading: { score } } } as never,
+      });
+      const cards = planBoard({ run: r, porting: null, live: true }).cards;
+      return ["measure", "qa", "fix", "gate"].map(
+        (x) => cards.find((c) => c.id === `page:/:${x}`)?.lane,
+      );
+    };
+    expect(lanes(60)).toEqual(["done", "todo", "doing", "todo"]);
+    expect(lanes(95)).toEqual(["done", "doing", "todo", "todo"]);
+  });
+
   it("done: every card is done, none is next", () => {
     const rows = ROWS.map((r) => ({ ...r, status: "done", verified: "pass" as const }));
     const p = plan(
