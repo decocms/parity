@@ -50,10 +50,15 @@ comments.
 ### Content
 Pages are `.deco/blocks/pages-<slug>.json` (`__resolveType: "page"`, `name`,
 `path`, `seo`, `sections`); the header and the footer are their own blocks
-(`Header.json`, `Footer.json`). On a run with no source repository the hub's
-content step writes these from what the capture saw. A section of a written
-page that is not ported yet renders nothing: port it under the key the page
-names, and keep its fields' names.
+(`Header.json`, `Footer.json`). On a run with no source repository the hub
+writes the pages: never create or edit a `pages-*.json`. Unless the brief gives
+`register_as`, save the section's content as a block of its own,
+`.deco/blocks/<Section>.json` (`<Section>` = the section file's base name,
+`__resolveType` = its key), and `.deco/blocks/<Section>-<page slug>.json` only
+for a page whose content differs; the hub's content step composes each page from
+these, in the plan's order. With `register_as`, that step writes the content
+too, from the capture: port the section under that key, and keep its fields'
+names.
 
 ### Editability gate (check every ported section)
 Does it read from its decofile, or did the port hardcode the captured

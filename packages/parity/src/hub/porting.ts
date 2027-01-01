@@ -39,7 +39,7 @@ import {
 } from "../migrate/plan.ts";
 import { type SourceProject, findTokenFiles } from "../migrate/sources/project.ts";
 import { getTarget } from "../migrate/targets/index.ts";
-import { registeredSections, sectionName } from "../migrate/vtex/decofile.ts";
+import { pageSlug, registeredSections, routeOf, sectionName } from "../migrate/vtex/decofile.ts";
 import { commerceBrief, vtexAccountOf } from "../migrate/vtex/public-commerce.ts";
 import { type ParkInput, answerQuestion, parkQuestion, readQuestions } from "../questions.ts";
 import { openSteps } from "../steps/ledger.ts";
@@ -47,6 +47,7 @@ import type { MigrationBundle } from "../types/migrate.ts";
 import { type Merger, ghMerger, hubMerge } from "./auto-merge.ts";
 import { recordComponentShots, saidComponent } from "./component-shot.ts";
 import { bindWorker } from "./container-worker.ts";
+import { sectionBase } from "./content-compose.ts";
 import { contractGate } from "./contract.ts";
 import { readEvents, readJson } from "./data.ts";
 import { claimLock, newRec, releaseLock, withWriteLock } from "./dir-lock.ts";
@@ -1317,6 +1318,7 @@ export function porterPrompt(
     branch: d.branch,
     batch_branch: d.batch,
     ...sectionFacts(dir, plan, row),
+    content_block: contentBlock(state, target, row, targetFile(targetDir, target, row), pages),
     // The app it comes from (#1067): a reused third party is integrated, never rebuilt from its markup.
     app: appFacts(dir, row, captured?.file),
     cand_url: d.preview?.url,
@@ -1413,6 +1415,29 @@ function sectionFacts(
       ? { also_ports: `${also.join(", ")}: the same section key, ported once, here` }
       : {}),
   };
+}
+
+/**
+ * Where a port of a live-only run saves its content, when the hub composes the pages from it (`content-compose.ts`):
+ * the block's name, and the slug of each page it is on, so that both sides spell them the same. Undefined elsewhere,
+ * and where the section keys were decided: there the content step writes the content itself.
+ */
+function contentBlock(
+  state: Json,
+  target: string | null,
+  row: PlanComponent,
+  file: string | null,
+  pages: Array<{ path: string; kind: string }>,
+): string | undefined {
+  if (state.source?.confirmed !== "live-only" || row.sectionKeys || !file) return undefined;
+  if (!target || getTarget(target)?.liveContent !== "decofiles") return undefined;
+  const name = `.deco/blocks/${sectionBase(file)}`;
+  const slugs = [...new Set(pages.map((p) => `${routeOf(p)} = ${pageSlug(routeOf(p))}`))];
+  const other =
+    row.scope !== "global" && slugs.length > 1
+      ? `; for a page whose content differs from it, ${name}-<page slug>.json (page slugs: ${slugs.join(", ")})`
+      : "";
+  return `${name}.json${other}. Never create or edit a pages-*.json: the hub composes the pages from these`;
 }
 
 /** Every name a row is known by, to find its section in the inventory. */

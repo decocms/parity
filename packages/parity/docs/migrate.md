@@ -1166,7 +1166,18 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
 - **Preflight.** Before a page loop (or a step) writes to the target, the loop asks `targetPreflight`: a run that
   would write to an unprotected default branch, or that cannot tell, parks `run: preflight` and waits; it is
   asked again at the next write, and never passes on a refusal.
-- **Phases with no code yet.** `framework-upgrade`, `content`, `catalog` and `stack-review` are
+- **The pages of a live-only run into decofiles.** When the target keeps its content as decofiles
+  (`faststore-deco-file`) and there is no source repository, the `content` step writes the pages. With the section keys
+  decided before porting (`sectionKeys`, a live VTEX IO store) it writes them from the capture
+  ([hub.md](hub.md)). Without them the components are in the target under their own names, and it composes each page
+  from what the porters saved, in the plan's order: `.deco/blocks/<Section>-<page slug>.json`, else
+  `<Section>.json`, else the section alone when `.deco/index.ts` registers it. The header, the footer and what only
+  opens on a click are on no page's list. A page file that exists keeps all it has, and only the missing sections go
+  in; one still as the template brought it is replaced. Every product of the plan is one file (`/:slug/p`). A porter
+  saves its block (`content_block` in its brief) and never writes a `pages-*.json`. A component not ported, or
+  registered nowhere, is an item of `content-open.json`; each slice composes again, a closed page too while it has
+  such an item. A second run commits nothing, and no page composed is `unsourced`, with why.
+- **Phases with no code yet.** `framework-upgrade`, `catalog` and `stack-review` are
   parked as a hard-stop naming the phase and its file under `skills/migration-orchestrator/phases/`. The person does the
   work and answers with the next phase (where the phase machine forks, both are offered); the loop then writes
   `phase` and a `phase-change`. An answer from before the run entered the phase does not count.

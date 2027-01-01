@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The pages of a store with no repository are composed from the components that were ported.** On a real run 26 of 42
+  pages had no file, and two ports of one page both wrote it: 7 of 9 conflicts. Now a porter saves only its section's
+  content, and the content step puts the sections on each page in the plan's order. It never changes what a page
+  already has; what it cannot place is an open item.
 * **A joined computer's agent gets every file its brief names.** One named in a list (`- <path>: what it holds`) was
   left behind with nothing said, so a porter there rebuilt by hand the facts the hub had made for it.
 * **A component that conflicted no longer stops the others while it waits.** Its own checkout was another agent's, and

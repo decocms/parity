@@ -296,6 +296,23 @@ describe("a page from zero", () => {
     expect(s.seen[0]?.prompt).toContain("target_file: src/components/sections/Hero.tsx");
   });
 
+  it("tells a porter of a live-only run where its content goes, and that the hub writes the pages", async () => {
+    s.cleanup();
+    s = store({
+      source: { prodUrl: "https://shop.example.com", kind: "live-only", confirmed: "live-only" },
+    });
+    s.only("Hero");
+    const file = join(s.dir, "migration-plan.json");
+    const plan = JSON.parse(readFileSync(file, "utf8"));
+    plan.pages.push({ path: "/about", kind: "other", components: ["Hero"] });
+    s.put("migration-plan.json", { ...plan, target: { name: "faststore-deco-file" } });
+    await s.run(good);
+    const line = /^content_block: (.*)$/m.exec(s.seen[0]?.prompt ?? "")?.[1] ?? "";
+    expect(line).toContain(".deco/blocks/Hero.json; for a page whose content differs");
+    expect(line).toContain("/ = home, /about = about");
+    expect(line).toContain("Never create or edit a pages-*.json");
+  });
+
   it("false positive: a porter with the source's repository gets no commerce line", async () => {
     s.only("Hero");
     await s.run(good);

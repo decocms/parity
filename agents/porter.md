@@ -283,10 +283,14 @@ Server logs and pid files go under `.parity/jobs/`, never into `.parity/worktree
    runner), never a script of your own; act on its report: each `ids: [null]`, `date` matcher,
    un-unwrappable wrapper and conflict is a decision to record, not to skip. On a FastStore v4 target
    the content step writes the Content Platform (`vtex-cms`, cms-writer): port the section and its
-   schema, never its content. On a `faststore-deco-file` run with no source repository the content
-   step writes the decofiles from the capture: port the section under the `site/sections/<Name>.tsx`
-   key a page names, keeping its fields' names (`parity state get content-open.json --json` lists
-   the keys nobody registered yet).
+   schema, never its content. On a `faststore-deco-file` run with no source repository the hub writes the
+   pages: never create or edit a `.deco/blocks/pages-*.json` (two ports that did conflicted at the
+   landing). With a `content_block` in the brief, save the section's content there, as a block of its
+   own: `.deco/blocks/<Section>.json` (`<Section>` = the section file's base name, `__resolveType` its
+   key in `.deco/index.ts`), and `.deco/blocks/<Section>-<page slug>.json` only for a page whose
+   content differs. With `register_as`, the hub writes the content too: register under that key and
+   keep its fields' names. To see it on a page, use the bench route, or a temporary page file in a
+   `wip` commit of the self check: it is never in the commit you hand over.
 5. **color-contrast decisions are not yours** — if a contrast ratio is unclear,
    add a `// TODO: verify color-contrast with Design` comment and move on.
 6. **Add a stable selector to each section's root element** —
