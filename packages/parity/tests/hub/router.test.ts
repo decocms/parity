@@ -1034,6 +1034,54 @@ describe("a step a person does for the hub", () => {
   });
 });
 
+describe("a card whose writer found nothing to fix", () => {
+  const on = { cards: ["C-1"] };
+  const claim = run("f1", "fixer", 1, "ok", { ...on, noChange: true });
+  const next = (runs: RouterRun[], extra: Partial<RouterCard> = {}) =>
+    route(base({ cards: [card("C-1", { status: "todo", ...extra })], runs }), measured());
+
+  it("goes to QA, and to nothing else of its route: there is no diff to build or review", () => {
+    expect(next([claim])).toMatchObject({
+      ...{ do: "dispatch", agent: "qa", cards: ["C-1"] },
+      facts: { noChange: "f1" },
+    });
+  });
+
+  it("is closed only after QA did not find the defect either", () => {
+    expect(next([claim, run("q1", "qa", 3, "ok", on)])).toMatchObject({
+      ...{ do: "run", step: "not-reproduced", cards: ["C-1"] },
+    });
+  });
+
+  it("goes back to its writer with what QA saw, and a second refusal is a person's", () => {
+    const no = run("q1", "qa", 3, "changes", on);
+    expect(next([claim, no])).toMatchObject({
+      ...{ do: "dispatch", agent: "fixer", refs: expect.arrayContaining(["dispatch:q1"]) },
+    });
+    const again = run("f2", "fixer", 5, "ok", { ...on, noChange: true });
+    expect(next([claim, no, again])).toMatchObject({ do: "dispatch", agent: "qa" });
+    expect(next([claim, no, again, run("q2", "qa", 7, "changes", on)])).toMatchObject({
+      do: "park",
+    });
+  });
+
+  it("a QA that judged nothing closes nothing", () => {
+    expect(next([claim, run("q1", "qa", 3, "inconclusive", on)])).toMatchObject({
+      ...{ do: "dispatch", agent: "qa", attempt: 2 },
+    });
+  });
+
+  it("opened again after it was closed, it starts over", () => {
+    const closed = [claim, run("q1", "qa", 3, "ok", on), run("n1", "not-reproduced", 5, "ok", on)];
+    expect(next(closed)).toMatchObject({ do: "dispatch", agent: "fixer", attempt: 1 });
+  });
+
+  it("a writer that ended well with no PR and did not say so is still a failed attempt", () => {
+    const silent = [run("f1", "fixer", 1, "ok", on), run("f2", "fixer", 3, "ok", on)];
+    expect(next(silent)).toMatchObject({ do: "park" });
+  });
+});
+
 describe("a page whose open cards all wait for a person", () => {
   const go = (s: Partial<RouterState>, r: Partial<RouterResults> = {}) =>
     route(base(s), measured({ reading: { score: 71, runId: "r", atMs: min(1) }, ...r }));

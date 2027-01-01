@@ -282,6 +282,7 @@ export const S = {
     "step-stop": "etapa terminou",
     "state-set": "estado gravado",
     "card-pr-linked": "PR ligado ao card",
+    "no-change": "nada a corrigir, segundo o agente",
     "pr-merged": "PR mergeado",
     "route-check": "conferência do PR",
     claim: "página reservada",

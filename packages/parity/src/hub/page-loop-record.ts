@@ -206,6 +206,26 @@ export function linkPr(dir: string, cards: RouterCard[], pr: number): void {
     emitEvent(dir, "card-pr-linked", { card: idOf(c), pr, by: "page-loop", via: "branch" });
 }
 
+/** Close cards whose defect is not there. `done`, like a merged one: a finding filed again opens a new card. */
+export function closeNotThere(dir: string, cards: RouterCard[]): void {
+  const raw = (readJson<Json>(join(dir, "migration.json"))?.queue ?? []) as Json[];
+  patchOverlay(
+    dir,
+    Object.fromEntries(
+      cards.map((c) => {
+        const row = raw.find((r) => (r?.id ?? r?.title) === idOf(c));
+        const was = { status: row?.status ?? null, note: row?.note ?? null };
+        const note = "Closed with no change: neither its author nor QA found the defect.";
+        return [idOf(c), { status: "done", note, was }];
+      }),
+    ),
+  );
+}
+
+/** A writer that says it ended well and lists no file it changed. A list left out says nothing. */
+export const foundNothing = (r: Json): boolean =>
+  r.ok === true && !r.pr_url && Array.isArray(r.files_changed) && !r.files_changed.length;
+
 /** The fields of the last `PARITY_RESULT` line, as the agent wrote them. */
 export function resultOf(reply = ""): Json {
   const line = reply

@@ -55,6 +55,15 @@ Code collected the diff, the file list and the measurements below at the head yo
 <!-- part: card-pack-back -->
 Your last attempt was refused at {{head}}. Its diff and the measurements of that head are below. Start from them and from what came back above. Do not start a new search.
 
+<!-- part: not-there -->
+## Is this defect there?
+
+The agent sent to fix this card changed nothing: there is no PR and no diff. Judge one thing only, on the candidate as it is now: whether the defect the card describes happens.
+- Reproduce it the way a visitor meets it, in both viewports: open the page, do what the card says, and look at what happens. Code that could cause it is not proof that it happens.
+- `"approved": true` means you tried and it does not happen. `"approved": false` means it happens: put what you did and what you saw in `blockers`, for the agent that goes back to fix it.
+- Another difference on the page is not this card's. Do not refuse for it: name it in your reply.
+- You could not open the page or do the steps: that is `inconclusive`, never an approval.
+
 <!-- part: measured-page -->
 Page {{page}} is at {{score}}, and that is the score held against the target {{target}}. The one in `run` is the whole run's: both are right.
 

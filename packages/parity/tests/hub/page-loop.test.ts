@@ -189,6 +189,43 @@ describe("replay", () => {
   });
 });
 
+describe("a card whose defect is not there", () => {
+  const NOTHING =
+    'PARITY_RESULT: {"ok": true, "pr_url": null, "files_changed": [], "signal": "the link is client-side already"}';
+
+  it("is closed by QA on the candidate itself, with no PR and no question", async () => {
+    s = site({ queue: [card("C-1")] });
+    s.scores.splice(0, 1, 100);
+    s.github.find = async () => null;
+    s.agents.fixer = [() => NOTHING];
+    const out = await loop();
+    expect(short(out.decisions)).toEqual([
+      "fixer [C-1] r0 #1",
+      "qa [C-1] r0 #1",
+      "not-reproduced [C-1] r0 #1",
+      "measure [] r0 #1",
+    ]);
+    expect(out).toMatchObject({ end: "stop", why: "target" });
+    expect(readQuestions(s.dir)).toEqual([]);
+    const qa = s.tasks.find((t) => "agent" in t.job && t.job.agent === "qa");
+    const prompt = qa && "prompt" in qa.job ? qa.job.prompt : "";
+    expect(prompt).toContain("cand_url: https://cand.example.com");
+    expect(prompt).toContain("## Is this defect there?");
+    // The author's own reading is not handed to the judge.
+    expect(prompt).not.toContain("client-side already");
+    const { cards } = JSON.parse(readFileSync(join(s.dir, "queue-sync.json"), "utf8"));
+    expect(cards["C-1"]).toMatchObject({ status: "done", note: expect.stringContaining("QA") });
+  });
+
+  it("a reply that lists no files at all is not one of these", async () => {
+    s = site({ queue: [card("C-1")] });
+    s.github.find = async () => null;
+    const out = await loop();
+    expect(short(out.decisions).slice(0, 2)).toEqual(["fixer [C-1] r0 #1", "fixer [C-1] r0 #2"]);
+    expect(s.events("no-change")).toEqual([]);
+  });
+});
+
 describe("what one card's agents share (#1081)", () => {
   it("hands each judge the diff of the head it judges, and the fixer sent back the head that was refused", async () => {
     s = site({ queue: [card("C-1")] });

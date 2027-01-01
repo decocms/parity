@@ -116,6 +116,7 @@ function runsOf(
   );
   const alive = liveRule(events, now);
   const verdicts = events.filter((e) => e.type === "review-verdict");
+  const unchanged = new Set(events.flatMap((e) => (e.type === "no-change" ? [e.id] : [])));
   const agents = pairRuns(events)
     .runs.filter((r) => !paused.has(r.id))
     .map((r): RouterRun => {
@@ -156,6 +157,7 @@ function runsOf(
         ...(outcome === "changes" && Array.isArray(v?.keys) && v.keys.length
           ? { findings: v.keys.map(String) }
           : {}),
+        ...(r.id && unchanged.has(r.id) ? { noChange: true } : {}),
       };
     });
   const own = events.flatMap((e): RouterRun[] => {

@@ -99,6 +99,10 @@ The card's `Como verificar` / regression test is the check you run before the PR
 End your reply with one prefixed line:
 `PARITY_RESULT: {"refsUsed": ["<path|library>"], "ok": true, "pr_url": "...", "branch": "<branch_prefix>/<n>-<slug>", "base": "<base_branch>", "files_changed": ["..."], "gates": "pass|fail", "component": {"selector": "<your component's root on your side>", "page": "<a path that renders it>"}, "selfCheck": {"measured": true, "verdict": "identical|differs|inconclusive", "corrections": 0, "remaining": ["<difference left, and why>"], "pages": [{"path": "/", "loads": true}]}}`
 
+The defect is not there, or the card is wrong: change nothing, open no PR, and end with
+`"ok": true, "pr_url": null, "files_changed": []` and what you checked in `signal`. QA then looks at
+the page itself, and closes the card or sends it back to you with what it saw.
+
 `component` is what the hub photographs when your task ends: your component's root
 element on your side (one element, e.g. `[data-section="acme-header"]`) and a page
 that renders it (the bench route `/__parity/bench?...` when no page does yet). The

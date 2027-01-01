@@ -58,6 +58,8 @@ import {
   addCards,
   closeAgent,
   closeLost,
+  closeNotThere,
+  foundNothing,
   linkPr,
   resultOf,
   saveRoutes,
@@ -70,6 +72,7 @@ import {
   AGENT_LIMITS,
   type StepContext,
   branchFor,
+  candidateOf,
   heatmapBrief,
   issuesFile,
   planStep,
@@ -96,6 +99,7 @@ import { prNumbers } from "./queue.ts";
 import { loadRouterInput } from "./router-input.ts";
 import {
   type Decision,
+  NOT_THERE,
   type RouterCard,
   type RouterRun,
   type RouterState,
@@ -426,6 +430,9 @@ export async function runPageLoop(
       signalsOf(d, known),
     );
     if (d.agent === "triager" && out.status === "done") saveRoutes(issues, out.text);
+    // Without it the router reads "ended with no PR", which is a failed attempt.
+    if (write && !x.pr && out.status === "done" && foundNothing(resultOf(out.text)))
+      emitEvent(dir, "no-change", { id, agent: d.agent, cards: d.cards, page: d.page });
     closeAgent(dir, by, out.status, out.reason);
     // Stored with the fix, beside its dispatch: what the author measured, never an approval (QA's is the only one).
     if (SELF_CHECKERS.has(d.agent))
@@ -487,6 +494,11 @@ export async function runPageLoop(
   ): Promise<void> {
     const step = { id, step: d.step, page: d.page };
     if (d.step === "merge" && x.pr) return merge(d, id, x, state);
+    if (d.step === NOT_THERE) {
+      startStep(dir, { ...step, cards: d.cards, round: d.round });
+      closeNotThere(dir, x.cards);
+      return stopStep(dir, { ...step, outcome: "ok" });
+    }
     const plan = planStep(d, x);
     if ("person" in plan) return handOver(d, x.pr, plan.person);
     // The real clock, as in the report it is compared with.
@@ -724,8 +736,16 @@ export async function runPageLoop(
       previewKey,
       previewWhy,
     };
-    if (step === "qa" && !preview)
-      return handOver(d, pr, previewWhy ?? `no deploy of the current head of PR ${pr} is known`);
+    // With no PR, QA judges the candidate itself.
+    if (step === "qa" && !preview && (pr || !candidateOf(raw)))
+      return handOver(
+        d,
+        pr,
+        previewWhy ??
+          (pr
+            ? `no deploy of the current head of PR ${pr} is known`
+            : "no address of the candidate is known"),
+      );
     if (step === "cms-writer" && !raw.cms?.branchId)
       return handOver(
         d,
