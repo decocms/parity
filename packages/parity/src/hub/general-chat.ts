@@ -86,15 +86,26 @@ export function generalChat(root: string) {
     return { items: newestItems(items, MAX_ITEMS), running: running(s), ...(error ? { error } : {}) };
   }
 
-  function send(text: string, migrations: ChatMigration[], env: Record<string, string | undefined> = {}): { ok: true } | { ok: false; error: string; status: number } {
+  /**
+   * @param shown what the conversation shows as the owner's line, when the model is given more than they wrote (a
+   *   question from Sessões arrives with the session it is about: session-ask.ts)
+   * @returns `turn`: the uuid of the owner's line, which is how that question finds its answer in the stream
+   */
+  function send(
+    text: string,
+    migrations: ChatMigration[],
+    env: Record<string, string | undefined> = {},
+    shown?: string,
+  ): { ok: true; turn: string } | { ok: false; error: string; status: number } {
     if (!text.trim()) return { ok: false, error: "empty message", status: 400 };
     mkdirSync(root, { recursive: true });
     const prev = read(file);
     if (running(prev)) return { ok: false, error: "still answering the last message", status: 409 };
     const s: Session = prev ?? { id: randomUUID(), started: false };
+    const turn = randomUUID();
     appendFileSync(
       stream,
-      `${JSON.stringify({ type: "user", timestamp: new Date().toISOString(), uuid: randomUUID(), message: { content: text } })}\n`,
+      `${JSON.stringify({ type: "user", timestamp: new Date().toISOString(), uuid: turn, message: { content: shown ?? text } })}\n`,
     );
     const q = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
     const msgFile = join(root, "message.txt");
@@ -121,7 +132,7 @@ export function generalChat(root: string) {
     const child = spawn("sh", ["-c", sh], { cwd: homedir(), detached: true, stdio: "ignore", env: { ...process.env, ...env, PARITY_HUB_SESSION: "1", ...UNMARKED } });
     child.unref();
     writeFileSync(file, `${JSON.stringify({ ...s, started: true, pid: child.pid }, null, 2)}\n`);
-    return { ok: true };
+    return { ok: true, turn };
   }
 
   return { view, send };

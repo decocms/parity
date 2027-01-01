@@ -18,6 +18,7 @@ import {
   closeSync,
   existsSync,
   openSync,
+  readFileSync,
   readSync,
   readdirSync,
   realpathSync,
@@ -30,6 +31,7 @@ import type { InboxItem } from "../task/inbox.ts";
 import { pairRuns } from "../timeline/compute.ts";
 import { type Step, readWholeSteps, stepsFile } from "../steps/ledger.ts";
 import { redactSecrets, secretName } from "./redact.ts";
+import { HUB_ASKED, type Reader, messageReader } from "./session-ask.ts";
 
 export interface ChatItem {
   /** Stable across polls (the transcript line's `uuid` + the block's place in it): the server sends a
@@ -44,11 +46,54 @@ export interface ChatItem {
   /** `tool`, and the `result` or `error` that answers it: the id they share. The only thing that pairs
    *  them: calls run in parallel, and an answer can be a page away from its call or not exist yet. */
   callId?: string;
+  /** `error` items that did not go wrong so much as were turned away or found nothing (`refusalOf`). */
+  refusal?: Refusal;
   /** Assistant items: the model that wrote it, as the transcript records it (`message.model`). */
   model?: string;
   /** A message the owner sent from the hub chat (inbox.jsonl), not a transcript line: a mid-turn
    *  hand-over only reaches the transcript as harness context, which reads as `meta`. */
-  owner?: { delivered: boolean };
+  owner?: {
+    delivered: boolean;
+    /** `waiting`: a reader will get it (session-ask.ts). `unanswered`: nobody will — the screen says "sem resposta"
+     *  and offers the hub's chat. `hub`: the hub's chat was asked instead, and `answer` is what it said. */
+    state?: "waiting" | "delivered" | "unanswered" | "hub";
+    answer?: HubAnswer;
+  };
+}
+
+/**
+ * An error result that is a "no" or a "not there", not a failure: a tool this agent's policy does not grant, a
+ * helper it may not call, another rule of the policy, or a file that does not exist. A session usually goes on
+ * after one, so counting it as an error made a session that ended well look failed ("3 erros", in red).
+ */
+export interface Refusal {
+  why: "not-granted" | "delegation" | "policy" | "denied" | "not-found";
+  /** The tool the agent tried, when the text names it. */
+  tool?: string;
+}
+
+const POLICY = /parity policy \(([\w-]+)\)/;
+const HOOK_TOOL = /PreToolUse:([\w.-]+) hook error/;
+const NOT_FOUND = /\bFile does not exist\b|\bENOENT\b|No such file or directory|\bPath does not exist\b/i;
+
+/** What kind of "no" an error result is, from its own text; undefined = a real error. */
+export function refusalOf(text: string): Refusal | undefined {
+  const tool = HOOK_TOOL.exec(text)?.[1];
+  const at = tool ? { tool } : {};
+  const action = POLICY.exec(text)?.[1];
+  if (action === "not-granted" || /No such tool available/i.test(text)) return { why: "not-granted", ...at };
+  if (action === "delegation") return { why: "delegation", ...at };
+  if (action) return { why: "policy", ...at };
+  // The owner's "no" to an approval (dispatch.ts's `canUseTool`).
+  if (/^Not approved: /.test(text)) return { why: "denied" };
+  if (NOT_FOUND.test(text)) return { why: "not-found" };
+  return undefined;
+}
+
+/** The hub chat's turn that answers one owner message. `answering` until its text arrives or the turn ends. */
+export interface HubAnswer {
+  state: "answering" | "answered" | "failed";
+  items: ChatItem[];
 }
 
 export interface SessionChat {
@@ -185,8 +230,12 @@ function stepItems(s: Step): ChatItem[] {
   if (s.type === "prompt" && str(s.text)) return item(s.synthetic ? "meta" : "user", s.text as string);
   if (s.type === "tool-start")
     return item("tool", toolText(String(s.toolName), (typeof s.input === "object" && s.input ? s.input : { description: s.input }) as Record<string, unknown>));
-  if (s.type === "tool-end")
-    return s.isError ? item("error", resultText(s.output) || "tool error") : item("result", "");
+  if (s.type === "tool-end") {
+    if (!s.isError) return item("result", "");
+    const text = resultText(s.output) || "tool error";
+    const refusal = refusalOf(text);
+    return item("error", text).map((i) => (refusal ? { ...i, refusal } : i));
+  }
   return [];
 }
 
@@ -386,7 +435,8 @@ function parseLine(line: string, at: number): ChatItem[] {
       add({ kind: "tool", text: clip(text), ...call(b.id) });
     } else if (b.type === "tool_result" && b.is_error) {
       const text = clip(resultText(b.content) || "tool error");
-      add({ kind: "error", text, ...call(b.tool_use_id) });
+      const refusal = refusalOf(text);
+      add({ kind: "error", text, ...call(b.tool_use_id), ...(refusal ? { refusal } : {}) });
     } else if (b.type === "tool_result" && str(b.tool_use_id)) {
       add({ kind: "result", text: "", ...call(b.tool_use_id) });
     }
@@ -438,15 +488,47 @@ export function sessionCall(events: MigrationEvent[], key: string, id: string, d
 
 /** The owner's hub-chat messages to `key`, as chat items. Delivered = the session was handed it
  *  (mid-turn `chat-delivered`, or the Stop hook's `received`); until then the hub says "sent". */
-function ownerItems(events: MigrationEvent[], inbox: InboxItem[], key: string): ChatItem[] {
+function ownerItems(events: MigrationEvent[], inbox: InboxItem[], key: string, reader: Reader, hubStream?: string): ChatItem[] {
   const got = new Set(
     events
       .map((e) => (e.type === "chat-delivered" ? e.message : e.type === "task-status" && e.status === "received" ? e.task : undefined))
       .filter((x): x is string => typeof x === "string"),
   );
+  const asked = new Map(events.filter((e) => e.type === HUB_ASKED && typeof e.message === "string").map((e) => [e.message as string, e]));
   return inbox
     .filter((i) => i.kind === "message" && i.to === key)
-    .map((i) => ({ id: `owner:${i.id}`, ts: i.ts, kind: "user", text: clip(i.text), owner: { delivered: got.has(i.id) } }));
+    .map((i) => {
+      const delivered = got.has(i.id);
+      const hub = asked.get(i.id);
+      // A message nobody has been handed and nobody will be is said to be unanswered, never "waiting".
+      const state = hub ? "hub" : delivered ? "delivered" : reader ? "waiting" : "unanswered";
+      return { id: `owner:${i.id}`, ts: i.ts, kind: "user", text: clip(i.text), owner: { delivered, state, ...(hub ? { answer: hubAnswer(hub, hubStream) } : {}) } };
+    });
+}
+
+/**
+ * What the hub's chat said to one routed message: the assistant text after its turn's user line, up to the
+ * next one. The general chat writes its stream itself (general-chat.ts), next to an `exit` file each turn.
+ * `stream` is the hub's to give, never the event's: a log line must not choose a file for the hub to read.
+ */
+export function hubAnswer(e: MigrationEvent, stream?: string): HubAnswer {
+  const turn = str(e.turn);
+  if (!stream || !turn || !existsSync(stream)) return { state: "failed", items: [] };
+  let all: ChatItem[];
+  try {
+    all = parseChat(readFileSync(stream, "utf8"));
+  } catch {
+    return { state: "failed", items: [] };
+  }
+  const at = all.findIndex((i) => i.id.startsWith(`${turn}:`));
+  if (at < 0) return { state: "failed", items: [] };
+  const next = all.findIndex((i, k) => k > at && i.kind === "user");
+  const items = all.slice(at + 1, next < 0 ? undefined : next).filter((i) => i.kind === "assistant");
+  const exit = join(dirname(stream), "exit");
+  // Its turn is over when another began, or when the one running wrote its exit code.
+  const over = next >= 0 || existsSync(exit);
+  const failed = over && (!items.length || (next < 0 && readFileSync(exit, "utf8").trim() !== "0"));
+  return { state: failed ? "failed" : over ? "answered" : "answering", items };
 }
 
 /** The caller's mistake, or a conversation that moved to another file: not a transcript that cannot be read. */
@@ -458,10 +540,11 @@ export class BadCursor extends Error {}
  * orchestrator's changes when its session does), and the time that splits the owner's messages, which are in
  * another file, between the two pages.
  */
-export function sessionChat(events: MigrationEvent[], key: string, inbox: InboxItem[] = [], before?: string, dir?: string): SessionChat {
+/** @param hubStream the hub chat's stream (general-chat.ts), where the answers to routed messages are */
+export function sessionChat(events: MigrationEvent[], key: string, inbox: InboxItem[] = [], before?: string, dir?: string, hubStream?: string): SessionChat {
   const ledger = dir && dispatched(events, key) ? stepsFile(dir, key) : null;
   const { path, reason } = ledger ? { path: ledger, reason: "no-transcript" } : chatPath(events, key);
-  const mine = ownerItems(events, inbox, key);
+  const mine = ownerItems(events, inbox, key, dir ? messageReader(events, key, dir) : "orchestrator", hubStream);
   const none = (why: string): SessionChat => ({
     path: null,
     reason: why,
@@ -470,6 +553,8 @@ export function sessionChat(events: MigrationEvent[], key: string, inbox: InboxI
     older: null,
     models: [],
   });
+  // A run the hub drives has no orchestrator session to read: its loop is code, and "has not dispatched anything" would be false.
+  if (!path && key === "orchestrator" && events.some((e) => e.type === "run-loop-start")) return none("loop");
   if (!path || !existsSync(path)) return none(reason ?? "no-transcript");
   const name = basename(path, ".jsonl");
   const cursor = before === undefined ? null : /^(\d+):([^:]+):(.*)$/.exec(before);

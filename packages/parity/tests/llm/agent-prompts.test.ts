@@ -21,7 +21,8 @@ import { makeTmpDir } from "../helpers/tmp-dir.ts";
  * The final text of every prompt written for an agent (#916), hashed from the code at v0.36.0, when
  * the instructions still lived in it. One case per branch. Changing a prompt means changing its
  * hash here, on purpose. The `issues` and `visual: differences` hashes changed in slice (c): their
- * stack hints moved to `skills/<name>/<stack>.md`, sent only to a run that recorded that stack.
+ * stack hints moved to `skills/<name>/<stack>.md`, sent only to a run that recorded that stack. The `chat` hashes
+ * changed when the hub chat stopped sending questions to an orchestrator that a run the hub drives does not have.
  */
 const SENT: Record<string, string> = {
   "migration: bare": "baf08896e555f5c4",
@@ -35,8 +36,8 @@ const SENT: Record<string, string> = {
   "section: everything": "13cf41ca62e4019a",
   "worker: local": "867070aee89c5331",
   "worker: remote": "67ecb04301055904",
-  "chat: no migration": "e3c8eda4d8129796",
-  "chat: migrations": "ff12d9d3978c0a59",
+  "chat: no migration": "8f9387600d1195b6",
+  "chat: migrations": "3a8ed32a7544021a",
   "task: measured, own worktree, release flow": "feb3a6170dfeb384",
   "task: nothing measured, nothing found": "aeadff352974aeb6",
   "task: sizes, both sides": "f4d5a2bb0fc7f458",

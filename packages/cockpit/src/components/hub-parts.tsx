@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, createContext, useEffect, useRef, useState } from "react";
 import type { RoundStep, PhaseStep } from "../lib/hub.ts";
 import { S, type Tone } from "../lib/strings.ts";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui/components/tooltip.tsx";
@@ -147,6 +147,9 @@ export function Stepper({ steps, nowrap }: { steps: Array<PhaseStep | RoundStep>
     </ol>
   );
 }
+
+/** What the web hub adds to an empty screen: what fills it, after which step, the step now (hub-empty.tsx). */
+export const EmptyNote = createContext<{ board?: ReactNode; openCards?: ReactNode; tasks?: ReactNode }>({});
 
 export function Section({ title, right, children, id }: { title: string; right?: ReactNode; children: ReactNode; id?: string }) {
   return (

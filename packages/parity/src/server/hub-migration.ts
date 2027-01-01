@@ -136,7 +136,8 @@ export interface Migration {
 }
 
 /** @param seal the hub's, when people sign in: it seals an approval answered by one of them. */
-export function localMigration(opts: LocalSource, version: string, seal?: ApprovalSeal): Migration {
+/** @param hubChat the hub chat's stream file, where the answers to questions it took for a session are (session-ask.ts) */
+export function localMigration(opts: LocalSource, version: string, seal?: ApprovalSeal, hubChat?: string): Migration {
   const readState = (): { source?: { prodUrl?: string } } | null => {
     try {
       return JSON.parse(readFileSync(join(opts.dir, "migration.json"), "utf8"));
@@ -536,7 +537,7 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
         const call = params.get("call");
         if (!call) {
           try {
-            return { status: 200, body: sessionChat(events, key, readTasks(opts.dir).tasks, params.get("before") || undefined, opts.dir) };
+            return { status: 200, body: sessionChat(events, key, readTasks(opts.dir).tasks, params.get("before") || undefined, opts.dir, hubChat) };
           } catch (e) {
             if (e instanceof BadCursor) return { status: 400, body: { error: e.message } };
             throw e;

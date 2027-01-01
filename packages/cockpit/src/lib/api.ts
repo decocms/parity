@@ -196,6 +196,7 @@ export const BROWSER_ONLY: Record<string, string> = {
   "/api/org-accounts": "an organization's credentials: they are managed by its admin, signed in, on the settings page",
   "/api/store-source": "an organization's list of stores: its admin configures it on the settings page, and the new-migration form reads the rows",
   "/api/chat": "the general chat runs an agent on the hub's machine, with the admin token; a host has its own conversation",
+  "/api/sessions/ask": "a question the general chat answers for a session: the same agent, the same admin token",
   "/api/intake/": "the new-migration wizard: launching takes the admin token",
   "/api/loop/run": "the run loop is started and paused in the browser, by an admin (signed in, or with the admin token)",
   "/api/measure-now": "a measurement asked by hand is an admin's, in the browser; its report is a page, not data",
