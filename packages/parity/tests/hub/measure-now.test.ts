@@ -16,6 +16,7 @@ import {
   readingRun,
   readingsDir,
   scenarioArgs,
+  scenarioPages,
 } from "../../src/hub/measure-now.ts";
 import { planStep } from "../../src/hub/page-loop-steps.ts";
 import { loadRouterInput } from "../../src/hub/router-input.ts";
@@ -96,17 +97,17 @@ beforeEach(() => {
 });
 afterEach(() => tmp.cleanup());
 
-/** A fake `parity`: writes `body` as the report of a new run under the `--output` it was given. */
+/** A fake `parity`: writes `body` as the report of a new run under the `--output` it was given, and prints its id. */
 const fake =
   (body: unknown, exit = 0, seen: string[][] = []) =>
   async (args: string[]) => {
     seen.push(args);
     const out = args[args.indexOf("--output") + 1] as string;
-    if (body !== null) {
-      mkdirSync(join(out, "runs", "run-new"), { recursive: true });
-      writeFileSync(join(out, "runs", "run-new", "report.json"), JSON.stringify(body));
-    }
-    return { exit, out: "", err: "" };
+    if (body === null) return { exit, out: "", err: "" };
+    mkdirSync(join(out, "runs", "run-new"), { recursive: true });
+    writeFileSync(join(out, "runs", "run-new", "report.json"), JSON.stringify(body));
+    // What `run --json -` and `cache probe --json` print: the id of the run they left.
+    return { exit, out: `${JSON.stringify({ type: "metadata", runId: "run-new" })}\n`, err: "" };
   };
 const ask = (o: Partial<MeasureAsk> = {}): MeasureAsk => ({
   id: "m-1",
@@ -150,6 +151,8 @@ describe("measure now: the command", () => {
       ...(loop as { parity: string[][] }).parity[0]!,
       "--output",
       readingsDir(dir),
+      "--json",
+      "-",
     ]);
     expect(args).toEqual(
       expect.arrayContaining([
@@ -288,6 +291,23 @@ describe("measure now: the reading", () => {
       new AbortController().signal,
     );
     expect(none).toMatchObject({ outcome: "failed", reason: expect.stringContaining("no report") });
+    expect(none.runId).toBeUndefined();
+    // A torn report it did leave is named: the Cenários screen lists it as the latest word, not the pass before.
+    const torn = await measureNow(
+      dir,
+      ask({ id: "m-3", kind: "scenarios" }),
+      ["run", "--output", readingsDir(dir)],
+      async () => {
+        put("readings/runs/run-torn/report.json", '{"scenarioRun": {');
+        return {
+          exit: 1,
+          out: `${JSON.stringify({ type: "metadata", runId: "run-torn" })}\n`,
+          err: "",
+        };
+      },
+      new AbortController().signal,
+    );
+    expect(torn).toMatchObject({ outcome: "failed", runId: "run-torn" });
   });
 
   it("a cache probe cut short is inconclusive, and its score is never shown as one", async () => {
@@ -313,6 +333,35 @@ describe("measure now: the reading", () => {
     );
     expect(ok).toMatchObject({ outcome: "measured", findings: 2 });
     expect(ok.score).toBeUndefined();
+  });
+
+  it("reads the run its own command printed, never a folder another caller left meanwhile", async () => {
+    // The go-live's scenario pass writes into the same readings: its folder appears while this one runs, with a
+    // higher id and no report yet. "The first folder that was not there before" took it and recorded a failure.
+    const intruder = join(readingsDir(dir), "runs", "zz-go-live-pass");
+    const r = await measureNow(
+      dir,
+      ask(),
+      measureArgs(dir, "parity", ["/"]) as string[],
+      async (args) => {
+        mkdirSync(intruder, { recursive: true });
+        return fake(report(iso(9), "fail", 81, 3))(args);
+      },
+      new AbortController().signal,
+    );
+    expect(r).toMatchObject({ outcome: "measured", runId: "run-new", score: 81 });
+    // And a command that printed no id left no run of its own, whatever folder is new.
+    const none = await measureNow(
+      dir,
+      ask({ id: "m-2" }),
+      measureArgs(dir, "parity", ["/"]) as string[],
+      async () => {
+        put("readings/runs/zz-other/report.json", report(iso(9), "pass", 100));
+        return { exit: 0, out: "", err: "" };
+      },
+      new AbortController().signal,
+    );
+    expect(none).toMatchObject({ outcome: "failed", reason: expect.stringContaining("no report") });
   });
 
   it("stopped, it says stopped; a start the hub never ended is not left running", async () => {
@@ -524,12 +573,39 @@ describe("measure now: scenarios", () => {
     });
   });
 
+  it("takes its five pages across page kinds, in plan order within, and says the rest", () => {
+    const page = (path: string, kind: string) => ({ path, kind, status: "code", components: [] });
+    put("migration-plan.json", {
+      ...PLAN,
+      pages: [
+        ...[page("/a", "plp"), page("/b", "plp"), page("/c", "plp"), page("/d", "plp")],
+        ...[page("/e", "plp"), page("/", "home"), page("/p", "pdp")],
+      ],
+    });
+    const all = ["/a", "/b", "/c", "/d", "/e", "/", "/p"];
+    expect(scenarioPages(dir, all)).toEqual({
+      pages: ["/a", "/b", "/c", "/", "/p"],
+      left: ["/d", "/e"],
+    });
+    // A page the plan has no kind for is a kind of its own, never dropped.
+    expect(scenarioPages(dir, ["/a", "/zz"], 1)).toEqual({ pages: ["/a"], left: ["/zz"] });
+    // False positive: five or fewer are all taken, and nothing is said left out.
+    expect(scenarioPages(dir, ["/a", "/b", "/"])).toEqual({ pages: ["/a", "/b", "/"], left: [] });
+  });
+
   it("checks ids against the registry: none is every automated one; unknown and device-only are refused", () => {
     const all = askedScenarios(undefined) as string[];
     expect(all.length).toBeGreaterThan(5);
-    expect(all).toEqual(SCENARIOS.filter((s) => !s.manualOnly).map((s) => s.id));
+    // Every automated one some check judges: `keyboard` and `a11y-tree` have none yet, and a cell that only
+    // opened would read "igual". Asked by name, they run, and read as not judged.
+    expect(all).toEqual(
+      SCENARIOS.filter((s) => !s.manualOnly && !["keyboard", "a11y-tree"].includes(s.id)).map(
+        (s) => s.id,
+      ),
+    );
     expect(askedScenarios([])).toEqual(all);
     expect(askedScenarios(["inapp-whatsapp"])).toEqual(["inapp-whatsapp"]);
+    expect(askedScenarios(["keyboard"])).toEqual(["keyboard"]);
     expect(askedScenarios(["nope"])).toMatchObject({
       refused: expect.stringContaining("unknown scenario"),
     });
@@ -576,6 +652,22 @@ describe("measure now: scenarios", () => {
       new AbortController().signal,
     );
     expect(torn).toMatchObject({ outcome: "inconclusive", reason: "no capture was readable" });
+    // Asked by name, a scenario no check judges opened on both sides and proved only that.
+    const kb = (side: string) => cap(side, { scenario: "keyboard", key: "/::mobile::keyboard" });
+    const opened = await measureNow(
+      dir,
+      ask({ kind: "scenarios", id: "m-3" }),
+      measureArgs(dir, "scenarios", ["/"], ["keyboard"]) as string[],
+      fake({
+        ...pass([kb("prod"), kb("cand")]),
+        scenarioRun: { requested: ["keyboard"], captures: [kb("prod"), kb("cand")] },
+      }),
+      new AbortController().signal,
+    );
+    expect(opened).toMatchObject({
+      outcome: "inconclusive",
+      reason: expect.stringContaining("only the page load was checked"),
+    });
   });
 
   it("knows the candidate's commit only from a preview the hub started on that address", () => {

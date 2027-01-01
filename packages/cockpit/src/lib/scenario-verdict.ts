@@ -26,7 +26,7 @@ export function verdictOf(requested: boolean, c: ScenarioCell | undefined): Verd
 export function plainReason(r: string | undefined): string {
   if (!r) return "";
   const known: Array<[RegExp, string]> = [
-    [/^não capturado|^a página não respondeu/, r],
+    [/^não capturado|^a página não respondeu|^só a abertura/, r],
     [/never answered|net::|ERR_/i, "a página não respondeu"],
     [/timeout|timed out/i, "a página passou do tempo limite"],
     [/scenario not applied/i, "o navegador não conseguiu aplicar a condição do cenário"],
@@ -39,3 +39,19 @@ export function plainReason(r: string | undefined): string {
   return known.find(([re]) => re.test(r))?.[1] ?? "o resultado não pôde ser lido";
 }
 
+
+/** `/p/x::mobile` → `/p/x` + `mobile`. */
+export const pageParts = (key: string) => {
+  const i = key.lastIndexOf("::");
+  return i < 0 ? { path: key, vp: "" } : { path: key.slice(0, i), vp: key.slice(i + 2) };
+};
+
+/**
+ * "Testar só este" on a row: that scenario on the page on screen. The milestone only when no page is shown: a person
+ * reading one page's row asked about that page, and with no current milestone (round-verify has none) the server
+ * refuses a milestone ask every time.
+ */
+export const testOneAsk = (scenario: string, shown: string | null) =>
+  shown
+    ? { kind: "scenarios", scope: "page", page: pageParts(shown).path, scenarios: [scenario] }
+    : { kind: "scenarios", scope: "milestone", scenarios: [scenario] };

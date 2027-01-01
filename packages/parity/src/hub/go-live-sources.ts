@@ -28,10 +28,17 @@ import { emitEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { type MigrationPlan, loadPlan, key as nameKey } from "../migrate/plan.ts";
 import { parkQuestion, readQuestions } from "../questions.ts";
-import { discoverRuns, listRuns } from "../storage/fs.ts";
+import { discoverRuns } from "../storage/fs.ts";
 import type { Issue } from "../types/schema.ts";
 import { defaultOutput, readEvents, readJson } from "./data.ts";
-import { automatedScenarios, pagesOf, readingsDir, scenarioArgs } from "./measure-now.ts";
+import {
+  automatedScenarios,
+  ownRun,
+  pagesOf,
+  readingsDir,
+  scenarioArgs,
+  scenarioPages,
+} from "./measure-now.ts";
 import { type Json, addCards, patchState } from "./page-loop-record.ts";
 import { candidateOf } from "./page-loop-steps.ts";
 import type { PageLoopDeps } from "./page-loop.ts";
@@ -313,9 +320,16 @@ export async function runGoLiveSources(
         });
       // The milestone's pages, as "Testar agora" takes them; with no milestone, the pages the plan closed.
       const ms = pagesOf(dir, "milestone");
-      const pages = Array.isArray(ms)
+      const all = Array.isArray(ms)
         ? ms
         : (plan?.pages ?? []).filter((p) => p.status === "done").map((p) => p.path);
+      // Five at most, across page kinds. The rest is said in the reading, and does not hold the go-live: the pass
+      // is a sample, and a reading that claimed the pages it never opened would be the silent part.
+      const { pages, left } = scenarioPages(dir, all);
+      const notOpened = left.length
+        ? `${left.length} of ${all.length} pages not opened (the pass takes ${pages.length}, across page kinds): ${left.join(", ")}`
+        : undefined;
+      const said = (reason?: string) => [reason, notOpened].filter(Boolean).join("; ") || undefined;
       const ids = automatedScenarios();
       // Into `readings/`, as a reading asked by hand: it is a `parity run` with a verdict, and in the output the score
       // of record and round-verify's "newest run" would take it for the loop's own measurement.
@@ -323,9 +337,9 @@ export async function runGoLiveSources(
       const args = scenarioArgs(state, plan?.url, pages, ids, out);
       if (!Array.isArray(args))
         return reading("scenarios", { reason: `nothing to test: ${args.refused}` });
-      const before = new Set(listRuns(out).map((x) => x.id));
       const r = await deps.parity(args, signal);
-      const run = listRuns(out).find((x) => !before.has(x.id));
+      // The run it printed: a "Testar agora" asked meanwhile lands in the same folder, newer and done sooner.
+      const run = ownRun(r.out, out);
       const report = run && readJson<Json>(run.reportPath);
       if (!run || !report?.scenarioRun)
         return reading("scenarios", {
@@ -368,15 +382,19 @@ export async function runGoLiveSources(
         });
       }
       if (unjudged.length && !issues.length && !unfiled.length)
-        return reading("scenarios", { ref: run.id, reason: `not judged: ${unjudged.join(", ")}` });
+        return reading("scenarios", {
+          ref: run.id,
+          reason: said(`not judged: ${unjudged.join(", ")}`),
+        });
       const filed = issues.length ? await file("scenarios", issues) : { cards: [], cardPages: [] };
       if ("reason" in filed)
         return reading("scenarios", { ref: run.id, reason: filed.reason, unfiled });
       const found = issues.length + unfiled.length;
+      const reason = said(unjudged.length ? `not judged: ${unjudged.join(", ")}` : undefined);
       return reading("scenarios", {
         ...{ status: found ? "findings" : "clean", found, ref: run.id },
         ...{ cards: filed.cards, cardPages: filed.cardPages, unfiled },
-        ...(unjudged.length ? { reason: `not judged: ${unjudged.join(", ")}` } : {}),
+        ...(reason ? { reason } : {}),
       });
     },
   };

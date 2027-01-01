@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { SCENARIO_OWNERS, isJudged } from "../checks/lib/scenario-owners.ts";
 import { SCENARIOS, scenarioById } from "../engine/scenarios.ts";
 import { discoverRuns, listRuns } from "../storage/fs.ts";
 import { readEvents } from "./data.ts";
@@ -55,8 +56,11 @@ export interface ScenarioMatrix {
   /** `null` when no run captured a scenario: the screen offers to test now. */
   run: (ScenarioRunRef & { prodUrl?: string; candUrl?: string }) | null;
   runs: ScenarioRunRef[];
-  /** Every automated scenario of the registry, in its order: what the screen offers to test, run or not. */
-  automated: Array<{ id: string; label: string; kind: string }>;
+  /**
+   * Every automated scenario of the registry, in its order: what the screen offers to test, run or not. `unchecked`:
+   * no check judges it yet, so "Testar agora" leaves it out and, asked by name, it only says the page opened.
+   */
+  automated: Array<{ id: string; label: string; kind: string; unchecked?: true }>;
   skippedReason?: string;
   scenarios: Array<{ id: string; label: string; kind: string }>;
   /** Page keys (`/p/x::mobile`), the rows. */
@@ -73,13 +77,10 @@ export interface ScenarioMatrix {
 // biome-ignore lint/suspicious/noExplicitAny: report.json is read raw so an older CLI's report never throws here
 type Raw = Record<string, any>;
 
-export const SCENARIO_CHECKS: ReadonlySet<string> = new Set([
-  "scenario-page-health",
-  "inapp-arrival",
-  "slow-network-ux",
-  "reduced-motion-respect",
-  "returning-visit",
-]);
+export const SCENARIO_CHECKS: ReadonlySet<string> = new Set(Object.keys(SCENARIO_OWNERS));
+
+/** The cell of a scenario no check judges, when both sides opened: all that is known is that they opened. */
+export const ONLY_OPENED = "só a abertura da página foi verificada: ainda não há verificação para este cenário";
 
 /** `/p/x::mobile::slow-3g` → page `/p/x::mobile`, scenario `slow-3g`. */
 function splitKey(key: string, scenario: string): string {
@@ -101,21 +102,30 @@ const candidates = (dir: string, output: string) => [
 function scenarioRuns(dir: string, output: string): Array<{ ref: ScenarioRunRef; r?: Raw; path: string }> {
   const asked = new Map<string, Pick<ScenarioRunRef, "from" | "by" | "commit" | "scenarios">>();
   const starts = new Map<unknown, Raw>();
+  // A test that failed before leaving a readable run (`measureNow`'s `failed`, with no `runId` when the command left
+  // no folder): still the latest word, or the older pass under it would read as the newest on a changed candidate.
+  const failed: Array<{ ref: ScenarioRunRef; path: string }> = [];
   for (const e of readEvents(dir) as Raw[]) {
     if (e.type === "measure-now-start") starts.set(e.id, e);
-    if (e.type === "measure-now-end" && e.kind === "scenarios" && typeof e.runId === "string") {
+    if (e.type === "measure-now-end" && e.kind === "scenarios") {
       const s = starts.get(e.id);
-      asked.set(e.runId, {
-        from: "reading",
+      const who = {
+        from: "reading" as const,
         by: String(e.by ?? ""),
         ...(typeof s?.commit === "string" ? { commit: s.commit } : {}),
         scenarios: Array.isArray(s?.scenarios) ? s.scenarios : [],
-      });
+      };
+      if (typeof e.runId === "string") asked.set(e.runId, who);
+      else if (e.outcome === "failed")
+        failed.push({
+          ref: { id: String(e.id), timestamp: String(e.ts ?? ""), ...who, unreadable: "o teste falhou antes de deixar um relatório" },
+          path: "",
+        });
     }
     if (e.type === "golive-source" && e.reading?.source === "scenarios" && typeof e.reading.ref === "string")
       asked.set(e.reading.ref, { from: "go-live", scenarios: [] });
   }
-  const out: Array<{ ref: ScenarioRunRef; r?: Raw; path: string }> = [];
+  const out: Array<{ ref: ScenarioRunRef; r?: Raw; path: string }> = [...failed];
   for (const { id, reportPath, timestamp } of candidates(dir, output)) {
     const known = asked.get(id);
     let r: Raw | undefined;
@@ -143,7 +153,10 @@ const EMPTY_COUNTS = (): Record<CellState, number> => ({ pass: 0, fail: 0, warn:
 /** The newest scenario run, or the one `runId` names (the screen's list). */
 export function scenarioMatrix(dir: string, output: string, runId?: string): ScenarioMatrix {
   const deviceOnly = SCENARIOS.filter((s) => s.manualOnly).map((s) => ({ id: s.id, label: s.label }));
-  const automated = SCENARIOS.filter((s) => !s.manualOnly).map((s) => ({ id: s.id, label: s.label, kind: s.kind }));
+  const automated = SCENARIOS.filter((s) => !s.manualOnly).map((s) => ({
+    ...{ id: s.id, label: s.label, kind: s.kind },
+    ...(isJudged(s) ? {} : { unchecked: true as const }),
+  }));
   const all = scenarioRuns(dir, output);
   const runs = all.map((x) => x.ref);
   const hit = runId ? all.find((x) => x.ref.id === runId) : all[0];
@@ -214,6 +227,7 @@ export function scenarioMatrix(dir: string, output: string, runId?: string): Sce
     }
   }
 
+  const judgedIds = new Set(SCENARIOS.filter((s) => isJudged(s)).map((s) => s.id));
   const counts = EMPTY_COUNTS();
   const cells: ScenarioMatrix["cells"] = {};
   const pageList = [...pages].sort();
@@ -239,6 +253,9 @@ export function scenarioMatrix(dir: string, output: string, runId?: string): Sce
       } else if (unjudged.has(key)) {
         cell.state = "inconclusive";
         cell.reason = unjudged.get(key);
+      } else if (!judgedIds.has(s.id)) {
+        cell.state = "inconclusive";
+        cell.reason = ONLY_OPENED;
       } else {
         cell.state = "pass";
       }
