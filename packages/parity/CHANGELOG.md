@@ -136,6 +136,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   ("Site atual ·", "Site novo ·"), and "Ver site" says when there is no new site yet. The recording of the store says
   which of its five parts it is in, and counts photos.
 
+* **The preview of a deco Next target whose build generates its content first.** The template's build script is
+  `yarn generate && next build --webpack`, and the hub only accepted a script that starts with `next build`. Every
+  preview was refused, so the agents that port and fix never saw, measured or photographed their own component.
 * **A joined computer gets the work of a large store (#1071).** A page's brief carries the store's capture, which is
   80 MB on a store with 42 templates, over the 64 MB a task could take: every task stayed on the hub's own computer. The
   cap is 256 MB. And its copy of the recording is no longer thrown away, about once in six, for the padding that Linux's
