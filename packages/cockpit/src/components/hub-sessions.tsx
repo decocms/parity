@@ -11,8 +11,9 @@ import { type ReactNode, createContext, useCallback, useContext, useEffect, useR
 import { flushSync } from "react-dom";
 import { Button } from "@ui/components/button.tsx";
 import { readOnly } from "../lib/session.ts";
-import { type ChatItem, type SessionCall, type SessionsView, type StreamStatus, addTask, loadCall, loadChat, loadOlderChat } from "../lib/hub.ts";
+import { type ChatItem, type HubEvent, type SessionCall, type SessionsView, type StreamStatus, addTask, loadCall, loadChat, loadOlderChat } from "../lib/hub.ts";
 import { type Conversation, type Row as ToolRow, turns, withNewest, withOlder } from "../lib/chat.ts";
+import type { Row as EventRow } from "../lib/activity.ts";
 import { text } from "../lib/url-state.ts";
 import { useUrlState } from "../lib/use-url-state.ts";
 import { Md } from "../lib/md.tsx";
@@ -140,6 +141,9 @@ export interface Kit {
   Task?: (e: Entry) => string;
   /** How long it took and when it ended, said apart. */
   When?: (e: Entry) => string;
+  /** The events beside the session in the Atividade screen's plain words (event-words.ts). */
+  Words?: (all: HubEvent[]) => (e: HubEvent) => Partial<EventRow> | null;
+  Label?: (type: string) => string;
 }
 export const SessionKit = createContext<Kit>({});
 
@@ -168,12 +172,13 @@ function Row({ e, sel, onPick, role }: { e: Entry; sel: Entry | undefined; onPic
 
 /** The chosen session: its conversation with the composer under it, its events beside it. */
 function Detail({ e, beat, step }: { e: Entry; beat?: number; step?: ReactNode }) {
-  const { Lead, Task, When } = useContext(SessionKit);
+  const { Lead, Task, When, Words, Label } = useContext(SessionKit);
   const { reload, ...conversation } = useChat(e, beat);
   const { chat } = conversation;
   const models = chat?.models ?? [];
   const model = models.at(-1);
-  const rows = activityRows(e.timeline, true);
+  // With the plain words, the state writes are noise here as in Atividade; without them, everything shows as before.
+  const rows = activityRows(e.timeline, !Words, Words?.(e.timeline));
   const hidden = Object.entries(e.hidden ?? {});
   return (
     <div className="grid h-full min-h-0 grid-cols-1 gap-4 xl:grid-cols-[1fr_22rem]">
@@ -217,7 +222,7 @@ function Detail({ e, beat, step }: { e: Entry; beat?: number; step?: ReactNode }
               <li key={r.key}>
                 <div className="flex gap-2 text-muted-foreground">
                   <span className="font-mono">{hhmm(r.ts)}</span>
-                  <span className="truncate font-mono">{r.type}</span>
+                  <span className="truncate font-mono">{Label ? Label(r.type) : r.type}</span>
                   {r.result && <span className={`ml-auto ${r.result.ok ? "text-tone-ok" : "text-tone-bad"}`}>{r.result.text}</span>}
                 </div>
                 <div className="break-words">{r.what}{r.n > 1 ? ` ×${r.n}` : ""}</div>

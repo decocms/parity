@@ -16,6 +16,7 @@ import { adminSeed, asksAdminToken, hubFetch, readOnly } from "../lib/session.ts
 import { agentName } from "./agent-avatar.tsx";
 import { ReadOnlyNote } from "./hub-parts.tsx";
 import { SessionLead } from "./hub-session-lead.tsx";
+import { eventLabel, eventWords } from "../lib/event-words.ts";
 import type { Kit } from "./hub-sessions.tsx";
 
 type Entry = SessionsView["groups"][number]["entries"][number];
@@ -267,6 +268,8 @@ export function askKit(admin: string): Kit {
     Composer: (p) => <Composer {...p} admin={admin} />,
     Lead: SessionLead,
     Task: taskLine,
+    Words: eventWords,
+    Label: eventLabel,
     When: (e) => whenLine(e),
     OwnerFoot: (p) => <OwnerFoot {...p} admin={admin} />,
     // What the agent tried and was told no to, or did not find, in a sentence; the raw text is one click away.

@@ -253,7 +253,8 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
     one click away. Only what really failed is red. A session whose stop says `ok: false` reads "falhou", with
     the stop's `reason` ("O que parou o trabalho"); one that ended well never does.
   - **The entry's own events** are in a column beside the conversation, newest first: matched by
-    dispatch `id`/`agentId`, plus events naming the agent inside its run window.
+    dispatch `id`/`agentId`, plus events naming the agent inside its run window. In the browser hub they read as in
+    Atividade (below): plain words, the state writes left out.
   - **Inside an MCP host** the conversation is not available, because there is no tool behind the
     route.
 - **Uso de LLM** (`GET /api/usage`, `LLM_USAGE`, `summarizeUsage` in `src/llm/usage.ts`): the CLI's
@@ -2836,6 +2837,14 @@ a repeat (×n) or the end of an agent already listed updates its row and is not 
 `NEW_SINCE` polling (the event stream in the browser), with no timer of their own. An empty log, a filter that
 nothing passes and a log that could not be read are three screens; a failed read after a good one keeps the list
 and says that it may be incomplete.
+
+In the browser hub each event reads in plain Portuguese (`cockpit/src/lib/event-words.ts`): a label for every type
+the repo emits (a test lists them from the code, with a floor, and fails on one without words; a type that still
+arrives without words reads as its name in words), a line with the step, the numbers and the target ("inventário:
+733 rotas, 42 modelos de página…", "começou: Plano das páginas (2ª tentativa)"), a result for every step's end
+("feito", or "falhou" in red with the first clause of its reason), and who did it as a person knows them: an agent's
+persona, a person's address, and "o hub" for the hub's own parts (the loop, a step, a run id, a machine). State
+writes (`state-set`) are noise, shown only with "incluir ruído". The MCP App keeps the shorter list of `S.event`.
 
 **Aprovações** is the same screen in the browser (`?v=approvals`) and in the App: what an agent may not do without
 your yes. It reads `GET /api/approvals` (`APPROVALS`, `src/hub/approvals.ts`):

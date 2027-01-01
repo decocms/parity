@@ -20,6 +20,7 @@ import { GeneralChat } from "./components/hub-general-chat.tsx";
 import { UsageScreen } from "./components/hub-dashboard.tsx";
 import { SessionKit, SessionsScreen } from "./components/hub-sessions.tsx";
 import { askKit } from "./components/hub-session-ask.tsx";
+import { eventLabel, eventWords } from "./lib/event-words.ts";
 import { HeaderRunButton, MigrationHome, useHome } from "./components/hub-migration-home.tsx";
 import { openOverview } from "./components/hub-open-overview.tsx";
 import { routeWords } from "./lib/home.ts";
@@ -396,7 +397,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
           )}
           {screen === "scenarios" && <ScenariosScreen pages={pages} admin={readOnly() ? "" : ctl.admin} setAdmin={readOnly() ? undefined : ctl.setAdmin} />}
           {screen === "tasks" && <TasksScreen tasks={tasks} hub={hub} library={library} pages={pages} onCreated={() => void refresh()} />}
-          {screen === "activity" && <ActivityScreen events={events} read={eventsRead}><HunterPanel /></ActivityScreen>}
+          {screen === "activity" && <ActivityScreen events={events} read={eventsRead} words={eventWords} label={eventLabel}><HunterPanel /></ActivityScreen>}
           {screen === "sessions" && <SessionsScreen data={sessions} failed={sessionsFailed} stream={stream} runStatus={st ?? "no-events"} />}
           {/* `refresh` makes a new list each time: that is this screen's beat. */}
           {screen === "approvals" && <ApprovalsScreen beat={questions} onAnswered={() => void refresh()} onStep={(step) => setScreen("sessions", step)} />}

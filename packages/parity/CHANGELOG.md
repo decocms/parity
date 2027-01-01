@@ -94,6 +94,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `<script>`, `<iframe>` and `<img>` sources and an inline address only when the script loads it (a file it fetches,
   an address it gives `src`/`url`/`fetch`, or the start of one it builds); a domain with the store's own name is never
   a third party. An inventory written before keeps its rows until the next crawl.
+* **Atividade and a session's events speak Portuguese.** They showed `run-step-start golden`, `state-set
+  provenance`, `target-repo-end`, English counts, run ids as the agent and empty Alvo/Resultado columns. Every event
+  type the repo emits now has words (a test fails on one without), each step's end has a result, a failure shows as
+  one with its reason, the hub's own parts read as "o hub", and state writes are behind "incluir ruído".
 * **An agent's task reads as a task.** Sessões showed the start of the agent's prompt ("task: full-discovery ##
   Discovery Your task is…"). It now says what the agent does and on which component or page; the prompt is one
   click away.
