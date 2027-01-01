@@ -56,6 +56,7 @@ import { type Json, closeAgent, resultOf } from "./page-loop-record.ts";
 import {
   AGENT_LIMITS,
   goldenDir,
+  goldenPending,
   productionVaries,
   selfCheckOf,
   selfCheckOn,
@@ -407,7 +408,8 @@ export async function runPorting(
     if (!(await g.remote(branch))) await g.push(b.sha, branch);
     // Its own preview, reserved and not built: the porter serves each of its commits there (`parity preview up`).
     // None when nothing can serve it, or when the run measures ports without the self check (`selfCheck: false`).
-    const on = selfCheckOn(s.state) && !localPreviewOff(s.state);
+    // Nor while production is being recorded: the check waits for the recording, and a preview would build for nothing.
+    const on = selfCheckOn(s.state) && !localPreviewOff(s.state) && !goldenPending(dir);
     const key = keyOfTask(branch);
     const preview = on ? await reservePreview(dir, { key, kind: "task", branch }) : undefined;
     const prompt = porterPrompt(dir, deps.repoDir, s, {
@@ -1306,6 +1308,7 @@ export function porterPrompt(
     selfCheckBrief({
       ...{ agent: "porter", on: selfCheckOn(state), preview: d.preview, planDir: dir },
       ...{ goldenDir: goldenDir(dir, paths), prodUrl: state.source?.prodUrl ?? plan.url },
+      recording: goldenPending(dir),
       ...{ component: row.name, selector: row.selector },
       pages: pages.map((p) => ({ path: p.path, kind: p.kind })),
       interactions: captured?.interactions,

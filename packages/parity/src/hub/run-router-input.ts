@@ -20,6 +20,7 @@ import { alive } from "./dir-lock.ts";
 import { lastPerfOptimization, perfOptEnds } from "./go-live-perf.ts";
 import { driftNowOf } from "./drift-now.ts";
 import { type GoLiveSourcesRecord, nextAfterGoLiveSources } from "./go-live-sources.ts";
+import { joinBoard, needsOfAgent } from "./joined-workers.ts";
 import type { Json } from "./page-loop-record.ts";
 import { machineCapacity } from "./milestones.ts";
 import { OPTIMIZE_VIEWPORTS, lastBaseline, optimizeBudget } from "./optimize.ts";
@@ -62,6 +63,8 @@ export function loadRunInput(
     running?: RunState["running"];
     /** The machine's capacity now; tests hand one in. */
     capacity?: () => CapacityReport;
+    /** How many more porters the joined computers take now; tests hand one in. */
+    joined?: () => number;
   },
 ): RunState {
   const dir = resolve(dirIn);
@@ -184,7 +187,13 @@ export function loadRunInput(
     // Read only while the recording runs: it is asked before a heavy step starts beside it, and the reading counts
     // the recording's browsers already, as memory in use.
     ...(o.running?.includes("golden")
-      ? { room: roomOf((o.capacity ?? (() => machineCapacity(dir, state.budget?.maxParallel)))()) }
+      ? {
+          room: {
+            ...roomOf((o.capacity ?? (() => machineCapacity(dir, state.budget?.maxParallel)))()),
+            // In memory, in the hub's process: a loop run from the CLI has no joined computer, and reads 0.
+            joined: (o.joined ?? (() => joinBoard.free(dir, needsOfAgent("porter")).total))(),
+          },
+        }
       : {}),
     porting,
     kind: typeof state.kind === "string" && state.kind ? state.kind : null,

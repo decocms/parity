@@ -763,7 +763,7 @@ export function needsOf(t: WorkerTask): Offer["needs"] {
   }
   return needsOfAgent(t.job.agent);
 }
-function needsOfAgent(role: string): Offer["needs"] {
+export function needsOfAgent(role: string): Offer["needs"] {
   let tools: string[] = [];
   try {
     tools = loadAgent(role).tools;

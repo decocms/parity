@@ -165,9 +165,11 @@ export interface RunState {
   stepStarts?: Partial<Record<RunStep, number>>;
   /**
    * Whether this machine has room for a heavy step beside production's recording (`machineCapacity`), read only while
-   * the recording runs; absent = not read, which is never room. `why`: what the reading said.
+   * the recording runs; absent = not read, which is never room. `why`: what the reading said. `joined`: how many more
+   * porters the joined computers can take now (`joinBoard.free`): room for porting, not for the setup's install and
+   * build, which run on the hub itself.
    */
-  room?: { ok: boolean; why: string };
+  room?: { ok: boolean; why: string; joined?: number };
   /**
    * Each porting, from its `porting-start` / `porting-end`, oldest first; no `end` = it was killed. `questions`:
    * the ones open when it ended, which it may be waiting on although another part of the run parked them.
@@ -569,8 +571,12 @@ const NEEDS_INVENTORY: ReadonlySet<string> = new Set([
   ...LOOP_PHASES,
 ]);
 /**
- * The phases production's recording runs beside (#908): none of their steps reads it (`goldenDir` is read by the page
- * loop, porting, the verification and the card packs only). Leaving them for any other phase waits for it to end.
+ * The phases production's recording runs beside (#908): none of their steps judges against it. Porting and the green
+ * build are among them: a porter builds from the plan's capture, which exists before the recording starts, and its
+ * batch is merged on the reviewer, the build and the target's gates, none of which reads it. What does read it (the
+ * porter's self check, QA, the page loop's measurement, the heatmap, the card packs, the verification) says "not yet"
+ * inside porting (`selfCheckBrief`'s `recording`) and lives past it, in phases that wait. Leaving these phases for any
+ * other waits for it to end, so no page's gate runs on live production while the rest measures from the recording.
  */
 const BESIDE_GOLDEN: ReadonlySet<string> = new Set([
   "reconcile",
@@ -580,6 +586,8 @@ const BESIDE_GOLDEN: ReadonlySet<string> = new Set([
   "workflows",
   "transpile",
   "migrate-script",
+  "porting",
+  "build-green",
 ]);
 /**
  * The install and the build of the setup: the transpiler's (its commands install the scaffold's dependencies) and the
@@ -1030,7 +1038,7 @@ export function runRoute(state: RunState): RunDecision {
             do: "wait",
             for: "step",
             on: ["golden"],
-            reason: `${then} reads production's recording, which is running`,
+            reason: `${then} waits for production's recording, which is running: the pages are judged against it`,
             facts: about,
           })
         : null;
@@ -1149,17 +1157,32 @@ export function runRoute(state: RunState): RunDecision {
     const about = {
       porting: last ? { id: last.id, end: last.end ?? null, why: last.why ?? null } : null,
     };
-    const again = (reason: string, extra: Record<string, unknown> = {}) =>
-      say({
+    const again = (reason: string, extra: Record<string, unknown> = {}): RunDecision => {
+      // Beside production's recording only where a computer has room: the hub's own, or a joined one (`room.joined`).
+      // The porters' previews build, and the recording's browsers already take memory; without room, it waits.
+      const room = state.room;
+      if (state.running?.includes("golden") && !room?.ok && !(room?.joined ?? 0))
+        return say({
+          do: "wait",
+          for: "step",
+          on: ["golden"],
+          reason: `porting waits for production's recording to end: no computer has room for both (${room?.why ?? "capacity not read"})`,
+          facts: { ...about, room: room?.why ?? null },
+        });
+      return say({
         do: "run",
         step: "porting",
         attempt: runs.length + 1,
         reason,
         facts: { ...about, ...extra },
       });
+    };
     if (!last) return again("porting did not run in this phase yet");
     const ended = last.stopMs ?? last.startMs;
-    if (last.end === "stop" && last.why === "ported")
+    if (last.end === "stop" && last.why === "ported") {
+      // Ported beside the recording: every page's gate comes after it, so the run waits for it here.
+      const gold = BESIDE_GOLDEN.has(phase) && !BESIDE_GOLDEN.has(then) ? golden(true, then) : null;
+      if (gold) return gold;
       return say({
         do: "step",
         step: "phase",
@@ -1167,6 +1190,7 @@ export function runRoute(state: RunState): RunDecision {
         reason: `${last.id}: ${last.reason ?? ""}`,
         facts: about,
       });
+    }
     // A wait for a person, or the owner's "no" to it: what moves it is an answer given after it ended, to a
     // question that was open then or that porting asked (its own are `porting: ...`).
     if (last.end === "waiting" || (last.end === "stop" && last.why === "owner")) {
@@ -1882,7 +1906,10 @@ export function runRoute(state: RunState): RunDecision {
       return {
         kind: "no-gain",
         reason: `rounds ${two.map((x) => `${x.round} (${x.status}${x.gain === null ? "" : `, ${x.gain.toFixed(1)}`})`).join(" and ")} kept nothing: no gain beyond the noise, or one that changed the page`,
-        numbers: { rounds: two.map((x) => x.round).join(","), gains: two.map((x) => (x.gain === null ? "-" : x.gain.toFixed(1))).join(",") },
+        numbers: {
+          rounds: two.map((x) => x.round).join(","),
+          gains: two.map((x) => (x.gain === null ? "-" : x.gain.toFixed(1))).join(","),
+        },
       };
     if (ended.length >= b.rounds)
       return {

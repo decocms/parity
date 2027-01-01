@@ -236,6 +236,38 @@ describe("the first screen: one state, one sentence, one action", () => {
     expect(live).toEqual(["golden", "template"]);
   });
 
+  it("pages written while production is recorded: both said, and that no page is compared before it ends", () => {
+    const events: HubEvent[] = [
+      { ts: at(50), type: "run-loop-start", id: "r1" },
+      { ts: at(49), type: "plan-end", status: "planned" },
+      { ts: at(49), type: "run-step-start", step: "golden", id: "r1" },
+      { ts: at(30), type: "phase-change", phase: "porting" },
+      { ts: at(30), type: "run-step-start", step: "porting", id: "r1" },
+    ];
+    const lines = (phase: string, more: HubEvent[] = []) =>
+      homeState(
+        input({
+          hub: hub({ phase, setupDone: false }),
+          run: run("running", { since: at(50) }),
+          events: [...events, ...more],
+        }),
+      ).lines;
+    expect(lines("porting")).toHaveLength(2);
+    expect(lines("porting")[0]).toBe(
+      "Nada precisa de você agora. Duas coisas ao mesmo tempo: a gravação da loja atual e a escrita dos componentes das páginas.",
+    );
+    expect(lines("porting")[1]).toMatch(
+      /^Nenhuma página é comparada com a loja atual antes de a gravação terminar\. Depois: .*instalação e build\.$/,
+    );
+    // The recording in: no longer two things, and no more "two at once".
+    const recorded = lines("porting", [{ ts: at(5), type: "golden-end", status: "recorded" }]);
+    expect(recorded.join(" ")).not.toContain("ao mesmo tempo");
+    // The setup with the recording running is the old words: nothing is written yet.
+    expect(lines("template-bootstrap")[0]).toBe(
+      "Nada precisa de você agora. Agora: gravação da loja atual.",
+    );
+  });
+
   it("a step started under a run that no longer runs is interrupted, never running forever", () => {
     const steps = setupSteps([{ ts: at(9), type: "run-step-start", step: "template" }], false);
     expect(steps.find((x) => x.id === "template")?.state).toBe("stopped");

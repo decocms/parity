@@ -1,7 +1,9 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { emitEvent } from "../../src/events.ts";
 import {
+  goldenPending,
   heatmapBrief,
   planStep,
   promptFor,
@@ -89,6 +91,16 @@ describe("what an author is told to measure", () => {
     const off = selfCheckBrief({ ...full, on: false });
     expect(off).toMatch(/Self check: off/);
     expect(commands(off)).toEqual([]);
+  });
+
+  it("while production is being recorded it is not yet, never live production in its place", () => {
+    const text = selfCheckBrief({ ...full, goldenDir: undefined, recording: true });
+    expect(text).toMatch(/Self check: not yet/);
+    expect(text).toContain('"why": "not yet: production is being recorded"');
+    expect(commands(text)).toEqual([]);
+    expect(text).toMatch(/Never call it passed/);
+    // A recording already held is measured on, whatever the log says.
+    expect(commands(selfCheckBrief({ ...full, recording: true }))).toHaveLength(5);
   });
 });
 
@@ -242,6 +254,56 @@ describe("the hub's own steps and briefs", () => {
     const off = porterPrompt(dir, t.path, s({ selfCheck: false }), d);
     expect(off).not.toContain("cand_url:");
     expect(off).toContain("## Self check: off");
+  });
+
+  it("a porter that works while production is being recorded hands over with its self check not yet", () => {
+    const row = {
+      name: "Hero",
+      role: "hero",
+      file: null,
+      selector: "section.hero",
+      status: "pending",
+    };
+    const s = {
+      plan: {
+        ...{
+          url: "https://example.com",
+          components: [row],
+          target: { name: "faststore-deco-file" },
+        },
+        ...{
+          pages: [{ path: "/", kind: "home", components: ["Hero"] }],
+          source: { kind: "vtex-io" },
+        },
+      },
+      ...{ state: {}, sourceDir: null, components: [], runs: [] },
+    } as never;
+    const d = {
+      component: "Hero",
+      attempt: 1,
+      branch: "parity/port-1-hero",
+      batch: "parity/port-1",
+    };
+    expect(goldenPending(dir)).toBe(false);
+    emitEvent(dir, "run-step-start", { id: "run-1", step: "golden", attempt: 1 });
+    expect(goldenPending(dir)).toBe(true);
+    const during = porterPrompt(dir, t.path, s, d);
+    expect(during).toContain("## Self check: not yet");
+    expect(during).not.toContain("golden_dir:");
+    // In: the next porter measures on it.
+    emitEvent(dir, "golden-end", { status: "recorded" });
+    record();
+    expect(goldenPending(dir)).toBe(false);
+    const after = porterPrompt(dir, t.path, s, {
+      ...d,
+      preview: { url: "http://127.0.0.1:4100", key: "task:parity/port-1-hero" },
+    });
+    expect(after).toContain("## Self check: measure what you changed");
+    // A recording that failed is not "being recorded": the brief says there is none.
+    rmSync(join(dir, "golden"), { recursive: true });
+    emitEvent(dir, "run-step-start", { id: "run-1", step: "golden", attempt: 2 });
+    emitEvent(dir, "golden-end", { status: "failed", reason: "no browser" });
+    expect(goldenPending(dir)).toBe(false);
   });
 
   it("a fixer starts from what sent it back, on the preview of its own branch", () => {

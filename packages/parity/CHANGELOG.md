@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Pages are ported while production is still being recorded.** Porting and the green build no longer wait for the
+  recording: a porter builds from the plan's capture. They start beside it where a computer has room (the hub's own,
+  or a joined one); otherwise they wait, and the wait says so. What judges a page against production waits for the
+  recording: a porter's self check says "not yet: production is being recorded", and leaving the green build waits for
+  the recording's end (or the answer to its parked question), so no page gate runs on live production. The overview
+  says both things at once.
 * **A joined computer keeps one copy of production's recording.** A joined worker used to get the recording inside
   each task, held in memory on both ends and capped at 512 MB: a large store's recording passed it, and the agents on
   that computer read live production instead, which changes between two reads. The worker now downloads the recording

@@ -70,7 +70,13 @@ export function ThreeQuestions({ hub, home, questions, ms, onRefresh }: { hub: H
           </span>
         </Head>
         <Line>
-          {now >= 0 && (
+          {now >= 0 && hub.state?.phase === "porting" && steps[now]!.id === "golden" ? (
+            <>
+              {Q.beside[0]}
+              <Elapsed since={steps[now]!.startedAt} />
+              {Q.beside[1]}
+            </>
+          ) : now >= 0 && (
             <>
               {Q.step(now + 1, steps.length, steps[now]!.label)}
               <Elapsed since={steps[now]!.startedAt} />.{" "}
