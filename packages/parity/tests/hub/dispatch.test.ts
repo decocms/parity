@@ -403,6 +403,30 @@ describe("how a dispatch ends", () => {
     );
     expect(out).toMatchObject({ status: "failed", reason: expect.stringMatching(/timeout/) });
   });
+  it("an agent that reported is not held by a command it left running; one that did not is waited for", async () => {
+    r = rig();
+    const report = success({ result: 'Done.\nPARITY_RESULT: {"ok": true}' });
+    const held = fakeSdk(async function* () {
+      yield INIT;
+      yield report;
+      await never();
+    });
+    const out = await dispatch(r.input(), { ...held.deps, reportedGraceMs: 20 });
+    expect(out).toMatchObject({ status: "done", ok: true });
+    expect(held.closed()).toBe(1);
+
+    // It waits for its own build: the command ends, past the grace, and brings the turn with the report.
+    const waiting = fakeSdk(async function* () {
+      yield INIT;
+      yield success({ result: "The build runs; I report when it ends." });
+      await new Promise((ok) => setTimeout(ok, 80));
+      yield report;
+    });
+    expect(await dispatch(r.input(), { ...waiting.deps, reportedGraceMs: 20 })).toMatchObject({
+      ...{ status: "done", ok: true },
+    });
+  });
+
   it("a signal that is already aborted starts nothing", async () => {
     const sdk = fakeSdk([success()]);
     const out = await dispatch(r.input({ signal: AbortSignal.abort("no") }), sdk.deps);
