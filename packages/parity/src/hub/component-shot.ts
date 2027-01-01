@@ -152,8 +152,6 @@ const freeOf = (dir: string) => {
   return Number(s.bavail) * Number(s.bsize);
 };
 
-/** The file of one picture: the dispatch, the attempt, the side, the viewport. The door serves only this shape. */
-export const SHOT_FILE = /^c-[\w-]+\.jpg$/;
 const fileOf = (t: ComponentShotTask, side: string, vp: string) =>
   `c-${t.id.replace(/[^\w-]/g, "")}-${t.attempt ?? 1}-${side}-${vp}.jpg`;
 

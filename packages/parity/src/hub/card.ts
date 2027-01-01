@@ -4,11 +4,12 @@ import { isStop } from "../halts.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { listBenchResults } from "../server/cockpit-api.ts";
 import { listDir, listTasks, readEvents, readJson, readQuestions, runningAgents } from "./data.ts";
-import { SHOT_FILE, type ShotEvent } from "./component-shot.ts";
+import type { ShotEvent } from "./component-shot.ts";
 import { gateEntries } from "./loop.ts";
 import { type PrInfo, peekPr, prCtx, warmPrs } from "./pr-state.ts";
 import { type QueueCard, parseQueue, prNumbers } from "./queue.ts";
 import { queueOf } from "./queue-overlay.ts";
+import { SHOT_FILE } from "./shot-names.ts";
 
 /**
  * Everything the board knows about ONE component, for its detail panel. A field with nothing behind

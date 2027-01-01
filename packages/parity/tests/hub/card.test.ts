@@ -155,7 +155,7 @@ describe("component card detail", () => {
         line(10, "port-end", { id: "p1", component: "Header", step: "port", outcome: "failed", reason: "the gates failed" }),
       ].join("\n")}\n`,
     );
-    const t = (componentCard(dir, output, "Header", NOW)?.timeline ?? []).filter((x) => x.type);
+    const t = (componentCard(dir, output, "Header", NOW)?.timeline ?? []).filter((x) => x.type !== "verification");
     expect(t.map((x) => x.text)).toEqual(["port-start", "lessons-given", "port-end"]);
     expect(t[0]).toMatchObject({ type: "port-start", step: "port", attempt: 2 });
     expect(t[1]).toMatchObject({ type: "lessons-given", count: 2 });
