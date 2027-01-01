@@ -1050,12 +1050,12 @@ export interface CardDetail {
   }>;
   related: Array<{ source: "hunter" | "qa" | "queue"; id?: string; severity?: string; title: string; detail?: string }>;
   /** `text` is the raw line; the rest is what the web app words it from (card-words.ts). */
-  timeline: Array<{ ts: string; kind: "status" | "agent" | "decision" | "commit" | "event"; text: string; by?: string; ok?: boolean; type?: string; step?: string; outcome?: string; attempt?: number; reason?: string; count?: number; ended?: boolean }>;
+  timeline: Array<{ ts: string; kind: "status" | "agent" | "decision" | "commit" | "event"; text: string; by?: string; ok?: boolean; type?: string; step?: string; outcome?: string; attempt?: number; reason?: string; count?: number; untested?: string; ended?: boolean }>;
   questions: Array<{ id: string; question?: string; options?: string[]; blocks?: string; untrusted_client_note?: string }>;
   thread: Array<{ ts: string; text: string; who: string; relayed?: boolean; agent?: string; task?: { id: string; status: string } }>;
   hasShot: boolean;
   /** The hub's pictures of it at the end of each agent task (src/hub/component-shot.ts). Absent from an older hub. */
-  shots?: Array<{ ts: string; id: string; agent: string; attempt?: number; sha?: string; page?: string; viewport: "mobile" | "desktop"; side: "prod" | "cand"; target?: "component" | "page"; from?: "recording" | "capture"; file?: string; why?: string; detail?: string }>;
+  shots?: Array<{ ts: string; id: string; agent: string; attempt?: number; sha?: string; page?: string; viewport: "mobile" | "desktop"; side: "prod" | "cand"; target?: "component" | "page"; open?: true; from?: "recording" | "capture"; file?: string; why?: string; detail?: string }>;
   shooting?: boolean;
   /** Only on a queue card: the panel then uses the queue layout. */
   queue?: QueueDetail;

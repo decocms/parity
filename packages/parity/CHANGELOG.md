@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A card says when its author did not test it, and shows a side menu open.** A component handed over without a
+  measurement has a warning on its card and in its history. What only shows after a click (a side menu, the minicart)
+  is photographed open on both sides: production's picture from the recording, the new site's from the same click.
+
 * **What is recorded of the current store, while it is recorded.** The overview shows "Loja atual: N de M páginas
   gravadas" (the recording's row in the setup links to it): a small picture per page, desktop or phone, in the order
   they arrive, and the pages not recorded yet. A click opens the page with its picture and the sections the plan found

@@ -56,6 +56,8 @@ export interface CardDetail {
     attempt?: number;
     reason?: string;
     count?: number;
+    /** What an author handed over without measuring it, and why: a card that hides this reads as tested. */
+    untested?: string;
     /** An agent row: it has ended. */
     ended?: boolean;
   }>;
@@ -187,6 +189,9 @@ const str = (v: unknown, n: number) => (typeof v === "string" && v ? v.slice(0, 
 function facts(e: Record<string, unknown>): Partial<CardDetail["timeline"][number]> {
   const n = typeof e.attempt === "number" ? e.attempt : undefined;
   const ids = Array.isArray(e.ids) ? e.ids.length : undefined;
+  // A port carries its self check inside; a fix's is an event of its own.
+  const check = (e.type === "self-check" ? e : e.selfCheck) as { on?: unknown; measured?: unknown; why?: unknown } | undefined;
+  const untested = check?.on === true && check.measured === false;
   const out = {
     type: str(e.type, 60),
     step: str(e.step, 40),
@@ -194,6 +199,7 @@ function facts(e: Record<string, unknown>): Partial<CardDetail["timeline"][numbe
     attempt: n,
     reason: str(e.reason, 300),
     count: ids,
+    untested: untested ? (str(check?.why, 300) ?? "not measured") : undefined,
   };
   return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined));
 }

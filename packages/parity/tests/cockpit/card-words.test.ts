@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { W, attemptsOf, historyLine, whyWords } from "../../../cockpit/src/lib/card-words.ts";
+import { W, attemptsOf, historyLine, untestedOf, whyWords } from "../../../cockpit/src/lib/card-words.ts";
 import type { CardDetail } from "../../../cockpit/src/lib/hub.ts";
 import type { ShotWhy } from "../../src/hub/component-shot.ts";
 
@@ -22,10 +22,11 @@ describe("a card's pictures, in words", () => {
       "no-recording": true,
       "not-in-recording": true,
       "no-selector": true,
+      "did-not-open": true,
       error: true,
     };
     const all = Object.keys(codes);
-    expect(all.length).toBe(13);
+    expect(all.length).toBe(14);
     const said = all.map(whyWords);
     for (const s of said) {
       expect(s).not.toBe(whyWords("never-a-code"));
@@ -48,6 +49,13 @@ describe("a card's pictures, in words", () => {
 });
 
 describe("a card's history, in words", () => {
+  it("says a port was handed over untested, until a later one is measured", () => {
+    const end = (over: object) => row({ text: "port-end", type: "port-end", step: "port", outcome: "ok", ...over });
+    expect(historyLine(end({ untested: "the preview failed" }))).toBe("O porter entregou o componente, sem testar no navegador");
+    expect(untestedOf([end({ untested: "the preview failed" }), row({ text: "x", type: "port-end", step: "land", outcome: "ok" })])).toBe("the preview failed");
+    expect(untestedOf([end({ untested: "the preview failed" }), end({})])).toBeNull();
+    expect(untestedOf([])).toBeNull();
+  });
   const name = (a: string) => (a.endsWith("porter") ? "Porter" : a);
 
   it("never shows an event type or an agent's id to a person", () => {

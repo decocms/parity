@@ -25,9 +25,11 @@ import { goldenSection } from "../engine/golden-section.ts";
 import { loadGolden } from "../engine/golden.ts";
 import { emitEvent } from "../events.ts";
 import { resolveAliases } from "../migrate/aliases.ts";
+import { compareOpenStates, saveComparison } from "../migrate/open-states-compare.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { componentShot } from "../server/cockpit-actions.ts";
 import { readEvents, readJson } from "./data.ts";
+import { openingShot } from "./openings-view.ts";
 import { goldenDir } from "./page-loop-steps.ts";
 import { portingGit } from "./porting-git.ts";
 import { batchOf } from "./porting-input.ts";
@@ -67,6 +69,7 @@ export type ShotWhy =
   | "no-recording"
   | "not-in-recording"
   | "no-selector"
+  | "did-not-open"
   | "error";
 
 export interface ComponentShotTask {
@@ -99,6 +102,8 @@ export interface ShotEvent {
   side: "prod" | "cand";
   /** `component`: its own box. `page`: the whole page, because the component was not found there. */
   target?: "component" | "page";
+  /** It only shows after a click (a side menu, the minicart): the picture is of it open. */
+  open?: true;
   /** Production's side: the recording, or the capture's picture (served by the plan's door, not copied). */
   from?: "recording" | "capture";
   file?: string;
@@ -128,6 +133,7 @@ export interface ShotDeps {
   /** Injected by tests. */
   ensure?: (dir: string, o: EnsureOptions) => Promise<PreviewAnswer>;
   shoot?: (browser: Browser | null, o: ShootInput) => Promise<SideShot>;
+  shootOpen?: typeof shootOpening;
   browser?: () => Promise<Browser>;
   freeBytes?: (dir: string) => number;
   budgetMs?: number;
@@ -230,19 +236,32 @@ export async function recordComponentShots(
     const rec = golden ? loadGolden(golden) : null;
     const fromCapture = !golden && componentShot(dir, t.component) !== null;
     const selectors = [t.said?.selector, t.prodSelector].filter((s): s is string => !!s);
+    // A row that is the thing that opens: at load it is an empty shell, or nowhere, so it is photographed open.
+    const opening = golden
+      ? loadPlan(dir)
+          ?.components.find((c) => c.name === t.component)
+          ?.opens?.find((o) => o.as !== "part")?.id
+      : undefined;
     for (const viewport of SHOT_VIEWPORTS) {
       signal.throwIfAborted();
       const url = new URL(page, got.url).href;
+      const recorded = opening && openingShot(dir, opening, viewport, "prod");
       const cand = await race(
-        shoot(browser, { url, selectors, label: t.component, planDir: dir, viewport }),
+        recorded && golden
+          ? (deps.shootOpen ?? shootOpening)({
+              ...{ dir, golden, cand: got.url, id: opening, viewport },
+            })
+          : shoot(browser, { url, selectors, label: t.component, planDir: dir, viewport }),
         signal,
       );
+      const open = recorded ? { open: true as const } : {};
       if ("jpeg" in cand) {
         const file = fileOf(t, "cand", viewport);
         writeFileSync(join(files, file), cand.jpeg);
         put({
           viewport,
           side: "cand",
+          ...open,
           target: cand.target,
           file: `hub-shots/${file}`,
           ...(cand.target === "page" ? { why: "not-found" as const } : {}),
@@ -252,11 +271,19 @@ export async function recordComponentShots(
         put({
           viewport,
           side: "cand",
+          ...open,
           why: cand.why,
           ...(cand.detail ? { detail: cand.detail } : {}),
         });
       // Production's side: from the recording, else the capture's picture, never live.
-      if (!rec)
+      if (recorded) {
+        const file = fileOf(t, "prod", viewport);
+        writeFileSync(join(files, file), pngToJpeg(recorded, viewport === "mobile" ? 3 : 1));
+        put({
+          ...{ viewport, side: "prod", ...open, from: "recording", target: "component" },
+          file: `hub-shots/${file}`,
+        });
+      } else if (!rec)
         put({
           viewport,
           side: "prod",
@@ -399,6 +426,32 @@ export async function shootSide(browser: Browser | null, o: ShootInput): Promise
   } finally {
     await ctx.close().catch(() => undefined);
   }
+}
+
+/**
+ * The new site's side of something that opens: the same trigger as production's, and the picture of what it showed.
+ * The comparison it comes from is kept too, so the openings' screen says how this commit compares.
+ */
+async function shootOpening(o: {
+  dir: string;
+  golden: string;
+  cand: string;
+  id: string;
+  viewport: Vp;
+}): Promise<SideShot> {
+  const report = await compareOpenStates({
+    ...{ recordingDir: o.golden, cand: o.cand, ids: [o.id], viewports: [o.viewport] },
+    shotDir: join(o.dir, "open-states", "cand"),
+  });
+  saveComparison(o.dir, report);
+  const r = report.results[0];
+  if (!r?.candShot)
+    return { why: "did-not-open", detail: (r?.reason ?? report.nothing ?? "").slice(0, 300) };
+  return {
+    jpeg: pngToJpeg(readFileSync(r.candShot), o.viewport === "mobile" ? 3 : 1),
+    target: "component",
+    detail: `opened with "${r.candTrigger ?? ""}": ${r.verdict}`,
+  };
 }
 
 type Box = { x: number; y: number; width: number; height: number };
