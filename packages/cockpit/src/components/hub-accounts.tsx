@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
-import { Terminal, ChevronDown, Copy01, Edit05, PauseCircle, PlayCircle, Plus, RefreshCw01, Trash01 } from "@untitledui/icons";
+import { Terminal, ChevronDown, Edit05, PauseCircle, PlayCircle, Plus, RefreshCw01, Trash01 } from "@untitledui/icons";
 import { Button, buttonVariants } from "@ui/components/button.tsx";
 import {
   AlertDialog,
@@ -17,7 +17,6 @@ import { Input } from "@ui/components/input.tsx";
 import { MultiSelect } from "@ui/components/multi-select.tsx";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@ui/components/sheet.tsx";
 import { Skeleton } from "@ui/components/skeleton.tsx";
-import { useCopy } from "@ui/hooks/use-copy.ts";
 import { type AccountLiveWindow, type AccountsBase, type AccountView, type AccountsView, type MachineView, accountsCall, loadAccounts } from "../lib/hub.ts";
 import {
   type OrgCredentialText,
@@ -45,11 +44,15 @@ import {
   stateText,
   usageText,
   OWN_CLAUDE,
+  SKIP_TEXT,
+  isSubscriptionSource,
+  orgInUse,
 } from "../lib/accounts.ts";
 import { StatusChip } from "./hub-parts.tsx";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { PERSONAS } from "../lib/personas.ts";
 import { AddAccountDialog, Pick } from "./hub-add-account.tsx";
+import { HubMachine, JoinSteps, MachineCard, useMachines } from "./hub-machines.tsx";
 import { me, mayOperate, signedIn } from "../lib/session.ts";
 
 const TONE = { active: "ok", idle: "neutral", parked: "neutral", limited: "warn" } as const;
@@ -362,6 +365,45 @@ function Unavailable({ view }: { view: AccountsView | null }) {
 
 const OPERATOR_ONLY = <p className="text-meta">Só quem opera este hub vê as contas e as máquinas dele.</p>;
 
+const hm = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+
+/**
+ * The credential an organization's migrations spend now, and how much of it is used. The use is Anthropic's own reading
+ * from the last "Verificar", and only while fresh: this screen never shows an estimate in its place. Who reads it is
+ * who may check it, the organization's admins; a member sees which one runs, as the list below already told them.
+ */
+function ClaudeNow({ view, canWrite, run, org }: { view: AccountsView; canWrite: boolean; run: Run; org: string }) {
+  const use = orgInUse(view);
+  const a = view.accounts.find((x) => x.label === use.current);
+  if (!a) return <p className="surface p-4 text-sm text-tone-warn" data-testid="org-in-use">{`Nenhuma conta serve agora: as migrações de ${org} não começam até um admin adicionar uma.`}</p>;
+  const sub = isSubscriptionSource(a.source);
+  const live = a.live?.fresh && !a.live.invalid ? a.live : null;
+  return (
+    <div className="surface grid gap-3 p-4" data-testid="org-in-use">
+      <p className="text-sm">
+        Agora: <b>{a.label}</b> <span className="text-muted-foreground">· {sub ? "assinatura do Claude" : "API key, cobrada por uso"}</span>
+      </p>
+      {!sub ? (
+        <p className="text-meta">Uma API key não tem limite de 5 horas nem da semana: cada chamada é cobrada.</p>
+      ) : canWrite && live ? (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2 sm:gap-6">
+            <Meter label="Semana" pct={null} cap={100} used={0} real={live.d7} />
+            <Meter label="Sessão de 5 horas" pct={null} cap={100} used={0} real={live.h5} />
+          </div>
+          <p className="text-meta">lido na Anthropic às {hm(live.at)}</p>
+        </>
+      ) : canWrite ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-meta">{a.live ? `Uso da semana e das 5 horas: a última leitura, às ${hm(a.live.at)}, já passou.` : "Uso da semana e das 5 horas: ainda não lido."}</p>
+          <Button size="sm" variant="outline" onClick={() => void run("POST", `/probe/${a.label}`, undefined, "Uso lido na Anthropic.")}>Ler agora</Button>
+        </div>
+      ) : null}
+      {use.next && <p className="text-meta">Se ela for recusada ou expirar, o hub passa para {use.next}.</p>}
+    </div>
+  );
+}
+
 /**
  * Signed in: the active organization's API keys of the Claude, or its credentials for one tool. Its admins add,
  * check and remove them; a member sees which exist and no control. The hub decides both, this only draws them.
@@ -374,13 +416,18 @@ export function OrgAccounts({ admin, text: given }: { admin: string; text: OrgCr
   if (view === undefined) return <RowsSkeleton />;
   if (!view?.configured) return <Unavailable view={view} />;
   const add = canWrite && <Button onClick={() => setAdding(true)}><Plus className="size-4" />Adicionar {text.unit}</Button>;
+  // The Claude credential is the one a person asks about ("which one does the migration spend?"): said first, above the list.
+  const claude = given.base === "/api/org-accounts";
+  const use = claude ? orgInUse(view) : null;
+  const skipped = new Map(use?.skipped.map((x) => [x.label, SKIP_TEXT[x.why]]));
   return (
-    <section className="flex flex-col gap-4" data-testid={text.base.slice("/api/".length)}>
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-sm font-medium">{text.title} de {me()?.org.name}</h2>
+    <section className="flex min-w-0 flex-col gap-4" data-testid={text.base.slice("/api/".length)}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-sm font-medium">{claude ? `Quem roda as migrações de ${me()?.org.name}` : `${text.title} de ${me()?.org.name}`}</h2>
         {view.accounts.length > 0 && add}
       </div>
       <Outcome msg={msg} />
+      {claude && view.accounts.length > 0 && <ClaudeNow view={view} canWrite={canWrite} run={run} org={me()?.org.name ?? ""} />}
       {view.accounts.length === 0 ? (
         <div className="surface"><EmptyState title={`${text.unit === "token" ? "Nenhum token" : `Nenhuma ${text.unit}`} ainda`} description={text.empty} buttonComponent={add || undefined} /></div>
       ) : (
@@ -388,11 +435,12 @@ export function OrgAccounts({ admin, text: given }: { admin: string; text: OrgCr
           {view.accounts.map((a) => (
             <li key={a.label} className="surface flex items-center gap-3 p-4">
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span className="truncate text-sm font-medium">{a.label}</span>
                   <StatusChip tone={a.live ? (a.live.invalid ? "bad" : "ok") : "neutral"}>{keyText(a, undefined, text.by)}</StatusChip>
+                  {use?.current === a.label && <StatusChip tone="info">em uso</StatusChip>}
                 </div>
-                <p className="text-meta mt-0.5 sm:truncate">{[text.unit, lastUsedText({ ...a, lastMachine: null }), expiresText(a.expiresAt)].filter(Boolean).join(" · ")}</p>
+                <p className="text-meta mt-0.5 sm:truncate">{[claude ? (isSubscriptionSource(a.source) ? "assinatura" : "API key") : text.unit, lastUsedText({ ...a, lastMachine: null }), expiresText(a.expiresAt), skipped.get(a.label) && `não usada: ${skipped.get(a.label)}`].filter(Boolean).join(" · ")}</p>
               </div>
               {canWrite && (
                 <div className="flex shrink-0 items-center gap-0.5">
@@ -404,6 +452,7 @@ export function OrgAccounts({ admin, text: given }: { admin: string; text: OrgCr
           ))}
         </ul>
       )}
+      {claude && view.accounts.length > 0 && <p className="text-meta">{canWrite ? "Para trocar, adicione a nova e remova a atual." : `Quem troca é um admin de ${me()?.org.name}.`} Com várias, vale a primeira em ordem de nome que a Anthropic não recusou.</p>}
       {text.note && <p className="text-meta">{text.note}</p>}
       <AddAccountDialog org={text} open={adding} onOpenChange={setAdding} admin={admin} plans={view.plans} onAdded={(v, label) => { setView(v); setMsg({ ok: true, text: `Credencial “${label}” adicionada.` }); setAdding(false); }} />
       <Confirm
@@ -518,68 +567,82 @@ function ScopeSheet({ m, labels, onClose, run }: { m: MachineView; labels: strin
   );
 }
 
-/** Configurações › Máquinas: who may borrow an account from this hub. */
-export function MachinesTab({ s }: { s: AccountsState }) {
+/** Configurações › Máquinas: each computer that works for the hub, and who may borrow an account from it. */
+export function MachinesTab({ s, admin }: { s: AccountsState; admin: string }) {
   const { view, msg, run, canWrite, credential, setCredential } = s;
   const [name, setName] = useState("");
   const [scoping, setScoping] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<MachineView | null>(null);
-  const { copied, handleCopy } = useCopy();
+  const ms = useMachines(admin);
 
   if (!mayOperate()) return OPERATOR_ONLY;
   if (view === undefined) return <RowsSkeleton />;
-  if (!view?.configured) return <Unavailable view={view} />;
+  if (!view?.configured) return <div className="grid gap-4"><ul><HubMachine ms={ms} /></ul><Unavailable view={view} /></div>;
   const live = view.machines.filter((m) => !m.revokedAt);
   const scoped = live.find((m) => m.id === scoping);
+  // The id is the credential's public half (`pmt_<id>.<secret>`).
+  const fresh = credential && ms.joined(credential.slice(4, 12));
   return (
     <div className="flex flex-col gap-4" data-testid="machines">
-      <div className="flex flex-wrap items-center justify-end gap-2">
+      <Outcome msg={msg} />
+      {credential && (
+        <div role="status" className="surface grid gap-2 p-4">
+          {fresh && !fresh.silent ? (
+            <p className="text-sm font-medium text-tone-ok" data-testid="join-done">{live.find((m) => m.id === fresh.machine)?.name ?? fresh.name} está conectado e já pode receber tarefas.</p>
+          ) : (
+            <>
+              <p className="text-sm font-medium text-tone-warn">Copie agora: esta credencial não aparece de novo.</p>
+              <JoinSteps credential={credential} />
+              <p className="text-meta">Esta página avisa aqui quando ele conectar. Só para pedir contas ao hub: <code>PARITY_HUB_URL</code> (https, ou http só no loopback) e <code>PARITY_MACHINE_TOKEN</code>.</p>
+            </>
+          )}
+          <div><Button size="sm" variant="outline" onClick={() => setCredential(null)}>{fresh ? "Fechar" : "Já copiei"}</Button></div>
+        </div>
+      )}
+      <ul className="flex flex-col gap-2">
+        <HubMachine ms={ms} />
+        {live.map((m) => (
+          <MachineCard
+            key={m.id}
+            id={m.id}
+            name={m.name}
+            live={ms.joined(m.id)}
+            ms={ms}
+            actions={canWrite && (
+              <div className="flex shrink-0 items-center gap-0.5">
+                <IconAction label="Escopo" onClick={() => setScoping(m.id)}><Edit05 className="size-4" /></IconAction>
+                <IconAction label="Revogar" onClick={() => setRevoking(m)}><Trash01 className="size-4" /></IconAction>
+              </div>
+            )}
+          >
+            <p className="text-meta mt-0.5 sm:truncate">{ms.joined(m.id) ? "" : `${m.lastSeen ? `visto ${m.lastSeen.slice(0, 16).replace("T", " ")}` : "nunca visto"} · `}{scopeText(m)}</p>
+            {!ms.joined(m.id) && m.name !== "local" && (
+              <details className="mt-1 text-sm">
+                <summary className="cursor-pointer text-muted-foreground">Como conectar</summary>
+                <JoinSteps credential={null} />
+              </details>
+            )}
+          </MachineCard>
+        ))}
+        {view.machines.filter((m) => m.revokedAt).map((m) => (
+          <li key={m.id} className="surface flex items-center gap-2 p-4 opacity-60" data-testid={`machine-${m.id}`}>
+            <span className="truncate text-sm font-medium">{m.name}</span>
+            <StatusChip tone="neutral">revogada</StatusChip>
+          </li>
+        ))}
+      </ul>
+      <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (name.trim()) void run("POST", "/machines", { name: name.trim() }, "Máquina registrada.").then((ok) => ok && setName("")); }}>
+        <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="sandbox-2" aria-label="Nome da máquina" disabled={!canWrite} className="w-56" />
+        <Button type="submit" variant="outline" disabled={!canWrite || !name.trim()}>Registrar outra máquina</Button>
         <Button
+          type="button"
+          variant="ghost"
           disabled={!canWrite || !view.local?.available}
           title="O hub e os hooks rodam neste computador: grava a credencial da máquina `local` (0600), sem copiar nada."
           onClick={() => void run("POST", "/machines/local", undefined, "Este computador está pronto: os hooks e o CLI leem a credencial sozinhos.")}
         >
           {view.local?.registered ? "Renovar credencial deste computador" : "Usar neste computador"}
         </Button>
-      </div>
-      <Outcome msg={msg} />
-      {credential && (
-        <div role="status" className="surface grid gap-2 p-4">
-          <p className="text-sm font-medium text-tone-warn">Copie agora: esta credencial não aparece de novo.</p>
-          <div className="surface-inset flex items-center gap-2 p-2">
-            <span className="min-w-0 flex-1 break-all font-mono text-xs" data-testid="new-credential">{credential}</span>
-            <Button size="icon-sm" variant="ghost" aria-label={copied ? "Copiado" : "Copiar"} onClick={() => void handleCopy(credential)}><Copy01 className="size-4" /></Button>
-          </div>
-          <p className="text-meta">Na máquina: <code>PARITY_HUB_URL</code> (https, ou http só no loopback) e <code>PARITY_MACHINE_TOKEN</code>.</p>
-          <div><Button size="sm" variant="outline" onClick={() => setCredential(null)}>Já copiei</Button></div>
-        </div>
-      )}
-      {view.machines.length === 0 ? (
-        <div className="surface"><EmptyState title="Nenhuma máquina registrada" description="Cada máquina pede uma conta ao hub a cada processo e avisa quando ela chega ao limite." /></div>
-      ) : (
-        <ul className="flex flex-col gap-2">
-          {view.machines.map((m) => (
-            <li key={m.id} className={`surface flex items-center gap-3 p-4 ${m.revokedAt ? "opacity-60" : ""}`} data-testid={`machine-${m.id}`}>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <span className="truncate text-sm font-medium">{m.name}</span>
-                  {m.revokedAt && <StatusChip tone="neutral">revogada</StatusChip>}
-                </div>
-                <p className="text-meta mt-0.5 sm:truncate">{m.lastSeen ? `visto ${m.lastSeen.slice(0, 16).replace("T", " ")}` : "nunca visto"} · {scopeText(m)}</p>
-              </div>
-              {!m.revokedAt && canWrite && (
-                <div className="flex shrink-0 items-center gap-0.5">
-                  <IconAction label="Escopo" disabled={!canWrite} onClick={() => setScoping(m.id)}><Edit05 className="size-4" /></IconAction>
-                  <IconAction label="Revogar" disabled={!canWrite} onClick={() => setRevoking(m)}><Trash01 className="size-4" /></IconAction>
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (name.trim()) void run("POST", "/machines", { name: name.trim() }, "Máquina registrada.").then((ok) => ok && setName("")); }}>
-        <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="sandbox-2" aria-label="Nome da máquina" disabled={!canWrite} className="w-56" />
-        <Button type="submit" variant="outline" disabled={!canWrite || !name.trim()}>Registrar outra máquina</Button>
       </form>
       <p className="text-meta">Máquina comprometida: revogue aqui e troque a credencial da conta. Uma credencial emprestada fica no ambiente do processo enquanto a chamada dura.</p>
       {scoped && <ScopeSheet m={scoped} labels={view.accounts.map((a) => a.label)} onClose={() => setScoping(null)} run={run} />}

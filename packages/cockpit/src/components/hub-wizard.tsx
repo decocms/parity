@@ -423,7 +423,7 @@ function AllOptions({ f, set, open, setOpen }: { f: Form; set: (p: Partial<Form>
         </Group>
         <div className="space-y-6">
           <Group title={T.groups.pace}>
-            <div className="grid grid-cols-2 gap-3">{num("fixRounds", T.rounds)}{num("maxParallel", T.agents)}</div>
+            <div className="grid grid-cols-2 gap-3">{num("fixRounds", T.rounds)}{num("maxParallel", T.agents, "Vazio: o que cada computador aguenta")}</div>
             {num("huntMinutes", T.hunt, T.huntHint)}
             <Labeled label={T.maxUsd} hint={f.maxUsd.trim() && !dollars(f.maxUsd) ? T.maxUsdBad : T.maxUsdHint} htmlFor="f-maxUsd">
               <input id="f-maxUsd" inputMode="decimal" value={f.maxUsd} placeholder={T.maxUsdNone} onChange={(e) => set({ maxUsd: e.target.value })} className={INPUT} />

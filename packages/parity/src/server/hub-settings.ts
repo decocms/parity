@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { parseMachineRules } from "../hub/machines.ts";
 import { parseMachinePrices } from "../timeline/cost.ts";
 
 /**
@@ -17,7 +18,7 @@ import { parseMachinePrices } from "../timeline/cost.ts";
  */
 export const DEFAULT_SETTINGS_FILE = join(homedir(), ".config", "parity", "hub-settings.json");
 
-export const SETTING_KEYS = ["notifyUrl", "publicUrl", "prodUrl", "candUrl", "adminToken", "token", "chatUrl", "chatRoom", "chatBotId", "chatBotToken", "chatSigningSecret", "machinePrices"] as const;
+export const SETTING_KEYS = ["notifyUrl", "publicUrl", "prodUrl", "candUrl", "adminToken", "token", "chatUrl", "chatRoom", "chatBotId", "chatBotToken", "chatSigningSecret", "machinePrices", "machineModes"] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 export const SECRET_KEYS: ReadonlySet<SettingKey> = new Set<SettingKey>(["notifyUrl", "adminToken", "token", "chatBotToken", "chatSigningSecret"]);
 const URL_KEYS: ReadonlySet<SettingKey> = new Set<SettingKey>(["notifyUrl", "publicUrl", "prodUrl", "candUrl", "chatUrl"]);
@@ -85,6 +86,11 @@ function invalid(key: SettingKey, value: string): string | null {
   // A price per kind of worker, as JSON: refused whole when any entry is wrong (`parseMachinePrices`).
   if (key === "machinePrices") {
     const p = parseMachinePrices(value);
+    return "error" in p ? p.error : null;
+  }
+  // Each machine's mode and maximum (`hub/machines.ts`), as JSON.
+  if (key === "machineModes") {
+    const p = parseMachineRules(value);
     return "error" in p ? p.error : null;
   }
   if (/\s/.test(value) || value.trim().length < MIN_TOKEN) return `${key}: use ao menos ${MIN_TOKEN} caracteres, sem espaços`;

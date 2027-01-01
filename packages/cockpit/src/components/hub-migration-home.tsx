@@ -58,6 +58,9 @@ import { WhereSection } from "./hub-verdict.tsx";
 import { ClientNote, QuestionCard } from "./hub-waiting.tsx";
 import { LaunchNote } from "./hub-wizard.tsx";
 
+// Set by the one-file App's build (vite.config.mcp.ts): a host has no list of joined computers, so it carries no code for one.
+declare const __MCP__: boolean | undefined;
+
 const M = S.mig;
 
 // ── the run's controls, shared by the header and the card ──────────────────────────────────────
@@ -725,6 +728,7 @@ function Details({
   contract,
   ms,
   onOpen,
+  hint,
 }: {
   hub: HubOverview;
   events: HubEvent[];
@@ -732,6 +736,8 @@ function Details({
   contract: ContractRead | null | undefined;
   ms: ReturnType<typeof useMilestones>;
   onOpen?: (link: string) => void;
+  /** Set when the open overview drew the go-live list, the loop, the milestones and the charts: they are not repeated. */
+  hint?: string;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -742,7 +748,7 @@ function Details({
     >
       <summary className="cursor-pointer px-4 py-3">
         <span className="font-semibold">{M.details}</span>{" "}
-        <span className="text-xs text-muted-foreground">· {M.detailsHint}</span>
+        <span className="text-xs text-muted-foreground">· {hint ?? M.detailsHint}</span>
       </summary>
       {open && (
         <DetailsBody
@@ -750,8 +756,9 @@ function Details({
           events={events}
           library={library}
           contract={contract}
-          ms={ms}
+          ms={hint ? null : ms}
           onOpen={onOpen}
+          lean={Boolean(hint)}
         />
       )}
     </details>
@@ -765,6 +772,7 @@ function DetailsBody({
   contract,
   ms,
   onOpen,
+  lean,
 }: {
   hub: HubOverview;
   events: HubEvent[];
@@ -772,6 +780,7 @@ function DetailsBody({
   contract: ContractRead | null | undefined;
   ms: ReturnType<typeof useMilestones>;
   onOpen?: (link: string) => void;
+  lean?: boolean;
 }) {
   const comps = useMemo(() => libraryRows(library, events), [library, events]);
   const measure = useMemo(() => measureComponents(comps), [comps]);
@@ -779,12 +788,12 @@ function DetailsBody({
   const scores = roundScores(hub);
   return (
     <div className="space-y-4 border-t border-border p-3 sm:p-4">
-      <GoLive hub={hub} onOpen={onOpen} />
+      {!lean && <GoLive hub={hub} onOpen={onOpen} />}
       <ContractWords c={contract} hub={hub} />
       <CapabilitiesSection />
       <RoutesSection />
       {hub.coverage && !hub.coverage.inconclusive && <CoverageSection hub={hub} onOpen={onOpen} />}
-      <WhereSection hub={hub} />
+      {!lean && <WhereSection hub={hub} />}
       {(hub.lostAgents > 0 || (hub.unpublished?.length ?? 0) > 0) && (
         <Section title={S.section.now}>
           <NowAgents
@@ -796,12 +805,12 @@ function DetailsBody({
         </Section>
       )}
       {ms && ms.milestones.length > 0 && <MilestonesPanel data={ms} />}
-      {scores.length >= 2 && (
+      {!lean && scores.length >= 2 && (
         <Section title={S.section.scores}>
           <ScoreChart pts={scores} />
         </Section>
       )}
-      {comps.length > 0 && (
+      {!lean && comps.length > 0 && (
         <Section title={S.section.compOverTime}>
           <ComponentsChart series={series} total={comps.length} measure={measure} />
         </Section>
@@ -874,6 +883,7 @@ export function MigrationHome({
   onOpen,
   measure,
   lineOf,
+  open,
 }: {
   home: HomeState;
   ctl: RunControl;
@@ -888,8 +898,11 @@ export function MigrationHome({
   /** "Medir agora", from the web app only (`hub-measure.tsx`). */
   measure?: ReactNode;
   lineOf?: LineOf;
+  /** The open overview, from the web app only (`hub-open-overview.tsx`): around the card, and out of "Detalhes". */
+  open?: (ms: ReturnType<typeof useMilestones>) => { top: ReactNode; mid: ReactNode; end: ReactNode; hint: string };
 }) {
   const ms = useMilestones(hub);
+  const o = hub ? open?.(ms) : undefined;
   const refresh = () => {
     ctl.reload();
     onRefresh();
@@ -898,6 +911,7 @@ export function MigrationHome({
     // overflow-wrap is inherited: one long token (a path, a reason) must not widen the page past a phone.
     <div className="mx-auto w-full max-w-6xl space-y-4 p-3 [overflow-wrap:anywhere] sm:p-4 lg:p-6">
       <LaunchNote />
+      {o?.top}
       <StateCard
         home={home}
         ctl={ctl}
@@ -912,12 +926,14 @@ export function MigrationHome({
       />
       {hub && (
         <>
+          {o?.mid}
           <Progress hub={hub} plan={plan} questions={questions} ms={ms} admin={inHost() || readOnly() ? "" : ctl.admin} />
+          {o?.end}
           {measure}
           {(home.kind === "working" || home.kind === "setting-up") && (
             <Now hub={hub} events={eventsRead === "failed" ? null : events} />
           )}
-          <JoinedWorkers admin={ctl.admin} />
+          {!(typeof __MCP__ !== "undefined" && __MCP__) && <JoinedWorkers admin={ctl.admin} />}
           <CostTime hub={hub} />
           <Details
             hub={hub}
@@ -926,6 +942,7 @@ export function MigrationHome({
             contract={ctl.contract}
             ms={ms}
             onOpen={onOpen}
+            hint={o?.hint}
           />
         </>
       )}

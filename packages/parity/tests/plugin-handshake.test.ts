@@ -74,7 +74,8 @@ describe("pluginRefusal (#907)", () => {
     writeFileSync(claude, `#!/bin/sh\necho "[$PARITY_HUB_SESSION]" > ${seen}\n`, { mode: 0o755 });
     process.env.PARITY_CLAUDE_BIN = claude;
     try {
-      expect(generalChat(join(tmp.path, "chat")).send("hi", [])).toEqual({ ok: true });
+      // `turn` is the owner line's id, how a question from Sessões finds its answer (session-ask.ts).
+      expect(generalChat(join(tmp.path, "chat")).send("hi", [])).toMatchObject({ ok: true, turn: expect.any(String) });
       await vi.waitFor(() => expect(readFileSync(seen, "utf8")).toBe("[1]\n"), { timeout: 5000 });
     } finally {
       delete process.env.PARITY_CLAUDE_BIN;
