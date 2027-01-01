@@ -30,6 +30,7 @@ import {
   remoteDefault,
   repoFacts,
   saveWip,
+  sweepBoxFiles,
   targetBranch,
 } from "./dispatch-git.ts";
 import {
@@ -402,6 +403,8 @@ export function localWorker(o: LocalWorkerOptions): Worker {
       await must(repoDir, ["worktree", "prune"]);
       await must(repoDir, ["worktree", "add", "-q", "--detach", path, `origin/${base}`], 120_000);
     }
+    // A hub that was killed left them: `dispatch` takes them away at every end it sees.
+    await sweepBoxFiles(path);
     const on = await head(path);
     // Its own unfinished work, uncommitted files included: the killed dispatch never got to push it.
     if (!(t.write && on === t.branch)) {
@@ -442,6 +445,7 @@ export function localWorker(o: LocalWorkerOptions): Worker {
   ): Promise<TaskResult> {
     const { card, page, round } = job.task ?? {};
     const work = JSON.stringify([job.agent, t.branch, card, page, round]);
+    if (t.write) await dependencies(path, signal, taskAbout(t, info));
     const last = readJson<Session>(sessionFile(path));
     const resume = last?.host === hostname() && last.work === work ? last.id : undefined;
     // Spent by trying: a session that cannot be resumed must not fail every later attempt too.
@@ -468,6 +472,24 @@ export function localWorker(o: LocalWorkerOptions): Worker {
     return out;
   }
 
+  /**
+   * The store's packages, before an agent that writes opens its shell: on Linux that shell cannot write
+   * `node_modules/.bin` (`preview-ask.ts`), so its own install left it empty, for good, and no gate ran there.
+   * A failure is the task's to see (its span says it): the agent may be there to repair the install.
+   */
+  async function dependencies(path: string, signal: AbortSignal, about: SpanAbout) {
+    const pm = readJson<{ conventions?: { packageManager?: unknown } }>(join(dir, "migration.json"))
+      ?.conventions?.packageManager;
+    if (typeof pm !== "string" || !/^(bun|npm|pnpm|yarn)$/.test(pm)) return;
+    if (!existsSync(join(path, "package.json"))) return;
+    const modules = join(path, "node_modules");
+    // Yarn 1 calls a tree with an empty `.bin` up to date, and bun and npm only add to it.
+    if (existsSync(join(modules, ".bin")) && !readdirSync(join(modules, ".bin")).length)
+      rmSync(modules, { recursive: true, force: true });
+    await command(path, { setup: [pm, "install"], argv: [] }, signal, about);
+  }
+
+  /** `argv` empty = the setup is all there is. */
   async function command(
     path: string,
     { argv, setup }: { argv: string[]; setup?: string[] },
@@ -514,7 +536,7 @@ export function localWorker(o: LocalWorkerOptions): Worker {
             status: signal.aborted ? "aborted" : "failed",
             reason: `\`${c.join(" ")}\` ${r.exit === null ? "did not finish" : `exited ${r.exit}`}: ${output.slice(-300)}`,
           };
-        if (c === argv) return { status: "done", exit: r.exit, output };
+        if (c === argv || !argv.length) return { status: "done", exit: r.exit, output };
       }
       return { status: "failed", reason: "no command to run" };
     } finally {

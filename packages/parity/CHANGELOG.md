@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+* **On a Linux machine the porter tests its work again.** Claude Code's isolation there leaves `.git/worktrees` and
+  `node_modules/.bin` read-only and ends every server with its command, so `parity preview up` failed and each port was
+  handed over unmeasured. The hub now installs the packages before the agent starts, and `parity preview up` asks the
+  hub to build and serve the commit. The empty files that isolation leaves (`package-lock.json`, `.yarnrc`) no longer
+  reach a commit, and a file lock held on one side of it is no longer taken by the other.
+
 ### Added
 
 * **What is recorded of the current store, while it is recorded.** The overview shows "Loja atual: N de M páginas

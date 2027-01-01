@@ -2086,6 +2086,14 @@ The Overview carries two panels and one sentence (all read-only, all also MCP to
 
 ## Where a task runs: the local and the container worker
 
+**Linux: what the agent's shell cannot do, and who does it.** On Linux the env scrub (below) runs each command of an
+agent in bubblewrap: `.git/worktrees` and `node_modules/.bin` are read-only, and a process the command left behind ends
+with it. So the local worker installs the packages before it starts an agent that writes
+(`conventions.packageManager`), and the agent's `parity preview up` asks the hub's process to build and serve its
+commit (`src/hub/preview-ask.ts`, `PARITY_PREVIEW_ASK`), for its own task's preview only. It is the same on macOS, so
+there is one way. The empty files bubblewrap leaves in the worktree (`package-lock.json`, `.yarnrc`, `.env`) are
+removed when the agent ends. A lock file names its process namespace: a pid of another one is not read as dead.
+
 A loop (the page loop, porting, the go-live's perf optimization; from the hub or from `parity loop page|run --run`) hands
 each task to a worker: an agent dispatch, or the target's own code (an install, a build, a gate). Which worker is a
 setting of the machine, read by every process that starts a loop:

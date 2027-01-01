@@ -128,6 +128,61 @@ describe("the local worker", () => {
     expect(git(r.remote, "show", "parity/hero:loose.txt")).toBe("keep me");
   });
 
+  it.runIf(hasBun)(
+    "installs the store's packages before an agent that writes, and repairs a tree an install left without its commands",
+    async () => {
+      mkdirSync(join(r.work, "tool"));
+      writeFileSync(
+        join(r.work, "tool", "package.json"),
+        '{"name":"tool","version":"1.0.0","bin":{"tool":"./tool.js"}}',
+      );
+      writeFileSync(join(r.work, "tool", "tool.js"), "#!/usr/bin/env node\n");
+      writeFileSync(join(r.work, ".gitignore"), "node_modules\n");
+      commit(r.work, "package.json", JSON.stringify({ dependencies: { tool: "file:./tool" } }));
+      push(r.work, "trunk");
+      const seen: string[][] = [];
+      const w = make(async ({ cwd }) => {
+        const bin = join(cwd, "node_modules", ".bin");
+        seen.push(existsSync(bin) ? readdirSync(bin) : []);
+        // What a shell that cannot write `.bin` leaves of its own install.
+        rmSync(bin, { recursive: true, force: true });
+        mkdirSync(bin, { recursive: true });
+        return done({ status: "limited" });
+      });
+      // No package manager on record: nothing to install with, and the agent still starts.
+      await w.run(task(), lease());
+      writeFileSync(
+        join(r.dir, "migration.json"),
+        JSON.stringify({ conventions: { packageManager: "bun" } }),
+      );
+      await w.run(task(), lease());
+      await w.run(task(), lease());
+      // One that only reads installs nothing.
+      await w.run(task({ isolation: "read", branch: null, write: false }), lease());
+      expect(seen).toEqual([[], ["tool"], ["tool"], []]);
+    },
+  );
+  it("takes away the empty files the agent's sandbox left, and nothing that says something", async () => {
+    let left: string[] = [];
+    const w = make(async ({ cwd }) => {
+      for (const f of ["package-lock.json", ".yarnrc", ".env.local", ".nojekyll"])
+        writeFileSync(join(cwd, f), "");
+      writeFileSync(join(cwd, "bunfig.toml"), "[install]\n");
+      mkdirSync(join(cwd, "sub"), { recursive: true });
+      writeFileSync(join(cwd, "sub", ".yarnrc"), "");
+      left = readdirSync(cwd);
+      return done({ status: "limited" }); // the worker's own end: a fake dispatch sweeps nothing
+    });
+    await w.run(task(), lease());
+    expect(left).toContain("package-lock.json");
+    let now: string[] = [];
+    await make(async ({ cwd }) => {
+      now = [...readdirSync(cwd), ...readdirSync(join(cwd, "sub")).map((f) => `sub/${f}`)];
+      return done();
+    }).run(task(), lease());
+    expect(now).toEqual(expect.arrayContaining([".nojekyll", "bunfig.toml", "sub/.yarnrc"]));
+    expect(now.filter((f) => /^(package-lock\.json|\.yarnrc|\.env\.local)$/.test(f))).toEqual([]);
+  });
   it("refuses to move on when that work cannot be pushed", async () => {
     await make(async (i) => {
       writeFileSync(join(i.cwd, "loose.txt"), "keep me\n");
