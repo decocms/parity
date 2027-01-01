@@ -743,6 +743,13 @@ page's measurement, the prompts (`golden_dir`) and the round's verification comp
 hit production again. There is no candidate yet, so it is `parity run --record` of production against itself, on a
 report folder that is dropped; it takes twice the captures.
 
+It starts in `reconcile` once the plan went through, and runs in the background, as the inventory does: the target
+repository, the template, the conventions, the workflows, the transpiler and the scaffold go on beside it, since none
+of them reads it. Leaving the setup (for porting, the green build, an optimize run's baseline or an upgrade in place)
+waits for its end. The transpiler's install and the scaffold's build ask the machine's capacity (`machineCapacity`)
+before they start beside it; with no room they wait for it to end, and the wait says so. A hub killed under it starts
+it again (its `run-step-start` is on record, its end is not).
+
 - `recorded` says when it was taken (`recordedAt`) and names the pages it does not hold (`missing`). A page the
   recording does not hold (`state.golden.pages`), or one added to the plan later, is measured on live production.
 - First it asks `parity ab-detect` whether production renders the same to every visitor, on one whole page (the
@@ -759,7 +766,8 @@ report folder that is dropped; it takes twice the captures.
   `steady`. A failed measurement never stops the recording.
 - `kept`: there was a recording already, and it is measured as above when it never was. A store that changed since
   gets a new one with `parity run --record` and `parity golden replace`.
-- `failed` (nothing recorded, no page answered) installs nothing; two in a row park `run: golden`.
+- `failed` (nothing recorded, no page answered) installs nothing; two in a row park `run: golden`. The setup goes on
+  meanwhile, and leaving it waits on the answer.
 
 A run already past the plan is not sent back for one. Event: `golden-end {status, reason, recordedAt?, pages?,
 missing?, ab?}`; the reason ends with how many page views vary, are unsteady or were not checked.

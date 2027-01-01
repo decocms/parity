@@ -214,6 +214,28 @@ describe("the first screen: one state, one sentence, one action", () => {
     expect(by.build?.state).toBe("pending");
   });
 
+  it("production's recording and the template, side by side: two running (#908)", () => {
+    const events: HubEvent[] = [
+      { ts: at(12), type: "run-loop-start", id: "r1" },
+      { ts: at(11), type: "plan-end", status: "planned" },
+      { ts: at(11), type: "run-step-start", step: "golden", id: "r1" },
+      { ts: at(10), type: "run-step-start", step: "target-repo", id: "r1" },
+      { ts: at(9), type: "target-repo-end", status: "ready" },
+      { ts: at(9), type: "run-step-start", step: "template", id: "r1" },
+    ];
+    const s = homeState(
+      input({
+        hub: hub({ phase: "template-bootstrap", setupDone: false }),
+        run: run("running", { since: at(12) }),
+        events,
+      }),
+    );
+    const steps = s.steps ?? [];
+    expect(steps.length).toBe(SETUP_STEPS.length + 1);
+    const live = steps.filter((x) => x.state === "running").map((x) => x.id);
+    expect(live).toEqual(["golden", "template"]);
+  });
+
   it("a step started under a run that no longer runs is interrupted, never running forever", () => {
     const steps = setupSteps([{ ts: at(9), type: "run-step-start", step: "template" }], false);
     expect(steps.find((x) => x.id === "template")?.state).toBe("stopped");
