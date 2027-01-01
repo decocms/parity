@@ -17,8 +17,8 @@ import {
   mount,
 } from "../../src/hub/component-live.ts";
 import { readEvents } from "../../src/hub/data.ts";
-import { componentBranch } from "../../src/hub/porting-input.ts";
 import type { PreviewAnswer } from "../../src/hub/preview-run.ts";
+import { componentBranch } from "../../src/hub/worker.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 import { waitFor } from "../helpers/wait-for.ts";
 

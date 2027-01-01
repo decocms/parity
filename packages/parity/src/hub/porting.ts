@@ -64,14 +64,7 @@ import {
 } from "./page-loop-steps.ts";
 import type { PageLoopOutcome } from "./page-loop.ts";
 import { portingGit } from "./porting-git.ts";
-import {
-  type PortingInput,
-  batchOf,
-  componentBranch,
-  loadPorting,
-  runsOf,
-  targetFile,
-} from "./porting-input.ts";
+import { type PortingInput, batchOf, loadPorting, runsOf, targetFile } from "./porting-input.ts";
 import { MAX_REVIEWS, type PortingDecision, routePorting } from "./porting-router.ts";
 import { ghCall } from "./pr-state.ts";
 import { keyOfTask, localPreviewOff, reservePreview, stopPreview } from "./preview-run.ts";
@@ -85,6 +78,7 @@ import {
   type TaskResult,
   type Worker,
   type WorkerTask,
+  componentBranch,
   lendTo,
 } from "./worker.ts";
 

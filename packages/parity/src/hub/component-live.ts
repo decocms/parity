@@ -24,7 +24,7 @@ import { loadPlan } from "../migrate/plan.ts";
 import { addTask, readEvents, readJson } from "./data.ts";
 import { machineCapacity } from "./milestones.ts";
 import { portingGit } from "./porting-git.ts";
-import { batchOf, componentBranch } from "./porting-input.ts";
+import { batchOf } from "./porting-input.ts";
 import {
   type EnsureOptions,
   type PreviewAnswer,
@@ -34,6 +34,7 @@ import {
   readPreviews,
   stopPreview,
 } from "./preview-run.ts";
+import { componentBranch } from "./worker.ts";
 
 /** The one live preview of a migration. */
 export const LIVE_KEY = "live";
