@@ -168,6 +168,28 @@ describe("the input", () => {
     expect(scope().components[0]?.unknown).toBeUndefined();
     plan([home], [row({ selector: null })]);
     expect(scope().components[0]?.unknown).toMatch(/nor a place on the live page/);
+    // On every page, but only an opening: it holds nobody back. One that also shows at load does.
+    const opens = (as: string) => [{ id: "menu-menu", as }];
+    plan(
+      [home],
+      [
+        row({ name: "Footer", scope: "global", selector: "footer", opens: opens("part") }),
+        row({ name: "menu-open", scope: "global", selector: null, opens: opens("row") }),
+        row({ name: "cart-open", scope: "global", selector: null, opens: opens("row") }),
+        row({ selector: ".hero", origin: "live-only" }),
+      ],
+    );
+    const { components } = scope();
+    expect(components.map((c) => [c.name, c.global])).toEqual([
+      ["Footer", true],
+      ["menu-open", false],
+      ["cart-open", false],
+      ["Hero", false],
+    ]);
+    const left = components.map((c) => ({ ...c, todo: c.name !== "Footer" }));
+    expect(routePorting(state({ components: left, runs: [ran("menu-open")] }))).toMatchObject({
+      ...{ do: "port", component: "cart-open", slot: 1 },
+    });
     // None of these is "nothing to port".
     plan([{ path: "/", kind: "home" }], [hero]);
     expect(scope().scope).toMatch(/no component list for \//);

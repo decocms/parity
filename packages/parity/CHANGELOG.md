@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **Side menus, the minicart and filters are ported side by side.** What only opens on a click was held to the rule of
+  the header and the footer, one at a time with nothing beside it, so a computer with room for five agents ran one.
 * **Uncommitted files are the newest agent's, not every agent's.** The sessions screen repeated "19 arquivos não
   commitados" on each finished agent of a shared worktree while the next one worked there, and counted the empty files
   the agent's sandbox leaves.

@@ -33,7 +33,7 @@ import type {
   PortingState,
 } from "./porting-router.ts";
 import { folded } from "./section-keys.ts";
-import { slicesOf, toPort } from "./slices.ts";
+import { goesAlone, slicesOf, toPort } from "./slices.ts";
 
 /**
  * PROVISIONAL, like `AGENT_LIMITS`: a guess for a home and a product page (about 20 components), not a
@@ -269,7 +269,7 @@ export function loadPorting(dirIn: string, admits: () => boolean): PortingInput 
       const todo = toPort(c) && !withOther.has(c.name);
       return {
         name: c.name,
-        global: c.scope === "global",
+        global: goesAlone(c),
         todo,
         files: c.file && sourceDir ? sourceClosure(sourceDir, c.file) : [],
         unknown: todo ? unknownSource(c, sourceDir, live) : undefined,
