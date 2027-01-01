@@ -213,6 +213,11 @@ interface Ctx {
   /** The page's path, or "" when the question names none. */
   page: string;
 }
+/** The component a porting question is about, named: with two such questions open, "um componente" tells them apart by nothing. */
+const componentOf = (x: Ctx): string => {
+  const n = /^porting: component (\S+)/.exec(x.q.blocks ?? "")?.[1];
+  return n ? `O componente ${n}` : "Um componente";
+};
 /** " 41" after "o PR", from what the question blocks (`porting: merge PR 41`), or nothing. */
 const pr = (x: Ctx) => {
   const n = /\bPR (\d+)\b/.exec(x.q.blocks ?? "")?.[1];
@@ -561,7 +566,7 @@ export const WORDS = {
     },
   },
   "porting-component-unknown": {
-    title: "Um componente não tem de onde ser portado",
+    title: (x) => `${componentOf(x)} não tem de onde ser portado`,
     why: "O plano não diz onde está o código dele.",
     todo: "Escolha: refazê-lo a partir da loja no ar, pular, ou indicar a origem no plano e tentar de novo.",
     yours: false,
@@ -571,7 +576,7 @@ export const WORDS = {
     },
   },
   "porting-component-failed": {
-    title: "Um componente não foi portado",
+    title: (x) => `${componentOf(x)} não foi portado`,
     why: (x) => `Tentou ${tries(x.c.count)} sem conseguir. ${reasonSaid(x)}`.trim(),
     todo: 'Leia o motivo em "Detalhes técnicos" e escolha tentar de novo ou pular.',
     yours: false,

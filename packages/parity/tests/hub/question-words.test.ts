@@ -171,6 +171,14 @@ describe("the stopped run's question, as it was written", () => {
     expect(gate.ours).toMatch(/falha do próprio parity, não da loja/);
   });
 
+  it("names the component, so two such questions open together can be told apart", () => {
+    const of = (blocks?: string) =>
+      wordsOf({ id: "q-x", code: "porting-component-unknown", question: "x", blocks }).title;
+    expect(of("porting: component menu-open")).toBe(
+      "O componente menu-open não tem de onde ser portado",
+    );
+    expect(of()).toBe("Um componente não tem de onde ser portado");
+  });
   it("names the program the machine lacks when the gates cannot run", () => {
     const gate = wordsOf({
       id: "q-x",
