@@ -208,18 +208,32 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
     each run of tool calls between two messages folds into one "N ferramentas" line, open only
     for the last group of a running session. "Rodando agora" lists every running session above
     the history, and each role's finished sessions fold to the latest 3.
-  - **The composer** sits under the conversation. A message is an inbox line of `kind: "message"`
-    with `to` = this session's dispatch id (or `orchestrator`). It goes out mid-turn: the
-    `deliver-messages` PostToolUse hook hands it to the orchestrator on its next tool call (main
-    thread only; the Stop hook delivers whatever is left, never twice). The hub types
-    `/parity:resume` into an idle tmux session so it reads the message instead of waiting for
-    a next turn. To the orchestrator it is a conversation: it answers in prose (the reply shows
-    here) and acts on it — a new task becomes an owner card, a setup step goes to runner, an
-    agent is redirected with SendMessage, and a progress question gets an answer with numbers.
-    To a subagent it is relayed verbatim with SendMessage, which resumes a finished agent. It
-    never becomes a card and is not listed in Tarefas. Your messages appear in the conversation
-    in time order, marked "aguardando a sessão" until they are delivered and "entregue" after.
-    The equivalent `parity task add "<text>" --to <id>` is printed under it.
+  - **The composer** sits under the conversation, and says who will read the message before it is
+    sent (`src/hub/session-ask.ts`):
+    - **A running hub dispatch** reads it itself. The line goes to `inbox.jsonl` (`kind: "message"`,
+      `to` = the dispatch id), and the dispatch's own `PostToolUse` hook hands it over after the
+      agent's next tool call (`chat-delivered`, `via: "dispatch"`). The agent answers in its
+      conversation. A runner's calls do not hand it over: the person is talking to the session
+      they picked.
+    - **An agent that ended, or the migration itself** (in V1 the loop is the hub's code: there is
+      no orchestrator agent to read it) is answered by the **hub's chat**. `POST
+      /api/sessions/ask {key, text}` writes the line, sends the chat one turn that names the
+      session, its task and its steps file (`skills/general-chat`, parts `session-question`,
+      `about-session` and `about-migration`), and records `hub-chat-asked {message, to, turn}`.
+      The answer is shown under the question, read from the chat's own stream: the stream path is
+      the hub's, never the event's. This is the admin's, like the chat itself, and it is refused
+      before sending, with the reason and where to ask, when the chat is off, the token is
+      missing, the hub serves several organizations, or the migration is remote.
+    - **With a Claude Code orchestrator session** (`pane.json` exists), the plugin's hooks relay
+      messages as before: mid-turn (`deliver-messages`), at the Stop hook, and with
+      `/parity:resume` typed into an idle tmux session.
+
+    Your messages appear in the conversation in time order, with what became of each:
+    "entregue", "ainda não entregue", the hub chat's answer, or **"sem resposta"** when nobody
+    will read it (a message left before this existed). "Perguntar ao chat do hub"
+    (`{retry: <message id>}`) asks it again without a second copy. `TASK_ADD` and `parity task
+    add --to` refuse a message nobody will read. A message never becomes a card and is not listed
+    in Tarefas.
   - **The entry's own events** are in a column beside the conversation, newest first: matched by
     dispatch `id`/`agentId`, plus events naming the agent inside its run window.
   - **Inside an MCP host** the conversation is not available, because there is no tool behind the
@@ -1463,7 +1477,8 @@ The hub's own conversation, which belongs to no migration. Inside a migration, *
 - how all the migrations are going;
 - a setup step;
 - a task for one migration;
-- a message for a running orchestrator (it runs `parity task add --dir <dir> --to orchestrator`).
+- a message for a running Claude Code orchestrator (it runs `parity task add --dir <dir> --to orchestrator`, which is refused when there is none);
+- a question about one session or the migration, sent from Sessões (see "The composer" above).
 
 How it works:
 

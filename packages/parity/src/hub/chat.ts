@@ -18,6 +18,7 @@ import {
   closeSync,
   existsSync,
   openSync,
+  readFileSync,
   readSync,
   readdirSync,
   realpathSync,
@@ -30,6 +31,7 @@ import type { InboxItem } from "../task/inbox.ts";
 import { pairRuns } from "../timeline/compute.ts";
 import { type Step, readWholeSteps, stepsFile } from "../steps/ledger.ts";
 import { redactSecrets, secretName } from "./redact.ts";
+import { HUB_ASKED, type Reader, messageReader } from "./session-ask.ts";
 
 export interface ChatItem {
   /** Stable across polls (the transcript line's `uuid` + the block's place in it): the server sends a
@@ -48,7 +50,19 @@ export interface ChatItem {
   model?: string;
   /** A message the owner sent from the hub chat (inbox.jsonl), not a transcript line: a mid-turn
    *  hand-over only reaches the transcript as harness context, which reads as `meta`. */
-  owner?: { delivered: boolean };
+  owner?: {
+    delivered: boolean;
+    /** `waiting`: a reader will get it (session-ask.ts). `unanswered`: nobody will — the screen says "sem resposta"
+     *  and offers the hub's chat. `hub`: the hub's chat was asked instead, and `answer` is what it said. */
+    state?: "waiting" | "delivered" | "unanswered" | "hub";
+    answer?: HubAnswer;
+  };
+}
+
+/** The hub chat's turn that answers one owner message. `answering` until its text arrives or the turn ends. */
+export interface HubAnswer {
+  state: "answering" | "answered" | "failed";
+  items: ChatItem[];
 }
 
 export interface SessionChat {
@@ -438,15 +452,47 @@ export function sessionCall(events: MigrationEvent[], key: string, id: string, d
 
 /** The owner's hub-chat messages to `key`, as chat items. Delivered = the session was handed it
  *  (mid-turn `chat-delivered`, or the Stop hook's `received`); until then the hub says "sent". */
-function ownerItems(events: MigrationEvent[], inbox: InboxItem[], key: string): ChatItem[] {
+function ownerItems(events: MigrationEvent[], inbox: InboxItem[], key: string, reader: Reader, hubStream?: string): ChatItem[] {
   const got = new Set(
     events
       .map((e) => (e.type === "chat-delivered" ? e.message : e.type === "task-status" && e.status === "received" ? e.task : undefined))
       .filter((x): x is string => typeof x === "string"),
   );
+  const asked = new Map(events.filter((e) => e.type === HUB_ASKED && typeof e.message === "string").map((e) => [e.message as string, e]));
   return inbox
     .filter((i) => i.kind === "message" && i.to === key)
-    .map((i) => ({ id: `owner:${i.id}`, ts: i.ts, kind: "user", text: clip(i.text), owner: { delivered: got.has(i.id) } }));
+    .map((i) => {
+      const delivered = got.has(i.id);
+      const hub = asked.get(i.id);
+      // A message nobody has been handed and nobody will be is said to be unanswered, never "waiting".
+      const state = hub ? "hub" : delivered ? "delivered" : reader ? "waiting" : "unanswered";
+      return { id: `owner:${i.id}`, ts: i.ts, kind: "user", text: clip(i.text), owner: { delivered, state, ...(hub ? { answer: hubAnswer(hub, hubStream) } : {}) } };
+    });
+}
+
+/**
+ * What the hub's chat said to one routed message: the assistant text after its turn's user line, up to the
+ * next one. The general chat writes its stream itself (general-chat.ts), next to an `exit` file each turn.
+ * `stream` is the hub's to give, never the event's: a log line must not choose a file for the hub to read.
+ */
+export function hubAnswer(e: MigrationEvent, stream?: string): HubAnswer {
+  const turn = str(e.turn);
+  if (!stream || !turn || !existsSync(stream)) return { state: "failed", items: [] };
+  let all: ChatItem[];
+  try {
+    all = parseChat(readFileSync(stream, "utf8"));
+  } catch {
+    return { state: "failed", items: [] };
+  }
+  const at = all.findIndex((i) => i.id.startsWith(`${turn}:`));
+  if (at < 0) return { state: "failed", items: [] };
+  const next = all.findIndex((i, k) => k > at && i.kind === "user");
+  const items = all.slice(at + 1, next < 0 ? undefined : next).filter((i) => i.kind === "assistant");
+  const exit = join(dirname(stream), "exit");
+  // Its turn is over when another began, or when the one running wrote its exit code.
+  const over = next >= 0 || existsSync(exit);
+  const failed = over && (!items.length || (next < 0 && readFileSync(exit, "utf8").trim() !== "0"));
+  return { state: failed ? "failed" : over ? "answered" : "answering", items };
 }
 
 /** The caller's mistake, or a conversation that moved to another file: not a transcript that cannot be read. */
@@ -458,10 +504,11 @@ export class BadCursor extends Error {}
  * orchestrator's changes when its session does), and the time that splits the owner's messages, which are in
  * another file, between the two pages.
  */
-export function sessionChat(events: MigrationEvent[], key: string, inbox: InboxItem[] = [], before?: string, dir?: string): SessionChat {
+/** @param hubStream the hub chat's stream (general-chat.ts), where the answers to routed messages are */
+export function sessionChat(events: MigrationEvent[], key: string, inbox: InboxItem[] = [], before?: string, dir?: string, hubStream?: string): SessionChat {
   const ledger = dir && dispatched(events, key) ? stepsFile(dir, key) : null;
   const { path, reason } = ledger ? { path: ledger, reason: "no-transcript" } : chatPath(events, key);
-  const mine = ownerItems(events, inbox, key);
+  const mine = ownerItems(events, inbox, key, dir ? messageReader(events, key, dir) : "orchestrator", hubStream);
   const none = (why: string): SessionChat => ({
     path: null,
     reason: why,

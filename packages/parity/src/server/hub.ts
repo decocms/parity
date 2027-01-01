@@ -9,7 +9,10 @@ import { fileURLToPath } from "node:url";
 import { openDesign } from "../design/provider.ts";
 import { McpHttpClient, publishFig, remoteConfig } from "../design/remote.ts";
 import { openFigBlob } from "../design/fig/zip.ts";
-import { dirExists, readJson } from "../hub/data.ts";
+import { addTask, dirExists, readEvents, readJson } from "../hub/data.ts";
+import { HUB_ASKED, askPrompt, messageReader } from "../hub/session-ask.ts";
+import { emitEvent } from "../events.ts";
+import { readTasks } from "../task/inbox.ts";
 import { intakeGaps } from "../intake/gaps.ts";
 import { type LaunchOptions, type LaunchResult, launchMigration, slugFor } from "../intake/launch.ts";
 import { confirmContract, contractView } from "../hub/contract.ts";
@@ -248,14 +251,14 @@ function urgency(c: {
   return 6;
 }
 
-function toMigration(s: LocalSource | RemoteSource, version: string, seal?: ApprovalSeal): Migration {
+function toMigration(s: LocalSource | RemoteSource, version: string, seal?: ApprovalSeal, hubChat?: string): Migration {
   if (!ID.test(s.id)) throw new Error(`migration id "${s.id}" must be lowercase letters, digits and dashes`);
   if (isRemote(s)) {
     if (!/^https?:\/\//.test(s.url)) throw new Error(`remote "${s.id}" needs an http(s) url`);
     return remoteMigration(s);
   }
   if (!dirExists(s.dir)) throw new Error(`no such directory for "${s.id}": ${s.dir}`);
-  return localMigration(s, version, seal);
+  return localMigration(s, version, seal, hubChat);
 }
 
 /** A `.part` untouched this long is a crashed upload, not a slow one. */
@@ -342,10 +345,13 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   // `/m/<id>` and one click away (`?archived=1`): archiving hides, it does not delete. One whose
   // directory is gone is dropped rather than refusing to start: that is what archiving is for.
   const isArchived = (s: LocalSource | RemoteSource) => s.archived === true && !opts.includeArchived;
-  const list = sources.filter((s) => !isArchived(s)).map((s) => toMigration(s, version, seal));
+  // The general chat's own files: it answers the questions a session can no longer take (session-ask.ts).
+  const chatDir = opts.chatDir ?? join(homedir(), ".config", "parity", "chat");
+  const hubChat = join(chatDir, "stream.jsonl");
+  const list = sources.filter((s) => !isArchived(s)).map((s) => toMigration(s, version, seal, hubChat));
   const archivedList = sources.filter(isArchived).flatMap((s) => {
     try {
-      return [toMigration(s, version, seal)];
+      return [toMigration(s, version, seal, hubChat)];
     } catch {
       return [];
     }
@@ -376,7 +382,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   const chatMigrations: Array<ChatMigration & { orgId?: string }> = sources.flatMap((s) =>
     "dir" in s ? [{ id: s.id, name: s.name ?? s.id, dir: resolve(s.dir), orgId: s.orgId }] : [],
   );
-  const chat = generalChat(opts.chatDir ?? join(homedir(), ".config", "parity", "chat"));
+  const chat = generalChat(chatDir);
   const uiDir = opts.uiDir ?? defaultUiDir();
 
   const serveApp = (res: ServerResponse, path: string): boolean => {
@@ -755,7 +761,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
         if (!byId.has(id)) {
           // As one read from hub.json at start: the hub's settings (default panes, machine prices) reach it by the same rule.
           src = withDefaults({ id, name: parsed.site.brand ?? id, dir, prodUrl: parsed.site.prodUrl, ...(orgId ? { orgId } : {}) }) as LocalSource;
-          const m = toMigration(src, version, seal);
+          const m = toMigration(src, version, seal, hubChat);
           // `sources` too: the run loop's route finds a migration of this machine there, and without it a launched
           // one could not be started before the hub restarted.
           sources.push(src);
@@ -979,6 +985,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (rest === "/api/loop/run/pause") return runLoopRoute(req, res, mig, "pause");
     if (rest === "/api/measure-now" || rest.startsWith("/api/measure-now/")) return measureRoute(req, res, mig, rest);
     if (rest === "/api/drift-now") return driftRoute(req, res, mig);
+    if (rest === "/api/sessions/ask") return askRoute(req, res, mig);
     const who = people.get(req);
     return mig.route(req, res, rest, url, scope, isAdmin(req), who && (who.email ?? who.id), undefined, mayAdmin(req));
   };
@@ -1250,10 +1257,11 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     // Launching, the general chat and the Claude accounts act on the whole machine, where every organization's
     // files are: the operator's, who already has that reach, until each org has its own (#909, slice d).
     // The unscoped capacity reads the state of whatever directory the hub was started in.
-    const whole = /^\/api\/(?:intake\/|hub-accounts(?:\/|$)|chat$)/.test(rest) || (path === "/api/capacity" && !viewOf(req).only);
+    // A question Sessões hands the chat (`/api/sessions/ask`) runs that same conversation.
+    const whole = /^\/api\/(?:intake\/|hub-accounts(?:\/|$)|chat$|sessions\/ask$)/.test(rest) || (path === "/api/capacity" && !viewOf(req).only);
     if (whole && !c.person.operator) return refuse(403, "só quem opera este hub faz isto: vale para a máquina inteira", "operator");
     // Its one conversation is about every migration at once, whoever reads it.
-    if (rest === "/api/chat" && auth.orgs.length > 1) return refuse(403, "o assistente do hub fica desligado quando o hub atende mais de uma organização", "chat");
+    if ((rest === "/api/chat" || rest === "/api/sessions/ask") && auth.orgs.length > 1) return refuse(403, "o assistente do hub fica desligado quando o hub atende mais de uma organização", "chat");
     const tool = /^\/api\/tool\/([A-Z_]+)$/.exec(rest)?.[1];
     const changesNothing = reads || (req.method === "POST" && (rest === "/api/routes/preview" || rest === "/api/capabilities/preview" || (tool !== undefined && !OWNER_WRITE_TOOLS.has(tool))));
     // The session is one for every tab, and an unscoped route is "the active organization's migration": a tab opened
@@ -1643,14 +1651,67 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     } catch {
       return sendJson(res, 400, { error: "invalid JSON" });
     }
+    const as = chatAs(req);
+    if ("error" in as) return sendJson(res, 409, { error: as.error });
+    const r = chat.send(text, as.migrations, as.env);
+    return r.ok ? sendJson(res, 200, { ok: true }) : sendJson(res, r.status, { error: r.error });
+  }
+
+  /** Whose Claude and GitHub the chat runs on, and which migrations it is told about: the person's organization's. */
+  function chatAs(req: IncomingMessage): { env?: Record<string, string | undefined>; migrations: ChatMigration[] } | { error: string } {
     const org = people.get(req)?.org.id;
     const claude = signIn ? orgAccounts.credentialFor(org) : null;
-    if (claude && "error" in claude) return sendJson(res, 409, { error: claude.error });
+    if (claude && "error" in claude) return { error: claude.error };
     // It runs `git` and `gh` with bypassed permissions: on the organization's GitHub, never the machine's logins.
     const tools = signIn ? orgAccounts.sessionTools(org) : null;
-    if (tools && "error" in tools) return sendJson(res, 409, { error: tools.error });
-    const r = chat.send(text, signIn ? chatMigrations.filter((m) => m.orgId === org) : chatMigrations, claude && tools ? { ...claude.env, ...tools.env } : undefined);
-    return r.ok ? sendJson(res, 200, { ok: true }) : sendJson(res, r.status, { error: r.error });
+    if (tools && "error" in tools) return { error: tools.error };
+    return {
+      migrations: signIn ? chatMigrations.filter((m) => m.orgId === org) : chatMigrations,
+      env: claude && tools ? { ...claude.env, ...tools.env } : undefined,
+    };
+  }
+
+  /**
+   * A question to a session nobody will read any more (an agent that ended; the migration itself, whose loop is the
+   * hub's code): the hub's chat answers it, told which session and where its steps are (session-ask.ts). The answer
+   * is shown under the question in that session's conversation. `retry` asks again a message already left unanswered.
+   * The chat runs on this machine with bypassed permissions, so this is the admin's, like the chat itself.
+   */
+  async function askRoute(req: IncomingMessage, res: ServerResponse, mig: Migration) {
+    if (req.method !== "POST") return sendJson(res, 405, { error: "POST only" }, { allow: "POST" });
+    if (!adminOn(req)) return sendJson(res, 403, { error: "the hub chat is off: start the hub with --admin-token (or PARITY_HUB_ADMIN_TOKEN)", code: "chat-off" });
+    if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to ask the hub chat (x-parity-admin)", code: "admin" });
+    if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) return sendJson(res, 415, { error: "content-type must be application/json" });
+    let body: { key?: unknown; text?: unknown; retry?: unknown };
+    try {
+      body = JSON.parse((await readBody(req)) || "{}");
+    } catch {
+      return sendJson(res, 400, { error: "invalid JSON" });
+    }
+    const src = viewOf(req).local.find((s) => s.id === mig.id);
+    if (!src) return sendJson(res, 409, { error: "the hub chat answers only for a migration on this machine", code: "remote" });
+    const dir = resolve(src.dir);
+    // Asked again, the message says which session it was for.
+    const retry = typeof body.retry === "string" ? readTasks(dir).tasks.find((t) => t.id === body.retry && t.kind === "message") : undefined;
+    if (body.retry !== undefined && !retry) return sendJson(res, 404, { error: `no message "${String(body.retry)}"` });
+    const key = retry?.to ?? (typeof body.key === "string" ? body.key : "");
+    const events = readEvents(dir);
+    if (key !== "orchestrator" && !events.some((e) => e.type === "agent-start" && e.id === key)) return sendJson(res, 404, { error: `no session "${key}"` });
+    const text = (retry?.text ?? (typeof body.text === "string" ? body.text : "")).trim();
+    if (!text) return sendJson(res, 400, { error: "text is required" });
+    if (text.length > 8000) return sendJson(res, 400, { error: "text is longer than 8000 characters" });
+    // A session that reads its messages gets them itself: the chat answering for it would be a second voice.
+    if (!retry && messageReader(events, key, dir)) return sendJson(res, 409, { error: "this session is running and reads its messages: send it there", code: "has-reader" });
+    const as = chatAs(req);
+    if ("error" in as) return sendJson(res, 409, { error: as.error, code: "no-credential" });
+    const name = src.name ?? src.id;
+    const about = key === "orchestrator" ? name : `${String(events.find((e) => e.type === "agent-start" && e.id === key)?.agent ?? key)} · ${name}`;
+    const r = chat.send(askPrompt(events, key, text, { name, dir }), as.migrations, as.env, `${text}\n\n— ${about}`);
+    if (!r.ok) return sendJson(res, r.status, { error: r.error, ...(r.status === 409 ? { code: "busy" } : {}) });
+    const w = retry ? { ok: true as const, id: retry.id } : addTask(dir, text, "web", { kind: "message", to: key });
+    if (!w.ok) return sendJson(res, 400, { error: w.error });
+    emitEvent(dir, HUB_ASKED, { message: w.id, to: key, turn: r.turn });
+    return sendJson(res, 200, { ok: true, id: w.id });
   }
 
   async function mcp(req: IncomingMessage, res: ServerResponse) {

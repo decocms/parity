@@ -7,7 +7,7 @@
  * run that has not started its agents, and neither may look like the other. A list or a conversation
  * that could not be read is a third one, and says so.
  */
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "@ui/components/button.tsx";
 import { readOnly } from "../lib/session.ts";
@@ -117,6 +117,16 @@ export function SessionsScreen({ data, failed, stream, runStatus, beat, start }:
 
 type Entry = SessionsView["groups"][number]["entries"][number];
 
+/**
+ * What only the browser hub adds to this screen (App.tsx provides it): the composer that knows who will read a
+ * message, and what became of one. The MCP bundle is at its size budget, so the words live in the web-only module.
+ */
+export interface Kit {
+  Composer?: (p: { e: Entry; model?: string; onSent: () => void }) => ReactNode;
+  OwnerFoot?: (p: { m: ChatItem; onAsked: () => void }) => ReactNode;
+}
+export const SessionKit = createContext<Kit>({});
+
 /** Finished sessions shown per role before "show more": the latest few say what the role did. */
 const FOLD = 3;
 
@@ -175,8 +185,8 @@ function Detail({ e, beat, step }: { e: Entry; beat?: number; step?: ReactNode }
           </p>
         ))}
         {step}
-        <Chat e={e} {...conversation} />
-        {e.role !== "system" && <Send e={e} model={model} onSent={reload} />}
+        <Chat e={e} {...conversation} onAsked={reload} />
+        {e.role !== "system" && <Composer e={e} model={model} onSent={reload} />}
       </div>
       <aside className="min-h-40 overflow-auto rounded-lg xl:min-h-0 border border-border p-3" aria-label={S.sessions.timeline(e.timeline.length)}>
         <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{S.sessions.timeline(e.timeline.length)}</h4>
@@ -202,13 +212,18 @@ function Detail({ e, beat, step }: { e: Entry; beat?: number; step?: ReactNode }
   );
 }
 
+function Composer(p: { e: Entry; model?: string; onSent: () => void }) {
+  const { Composer: C } = useContext(SessionKit);
+  return C ? <C {...p} /> : <Send {...p} />;
+}
+
 /** One session's conversation with its composer, without the events column: the chat drawer. */
 export function ChatPane({ e }: { e: Entry }) {
   const { reload, ...conversation } = useChat(e);
   return (
     <div className="flex min-h-0 flex-1 flex-col px-4 pb-4">
-      <Chat e={e} {...conversation} />
-      <Send e={e} model={conversation.chat?.models.at(-1)} onSent={reload} />
+      <Chat e={e} {...conversation} onAsked={reload} />
+      <Composer e={e} model={conversation.chat?.models.at(-1)} onSent={reload} />
     </div>
   );
 }
@@ -234,7 +249,7 @@ function useChat(e: Entry, beat?: number): Reading & { reload: () => void } {
   const [tick, setTick] = useState(0);
   // A message waiting for the session keeps the poll on even when the session looks idle: the
   // reply (and the "delivered" mark) is what the owner is watching for.
-  const waiting = !!chat?.items.some((i) => i.owner && !i.owner.delivered);
+  const waiting = !!chat?.items.some((i) => i.owner && (i.owner.state ? i.owner.state === "waiting" || i.owner.answer?.state === "answering" : !i.owner.delivered));
   const active = e.state === "running" || waiting || tick > 0;
   const asked = useRef(0);
   const shown = useRef(0);
@@ -279,13 +294,14 @@ function useChat(e: Entry, beat?: number): Reading & { reload: () => void } {
   return { chat, failed, retry: () => void load(), newest: () => void load(true), loadOlder, olderState, reload: () => setTick((n) => n + 1) };
 }
 
-function Chat({ e, chat, failed, retry, newest, loadOlder, olderState }: Reading & { e: Entry }) {
+function Chat({ e, chat, failed, retry, newest, loadOlder, olderState, onAsked }: Reading & { e: Entry; onAsked: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const atEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   const n = chat?.items.length ?? 0;
   // Keyed on the last item, not the count: loading older ones changes the count and is not news.
-  const last = chat?.items.at(-1)?.id;
+  // An answer the hub's chat writes under the last message is news too.
+  const last = `${chat?.items.at(-1)?.id}${chat?.items.at(-1)?.owner?.answer?.items.length}`;
   // Follow new messages only while the reader is at the bottom; scrolling up to read stays put.
   useEffect(() => {
     if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight;
@@ -335,7 +351,7 @@ function Chat({ e, chat, failed, retry, newest, loadOlder, olderState }: Reading
           t.kind === "tools" ? (
             <Tools key={t.key} rows={t.rows} live={running && i === all.length - 1} running={running} load={load} />
           ) : (
-            <Said key={t.item.id} m={t.item} switched={t.switched} />
+            <Said key={t.item.id} m={t.item} switched={t.switched} onAsked={onAsked} />
           ),
         )}
       </ol>
@@ -487,16 +503,18 @@ function Part({ title, text, none }: { title: string; text: string | null; none:
   );
 }
 
-export function Said({ m, switched }: { m: ChatItem; switched: boolean }) {
+export function Said({ m, switched, onAsked }: { m: ChatItem; switched: boolean; onAsked?: () => void }) {
   const at = m.ts ? hhmm(m.ts) : "";
+  const { OwnerFoot } = useContext(SessionKit);
   // What was asked sits in a block; what the agent says is plain prose, full width.
   if (m.owner)
     return (
       <li data-line className="ml-auto w-fit max-w-[85%] rounded-xl bg-muted px-4 py-3 text-sm">
         <div className="whitespace-pre-wrap break-words">{m.text}</div>
         <div className="mt-1 text-right text-[10px] text-muted-foreground">
-          {S.sessions.you} · {at} · {m.owner.delivered ? S.sessions.delivered : S.sessions.waiting}
+          {S.sessions.you} · {at}{OwnerFoot ? "" : ` · ${m.owner.state === "unanswered" ? S.sessions.unanswered : m.owner.delivered ? S.sessions.delivered : S.sessions.waiting}`}
         </div>
+        {OwnerFoot && <OwnerFoot m={m} onAsked={onAsked ?? (() => {})} />}
       </li>
     );
   if (m.kind !== "assistant")
@@ -533,7 +551,8 @@ function Send({ e, model, onSent }: { e: Entry; model?: string; onSent: () => vo
     onSent();
   };
   if (readOnly()) return <div className="mx-auto w-full max-w-3xl pt-3"><ReadOnlyNote /></div>;
-  const cmd = `parity task add ${JSON.stringify(text || "…")} --to ${toOrch ? "orchestrator" : e.key}`;
+  // Nobody reads a message to a session that ended, nor to an orchestrator the hub's code stands in for (session-ask.ts).
+  if (e.state !== "running" || toOrch) return <p className="mx-auto w-full max-w-3xl pt-3 text-sm text-muted-foreground">{S.sessions.noReader}</p>;
   return (
     <div className="mx-auto w-full max-w-3xl pt-3">
       <div className="rounded-2xl border border-border bg-card p-3 focus-within:border-foreground/30">
@@ -548,7 +567,7 @@ function Send({ e, model, onSent }: { e: Entry; model?: string; onSent: () => vo
           }}
           rows={2}
           aria-label={S.sessions.send}
-          placeholder={`${S.sessions.to(toOrch ? agentName("orchestrator") : agentName(e.agent))} — ${toOrch ? S.sessions.toOrchHint : S.sessions.toAgentHint}`}
+          placeholder={`${S.sessions.to(agentName(e.agent))} — ${S.sessions.toAgentHint}`}
           className="w-full resize-none bg-transparent text-sm outline-none placeholder:text-muted-foreground"
         />
         <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
@@ -557,7 +576,6 @@ function Send({ e, model, onSent }: { e: Entry; model?: string; onSent: () => vo
           <Button size="icon" className="ml-auto size-8 rounded-lg" disabled={!text.trim()} onClick={() => void send()} aria-label={S.sessions.send} title={S.sessions.send}>↑</Button>
         </div>
       </div>
-      <div className="mt-1 text-xs text-muted-foreground" title={S.sessions.sendHint}>{S.sessions.copyCmd} <code className="break-all font-mono">{cmd}</code></div>
     </div>
   );
 }

@@ -94,6 +94,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `<script>`, `<iframe>` and `<img>` sources and an inline address only when the script loads it (a file it fetches,
   an address it gives `src`/`url`/`fetch`, or the start of one it builds); a domain with the store's own name is never
   a third party. An inventory written before keeps its rows until the next crawl.
+* **A message in Sessões is answered, or refused before it is sent.** A question to an agent that had ended, or to
+  "the orchestrator" of a run the hub drives, used to sit in `inbox.jsonl` forever while the screen said "aguardando
+  a sessão". Now a running hub dispatch gets the message after its next tool call and answers in its conversation;
+  anything else is answered by the hub's chat, given the session's steps, and the answer is shown under the
+  question. When the chat cannot answer (off, no admin token, several organizations), the box says so before
+  anything is written. Messages nobody read show "sem resposta", with "Perguntar ao chat do hub". `parity task add
+  --to` and `TASK_ADD` refuse a message nobody would read.
 * **Two ports in parallel no longer conflict on the target's registry files (#1078).** On `faststore-deco-file` and
   `tanstack-deco` every port adds an import and an entry to the same files and regenerates `.deco/schema.gen.json`,
   so nearly every pair of parallel ports ended as a conflict and was ported again. A target now declares those files

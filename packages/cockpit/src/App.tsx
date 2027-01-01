@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, BarChart01, CheckCircle, ClockRewind, Columns03, Grid01, MessageChatCircle, Moon01, RefreshCcw01, Settings01, Signal01, SwitchHorizontal01, Sun, Users01, Zap } from "@untitledui/icons";
 import { AuthGate } from "./components/auth-gate.tsx";
 import { mayOperate, readOnly } from "./lib/session.ts";
@@ -18,7 +18,8 @@ import { HomeScreen } from "./components/hub-home.tsx";
 import { Wizard } from "./components/hub-wizard.tsx";
 import { GeneralChat } from "./components/hub-general-chat.tsx";
 import { UsageScreen } from "./components/hub-dashboard.tsx";
-import { SessionsScreen } from "./components/hub-sessions.tsx";
+import { SessionKit, SessionsScreen } from "./components/hub-sessions.tsx";
+import { askKit } from "./components/hub-session-ask.tsx";
 import { HeaderRunButton, MigrationHome, useHome } from "./components/hub-migration-home.tsx";
 import { openOverview } from "./components/hub-open-overview.tsx";
 import { routeWords } from "./lib/home.ts";
@@ -269,8 +270,12 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
     setScreen("side");
   };
 
+  const admin = readOnly() ? "" : ctl.admin;
+  const kit = useMemo(() => askKit(admin), [admin]);
+
   return (
     <TooltipProvider delayDuration={0}>
+      <SessionKit.Provider value={kit}>
       <div className="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
         <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-1.5 sm:h-12 sm:flex-nowrap sm:px-4 sm:py-0">
           <div className="flex min-w-0 items-center gap-2">
@@ -413,6 +418,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
         </nav>
       </div>
       <ChatDrawer open={chatOpen} onClose={() => setChatOpen(false)} sessions={sessions} />
+      </SessionKit.Provider>
     </TooltipProvider>
   );
 }
