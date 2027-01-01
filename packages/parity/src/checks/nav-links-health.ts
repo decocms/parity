@@ -3,7 +3,8 @@ import { loadHtml } from "../diff/load-html.ts";
 import { politeFetch } from "../engine/noise.ts";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
-import { probeTimeoutMs } from "./lib/probe-timeout.ts";
+import { captureKey } from "./lib/pairing.ts";
+import { confirmBroken, probeTimeoutMs } from "./lib/probe-timeout.ts";
 
 interface NavLink {
   href: string;
@@ -43,6 +44,7 @@ export async function navLinksHealth(ctx: CheckContext): Promise<CheckResult> {
         severity: prodHome && !prodDead ? "high" : "low",
         category: "functional",
         check: "nav-links-health",
+        ...(prodHome && !prodDead ? { page: captureKey(candHome) } : {}),
         summary:
           prodHome && !prodDead
             ? `Âncora "${dead}" existe no prod mas está morta no candidato (nenhum id/name correspondente)`
@@ -65,18 +67,28 @@ export async function navLinksHealth(ctx: CheckContext): Promise<CheckResult> {
     const candResults = await probeRoutes(candNav.kept, candHome.finalUrl);
     const prodByPath = new Map(prodResults.map((r) => [r.path, r.status] as const));
     for (const c of candResults) {
-      const candBroken = c.status >= 400 || c.status === 0;
-      if (!candBroken) continue;
+      const status = await confirmBroken(c.url, c.status);
+      if (status > 0 && status < 400) continue;
       const prodStatus = prodByPath.get(c.path);
-      const prodOk = prodStatus !== undefined && prodStatus >= 200 && prodStatus < 400;
+      // Production's menu does not have it (or has it past the probed ones): the candidate's own link, not one that
+      // was already broken.
+      const candOnly = prodStatus === undefined;
+      const prodOk = !candOnly && prodStatus >= 200 && prodStatus < 400;
       issues.push({
         id: `nav:broken:${c.path}`,
-        severity: prodOk ? "high" : "low",
+        severity: prodOk ? "high" : candOnly ? "medium" : "low",
         category: "functional",
         check: "nav-links-health",
+        // The menu repeats on every page: it is filed under the home alone, so one dead link costs one page. One
+        // that production has broken too stays a note, on no page.
+        ...(prodOk || candOnly
+          ? { page: captureKey(candHome), waitsFor: c.path, rootCause: `link:${c.path}` }
+          : {}),
         summary: prodOk
-          ? `Link de nav "${c.path}" retornou HTTP ${c.status} no candidato (prod: ${prodStatus}) — regressão`
-          : `Link de nav "${c.path}" retornou HTTP ${c.status} (quebrado em ambos — pré-existente)`,
+          ? `Link de nav "${c.path}" retornou HTTP ${status} no candidato (prod: ${prodStatus}) — regressão`
+          : candOnly
+            ? `Link de nav "${c.path}" só existe no candidato e retornou HTTP ${status}`
+            : `Link de nav "${c.path}" retornou HTTP ${status} (quebrado em ambos — pré-existente)`,
       });
     }
   }
@@ -142,7 +154,7 @@ function cssEscape(id: string): string {
 async function probeRoutes(
   links: NavLink[],
   base: string,
-): Promise<Array<{ path: string; status: number }>> {
+): Promise<Array<{ path: string; url: string; status: number }>> {
   const baseHost = safeHost(base);
   const paths = new Map<string, string>();
   for (const { href } of links) {
@@ -165,9 +177,9 @@ async function probeRoutes(
           { method: "HEAD", redirect: "follow" },
           { timeoutMs: probeTimeoutMs(url, 8_000) },
         );
-        return { path, status: res.status };
+        return { path, url, status: res.status };
       } catch {
-        return { path, status: 0 };
+        return { path, url, status: 0 };
       }
     }),
   );

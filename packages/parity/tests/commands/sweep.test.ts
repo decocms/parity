@@ -370,6 +370,25 @@ describe("applyCardReview", () => {
 });
 
 describe("normalizeAgentIssue", () => {
+  it("an evidence kind of the agent's own does not cost the file: the path says it, the word stays as label", () => {
+    const evidence = [
+      { kind: "log", path: "/r/report.json" },
+      { kind: "image", path: "/r/home.png", label: "Home" },
+      { kind: "trace", path: "/r/t.zip" },
+    ];
+    expect(normalizeAgentIssue({ evidence })).toEqual({
+      evidence: [
+        { kind: "console", path: "/r/report.json", label: "log" },
+        { kind: "screenshot", path: "/r/home.png", label: "Home" },
+        { kind: "trace", path: "/r/t.zip" },
+      ],
+    });
+    // Evidence with no path is still not evidence.
+    expect(normalizeAgentIssue({ evidence: [{ kind: "log" }] })).toEqual({
+      evidence: [{ kind: "log" }],
+    });
+  });
+
   it("accepts the shapes agents actually write: bare evidence paths, steps as an array", () => {
     const n = normalizeAgentIssue({
       id: "x",

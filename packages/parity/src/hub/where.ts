@@ -60,7 +60,7 @@ export interface WhereInput {
   /** The event log's word, for a run the plugin conducts. */
   logged: string;
   /** By normalized path; no entry = never measured, `score: null` = measured with no verdict. */
-  measured: Record<string, { score?: number | null; target: number | null }>;
+  measured: Record<string, { score?: number | null; target: number | null; waiting?: string[] }>;
 }
 
 const STEPS = ["Preparação", "Componentes e páginas", "Revisão final", "No ar"];
@@ -226,7 +226,11 @@ export function whereView(i: WhereInput): WhereView {
       : typeof m?.score === "number"
         ? "nenhum problema anotado"
         : "problemas ainda não levantados";
-    return `${score}${goal} · ${found}`;
+    const w = m?.waiting ?? [];
+    const waits = w.length
+      ? ` · links à espera de ${w.slice(0, 3).join(", ")}${w.length > 3 ? ` e mais ${w.length - 3}` : ""}`
+      : "";
+    return `${score}${goal} · ${found}${waits}`;
   };
   const says = (l: WhereInput["live"][number]) => {
     if (l.does === "qa")
@@ -326,7 +330,11 @@ function readRuns(dir: string, output: string, state: Record<string, any>, paths
   const measured: WhereInput["measured"] = Object.fromEntries(
     paths.map((p) => [
       normPath(p),
-      { score: read.get(p)?.score, target: targetOf(milestones, state, p) },
+      {
+        score: read.get(p)?.score,
+        target: targetOf(milestones, state, p),
+        waiting: read.get(p)?.waiting,
+      },
     ]),
   );
   return { milestones, measured };
@@ -369,7 +377,7 @@ export function overviewWithWhere(dir: string, output = defaultOutput(dir), now 
       state.milestones,
       state.activeMilestone,
     ],
-    ...[state.parity?.target, plan?.pages.map((p) => [p.path, p.kind])],
+    ...[state.parity?.target, plan?.pages.map((p) => [p.path, p.kind, p.status])],
   ]);
   let runs = memo.get(dir);
   if (runs?.at !== at) {

@@ -29,6 +29,7 @@ import {
   notCoveredBy,
   notCoveredLine,
 } from "../migrate/app-decisions.ts";
+import { waitingLinksOf } from "../migrate/page-score.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import type { ExpectedDivergence } from "../types/schema.ts";
 import { computeScoreBand, formatScoreBand, scoreBandCaveat } from "../diff/score-band.ts";
@@ -2213,6 +2214,13 @@ async function runCommandInner(
     // finding ten times. The grouping the report already uses ranks by root cause in
     // milliseconds and keeps the real ids (baselines, `explain`) and evidence the LLM dropped.
     const topIssues = rankTopIssues(remainingIssues);
+    // Read now, not at the start: a page can be built while a long run measures. An unreadable plan excuses nothing.
+    let waitingLinks: NonNullable<Run["waitingLinks"]> = [];
+    try {
+      waitingLinks = waitingLinksOf(allIssues, loadPlan(resolve(opts.planDir ?? ".parity")));
+    } catch {
+      /* said where the plan's decisions are read, above */
+    }
     currentPhase = "report";
 
     // After acceptances, so it overrides them: a run that measured other pages
@@ -2369,6 +2377,7 @@ async function runCommandInner(
       moduleVerdicts: moduleVerdicts.length > 0 ? moduleVerdicts : undefined,
       ...(notCovered.length ? { notCovered } : {}),
       ...(products.length ? { products } : {}),
+      ...(waitingLinks.length ? { waitingLinks } : {}),
       ...(prodVaries ? { prodVaries: prodVariesReport(goldenVaries, prodVaries) } : {}),
       acceptedFindings:
         acceptance.accepted > 0 || acceptance.stale.length > 0
