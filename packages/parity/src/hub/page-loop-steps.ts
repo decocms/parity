@@ -335,6 +335,17 @@ function fixerSelfCheck(
 
 // ---- commands -------------------------------------------------------------------------------------
 
+/** `parity gate`'s file and the keys in it (`BASELINE_FILE`, `gateKey`), without loading the browser it comes with. */
+export const hasBaseline = (dir: string, page: string): boolean =>
+  Object.keys(readJson<{ entries?: object }>(join(dir, "gate-baseline.json"))?.entries ?? {}).some(
+    (k) => k.startsWith(`${page}::`),
+  );
+/** What the gate of `page` compares with: the candidate as it is now, before the fixes that are about to change it. */
+export const baselineArgs = (dir: string, page: string, cand: string): string[] => [
+  ...["gate", "--cand", cand, "--dir", dir, "--pages", page],
+  ...[...golden(dir, page), "--update-baseline", "--json"],
+];
+
 export type StepPlan =
   /** The hub cannot do it safely, or cannot know what to run: a person is asked. Never a pass. */
   | { person: string }

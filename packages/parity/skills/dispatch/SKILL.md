@@ -91,6 +91,7 @@ It is all here: there is no command to run for it. Every issue in `issues_of_thi
 ## Which gate counts
 
 The hub builds this pull request and runs `parity gate` on it itself, and that run is what counts. Yours, on a site you serve yourself, is there to catch a regression early.
+- The hub records the baseline the gate compares with. Do not run it with `--update-baseline`: your change is not merged, and the other cards of this page would be judged against it.
 - When yours blocks, look for the same reason on `{{base}}` without your change, built and served the same way. If it is there too, it comes from how the site is served, not from your fix: commit, push, open the pull request, and put the gate's reason and what you saw on `{{base}}` in `notes`.
 - A reason that only your change has still blocks: fix it or revert.
 - To see `{{base}}` you need no second worktree: commit your work, `git switch --detach origin/{{base}}`, build and serve, then go back to your branch.

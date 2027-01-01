@@ -8,6 +8,7 @@ import {
   isOurs,
   keyOfTask,
   localPreviewOff,
+  previewWithRoom,
   readPreviews,
   recipeOf,
   reservePreview,
@@ -141,6 +142,56 @@ const hasNpm = (() => {
     return false;
   }
 })();
+
+describe("a step that has to have a preview", () => {
+  const served = { url: "http://127.0.0.1:2/", sha: "b".repeat(40), log: "", reused: false };
+  const o = { key: "task:b", kind: "task", sha: served.sha, repoDir: "/nowhere" } as const;
+  const rec = (key: string) => ({
+    ...{ key, kind: "task", port: 1, url: "http://127.0.0.1:1/", pid: 2 ** 22 - 7 },
+    ...{ cwd: "/nowhere", log: "", at: "2026-01-01T00:00:00.000Z" },
+  });
+  /** Full while more than `places` previews are on record. */
+  const house = (dir: string, places: number) => async () =>
+    readPreviews(dir).length < places ? served : { refused: "4 previews already run", full: true };
+  let tmp: ReturnType<typeof makeTmpDir>;
+  beforeEach(() => {
+    tmp = makeTmpDir("preview-room-");
+    writeFileSync(
+      join(tmp.path, "previews.json"),
+      JSON.stringify({ previews: [rec("task:busy"), rec("task:idle")] }),
+    );
+  });
+  afterEach(() => tmp.cleanup());
+
+  it("takes the place of one nobody works on, and never of one in use", async () => {
+    const room = { idle: () => ["task:b", "task:idle"], wait: async () => {}, tries: 5 };
+    expect(await previewWithRoom(tmp.path, o, room, house(tmp.path, 2))).toEqual(served);
+    expect(readPreviews(tmp.path).map((p) => p.key)).toEqual(["task:busy"]);
+  });
+
+  it("with none idle it waits for a place, and only so long", async () => {
+    let waits = 0;
+    const wait = async () => {
+      if (++waits === 3) writeFileSync(join(tmp.path, "previews.json"), '{"previews": []}');
+    };
+    const room = { idle: () => [], wait, tries: 5 };
+    expect(await previewWithRoom(tmp.path, o, room, house(tmp.path, 2))).toEqual(served);
+    expect(waits).toBe(3);
+    expect(
+      await previewWithRoom(tmp.path, o, { ...room, tries: 2 }, house(tmp.path, 0)),
+    ).toMatchObject({ full: true });
+  });
+
+  it("any other refusal is the answer at once", async () => {
+    const wait = async () => {
+      throw new Error("it must not wait");
+    };
+    const no = { refused: "no recipe" };
+    const room = { idle: () => ["task:idle"], wait, tries: 5 };
+    expect(await previewWithRoom(tmp.path, o, room, async () => no)).toEqual(no);
+    expect(readPreviews(tmp.path)).toHaveLength(2);
+  });
+});
 
 describe.skipIf(!hasNpm)("a preview of one commit", () => {
   let t: ReturnType<typeof makeTmpDir>;
@@ -281,7 +332,7 @@ describe.skipIf(!hasNpm)("a preview of one commit", () => {
         ...{ key, kind: "task", sha, repoDir: repo, admits: () => false },
       });
     other("task");
-    expect(await full()).toMatchObject({ refused: expect.stringMatching(/no room/) });
+    expect(await full()).toMatchObject({ refused: expect.stringMatching(/no room/), full: true });
     other("branch");
     // It went as far as the build, which this commit breaks.
     expect(await full()).toMatchObject({ failed: expect.any(String) });

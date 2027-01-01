@@ -71,8 +71,10 @@ import {
 import {
   AGENT_LIMITS,
   type StepContext,
+  baselineArgs,
   branchFor,
   candidateOf,
+  hasBaseline,
   heatmapBrief,
   issuesFile,
   planStep,
@@ -88,9 +90,9 @@ import { ghCall } from "./pr-state.ts";
 import {
   type PreviewAnswer,
   ensureBranchPreview,
-  ensurePreview,
   keyOfTask,
   localPreviewOff,
+  previewWithRoom,
   reservePreview,
   stopPreview,
 } from "./preview-run.ts";
@@ -220,6 +222,8 @@ export async function runPageLoop(
   const decisions: string[] = [];
   /** The task previews this loop served or reserved: stopped at its end, whatever the end. */
   const used = new Set<string>();
+  /** The preview each run in flight reads: no other run may take its place. */
+  const reads = new Map<string, string>();
   const repoDir = dirname(dir);
   let ending: End | null = null;
   const finish = (e: End) => {
@@ -551,6 +555,7 @@ export async function runPageLoop(
         const reading = load().results.reading;
         if (!reading || reading.atMs < since) said = { ...said, outcome: "failed" };
         else said = { outcome: reading.score === null ? "inconclusive" : "ok" };
+        if (said.outcome === "ok") await baseline(x.state, true);
       }
       // Its event is what the router counts as filed; cards without one would skip the filing.
       const filed = readEvents(dir).some(
@@ -632,6 +637,30 @@ export async function runPageLoop(
     return { refused: `no deploy of ${sha.slice(0, 8)} is known` };
   }
 
+  /**
+   * What the gate compares with, recorded by the hub: no person runs `--update-baseline` here. Taken once before the
+   * page's first change, and again with each measurement, which is the page after what merged. One at a time.
+   */
+  let taking: Promise<void> | undefined;
+  function baseline(raw: Json, again = false): Promise<void> {
+    const cand = candidateOf(raw);
+    if (!cand || (!again && hasBaseline(dir, normPath(o.page)))) return Promise.resolve();
+    taking ??= (async () => {
+      if (!localPreviewOff(raw)) await ensureBranchPreview(dir, { repoDir, signal });
+      const r = await deps.parity(baselineArgs(dir, normPath(o.page), cand), signal);
+      if (r.exit !== 0 && !signal.aborted)
+        console.error(
+          `[page-loop] ${o.page}: no gate baseline (exit ${r.exit}): ${r.out.trim().slice(-300)}`,
+        );
+    })()
+      // A help: without it the gate says it has nothing to compare with, and no step fails for that here.
+      .catch((e) => console.error(`[page-loop] ${o.page}: no gate baseline: ${e.message}`))
+      .finally(() => {
+        taking = undefined;
+      });
+    return taking;
+  }
+
   async function carry(d: Action, id: string, state: RouterState): Promise<void> {
     const raw = readJson<Json>(join(dir, "migration.json")) ?? {};
     const cards = state.cards.filter((c) => d.cards.includes(idOf(c)));
@@ -654,14 +683,22 @@ export async function runPageLoop(
             `[page-loop] ${d.page}: no preview of the migration branch: ${"failed" in b ? b.failed : b.refused}`,
           );
       }
+      if (WRITERS.has(step) || step === "gate") await baseline(raw);
       if (head && /^(gate|deterministic|qa)$/.test(step) && !hosted) {
         // The task's own preview at the PR's head: the one its author measured on, when the head did not move.
         previewKey = keyOfTask(head.branch);
         used.add(previewKey);
-        const got = await ensurePreview(dir, {
-          ...{ key: previewKey, kind: "task", branch: head.branch, sha: head.sha },
-          ...{ repoDir, signal },
-        });
+        reads.set(id, previewKey);
+        const o = { key: previewKey, kind: "task", branch: head.branch, sha: head.sha } as const;
+        const got = await previewWithRoom(
+          dir,
+          { ...o, repoDir, signal },
+          {
+            idle: () => [...used].filter((k) => ![...reads.values()].includes(k)),
+            wait: () => nap(pollMs),
+            tries: PREVIEW_POLLS,
+          },
+        );
         if ("url" in got) preview = { url: got.url };
         else if ("failed" in got) preview = { failed: got.failed, logUrl: got.log };
         else previewWhy = `the hub serves no preview of ${head.sha.slice(0, 8)}: ${got.refused}`;
@@ -695,6 +732,7 @@ export async function runPageLoop(
       ) {
         previewKey = keyOfTask(branch);
         used.add(previewKey);
+        reads.set(id, previewKey);
         const r = await reservePreview(dir, { key: previewKey, kind: "task", branch });
         if (!preview) preview = { url: r.url };
       }
@@ -767,7 +805,10 @@ export async function runPageLoop(
     };
     const ended = carry(d, id, state)
       .catch((e) => finish({ end: "failed", reason: `${stepOf(d)}: ${(e as Error).message}` }))
-      .finally(() => inFlight.delete(id));
+      .finally(() => {
+        inFlight.delete(id);
+        reads.delete(id);
+      });
     inFlight.set(id, { run, ended });
   }
 
