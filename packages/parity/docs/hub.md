@@ -1239,7 +1239,7 @@ A target whose host deploys each push keeps using that deploy, read from GitHub 
   recognise is a reason, never another command.
 - **Two kinds.** The migration branch's preview is the candidate pages are measured on: recorded as
   `parity.preview` with `parity.previewSha` and `previewBy: "hub"` (a URL a person recorded is kept), served
-  instead of asking `run: candidate`, and rebuilt when the branch's head moves (after a merge). A task's preview
+  instead of asking `run: candidate` (and before it, by the nav-strategy step, whose cards name it), and rebuilt when the branch's head moves (after a merge). A task's preview
   (`task:<branch>`) is reserved for a porter or fixer as `cand_url`, served by its own `parity preview up` after each
   commit, and reused by the gate, the deterministic step and QA of the same commit; a later head rebuilds it on
   the same URL, never a second server. It is stopped when the task ends or parks.

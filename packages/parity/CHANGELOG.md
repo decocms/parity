@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The navigation step serves the candidate it needs.** It runs before the first page, and nothing had served the
+  migration branch yet: with no deploy of its own, a run stopped there with a question nobody could answer.
 * **An agent on a joined computer is on the screen while it works.** Its events come back with its result, so the
   sessions and "Agentes agora" left it out until it ended. It is now listed with the computer it runs on.
 * **The machine's limit and the forecast count the agents that run.** With six of six running, the settings said "6 de
