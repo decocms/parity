@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A question the run asks reads like a person wrote it.** The hub says what stopped (the step by its screen name),
+  why in one sentence, what to do or that it is nothing of yours, and each answer by what it does ("Tentar de novo",
+  "Parar a migração", which asks to confirm); one click answers a fixed option. A cause that is parity's own (out of
+  memory, a crash with no message) is said so, with an update of parity as what usually solves it. The English
+  question stays under "Detalhes técnicos". The same words on the overview, the chat bot, the alert webhook and the
+  browser notification; a failed setup step says whether it will be tried again. Each park line carries `code` and
+  `cause` (additive), and `QUESTIONS` returns `words`. See docs/hub.md.
 * **Each computer has a mode and a maximum, changed while a migration runs (#1071).** Configurações → Máquinas shows
   every computer: what it has and has free, how many tasks it runs, how many more fit and what holds the number. "Uso
   compartilhado" (the default for the hub's own) keeps memory and processor for the person who works on it and takes

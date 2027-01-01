@@ -170,6 +170,8 @@ export async function runGoLive(o: GoLiveOptions, deps: GoLiveDeps): Promise<GoL
     let q = asked.filter((x) => x.blocks === blocks).at(-1);
     if (!q) {
       const p = parkQuestion(dir, {
+        code: "go-live-item",
+        cause: { step: item },
         ...{ kind: "hard-stop", phase: "go-live", question: ask[item], options: ["done", "stop"] },
         ...{ applied: "blocked", blocks },
       });

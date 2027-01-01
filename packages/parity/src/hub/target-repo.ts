@@ -307,6 +307,7 @@ export async function runTargetRepo(
       const why = `${repo} does not exist, and the contract does not authorise creating it`;
       if (open) return end({ status: "waiting", reason: why, questionId: open.id });
       const q = parkQuestion(dir, {
+        code: "repo-missing",
         kind: "hard-stop",
         phase: "repo-setup",
         question: `No target repository at ${repo}. Create it (private, with a README so it has a first commit), or name an existing one in the form's target repo.`,
@@ -370,6 +371,7 @@ export async function runTargetRepo(
     const open = openAsked(dir, blocks);
     if (open) return asked.push(open.id);
     const q = parkQuestion(dir, {
+      code: "repo-package-manager",
       kind: "hard-stop",
       phase: "repo-setup",
       question,
@@ -398,6 +400,7 @@ export async function runTargetRepo(
     const open = openAsked(dir, blocksActions);
     if (open) return end({ status: "waiting", reason: why, questionId: open.id });
     const q = parkQuestion(dir, {
+      code: "repo-actions",
       ...{ kind: "hard-stop", phase: "repo-setup", question, options },
       ...{ applied: "blocked", blocks: blocksActions },
     });

@@ -430,6 +430,7 @@ describe("the nav-strategy phase, keeping the source's navigation", () => {
 
   it("reads a question from before the routes were kept by the ones it showed", async () => {
     parkQuestion(r.dir, {
+      code: "agent",
       ...{ kind: "judgement", phase: "nav-strategy", applied: "blocked" },
       blocks: "nav-strategy: unmeasured routes",
       question: "Nobody could measure it: /a (no link). Answer",

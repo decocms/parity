@@ -15,6 +15,7 @@ const { parseQuestions, openQuestions } = await import(
 );
 
 const park = {
+  code: "agent" as const,
   kind: "judgement",
   phase: "parity",
   question: "accept the milestone without the mega-menu?",

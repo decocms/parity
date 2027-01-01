@@ -717,6 +717,7 @@ describe("the second half of a migration, from the first milestone to go-live (#
     expect(kept).toBe(0);
     const { parkQuestion } = await import("../../src/questions.ts");
     const q = parkQuestion(r.dir, {
+      code: "agent",
       ...{
         kind: "hard-stop",
         phase: "repo-setup",

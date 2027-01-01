@@ -7,7 +7,7 @@ import { Button } from "@ui/components/button.tsx";
  *
  * What the card says comes from `homeState` (lib/home.ts), a pure function the tests pin. This file draws it.
  */
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { componentSeries } from "../lib/component-series.ts";
 import {
   type HomeState,
@@ -47,15 +47,15 @@ import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { AppsBlock } from "./hub-apps.tsx";
 import { CapabilitiesSection } from "./hub-capabilities.tsx";
 import { CoverageSection } from "./hub-coverage.tsx";
-import { JoinedWorkers } from "./hub-joined-workers.tsx";
 import { ActivityTable, ComponentsChart, ScoreChart, roundScores } from "./hub-dashboard.tsx";
 import { BudgetDialog, GoLive } from "./hub-golive.tsx";
+import { JoinedWorkers } from "./hub-joined-workers.tsx";
 import { NowAgents, RoundCard } from "./hub-overview.tsx";
 import { Elapsed, Section, Skeleton, StatusChip } from "./hub-parts.tsx";
 import { RoutesSection } from "./hub-routes.tsx";
 import { MilestonesPanel, useMilestones, usePoll } from "./hub-time.tsx";
 import { WhereSection } from "./hub-verdict.tsx";
-import { ClientNote, QuestionCard } from "./hub-waiting.tsx";
+import { AskedCard, ClientNote, QuestionCard } from "./hub-waiting.tsx";
 import { LaunchNote } from "./hub-wizard.tsx";
 
 // Set by the one-file App's build (vite.config.mcp.ts): a host has no list of joined computers, so it carries no code for one.
@@ -203,7 +203,11 @@ function StepList({ steps, now, lineOf }: { steps: SetupStep[]; now: number; lin
   );
 }
 
-function InlineQuestion({
+function InlineQuestion(p: { q: NonNullable<HomeState["question"]>; onAnswered: () => void }) {
+  const card = useContext(AskedCard);
+  return card ? card(p.q.id, p.onAnswered, true) : <Inline {...p} />;
+}
+function Inline({
   q,
   onAnswered,
 }: { q: NonNullable<HomeState["question"]>; onAnswered: () => void }) {

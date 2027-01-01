@@ -6,6 +6,7 @@ import { SETUP_STEPS, setupSteps } from "../../cockpit/src/lib/home.ts";
 import type { HubEvent } from "../../cockpit/src/lib/hub.ts";
 import {
   type StepsProgress,
+  stepFailed,
   stepLeft,
   stepLine,
   stepRetry,
@@ -303,6 +304,43 @@ describe("a setup step's second line", () => {
     expect(done?.state).toBe("done");
     expect(stepLeft(done as never, count(10, 5), now)).toBeNull();
     expect(left(count(10, -10, -1))).toBeNull();
+  });
+
+  it("a step that failed says whether it will be tried again or waits for an answer", () => {
+    const ev: HubEvent[] = [
+      start("golden", 0),
+      {
+        ts: ts(9),
+        type: "golden-end",
+        status: "failed",
+        reason: "parity run left no recording (exit null): node::Start",
+      },
+    ];
+    const golden = setupSteps(ev, false).find((x) => x.id === "golden");
+    expect(golden?.state).toBe("failed");
+    expect(stepFailed(golden as never, ev)).toBe("o processo do parity caiu; vai tentar de novo");
+    // The second failure parks `run: golden`: the run asks instead of trying again.
+    const asked = [{ id: "q-run-1", status: "open", blocks: "run: golden" }];
+    expect(stepFailed(golden as never, ev, asked)).toBe(
+      "o processo do parity caiu; espera a sua resposta",
+    );
+    // A reason nobody has words for is not guessed at; an answered question is not a wait.
+    const plain: HubEvent[] = [
+      start("golden", 0),
+      { ts: ts(9), type: "golden-end", status: "failed", reason: "acme" },
+    ];
+    const p = setupSteps(plain, false).find((x) => x.id === "golden");
+    expect(stepFailed(p as never, plain, [{ ...asked[0], status: "answered" } as never])).toBe(
+      "falhou; vai tentar de novo",
+    );
+    // A step that did not fail has no such note.
+    const ok: HubEvent[] = [
+      start("golden", 0),
+      { ts: ts(9), type: "golden-end", status: "recorded", pages: 3 },
+    ];
+    expect(
+      stepFailed(setupSteps(ok, false).find((x) => x.id === "golden") as never, ok),
+    ).toBeNull();
   });
 
   it("a step that failed and ran again says so, with why and the time of both tries", () => {

@@ -294,6 +294,7 @@ export async function runFrameworkUpgrade(
           if (q?.status === "open")
             return { status: "waiting", reason: q.question ?? MAJOR_QUESTION, questionId: q.id };
           const asked = parkQuestion(dir, {
+            code: "framework-major",
             kind: "hard-stop",
             phase: "framework-upgrade",
             question: `${bt.branch} declares no @decocms/blocks major this step can read (${pkg.dependencies?.["@decocms/blocks"] ?? pkg.devDependencies?.["@decocms/blocks"] ?? "no such dependency"}), so it cannot tell whether the site is on 7. Answer "upgrade" to run the v7-to-v8 script (${PHASE}), or "skip" to go on to content.`,

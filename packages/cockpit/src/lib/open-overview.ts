@@ -52,10 +52,10 @@ export interface BlockAnswer {
  * set up) with no open question. A stopped run is never "nothing blocks you": its card below has the one button, and
  * this says what that button is for.
  */
-export function blockAnswer(home: Pick<HomeState, "kind" | "title" | "lines" | "action">, v: Pick<Verdict, "blockers">, open: number): BlockAnswer {
+export function blockAnswer(home: Pick<HomeState, "kind" | "title" | "lines" | "action">, v: Pick<Verdict, "blockers">, open: number, first?: string): BlockAnswer {
   const a = home.action;
   const halts = v.blockers.filter((x) => x.kind === "halt");
-  if (open > 0) return { head: Q.questions(open), sub: Q.questionsSub, answer: true };
+  if (open > 0) return { head: Q.questions(open), sub: first ?? Q.questionsSub, answer: true };
   if (home.kind === "done") return { head: Q.done };
   if (home.kind === "loading" || home.kind === "unknown") return { head: Q.unknown, sub: home.kind === "unknown" ? Q.unknownSub : undefined };
   if (v.blockers.some((x) => x.kind === "budget")) return { head: Q.budget, sub: home.lines[0] };

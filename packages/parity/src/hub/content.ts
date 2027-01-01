@@ -58,6 +58,7 @@ import { type DispatchResult, dispatch } from "./dispatch.ts";
 import { gitChildEnv } from "./org-git.ts";
 import { type Json, patchState } from "./page-loop-record.ts";
 import { AGENT_LIMITS } from "./page-loop-steps.ts";
+import type { QuestionCode } from "./question-words.ts";
 import { awaitsSlice, slicesOf } from "./slices.ts";
 import { said, tools } from "./target-repo.ts";
 import { runProcess } from "./worker.ts";
@@ -380,10 +381,17 @@ export async function runContent(
   const last = (blocks: string) => questions.filter((q) => q.blocks === blocks).at(-1);
   const waiting = (q: Pick<Question, "id">, reason: string) =>
     end({ status: "waiting", reason, questionId: q.id });
-  const ask = (blocks: string, question: string, options: string[], why: string) => {
+  const ask = (
+    code: QuestionCode,
+    blocks: string,
+    question: string,
+    options: string[],
+    why: string,
+  ) => {
     const open = last(blocks);
     if (open?.status === "open") return waiting(open, why);
     const q = parkQuestion(dir, {
+      code,
       kind: "hard-stop",
       phase: "content",
       question,
@@ -401,6 +409,7 @@ export async function runContent(
     const q = last(ASK_WRITE);
     if (q?.status !== "answered")
       return ask(
+        "content-write",
         ASK_WRITE,
         `The content phase would write the content of ${sourced.length} page(s) into the target's CMS, each as a commit on one working branch (never main; publishing stays a person's act in the Admin). The contract does not authorise it (${CMS_WRITE} in autonomy.authorized). Answer "write" to let it, or "skip" to leave the content out.`,
         ["write", "skip"],
@@ -416,6 +425,7 @@ export async function runContent(
   }
   const loginQuestion = (said: string) =>
     ask(
+      "content-login",
       ASK_LOGIN,
       `The CMS refuses the run: ${said.slice(0, 400)}. With an organization, an admin adds or renews its vtex-cms credential under Configurações › Credenciais; without one, a person runs \`parity cms login <account>\` on the hub's machine (it opens a browser). Then answer "retry".`,
       ["retry"],
@@ -571,6 +581,7 @@ export async function runContent(
       const used = Math.max(counted, (ledger.tokens ?? 0) + (ledger.agents.tokens ?? 0));
       if (budgetVerdict(limit, used) === "spent")
         return ask(
+          "content-tokens",
           ASK_TOKENS,
           `The migration's token budget is spent (${used} of ${limit}) with the content of ${sourced.length - written.length} page(s) left. Raise budget.tokens, then answer "retry".`,
           ["retry"],
@@ -700,6 +711,8 @@ export async function runContent(
           return n > 1 ? `, ${n} in the source` : "";
         };
         const q = parkQuestion(dir, {
+          code: "content-mapping",
+          page: path,
           kind: "judgement",
           phase: "content",
           // What an answer leaves behind comes before the list: the chat shows 400 characters of a question and the
@@ -824,7 +837,8 @@ export async function runContent(
     });
     const more = missing.length - listed.length;
     const q = parkQuestion(dir, {
-      ...{ kind: "hard-stop", phase: "content", applied: "blocked", blocks: ASK_CREATE },
+      ...{ code: "content-create", kind: "hard-stop", phase: "content", applied: "blocked" },
+      blocks: ASK_CREATE,
       ...{ options: ["create", "leave"], routes: listed },
       question: `The target's CMS has no entry for these ${listed.length} page(s): ${listed.join(", ")}. The platform creates one only as a copy that exists on main at once, empty and with no route there; its route and content stay on the branch ${branch} until a person publishes it. Undoing it means deleting the entry. Answer "create" to create an entry for each and write its content, or "leave" to leave these pages in code.${more ? ` ${more} more page(s) are not listed here and are asked next.` : ""}`,
     });

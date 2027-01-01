@@ -392,6 +392,7 @@ describe("the content phase", () => {
     expect(third.dispatch).not.toHaveBeenCalled();
     // Until the person the router asks says to try again: then it is, with its two tries back.
     const q = parkQuestion(r.dir, {
+      code: "agent",
       ...{
         kind: "hard-stop",
         phase: "run",
