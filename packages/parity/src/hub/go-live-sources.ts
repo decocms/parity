@@ -28,10 +28,10 @@ import { emitEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { type MigrationPlan, loadPlan, key as nameKey } from "../migrate/plan.ts";
 import { parkQuestion, readQuestions } from "../questions.ts";
-import { discoverRuns, listRuns } from "../storage/fs.ts";
+import { discoverRuns } from "../storage/fs.ts";
 import type { Issue } from "../types/schema.ts";
 import { defaultOutput, readEvents, readJson } from "./data.ts";
-import { automatedScenarios, pagesOf, readingsDir, scenarioArgs } from "./measure-now.ts";
+import { automatedScenarios, ownRun, pagesOf, readingsDir, scenarioArgs } from "./measure-now.ts";
 import { type Json, addCards, patchState } from "./page-loop-record.ts";
 import { candidateOf } from "./page-loop-steps.ts";
 import type { PageLoopDeps } from "./page-loop.ts";
@@ -323,9 +323,9 @@ export async function runGoLiveSources(
       const args = scenarioArgs(state, plan?.url, pages, ids, out);
       if (!Array.isArray(args))
         return reading("scenarios", { reason: `nothing to test: ${args.refused}` });
-      const before = new Set(listRuns(out).map((x) => x.id));
       const r = await deps.parity(args, signal);
-      const run = listRuns(out).find((x) => !before.has(x.id));
+      // The run it printed: a "Testar agora" asked meanwhile lands in the same folder, newer and done sooner.
+      const run = ownRun(r.out, out);
       const report = run && readJson<Json>(run.reportPath);
       if (!run || !report?.scenarioRun)
         return reading("scenarios", {

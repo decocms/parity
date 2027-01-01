@@ -892,7 +892,7 @@ describe("the whole run", () => {
           ],
         });
       } else if (verb === "sweep") report({ mode: "sweep", issues: [] });
-      else if (isScenarioPass(args)) writeScenarioPass(args);
+      else if (isScenarioPass(args)) return { exit: 0, out: writeScenarioPass(args) };
       else if (verb === "vitals") report({}, { "vitals.json": { opportunities: [] } });
       else if (verb === "readiness")
         return {

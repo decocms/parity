@@ -98,7 +98,8 @@ const bench = (cand: object[], prod: object[] = cand.map(() => step("home-to-plp
     ],
   });
 
-type Say = { exit: number; out?: string; writes?: (args: string[]) => void };
+/** `writes` leaves the command's files; what it returns, if a string, is what it printed. */
+type Say = { exit: number; out?: string; writes?: (args: string[]) => unknown };
 /** Scripted commands, by verb; every call is recorded. */
 function deps(say: Record<string, Say | Say[]>) {
   const called: string[][] = [];
@@ -113,8 +114,8 @@ function deps(say: Record<string, Say | Say[]>) {
             : (args[0] as string);
       const list = say[verb];
       const s = Array.isArray(list) ? (list.shift() ?? { exit: 2 }) : (list ?? { exit: 2 });
-      s.writes?.(args);
-      return { exit: s.exit, out: s.out ?? "" };
+      const printed = s.writes?.(args);
+      return { exit: s.exit, out: s.out ?? (typeof printed === "string" ? printed : "") };
     },
   };
   return {
@@ -126,7 +127,7 @@ function deps(say: Record<string, Say | Say[]>) {
 const scenarioPass =
   (issues: object[] = [], over?: (c: Record<string, unknown>) => Record<string, unknown>) =>
   (args: string[]) =>
-    void writeScenarioPass(args, issues, over);
+    writeScenarioPass(args, issues, over);
 const CLEAN = {
   drift: { exit: 0, out: drift() },
   run: { exit: 0, writes: scenarioPass() },
@@ -482,6 +483,28 @@ describe("the go-live scenarios", () => {
     expect(scen(r)?.reason).toContain("/::mobile slow-3g");
     expect(r.status).toBe("inconclusive");
     expect(nextAfterGoLiveSources(r).do).toBe("ask");
+  });
+
+  it("reads its own pass, never a test asked by hand that lands in the same folder meanwhile", async () => {
+    // Its own pass could not judge a cell; a one-scenario test asked by hand during it ends first, with a higher id,
+    // clean. Taking "the first new folder" read that one and advanced the go-live on a pass it never read.
+    const torn = scenarioPass([], (c) =>
+      c.scenario === "slow-3g" && c.side === "prod" ? { ...c, status: 0, error: "Timeout" } : c,
+    );
+    const own = (args: string[]) => {
+      const printed = torn(args);
+      writeScenarioPass(
+        ["--scenario", "inapp-whatsapp", "--pages", "/", "--output", readingsDir(dir)],
+        [],
+        undefined,
+        "zz-testar-agora",
+      );
+      return printed;
+    };
+    const r = await runGoLiveSources({ dir }, deps({ ...CLEAN, run: { exit: 0, writes: own } }).d);
+    expect(scen(r)).toMatchObject({ status: "inconclusive", ref: expect.stringMatching(/^sc-/) });
+    expect(scen(r)?.reason).toContain("/::mobile slow-3g");
+    expect(r.status).toBe("inconclusive");
   });
 
   it("a pass that left no report, or one the golden skipped, is inconclusive with why", async () => {

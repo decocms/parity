@@ -91,7 +91,40 @@ export function measureArgs(
     const why = "person" in step ? step.person : "inconclusive" in step ? step.inconclusive : "";
     return { refused: `a medição não tem como rodar: ${why}` };
   }
-  return [...step.parity[0], ...out];
+  return [...step.parity[0], ...out, ...OWN_RUN];
+}
+
+/**
+ * `run --json -` prints its run id on stdout (the JSON-Lines metadata line, and the closing one). The hub asks for it
+ * so each caller reads the run it started: measure-now and the go-live's scenario pass write into the same
+ * `readings/runs/`, and "the first folder that was not there before" is the other one's whenever they overlap.
+ */
+const OWN_RUN = ["--json", "-"];
+
+/**
+ * The run this command left, by the id it printed (`run --json -`, `cache probe --json`), and only if that folder is
+ * in `output`: never the newest folder, which may be another caller's. None printed is no run, not a guess.
+ */
+export function ownRun(
+  stdout: string,
+  output: string,
+): ReturnType<typeof listRuns>[number] | undefined {
+  let id: string | undefined;
+  for (const line of stdout.split("\n")) {
+    // From the first brace: a spinner's frame left on the line without a newline must not hide the record.
+    const at = line.indexOf("{");
+    if (at < 0) continue;
+    try {
+      const j = JSON.parse(line.slice(at));
+      if (typeof j?.runId === "string" && /^[\w.:-]+$/.test(j.runId)) {
+        id = j.runId;
+        break;
+      }
+    } catch {
+      /* a line of the pretty output with a brace in it */
+    }
+  }
+  return id ? listRuns(output).find((r) => r.id === id) : undefined;
 }
 
 /**
@@ -134,7 +167,7 @@ export function scenarioArgs(
       "--vitals-pages",
       "0",
     ],
-    ...["--llm", "none", "--output", output],
+    ...["--llm", "none", "--output", output, ...OWN_RUN],
   ];
 }
 
@@ -210,13 +243,11 @@ export async function measureNow(
 ): Promise<Json> {
   const { id, kind, by } = ask;
   emitEvent(dir, "measure-now-start", { ...ask });
-  const out = readingsDir(dir);
-  const before = new Set(listRuns(out).map((r) => r.id));
   let end: Json;
   try {
     const r = await parity(args, signal);
-    // By id, not by time: the run this command left, and no other.
-    const run = listRuns(out).find((x) => !before.has(x.id));
+    // By the id it printed, not by time nor by "new since": the go-live's scenario pass writes here too.
+    const run = ownRun(r.out, readingsDir(dir));
     const report = run && readJson<Json>(run.reportPath);
     const tail = `${r.out}\n${r.err ?? ""}`.trim().slice(-300);
     const findings = Array.isArray(report?.issues) ? report.issues.length : undefined;

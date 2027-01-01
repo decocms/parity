@@ -96,17 +96,17 @@ beforeEach(() => {
 });
 afterEach(() => tmp.cleanup());
 
-/** A fake `parity`: writes `body` as the report of a new run under the `--output` it was given. */
+/** A fake `parity`: writes `body` as the report of a new run under the `--output` it was given, and prints its id. */
 const fake =
   (body: unknown, exit = 0, seen: string[][] = []) =>
   async (args: string[]) => {
     seen.push(args);
     const out = args[args.indexOf("--output") + 1] as string;
-    if (body !== null) {
-      mkdirSync(join(out, "runs", "run-new"), { recursive: true });
-      writeFileSync(join(out, "runs", "run-new", "report.json"), JSON.stringify(body));
-    }
-    return { exit, out: "", err: "" };
+    if (body === null) return { exit, out: "", err: "" };
+    mkdirSync(join(out, "runs", "run-new"), { recursive: true });
+    writeFileSync(join(out, "runs", "run-new", "report.json"), JSON.stringify(body));
+    // What `run --json -` and `cache probe --json` print: the id of the run they left.
+    return { exit, out: `${JSON.stringify({ type: "metadata", runId: "run-new" })}\n`, err: "" };
   };
 const ask = (o: Partial<MeasureAsk> = {}): MeasureAsk => ({
   id: "m-1",
@@ -150,6 +150,8 @@ describe("measure now: the command", () => {
       ...(loop as { parity: string[][] }).parity[0]!,
       "--output",
       readingsDir(dir),
+      "--json",
+      "-",
     ]);
     expect(args).toEqual(
       expect.arrayContaining([
@@ -313,6 +315,35 @@ describe("measure now: the reading", () => {
     );
     expect(ok).toMatchObject({ outcome: "measured", findings: 2 });
     expect(ok.score).toBeUndefined();
+  });
+
+  it("reads the run its own command printed, never a folder another caller left meanwhile", async () => {
+    // The go-live's scenario pass writes into the same readings: its folder appears while this one runs, with a
+    // higher id and no report yet. "The first folder that was not there before" took it and recorded a failure.
+    const intruder = join(readingsDir(dir), "runs", "zz-go-live-pass");
+    const r = await measureNow(
+      dir,
+      ask(),
+      measureArgs(dir, "parity", ["/"]) as string[],
+      async (args) => {
+        mkdirSync(intruder, { recursive: true });
+        return fake(report(iso(9), "fail", 81, 3))(args);
+      },
+      new AbortController().signal,
+    );
+    expect(r).toMatchObject({ outcome: "measured", runId: "run-new", score: 81 });
+    // And a command that printed no id left no run of its own, whatever folder is new.
+    const none = await measureNow(
+      dir,
+      ask({ id: "m-2" }),
+      measureArgs(dir, "parity", ["/"]) as string[],
+      async () => {
+        put("readings/runs/zz-other/report.json", report(iso(9), "pass", 100));
+        return { exit: 0, out: "", err: "" };
+      },
+      new AbortController().signal,
+    );
+    expect(none).toMatchObject({ outcome: "failed", reason: expect.stringContaining("no report") });
   });
 
   it("stopped, it says stopped; a start the hub never ended is not left running", async () => {
