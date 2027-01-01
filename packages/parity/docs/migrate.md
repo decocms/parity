@@ -1016,7 +1016,7 @@ loop does not call it yet. It holds `.parity/porting.lock` while its process liv
 - **Questions.** A component with no known source (`retry`, `from-capture`, `skip`), or with two failed attempts
   (`retry`, `skip`). The others go on; the PR waits for all of them.
 - **Limits.** Each dispatch has its own, and all of them together `budget.porting` `{usd, turns, dispatches}`
-  (80, 2400, 60 when absent; provisional), and `budget.tokens`. A dispatch nobody can price counts as its whole
+  (80, 2400, 60 when absent; provisional; none when the contract has a total, `budget.maxUsd`), and `budget.tokens`. A dispatch nobody can price counts as its whole
   ceiling. At a limit it asks; `retry` allows as much again.
 - **Killed.** The next start closes what was running as `lost`, which is no attempt, and goes on in the same
   checkout.
