@@ -114,20 +114,34 @@ export function fitChip(c: Capacity): { text: string; tone: ChipTone; title: str
   return { text, tone, title: `${capacityText(c)}${c.advice ? `. ${c.advice}` : ""}` };
 }
 
+/** One measure as the header shows it: short enough for three to fit beside the run's own controls. */
+export interface HeaderMeasure {
+  id: ChipId;
+  text: string;
+  tone: ChipTone;
+  title: string;
+}
+
 /**
- * The header's one machine chip (#1075): shown only when the machine limits the run, as the worst of the measures
- * with what to do about it; null when nothing limits it. An unreadable measure alone limits nothing a person can act
- * on, so it shows nothing here; the measures stay in the chip's title when one shows.
+ * The header's machine: memory, processor and disk, always, so a person sees the room shrink before it limits the
+ * run. Swap joins them only when it alerts. The load goes as a share of the cores, and can pass 100%.
  */
-export function machineLimit(c: Capacity | null | undefined): { text: string; tone: "warn" | "bad"; title: string } | null {
+export function headerMachine(c: Capacity | null | undefined): HeaderMeasure[] | null {
   const chips = machineChips(c);
-  if (!c || !chips) return null;
-  const rank = (t: ChipTone) => (t === "bad" ? 2 : t === "warn" ? 1 : 0);
-  const worst = [...chips].sort((a, b) => rank(b.tone) - rank(a.tone))[0];
-  const full = c.slots < 1;
-  if (!worst || (rank(worst.tone) === 0 && !full)) return null;
-  const tone = worst.tone === "bad" || full ? "bad" : "warn";
-  const all = chips.map((k) => `${k.label}: ${k.value}`).join(" · ");
-  if (rank(worst.tone) === 0) return { text: "máquina sem folga", tone, title: `${fitChip(c).title}. ${all}` };
-  return { text: `${worst.label} ${worst.value}`, tone, title: `${worst.why}${worst.action ? `. O que fazer: ${worst.action}` : ""}. ${all}` };
+  const i = c?.inputs;
+  if (!chips || !i) return null;
+  const short: Record<ChipId, string> = {
+    ram: i.availableGB === null ? "?" : gb(i.availableGB),
+    swap: i.swapUsedGB === null ? "?" : gb(i.swapUsedGB),
+    cpu: i.load1 === null || !i.cores ? "?" : `${Math.round((i.load1 / i.cores) * 100)}%`,
+    disk: i.freeDiskGB === null ? "?" : gb(i.freeDiskGB),
+  };
+  return chips
+    .filter((k) => k.id !== "swap" || k.tone === "warn" || k.tone === "bad")
+    .map((k) => ({
+      id: k.id,
+      text: `${k.label} ${short[k.id]}`,
+      tone: k.tone,
+      title: `${k.label} ${k.value}: ${k.why}${k.action ? `. O que fazer: ${k.action}` : ""}`,
+    }));
 }

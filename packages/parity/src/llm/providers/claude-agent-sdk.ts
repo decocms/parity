@@ -35,6 +35,8 @@ import { noteFailure, noteModel, noteUsage } from "../usage.ts";
 export function isClaudeAgentSdkAvailable(): boolean {
   // A sandbox that leases its account from the hub has no login of its own.
   if (hubConfig()) return true;
+  // Nor has a server that hands an organization's subscription to this process: the token is the login.
+  if (process.env.CLAUDE_CODE_OAUTH_TOKEN) return true;
   const dir = join(homedir(), ".claude");
   return existsSync(dir);
 }

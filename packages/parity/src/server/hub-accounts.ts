@@ -151,11 +151,13 @@ export const SUBSCRIPTION_REFUSED =
 /**
  * The environment of an agent that works for an organization. Whatever else could pay for it is taken out:
  * what Claude Code prefers over an API key, and the operator's pool and hub lease, which the usage-limit
- * hooks of that session would otherwise switch to.
+ * hooks of that session would otherwise switch to. OpenRouter too: parity's own model calls (`llm/client.ts`) take
+ * its key before a subscription, and the one in the hub's environment is the operator's.
  */
 const orgEnv = (token: string): Record<string, string | undefined> => ({
   ...credentialEnv(token),
   ANTHROPIC_AUTH_TOKEN: undefined,
+  OPENROUTER_API_KEY: undefined,
   CLAUDE_CODE_USE_BEDROCK: undefined,
   CLAUDE_CODE_USE_VERTEX: undefined,
   CLAUDE_CODE_USE_FOUNDRY: undefined,

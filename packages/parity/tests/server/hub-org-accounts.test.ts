@@ -508,7 +508,7 @@ describe("hub: an organization's Claude credentials", () => {
     const { env } = got.credentialFor(B.id) as { env: Record<string, string | undefined> };
     expect(env.ANTHROPIC_API_KEY).toBe(KEY_B);
     // Present and undefined: what would pay instead is taken out of the child's environment.
-    for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "PARITY_CLAUDE_TOKEN_DIR", "PARITY_HUB_URL"])
+    for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "PARITY_CLAUDE_TOKEN_DIR", "PARITY_HUB_URL", "OPENROUTER_API_KEY"])
       expect(Object.keys(env)).toContain(k);
     expect(Object.values(env).filter(Boolean)).toEqual([KEY_B]);
   });
