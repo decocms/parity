@@ -2,18 +2,38 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import chalk from "chalk";
 import { STUDIO_LOGIN_HINT, type StudioConfig, type ToolCaller, studioConfigFromEnv } from "../board/studio.ts";
-import { type SweepRunInfo, fileSweepCards } from "../board/sweep-cards.ts";
+import { type FilePlanEntry, type FileResult, type SweepRunInfo, fileSweepCards } from "../board/sweep-cards.ts";
 import { emitEvent } from "../events.ts";
 import { splitStoreFindings } from "../board/store-findings.ts";
 import { loadParityRc } from "../ignore/parser.ts";
 import { filingSiteKind } from "../qa/site-kind.ts";
 import { turnedOn } from "../scope/capabilities.ts";
+import { readJson } from "../hub/data.ts";
 import { OVERLAY_FILE } from "../hub/queue-overlay.ts";
 import { BOARD_READ_TIMEOUT_MS, syncBoardCards } from "../qa/board-cards.ts";
 import { standaloneContext } from "../qa/mode.ts";
 import { qaSite } from "../qa/runs.ts";
 import type { Issue } from "../types/schema.ts";
 import { agentIssues, applyCardReview, countTotals, printStoreSkipped, readCardReview } from "./sweep.ts";
+
+/**
+ * What a filing reads when the migration's contract keeps its cards off Studio (`board.destination`, "terminal" by
+ * default): the queue in `migration.json` is the board, and its writer (`addCards`) adds the card next. New and
+ * closed-then-back findings are told apart as it does, so the stagnation gate counts them the same. null = Studio's.
+ * A migration that never recorded a destination still files there when this machine has a login.
+ */
+function ownQueue(dir: string | undefined, loggedIn: boolean): ((id: string) => "create" | "regression" | "update") | null {
+  const state = dir ? readJson<{ board?: { destination?: string }; queue?: unknown }>(join(dir, "migration.json")) : null;
+  const to = state?.board?.destination;
+  if (!dir || !state || to === "studio" || (!to && loggedIn)) return null;
+  const queue = (Array.isArray(state.queue) ? state.queue : []) as Array<{ id?: unknown; status?: unknown }>;
+  const seen = readJson<{ cards?: Record<string, { status?: string }> }>(join(dir, OVERLAY_FILE))?.cards ?? {};
+  return (id) => {
+    const had = queue.filter((c) => c?.id === id || String(c?.id).startsWith(`${id}@r`));
+    if (!had.length) return "create";
+    return had.every((c) => (seen[String(c.id)]?.status ?? c.status) === "done") ? "regression" : "update";
+  };
+}
 
 /**
  * `parity qa file` — put any list of findings on the Studio board through the one QA core.
@@ -121,7 +141,8 @@ export async function qaFileCommand(opts: QaFileOptions): Promise<number> {
   const { proven: issues, unproven } = proofGate(keep);
 
   const cfg = studioConfigFromEnv();
-  if (!cfg) {
+  const inQueue = ownQueue(opts.dir, !!cfg);
+  if (!cfg && !inQueue) {
     console.error(chalk.red(`Studio not configured — ${STUDIO_LOGIN_HINT}`));
     return 2;
   }
@@ -136,7 +157,16 @@ export async function qaFileCommand(opts: QaFileOptions): Promise<number> {
     flows: [],
   };
   try {
-    const result = await fileSweepCards(issues, info, cfg, {
+    // `addCards` takes every proven finding the reviewer does not hold, whatever its severity: so does this.
+    const entries: FilePlanEntry[] = inQueue
+      ? issues
+          .filter((i) => !review.hold.has(i.id))
+          .map((issue) => ({ action: inQueue(issue.id), title: issue.summary, issue }))
+      : [];
+    const count = (a: FilePlanEntry["action"]) => entries.filter((e) => e.action === a).length;
+    const result: FileResult = inQueue
+      ? { created: count("create"), updated: count("update"), regressions: count("regression"), skipped: issues.length - entries.length, entries }
+      : await fileSweepCards(issues, info, cfg as StudioConfig, {
       minSeverity,
       repo: opts.repo,
       dryRun: !opts.yes,
@@ -160,6 +190,7 @@ export async function qaFileCommand(opts: QaFileOptions): Promise<number> {
       console.log(
         JSON.stringify({
           dryRun: !opts.yes,
+          board: inQueue ? "queue" : "studio",
           held,
           unproven,
           ...(kind.site ? { siteKind: kind.site } : {}),
@@ -178,7 +209,7 @@ export async function qaFileCommand(opts: QaFileOptions): Promise<number> {
       return 0;
     }
     console.log(
-      chalk.bold(`\n  ${opts.yes ? "filed on the Studio board" : "dry run — add --yes to file"}`),
+      chalk.bold(`\n  ${!opts.yes ? "dry run — add --yes to file" : inQueue ? "recorded for the migration's own queue: its contract keeps cards off Studio" : "filed on the Studio board"}`),
     );
     for (const e of result.entries) {
       console.log(`  ${e.action.padEnd(10)} ${e.title}`);

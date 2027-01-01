@@ -1,6 +1,7 @@
 /**
  * The modes of `nav-strategy` when the contract keeps the source's navigation (#999 a): measured on production
- * by `parity nav-modes`, never chosen by an agent. A route nothing could measure is the owner's to say, in one
+ * by `parity nav-modes`, never chosen by an agent. A route no page links to loads as any address does (`reload`); one
+ * whose link was there and nothing could measure is the owner's to say, in one
  * question for all of them (or as many as it can list: the rest are asked next); it is never guessed. Every answer
  * counts, in order: the owner may say it in parts, and one word covers only the routes its own question listed.
  *
@@ -82,10 +83,13 @@ async function measure(o: Source, deps: Deps): Promise<{ routes: NavReading[] } 
   return { routes: all };
 }
 
-const asProduction = (m: NavReading | undefined) =>
-  m?.mode === "spa" || m?.mode === "reload"
-    ? { mode: m.mode, reason: `as production: ${m.reason}` }
-    : null;
+const asProduction = (m: NavReading | undefined): { mode: NavMode; reason: string } | null => {
+  if (m?.mode === "spa" || m?.mode === "reload")
+    return { mode: m.mode, reason: `as production: ${m.reason}` };
+  // Production takes nobody there by a link, so there is no navigation to keep: it loads as any address does. Asked
+  // instead, a person had nothing to answer from, and the run waited for them.
+  return m?.unlinked ? { mode: "reload", reason: `production: ${m.reason}` } : null;
+};
 
 /** What the plan step's end says about it. `left`: pages in scope with no mode yet. */
 export interface RecordedNavigation {

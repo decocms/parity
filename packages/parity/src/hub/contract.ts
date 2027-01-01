@@ -24,6 +24,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadMilestones } from "../commands/milestones.ts";
+import { DEFAULT_TARGET_SCORE } from "../migrate/milestones.ts";
 import { emitEvent } from "../events.ts";
 import { intakeGaps } from "../intake/gaps.ts";
 import { type Intake, parseIntake } from "../intake/schema.ts";
@@ -217,6 +218,8 @@ export function contractView(dir: string): ContractView {
   add("autonomy", "on-doubt", a.onDoubt, ia?.onDoubt, "conservative");
   add("autonomy", "hard-stops", a.hardStops, ia?.hardStops, DEFAULT_HARD_STOPS);
   add("autonomy", "authorized", a.authorized, ia?.authorized, []);
+  // No form asks for it: what the run goes by is shown before anyone confirms it.
+  if (!optimize) add("autonomy", "target-score", state.parity?.target, undefined, DEFAULT_TARGET_SCORE);
   add("autonomy", "done-when", a.contract?.doneWhen, ia?.doneWhen);
   add("autonomy", "measured-at", a.contract?.measuredAt, ia?.measuredAt);
   add("autonomy", "out-of-bounds", a.contract?.outOfBounds, ia?.outOfBounds, []);

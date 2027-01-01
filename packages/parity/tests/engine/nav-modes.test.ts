@@ -91,6 +91,8 @@ describe("measured in a real browser", () => {
     expect(out[0]?.reason).toContain("clicking /blog/one on /");
     expect(out[3]?.reason).toContain("proved nothing");
     expect(out[4]?.reason).toContain("no link to it");
+    // A link that proved nothing is not a route nobody links to.
+    expect(out.map((r) => r.unlinked)).toEqual([undefined, undefined, undefined, undefined, true]);
   }, 180_000);
 
   it("a tab that crashes stops taking routes, and the others measure the rest", async () => {

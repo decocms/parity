@@ -603,6 +603,7 @@ export const ITEM_WORD: Record<string, string> = {
   "on-doubt": "Na dúvida",
   "hard-stops": "Para e pergunta antes de",
   authorized: "Autorizado sem perguntar",
+  "target-score": "Nota para uma página estar pronta",
   "done-when": "Pronto quando",
   "measured-at": "Medido em",
   "out-of-bounds": "Fora dos limites",

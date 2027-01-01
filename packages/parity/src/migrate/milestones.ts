@@ -90,6 +90,18 @@ export interface Attainment {
 /** A target is a score: anything else (`"97"`, 140) is a typo to surface, not a gate to drop. */
 export const validTarget = (t: unknown): t is number => typeof t === "number" && Number.isFinite(t) && t >= 0 && t <= 100;
 
+/** The score a page is done at when nobody recorded another: the threshold `skills/parity-validation` documents. */
+export const DEFAULT_TARGET_SCORE = 95;
+/**
+ * The migration's own target (`parity.target`), for a page no milestone gates. Absent is the default, which the
+ * contract shows: no form asks for it, and a run asked a person for a number in the middle of the home page. A value
+ * that is not a score is a typo to fix, so it stays null.
+ */
+export function targetScoreOf(state: { parity?: { target?: unknown } } | null | undefined): number | null {
+  const t = state?.parity?.target ?? DEFAULT_TARGET_SCORE;
+  return validTarget(t) ? t : null;
+}
+
 /**
  * How far a milestone is from its target. A page with no score is NOT at target (never a pass by
  * absence), and an entry the plan could not resolve keeps the milestone open: it is a page nobody

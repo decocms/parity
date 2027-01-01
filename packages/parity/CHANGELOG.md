@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A page is done at 95 when nobody recorded another score.** No form and no contract ever wrote `parity.target`, so a
+  run stopped at its first page to ask for it. The contract now shows the number.
+* **A migration whose contract keeps its cards off Studio files them without it.** `parity qa file` always asked for a
+  Studio login, so the navigation step, the round's verification and the hunt failed on a hub with none, with the
+  findings in hand. They now go to the migration's own queue, and the JSON says `board: "queue"`.
+* **A route no page links to asks nobody how it navigates.** On a real run 13 of 42 routes had no link on the pages
+  opened, and the run waited for a person who had nothing to answer from. They load as any address does, with that
+  reason on their row. An answer to the question that is left also resumes the run.
+* **The navigation step serves the candidate it needs.** It runs before the first page, and nothing had served the
+  migration branch yet: with no deploy of its own, a run stopped there with a question nobody could answer.
 * **Agents start while a finished component lands.** The checks of one landing held every new agent, and with a joined
   computer busy they first waited for it: 5 minutes on a real run with two slots empty. A run
   with a ceiling of one still goes strictly in turn.

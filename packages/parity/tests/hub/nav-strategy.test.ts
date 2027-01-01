@@ -128,6 +128,32 @@ describe("the nav-strategy phase, with navigation: decide", () => {
     expect(again.dispatch).not.toHaveBeenCalled();
   });
 
+  it("with no candidate recorded, serves the migration branch and files the cards on it", async () => {
+    setState({ parity: {} });
+    const a = agent(result());
+    const url = "http://127.0.0.1:4810";
+    const serve = vi.fn(async () => {
+      setState({ parity: { preview: url, previewBy: "hub" } });
+      return { url, sha: "a".repeat(40) } as never;
+    });
+    const out = await runNavStrategy({ dir: r.dir }, { ...a.deps, serve });
+    expect(out).toMatchObject({ status: "decided", cards: ["nav:links:/"] });
+    expect(a.filed[0]).toEqual(expect.arrayContaining(["qa", "file", url]));
+    expect(readEvents(r.dir)).toContainEqual(
+      expect.objectContaining({ type: "candidate-recorded", url, by: "hub-preview" }),
+    );
+    expect(json("migration.json").parity).toMatchObject({ preview: url, previewBy: "hub" });
+  });
+  it("says why the branch could not be served, and asks no agent", async () => {
+    setState({ parity: {} });
+    const a = agent(result());
+    const serve = vi.fn(async () => ({ failed: "the build exits 1" }) as never);
+    expect(await runNavStrategy({ dir: r.dir }, { ...a.deps, serve })).toMatchObject({
+      ...{ status: "failed", reason: expect.stringContaining("the build exits 1") },
+    });
+    expect(a.dispatch).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["no decision for /, /blog", { routes: [], links: [] }],
     ["no decision for /blog", { routes: ROUTES.slice(0, 1), links: [] }],
@@ -324,6 +350,18 @@ describe("the nav-strategy phase, keeping the source's navigation", () => {
     expect(prompt).not.toContain("heuristics of your agent file.");
     const issues = json("qa/nav-strategy/findings.json").issues;
     expect(issues[1].details).toContain("load the document again on production");
+  });
+
+  it("a route no page links to loads as any address does, and nobody is asked", async () => {
+    const none = { ...reading("/blog", null), reason: "no link to it on the 2 page(s) opened" };
+    const a = agent(answer({ links: [{ file: CARD, to: ["/"], page: "/blog" }] }), 0, {
+      routes: [reading("/", "spa"), { ...none, unlinked: true }],
+    });
+    expect(await run(a)).toMatchObject({ status: "decided", by: "source", spa: 1, reload: 1 });
+    expect(json("migration-plan.json").pages[1].navigation).toEqual({
+      ...{ mode: "reload", reason: "production: no link to it on the 2 page(s) opened" },
+    });
+    expect(readQuestions(r.dir)).toEqual([]);
   });
 
   it.each([

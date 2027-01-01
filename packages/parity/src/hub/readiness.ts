@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { targetScoreOf } from "../migrate/milestones.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { loadSiteIndex } from "../migrate/site-index.ts";
 import { GO_LIVE_NOTES } from "../migrate/state-layout.ts";
@@ -180,7 +181,7 @@ function judged(dir: string, opts: ReadinessOptions): Readiness {
   const siteWide = (label: string) => (scoped ? `${label} (site-wide)` : label);
 
   // 1. score
-  const target = state?.parity?.target;
+  const target = state ? targetScoreOf(state) : null;
   // The score of record (#816): the orchestrator's declared closing run, else the newest full
   // paired run against prod, flagged. A run without a verdict or an inconclusive one IS that
   // measurement and it did not finish: unknown, never a silent fall-back to an older run's number.

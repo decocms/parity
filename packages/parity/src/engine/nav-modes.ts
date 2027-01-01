@@ -26,6 +26,8 @@ export interface NavReading {
   kind: string;
   mode: NavMode | null;
   reason: string;
+  /** None of the pages opened links to it: there was nothing to click, which is not a click that proved nothing. */
+  unlinked?: true;
 }
 
 /** Pages opened to look for links, and clicks: production is not crawled for this. */
@@ -153,6 +155,7 @@ export async function measureNavigation(
   let opened = 0;
   let clicks = 0;
   const tries = new Map<string, number>();
+  const linked = new Set<string>();
   let last = "";
   const at = (path: string) => new URL(path, url).href;
   try {
@@ -180,6 +183,7 @@ export async function measureNavigation(
       };
       const measureOne = async (page: Page, r: Route) => {
         const to = links.find((p) => leadsTo(p, r));
+        if (to) linked.add(r.path);
         if (!to || clicks >= MAX_CLICKS) return;
         clicks++;
         tries.set(r.path, (tries.get(r.path) ?? 0) + 1);
@@ -209,11 +213,18 @@ export async function measureNavigation(
     await withCap(context.close(), 10_000, undefined);
   }
   if (!opened) throw new Error(`no page of ${url} could be opened (${last})`);
-  const none = alive().length
-    ? `no link to it on the ${opened} page(s) opened`
-    : `not clicked: every browser tab crashed, after ${opened} page(s) opened`;
+  const unread = (r: Route): Pick<NavReading, "mode" | "reason" | "unlinked"> => {
+    if (!alive().length)
+      return {
+        mode: null,
+        reason: `not clicked: every browser tab crashed, after ${opened} page(s) opened`,
+      };
+    if (linked.has(r.path))
+      return { mode: null, reason: `not clicked: the ${MAX_CLICKS} clicks were spent` };
+    return { mode: null, reason: `no link to it on the ${opened} page(s) opened`, unlinked: true };
+  };
   return routes.map((r) => ({
-    ...{ path: r.path, kind: r.kind, mode: null, reason: none },
-    ...got.get(r.path),
+    ...{ path: r.path, kind: r.kind },
+    ...(got.get(r.path) ?? unread(r)),
   }));
 }
