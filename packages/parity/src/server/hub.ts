@@ -437,7 +437,12 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       (withArchived ? [...view.list, ...view.archived] : view.list).map(async (m) => {
         const s = await m.summary();
         const st = (s?.state ?? null) as { phase?: string; round?: number; budget?: unknown } | null;
+        // The hub's own run, as the overview reads it: the log's silence said "Parado" of a recording that runs for an
+        // hour writing nothing, and "Rodando" of a run an answer had stopped. No pane check here: it is polled.
+        const local = view.local.find((x) => x.id === m.id);
+        const run = local ? runView(resolve(local.dir), { paneAlive: () => false }).state : undefined;
         return {
+          ...(run && run !== "idle" ? { run } : {}),
           id: m.id,
           name: m.name,
           kind: m.kind,

@@ -124,6 +124,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **Resuming a migration in the hub, said for a person.** "Tentar de novo" (and "Já fiz", "Já fiz o merge",
+  "Entendi", "Aceitar a rodada e seguir") on the question a run stopped on now starts the run again, by the same route
+  and checks as "Retomar", for someone who may start it; a refused start is said on the card, and no start happens
+  for a stop or while another question still holds the run (`ANSWER_QUESTION` returns `goOn`, additive). A paused run
+  no longer shows a green dot, "Retomar é com você" has its button, and "Esperando você" no longer says "nada precisa
+  de você" over it. The migration list says the phase and the silence in Portuguese, hides a round that does not
+  exist, and reads a migration with an open question as waiting for you. A step's total, and "tempo corrido" against
+  "trabalhando", no longer count the time the run stood waiting for an answer (`parity time` paints the gap between
+  a `run-loop-end` and the next start as a stop). A site opened from the hub says in its tab's title which one it is
+  ("Site atual ·", "Site novo ·"), and "Ver site" says when there is no new site yet. The recording of the store says
+  which of its five parts it is in, and counts photos.
+
 * **The preview of a deco Next target whose build generates its content first.** The template's build script is
   `yarn generate && next build --webpack`, and the hub only accepted a script that starts with `next build`. Every
   preview was refused, so the agents that port and fix never saw, measured or photographed their own component.

@@ -30,7 +30,17 @@ const W = {
   sending: "Enviando…",
 };
 
-export function AskCard({ q, done, big }: { q: Question; done: () => void; big?: boolean }) {
+/**
+ * `goOn`: starts the run, given by the screen only to someone who may (the same start as "Retomar"). Called when the
+ * server says the answer means "go on" and the run ended on it: "Tentar de novo" promises the step runs again, and a
+ * run that ended on a person reads the answer only once it is started.
+ */
+export function AskCard({
+  q,
+  done,
+  big,
+  goOn,
+}: { q: Question; done: () => void; big?: boolean; goOn?: () => void }) {
   const w = q.words;
   const [text, setText] = useState("");
   const [other, setOther] = useState(false);
@@ -41,12 +51,17 @@ export function AskCard({ q, done, big }: { q: Question; done: () => void; big?:
   // The same line `/parity:decide` writes; the value is the run's option, whatever the button says.
   const answer = async (a: string) => {
     setBusy(true);
-    const r = await tool<object>("ANSWER_QUESTION", { id: q.id, answer: a, revision: q.revision });
+    const r = await tool<{ goOn?: boolean }>("ANSWER_QUESTION", {
+      id: q.id,
+      answer: a,
+      revision: q.revision,
+    });
     setBusy(false);
     if (r && typeof r === "object" && "error" in r) return setErr(String(r.error));
     setText("");
     setSure(null);
     done();
+    if (r?.goOn) goOn?.();
   };
   const answers =
     w?.answers ??

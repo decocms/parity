@@ -495,7 +495,9 @@ export function homeState(i: HomeInput): HomeState {
         : "Alguém pausou a execução.",
     );
   else if (run.state === "failed") lines.push("A execução parou com um erro.");
-  else lines.push("A execução espera uma pessoa.");
+  // No question is open (that is the `waiting` kind): what it waits on now is someone to start it again.
+  else
+    lines.push(`Tudo respondido${accounts || budget || run.refusal ? "." : ": ela volta a andar quando alguém tocar em Retomar."}`);
   if (budget) lines.push("As rodadas de correção do orçamento acabaram.");
   if (accounts) lines.push("Falta uma conta conectada para ela seguir.");
   else if (memory)
@@ -523,6 +525,9 @@ export function homeState(i: HomeInput): HomeState {
 
 /** Why the run may not start, in words. The server's reasons are English; the known ones are said here. */
 export function refusalWords(refusal: string): string {
+  // First: its sentence ends "or the plugin keeps conducting it", and read as a plugin session it named none.
+  if (/contract is supervised/.test(refusal))
+    return "O contrato é supervisionado: o hub só conduz uma migração autônoma.";
   if (/plugin/i.test(refusal))
     return "Uma sessão do plugin conduz esta migração: encerre-a antes de começar pelo hub.";
   if (/contract/i.test(refusal)) return "O contrato da migração não está confirmado.";

@@ -14,7 +14,7 @@ import type { HomeState } from "../lib/home.ts";
 import { type HubEvent, type HubOverview, type LibComponent, type MilestonesReport, type PlanOverview, type Question, type UsageSummary, pendingTasks } from "../lib/hub.ts";
 import { libraryRows, measureComponents } from "../lib/progress.ts";
 import { S } from "../lib/strings.ts";
-import { Q, blockAnswer } from "../lib/open-overview.ts";
+import { Q, blockAnswer, homeDot, nothingNeeded } from "../lib/open-overview.ts";
 import { buildVerdict, scoreOf } from "../lib/verdict.ts";
 import { agentName } from "./agent-avatar.tsx";
 import { coverageSegments } from "./hub-coverage.tsx";
@@ -43,7 +43,12 @@ const Line = ({ children }: { children: React.ReactNode }) => <p className="mt-2
  * the step that runs, never the raw phase (the record says "reconcile" while the store is being recorded).
  * "O que me bloqueia?" says "nada" only where `homeState` would: a run that runs with no open question.
  */
-export function ThreeQuestions({ hub, home, questions, ms, onRefresh }: { hub: HubOverview; home: HomeState; questions: Question[]; ms: MilestonesReport | null | undefined; onRefresh: () => void }) {
+/**
+ * `resume`: the run's start, given to whoever may operate: the cell that says "Retomar é com você" then has the
+ * button. Without the admin token typed yet it takes the person to the card, where the token is asked.
+ */
+export type ResumeControl = { go: () => void; busy: boolean };
+export function ThreeQuestions({ hub, home, questions, ms, onRefresh, resume }: { hub: HubOverview; home: HomeState; questions: Question[]; ms: MilestonesReport | null | undefined; onRefresh: () => void; resume?: ResumeControl }) {
   const [dialog, setDialog] = useState(false);
   const open = questions.filter((q) => q.status === "open").length;
   const v = buildVerdict(hub, open, ms);
@@ -53,6 +58,9 @@ export function ThreeQuestions({ hub, home, questions, ms, onRefresh }: { hub: H
   const last = hhmm(hub.runState.lastEventAt);
   const live = home.kind === "working" || home.kind === "setting-up";
   const budgetOut = v.blockers.some((x) => x.kind === "budget");
+  const a = home.action;
+  // The card's own button, here too: the cell names it, and a person reads this cell first.
+  const starts = !!resume && !!a && (a.do === "resume" || a.do === "start") && !("disabled" in a && a.disabled) && !open;
 
   const block = blockAnswer(home, v, open, ((w) => (w && w.code !== "agent" && w.code !== "unknown" ? w.title : undefined))(questions.find((q) => q.status === "open")?.words));
 
@@ -65,7 +73,7 @@ export function ThreeQuestions({ hub, home, questions, ms, onRefresh }: { hub: H
       <Cell title={Q.running}>
         <Head>
           <span className="flex items-center gap-2.5">
-            <StatusDot status={live ? "running" : hub.runState.status} active={hub.agents.length > 0} size="size-3" />
+            <StatusDot status={homeDot(home)} active={live && hub.agents.length > 0} size="size-3" />
             {home.chip.charAt(0).toUpperCase() + home.chip.slice(1)}
           </span>
         </Head>
@@ -83,8 +91,9 @@ export function ThreeQuestions({ hub, home, questions, ms, onRefresh }: { hub: H
       <Cell title={Q.blocks}>
         <Head>{block.head}</Head>
         {block.sub && <Line>{block.sub}</Line>}
-        {(block.answer || (b?.fixRounds && (budgetOut || home.kind === "working"))) && (
+        {(block.answer || starts || (b?.fixRounds && (budgetOut || home.kind === "working"))) && (
           <div className="mt-3 flex flex-wrap gap-2">
+            {starts && a && resume && <Button variant="brand" data-tap data-testid="blocks-action" disabled={resume.busy} onClick={resume.go}>{a.label}</Button>}
             {block.answer && <Button variant="brand" data-tap onClick={() => document.getElementById("waiting-on-you")?.scrollIntoView({ behavior: "smooth", block: "center" })}>{Q.answer}</Button>}
             {/* Reachable while the rounds run, so the owner extends before the budget is spent; loud only once it is. */}
             {b?.fixRounds && (budgetOut || home.kind === "working") ? <Button variant={budgetOut && !block.answer ? "brand" : "outline"} data-tap onClick={() => setDialog(true)}>{Q.raise}</Button> : null}
@@ -107,8 +116,9 @@ export function ThreeQuestions({ hub, home, questions, ms, onRefresh }: { hub: H
 }
 
 /** The numbers a person checks, one tile each. A tile with nothing to count yet (no score, no coverage, no round) is left out. */
-function Tiles({ hub, plan, comps, nQuestions, usage, onComponents, onUsage }: {
+function Tiles({ hub, home, plan, comps, nQuestions, usage, onComponents, onUsage }: {
   hub: HubOverview;
+  home: HomeState;
   plan: PlanOverview | null;
   comps: ReturnType<typeof libraryRows>;
   nQuestions: number;
@@ -164,9 +174,9 @@ function Tiles({ hub, plan, comps, nQuestions, usage, onComponents, onUsage }: {
           <div className="mt-auto"><SplitBar total={p.total} segments={coverageSegments(p).map((x) => ({ ...x, label: "" }))} /></div>
         </Tile>
       )}
-      <Tile label={S.tile.waiting} ring={nQuestions ? "border-warning/50" : undefined}>
+      <Tile label={S.tile.waiting} ring={nQuestions || !nothingNeeded(home) ? "border-warning/50" : undefined}>
         <Big><Num value={nQuestions} /></Big>
-        <Sub>{nQuestions ? S.sub.openQuestions : S.sub.nothingNeedsYou}</Sub>
+        <Sub>{nQuestions ? S.sub.openQuestions : nothingNeeded(home) ? S.sub.nothingNeedsYou : Q.noQuestion(home.action?.do)}</Sub>
       </Tile>
       <Tile label={S.tile.ownerTasks}>
         <Big><Num value={pend} /></Big>
@@ -204,12 +214,13 @@ export interface OpenProps {
   onOpen?: (link: string) => void;
   onComponents?: () => void;
   onUsage?: () => void;
+  resume?: ResumeControl;
 }
 
 /** What `MigrationHome` draws where: `top` above the card, `mid` under it, `end` after "Quanto já foi feito". */
 export function openOverview(o: OpenProps, ms: MilestonesReport | null | undefined) {
   return {
-    top: <ThreeQuestions hub={o.hub} home={o.home} questions={o.questions} ms={ms} onRefresh={o.onRefresh} />,
+    top: <ThreeQuestions hub={o.hub} home={o.home} questions={o.questions} ms={ms} onRefresh={o.onRefresh} resume={o.resume} />,
     mid: <OpenMid {...o} ms={ms} />,
     end: <OpenHistory hub={o.hub} library={o.library} events={o.events} />,
     hint: "contrato, capacidades, rotas, rodadas e atividade",
@@ -224,7 +235,7 @@ function OpenMid(o: OpenProps & { ms: MilestonesReport | null | undefined }) {
     <>
       {/* The loop once the setup is over; during it the card's steps are the answer, and the phases say nothing more. */}
       {o.hub.loop?.setup.done && <WhereSection hub={o.hub} />}
-      <Tiles hub={o.hub} plan={o.plan} comps={comps} nQuestions={nQuestions} usage={o.usage} onComponents={o.onComponents} onUsage={o.onUsage} />
+      <Tiles hub={o.hub} home={o.home} plan={o.plan} comps={comps} nQuestions={nQuestions} usage={o.usage} onComponents={o.onComponents} onUsage={o.onUsage} />
       {o.ms && o.ms.milestones.length > 0 && <MilestonesPanel data={o.ms} />}
       {early ? <EarlyGoLive hub={o.hub} onOpen={o.onOpen} /> : <GoLive hub={o.hub} onOpen={o.onOpen} />}
     </>

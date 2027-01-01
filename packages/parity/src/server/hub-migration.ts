@@ -399,7 +399,11 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
         .map((c) => c.trim())
         .filter((c) => c && !isHubCookie(c));
       req.headers.cookie = kept.length ? kept.join("; ") : undefined;
-      return proxyRequest(req, res, target, { forceMobile, allowHost: allowProxy, proxyBase: scope, assetPrefix, cockpit });
+      // A page opened in a tab ("Ver site", a pane opened apart) says which site it is; a pane inside the side by side
+      // (an iframe, whose title nobody sees) is served as the site serves it.
+      const tab = req.headers["sec-fetch-dest"] === "document";
+      const tabTitle = tab ? (hostOf(target) === hostOf(prodUrl) ? "Site atual · " : "Site novo · ") : undefined;
+      return proxyRequest(req, res, target, { forceMobile, allowHost: allowProxy, proxyBase: scope, assetPrefix, cockpit, tabTitle });
     };
     if (path === "/proxy") {
       const target = url.searchParams.get("url");
