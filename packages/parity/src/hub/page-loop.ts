@@ -310,7 +310,7 @@ export async function runPageLoop(
   };
 
   /** Ask a person to do the step. The answer comes back as the step's outcome. */
-  const handOver = (d: Action, pr: number | undefined, why: string) => {
+  const handOver = (d: Action, pr: number | undefined, why: string, sha?: string) => {
     const step = stepOf(d);
     const what = `${step}${pr ? ` of PR ${pr}` : ""}${d.cards.length ? ` (${d.cards.join(", ")})` : ""}`;
     ask({
@@ -321,7 +321,7 @@ export async function runPageLoop(
       options: ["done", "failed"],
       applied: "blocked",
       blocks: `page ${d.page}: ${what}`,
-      ...{ step, cards: d.cards, page: d.page, round: d.round },
+      ...{ step, cards: d.cards, page: d.page, round: d.round, sha },
     });
   };
   const ask = (q: ParkInput) => {
@@ -504,7 +504,7 @@ export async function runPageLoop(
       return stopStep(dir, { ...step, outcome: "ok" });
     }
     const plan = planStep(d, x);
-    if ("person" in plan) return handOver(d, x.pr, plan.person);
+    if ("person" in plan) return handOver(d, x.pr, plan.person, x.sha);
     // The real clock, as in the report it is compared with.
     const since = Date.now();
     const ran = "parity" in plan ? "parity" : "argv" in plan ? "target" : undefined;
@@ -589,10 +589,12 @@ export async function runPageLoop(
   ): Promise<void> {
     const pr = x.pr as number;
     const events = readEvents(dir);
+    // A step a person did by hand has no events: its question names the commit they were asked about.
+    const asked = readQuestions(dir);
     const shaOf = (run: string) =>
-      events.find(
+      (events.find(
         (e) => (e.type === "step-start" || e.type === "judge-head") && e.id === run && e.sha,
-      )?.sha as string | undefined;
+      )?.sha as string | undefined) ?? asked.find((q) => q.id === run)?.sha;
     const verdicts: Verdict[] = state.runs
       .filter((r) => r.outcome !== undefined && r.cards.some((c) => d.cards.includes(c)))
       .sort((a, b) => a.startMs - b.startMs)
@@ -788,6 +790,7 @@ export async function runPageLoop(
           (pr
             ? `no deploy of the current head of PR ${pr} is known`
             : "no address of the candidate is known"),
+        head?.sha,
       );
     if (step === "cms-writer" && !raw.cms?.branchId)
       return handOver(

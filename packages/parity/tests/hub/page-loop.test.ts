@@ -1318,6 +1318,23 @@ describe("the hub's own merge (#1078)", () => {
     expect(stop).toMatchObject({ outcome: "changes", reason: expect.stringMatching(/conflicts with trunk.*Merge origin\//) });
   });
 
+  it("merges after a step a person did by hand: their question names the commit they judged", async () => {
+    const c = card("C-1");
+    const route = [...c.route, { step: "checkout-test", agent: "person" }];
+    s = site({ ...hubMerges, queue: [{ ...c, route }] });
+    s.scores.splice(0, 1, 100);
+    const { m, merged } = merger();
+    expect(await loop({ merger: m })).toMatchObject({ end: "waiting", why: "answer" });
+    const q = readQuestions(s.dir).filter((x) => x.step === "checkout-test");
+    expect(q).toHaveLength(1);
+    expect(q[0]?.sha).toBe(SHA);
+    expect(merged).toEqual([]);
+    answerQuestion(s.dir, q[0]?.id as string, "done", { by: "user" });
+    expect(await loop({ merger: m })).toMatchObject({ end: "stop", why: "target" });
+    expect(merged).toEqual([["acme/store", 7, SHA]]);
+    expect(readQuestions(s.dir).filter((x) => x.step === "merge")).toEqual([]);
+  });
+
   it("asks a person, with the reason, when the head moved after the review", async () => {
     s = site({ ...hubMerges, queue: [card("C-1")] });
     const { m, merged } = merger("b".repeat(40));
