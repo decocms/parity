@@ -6,6 +6,7 @@ import { loadPlan } from "../migrate/plan.ts";
 import { scoreOfRecord } from "../migrate/score.ts";
 import { measureComponents, planRows } from "../migrate/progress.ts";
 import { siteIndexSummary } from "../migrate/site-index.ts";
+import { eventWindow } from "./event-window.ts";
 import { foldLoop } from "./loop.ts";
 import { deriveLane, parseQueue, prNumbers } from "./queue.ts";
 import { queueOf } from "./queue-overlay.ts";
@@ -269,7 +270,7 @@ export function newSince(dir: string, opts: { since?: number; mark?: string; lim
     n > 0 ? createHash("sha256").update(lines[n - 1] as string).digest("hex").slice(0, 16) : null;
   if (opts.since === undefined) {
     const { events, skipped } = parseEvents(lines.join("\n"));
-    return { items: events.slice(-BACKFILL), next: lines.length, mark: markOf(lines.length), reset: false, more: false, skipped };
+    return { items: eventWindow(events, BACKFILL), next: lines.length, mark: markOf(lines.length), reset: false, more: false, skipped };
   }
   const reset = opts.since > lines.length || (opts.since > 0 && opts.mark !== undefined && opts.mark !== markOf(opts.since));
   const from = reset ? 0 : opts.since;

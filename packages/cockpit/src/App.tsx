@@ -1,3 +1,4 @@
+import { eventWindow } from "../../parity/src/hub/event-window.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, BarChart01, CheckCircle, ClockRewind, Columns03, Grid01, MessageChatCircle, Moon01, RefreshCcw01, Settings01, Signal01, SwitchHorizontal01, Sun, Users01, Zap } from "@untitledui/icons";
 import { AuthGate } from "./components/auth-gate.tsx";
@@ -217,7 +218,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
           if (e.seq <= seen.current) return;
           seen.current = e.seq;
         }
-        setEvents((prev) => [...prev.slice(-3999), e]);
+        setEvents((prev) => [...eventWindow(prev, 3999), e]);
         window.clearTimeout(debounce.current);
         debounce.current = window.setTimeout(refresh, 1500);
       }, seen.current, setStream);

@@ -3,7 +3,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { bridgeSource, httpSource, useSource } from "../../../cockpit/src/lib/api.ts";
 import { loadNewEvents } from "../../../cockpit/src/lib/hub.ts";
+import { SETUP_STEPS, setupSteps } from "../../../cockpit/src/lib/home.ts";
 import { type NewSince, newSince } from "../../src/hub/data.ts";
+import { eventWindow } from "../../src/hub/event-window.ts";
+import { STEP_ENDS } from "../../src/hub/run-router.ts";
 import { hubTools } from "../../src/hub/tools.ts";
 import { eventTail } from "../../src/server/event-stream.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -87,6 +90,25 @@ describe("newSince", () => {
       more: false,
       reset: false,
     });
+  });
+
+  it("a step that ended before the window is still a step that ended", () => {
+    const at = (i: number, type: string, more = {}) => JSON.stringify({ ts: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(), type, ...more });
+    const steps = SETUP_STEPS.map((s, i) => at(i, s.end, { status: s.done[0] }));
+    const work = Array.from({ length: 3200 }, (_, i) => at(100 + i, i % 2 ? "port-end" : "span-start"));
+    writeFileSync(file, `${[...steps, ...work].join("\n")}\n`);
+    const { items, next } = newSince(tmp.path);
+    expect(next).toBe(steps.length + 3200);
+    // The step records, and of the work only the newest 3000.
+    expect(items).toHaveLength(steps.length + 3000);
+    const shown = setupSteps(items as never, true, "porting").filter((s) => s.id !== "build");
+    expect(shown.length).toBeGreaterThan(5);
+    expect(shown.map((s) => s.state)).toEqual(shown.map(() => "done"));
+    // Every step's end is a record the window keeps, whatever step is added later.
+    const ends = Object.values(STEP_ENDS).map((s) => ({ type: s.event }));
+    expect(ends.length).toBeGreaterThan(8);
+    expect(eventWindow(ends, 0)).toEqual(ends);
+    expect(eventWindow([{ type: "port-end" }, { type: "agent-start" }], 0)).toEqual([]);
   });
 
   it("a page of corrupt lines is empty, says so, and moves on", () => {
