@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The header's machine says free or used, and of how much.** "RAM 7.7 GB livres", "CPU 40% de 12 núcleos",
+  "disco 49 GB livres"; swap, when it alerts, "7.5 GB de 8.0 GB em uso". "RAM 2.3 GB" did not say which. At
+  1280 px the three fit beside the menu; the route text gives way before the store's name.
 * **The overview answers first, and no longer hides what a person uses.** Three questions on top ("Está rodando?",
   "O que me bloqueia?", "Quando termina?"), then the card with the setup steps (or the rounds' bar once they run),
   the numbers as tiles, the milestones and "Pronto para ir ao ar?", then "Quanto já foi feito" and the score and
