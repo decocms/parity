@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The hub runs the review its own merge asks for.** A content card's route has none, so the merge was refused ("there is no
+  review verdict") and a person was asked to do it. What the merge requires is now part of every route it will merge.
 * **The fix rounds are each page's.** The number was compared with the run's round, which grows with every page: on a
   site of 42 pages and 10 rounds, the first pages spent it and the others stopped with defects found and nobody to fix them.
 * **A page that waits for an older question no longer asks a second one.** Run again for another page's answer, it ended on

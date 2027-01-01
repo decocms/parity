@@ -136,6 +136,8 @@ export interface RouterState {
   /** `autonomy.decisions: "delegated"`. */
   delegated: boolean;
   stackPrs: boolean;
+  /** What the hub's own merge requires of every PR, whatever its route (`auto-merge.ts`); absent or empty = a person merges. */
+  mergeFloor?: string[][];
   fixMode: string;
   optimizeRound: number | null;
   plan: MigrationPlan;
@@ -688,7 +690,13 @@ export function route(state: RouterState, results: RouterResults): Decision {
     const claim = claimOf(lead);
     // With no diff there is nothing to build, review or measure: only whether the defect is there.
     const steps = claim ? ["qa"] : routeOf(carried).filter((s) => !WRITERS.has(s) && s !== "merge");
-    const added = after.flatMap((r) => (r.step === "route-check" ? (r.missing ?? []) : []));
+    // A light route (a content card's) has no review, and the hub merges nothing without one: what its merge will
+    // ask for is run here, or the run would stop to ask a person for a step an agent does.
+    const owed = claim || pr === undefined ? [] : (state.mergeFloor ?? []);
+    const added = [
+      ...after.flatMap((r) => (r.step === "route-check" ? (r.missing ?? []) : [])),
+      ...owed.flatMap((any) => (any.some((s) => steps.includes(s)) ? [] : any.slice(0, 1))),
+    ];
     for (const s of sorted(
       [...new Set(added)],
       (x) => (ADDED_ORDER.indexOf(x) + ADDED_ORDER.length + 1) % (ADDED_ORDER.length + 1),
