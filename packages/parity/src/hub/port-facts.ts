@@ -18,7 +18,7 @@
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import * as cheerio from "cheerio";
 import { goldenPage } from "../engine/golden-read.ts";
 import { loadGolden } from "../engine/golden.ts";
@@ -1016,6 +1016,8 @@ async function codeFacts(
   cache: SheetCache,
   deadline: number,
 ): Promise<{ text?: string; summary?: string; why?: string }> {
+  // Relative to this file: a container that is handed `.parity/` puts it somewhere else.
+  const cached = (u: string) => `../cache/${basename(cache.fileOf(u) ?? "")}`;
   const needles = new Set<string>();
   const apps = new Set<string>();
   for (const h of Object.values(component)) {
@@ -1051,7 +1053,7 @@ async function codeFacts(
     const re = new RegExp(`[./]${escapeRe(name as string).replace(/-/, "[.-]")}@${major}\\.`);
     for (const u of srcs)
       if (re.test(u) && cache.fileOf(u))
-        lines.push(`# the app's bundle (${app}): ${u}\n#   cached at ${cache.fileOf(u)}`);
+        lines.push(`# the app's bundle (${app}): ${u}\n#   cached at ${cached(u)}`);
   }
   let hits = 0;
   for (const needle of needles)
@@ -1061,7 +1063,7 @@ async function codeFacts(
       for (let k = 0; at >= 0 && k < 2; k++, at = r.text.indexOf(needle, at + needle.length)) {
         hits++;
         lines.push(
-          `# ${JSON.stringify(needle)} in ${u} at ${at} (cached at ${cache.fileOf(u)})`,
+          `# ${JSON.stringify(needle)} in ${u} at ${at} (cached at ${cached(u)})`,
           r.text.slice(Math.max(0, at - 300), at + 300).replace(/\s+/g, " "),
           "",
         );

@@ -152,6 +152,9 @@ describe("portFacts", () => {
     );
     const code = readFileSync(f.files[5]?.path as string, "utf8");
     expect(code).toContain('"newsletterEmail" in https://acme.example.com/app.js');
+    // Named relative to itself, never by the hub's own path: a container gets `.parity/` elsewhere.
+    expect(code).toMatch(/cached at \.\.\/cache\/[0-9a-f]{16}\.txt/);
+    expect(code).not.toContain(tmp.path);
 
     const lines = factsLines(f);
     expect(lines[1]).toMatch(/^Read these first/);
