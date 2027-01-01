@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **"Ver e testar": a finished component alive on the new site.** On Componentes and the board's card, a component
+  with something built opens a full-screen view of the new site running at its commit (its own port branch before it
+  lands, the batch's, then the migration's), interactive, beside the current store's through the hub's proxy or its
+  recorded picture, at 390, 768, 1440 or any width, alone, side by side or overlaid. It is mounted by the target's
+  bench route when it answers, fed the CMS block the port wrote, else shown on its page, walked to and outlined, and
+  said so. One preview per migration: the build's step and time are shown, two people on one commit share it, it stops
+  five minutes after the last look, asks `parity capacity`, waits for room when asked, and an agent that needs the room
+  takes it back, said on screen. "Tem um problema" becomes the card's comment in the inbox with width and commit;
+  "Está certo" approves nothing. Framed sandboxed on the panes' own origin only; its doors are admin-only.
 * **The picture of each agent task's component, on its card.** When a porter or a fixer ends with a commit, the hub
   photographs the component on the new site at that commit (mobile and desktop) beside production's from the
   recording, keeps every attempt under `.parity/hub-shots/` with a `component-shot` event, and says why when there is
