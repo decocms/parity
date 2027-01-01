@@ -12,6 +12,7 @@ import {
   roundsList,
   runState,
 } from "../../src/hub/data.ts";
+import { pageScoresOfRecord } from "../../src/migrate/page-score.ts";
 import { overviewWithWhere } from "../../src/hub/where.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
@@ -156,6 +157,29 @@ describe("hub data", () => {
       { name: "Página inicial", path: "/", facts: "ainda sem nota, meta 95 · 1 de 2 problemas resolvidos", doing: "testando a correção" },
     ]);
     expect(where?.groups.map((g) => g.name)).toEqual(["Página inicial", "Produto"]);
+  });
+
+  it("the score of a page in hand is the page's own, never the run's, and no number when it was not measured", () => {
+    const claim = { token: "t", by: "elsewhere/loop-1", heartbeatAt: new Date(NOW).toISOString() };
+    const pages = ["/", "/b"].map((path) => ({ path, kind: "home", components: [], claim }));
+    writeFileSync(join(dir, "migration-plan.json"), JSON.stringify({ url: "https://example.com", pages, components: [] }));
+    writeFileSync(join(dir, "migration.json"), JSON.stringify({ phase: "fix" }));
+    mkdirSync(join(dir, "runs", "r1"), { recursive: true });
+    const report = {
+      ...{ runId: "r1", timestamp: new Date(NOW).toISOString(), prodUrl: "https://example.com", candUrl: "https://cand.example.com" },
+      ...{ verdict: { status: "fail", score: 77 }, viewports: ["mobile"], checks: [] },
+      issues: [{ id: "i1", page: "/", severity: "high", category: "visual", check: "visual", summary: "x" }],
+      pagePairs: [{ viewport: "mobile", requested: { prod: "https://example.com/" }, measured: { prod: true, cand: true } }],
+    };
+    writeFileSync(join(dir, "runs", "r1", "report.json"), JSON.stringify(report));
+    const own = pageScoresOfRecord(dir, join(dir, "parity-output"), ["/"]).get("/")?.score;
+    expect(own).toEqual(expect.any(Number));
+    expect(own).not.toBe(77);
+    const o = overviewWithWhere(dir, join(dir, "parity-output"), NOW);
+    const facts = ("where" in o ? (o.where?.now ?? []) : []).map((p) => p.facts);
+    expect(facts).toHaveLength(2);
+    expect(facts[0]).toContain(`nota ${own}, meta 95`);
+    expect(facts[1]).toContain("ainda sem nota");
   });
 
   describe("agents running (the Stop hook's rule: this session, younger than 3h)", () => {
