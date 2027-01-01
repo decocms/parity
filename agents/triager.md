@@ -464,7 +464,7 @@ Name the file you based it on.
 | `security-test` | none | the touched surface survives the sweep's break-it probes | minutes | `runner`: `parity sweep --url <preview> --flows login,account-area,adversarial --max-pages 1 --viewports desktop` (see the gap below) |
 | `benchmark` | none | the metric the card named did not regress | minutes | `runner`: `parity bench` / vitals against prod |
 | `login-test` | none | a real login with the test account works, the session survives a reload, the account area opens | minutes | `runner`: `parity e2e --url <preview> --flows=login` (or sweep's `login,account-area`) with `PARITY_LOGIN_EMAIL/PASSWORD` |
-| `checkout-test` | none | the purchase reaches checkout and selects Pix, **never pays** | minutes | `runner`: `parity sweep --url <preview> --flows checkout --max-pages 1` (needs `checkout.enabled`; never `--allow-order`) |
+| `checkout-test` | none | the purchase reaches checkout and selects Pix, **never pays**; where the hub runs the route, the buy button adds to the cart as on the base, and the checkout is not walked | minutes | `runner`: `parity sweep --url <preview> --flows checkout --max-pages 1` (needs `checkout.enabled`; never `--allow-order`). The hub: `parity buy` on the PR's preview and the base candidate; what it cannot judge, a person does |
 | `merge` | none | the PR lands | seconds | the orchestrator, last step, only with the route's evidence |
 
 **Gap, said out loud:** `security-test` cannot be scoped to the touched surface. `parity sweep`

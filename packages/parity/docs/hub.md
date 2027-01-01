@@ -566,7 +566,7 @@ loop does not:
 | --- | --- |
 | merges an approved PR itself (behind its merge guard) | merges only where the contract says (`autonomy.merge: hub`, see "Who merges"); otherwise it parks a question, and a person merges |
 | lands a PR stack (`stack-review`) | by hand: it parks what a person does and where the run goes next. The `catalog` phase is a step of the run |
-| signs in, checks out and runs the break-it probes with an agent | walks the login and checkout flows in the round's closing `parity run`; asks a person for the probes, and for a card's own login or checkout test. The benchmark is a step of the go-live |
+| signs in, checks out and runs the break-it probes with an agent | walks the login and checkout flows in the round's closing `parity run`; walks a card's `checkout-test` up to the cart itself (below); asks a person for the probes, and for a card's own login test. The benchmark is a step of the go-live |
 | keeps running when the hub restarts (tmux holds it) | is paused by a restart, and goes on from its record when someone presses Continue |
 | is a terminal a person can type into mid-run | is steered through the parked questions, the contract and the board |
 
@@ -1241,7 +1241,7 @@ A target whose host deploys each push keeps using that deploy, read from GitHub 
   `parity.preview` with `parity.previewSha` and `previewBy: "hub"` (a URL a person recorded is kept), served
   instead of asking `run: candidate` (and before it, by the nav-strategy step, whose cards name it), and rebuilt when the branch's head moves (after a merge). A task's preview
   (`task:<branch>`) is reserved for a porter or fixer as `cand_url`, served by its own `parity preview up` after each
-  commit, and reused by the gate, the deterministic step and QA of the same commit; a later head rebuilds it on
+  commit, and reused by the gate, the deterministic step, `checkout-test` and QA of the same commit; a later head rebuilds it on
   the same URL, never a second server. It is stopped when the task ends or parks.
 - **Untrusted code.** Install, build and server run with the command environment of the target's own build step
   (an empty `HOME`, none of the hub's tokens), the server in its own process group. A server is stopped only when
@@ -1250,12 +1250,26 @@ A target whose host deploys each push keeps using that deploy, read from GitHub 
   and before it lets the lease go.
 - **Bounded.** At most `budget.maxPreviews` (default 4) at once, and beside another task's only when `parity capacity` admits one more;
   readiness has a 120 s deadline. A refused start says why where the preview was needed.
-- **A failed build or start** is the author's finding: the gate, deterministic or QA step of that commit ends
+- **A failed build or start** is the author's finding: the gate, deterministic, `checkout-test` or QA step of that commit ends
   `changes` with the log's end, as a failed deploy does.
 
 Not covered yet: on a container worker the agent runs where the hub's registry and clone are not, so its
 `parity preview up` finds no reserved key and its self check reports "not measured"; the gate, deterministic and QA
 steps still get the hub's preview of the pushed head. macOS's `lsof` path is written, not exercised by the tests.
+
+### The `checkout-test` step
+
+The hub runs `parity buy` (`docs/cli.md`) on the PR's preview and on the migration's candidate, never on production.
+A card of a product page walks that page; any other card walks its page's shelf, and the plan's first product page
+when the page has no shelf.
+
+- **ok**: the PR adds the SKU to the cart as the base does, on both viewports. The step's reason says that the
+  checkout itself was not walked: a preview does not serve one.
+- **changes**: the base adds to the cart and the PR, tried twice, does not. The fixer gets the viewport, the step
+  and the element.
+- **Anything else asks a person, once per commit**, with what was seen in the question: no buy button, out of
+  stock, the base fails as well, a page that did not load, the two sides add in different ways or different SKUs, an
+  error only the PR throws, no preview, no candidate. Their answer is the step's verdict, as before.
 
 ### The author's self check (#1078 gap 6)
 
