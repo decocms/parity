@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { loadCoverage } from "../migrate/coverage.ts";
-import { loadPlan } from "../migrate/plan.ts";
+import { isExpired, loadPlan } from "../migrate/plan.ts";
 import { scoreOfRecord } from "../migrate/score.ts";
 import { measureComponents, planRows } from "../migrate/progress.ts";
 import { siteIndexSummary } from "../migrate/site-index.ts";
@@ -918,6 +918,8 @@ export function overview(dir: string, output = defaultOutput(dir), now = Date.no
       budget: state.budget,
       currentPage:
         typeof state.currentPage === "string" ? state.currentPage.slice(0, 200) : state.currentPage,
+      // Every page a loop holds now, by its lease: `currentPage` is one path, and pages are worked side by side.
+      currentPages: (loadPlan(dir)?.pages ?? []).flatMap((p) => (p.claim && !isExpired(p.claim, now) ? [p.path] : [])),
       target: state.target?.name,
       // What the first screen names the migration by ("VTEX IO → FastStore v4"): the record's, else the form's,
       // read before discovery wrote anything. Ids, never words: the cockpit owns the words.

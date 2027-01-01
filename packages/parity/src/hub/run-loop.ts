@@ -5,8 +5,8 @@
  * happened, and asks again. Everything the next answer depends on is on disk (the state, the plan, the
  * questions, each page loop's start and end), so a loop that was killed goes on where its record stops.
  *
- * A page is closed by the page loop, called in this process and awaited: one page at a time, as
- * `phases/pages.md` says. Merging stays with a person, as it does in the page loop.
+ * A page is closed by the page loop, called in this process. Several go side by side while the run has agents free
+ * (`MAX_PAGES`, `run-router.ts`); every other decision but a page's close waits until none does.
  *
  * Nothing starts this on its own: `parity loop run --run` does.
  */
@@ -134,9 +134,16 @@ export async function runRunLoop(
   let recorded = 0;
   /** Background steps in flight; each promise settles (never rejects) once its step ended. */
   const running = new Map<RunStep, Promise<void>>();
-  // A background step that ends is news for the router: the nap ends with it.
+  /** The pages whose loop runs now, as the background steps. */
+  const inHand = new Map<string, Promise<void>>();
+  const halt = new AbortController();
+  // A background step or a page that ends is news for the router: the nap ends with it.
   const nap = (ms: number) =>
-    Promise.race([delay(ms, undefined, { signal }).catch(() => {}), ...running.values()]);
+    Promise.race([
+      delay(ms, undefined, { signal }).catch(() => {}),
+      ...running.values(),
+      ...inHand.values(),
+    ]);
   const openIds = () =>
     readQuestions(dir)
       .filter((q) => q.status === "open")
@@ -357,6 +364,8 @@ export async function runRunLoop(
     while (!ending && !signal.aborted) {
       if (!holds()) {
         finish({ end: "paused", reason: "the run's lease was taken or removed" });
+        // Whoever has the lease now works the pages: two loops on one would undo each other.
+        halt.abort(new Error("the run's lease was taken or removed"));
         break;
       }
       const d = runRoute(
@@ -364,6 +373,7 @@ export async function runRunLoop(
           now: now(),
           self: rec.token,
           running: [...running.keys()],
+          inHand: [...inHand.keys()],
         }),
       );
       const line = JSON.stringify([runNameOf(d), d.reason]);
@@ -517,16 +527,27 @@ export async function runRunLoop(
             "run-loop",
           );
           // Its own start and end are its record: the router reads them, whatever it returns here.
-          recorded += (await deps.page(d.page, signal)).feedback ?? 0;
+          const { page } = d;
+          const work = async () => {
+            try {
+              const out = await deps.page(page, AbortSignal.any([signal, halt.signal]));
+              recorded += out.feedback ?? 0;
+            } catch (e) {
+              finish({ end: "failed", reason: (e as Error).message });
+            } finally {
+              inHand.delete(page);
+            }
+          };
+          inHand.set(page, work());
         }
       }
     }
   } catch (e) {
     finish({ end: "failed", reason: (e as Error).message });
   }
-  // A background step still running ends before the loop does: its end is the record the next loop reads, and the
-  // lease it runs under is this loop's.
-  await Promise.allSettled([...running.values()]);
+  // A background step or a page still running ends before the loop does: its end is the record the next loop reads,
+  // and the lease it runs under is this loop's. A pause ends the pages by the signal; any other end lets them finish.
+  await Promise.allSettled([...running.values(), ...inHand.values()]);
   const end: End = ending ?? {
     end: "paused",
     why: "stopped",

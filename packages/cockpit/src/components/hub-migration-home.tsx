@@ -551,17 +551,19 @@ function Progress({
 
 function Now({ hub, events }: { hub: HubOverview; events: HubEvent[] | null }) {
   const workers = runningWorkers(events);
-  const page = hub.state?.currentPage;
+  const pages = hub.state?.currentPages?.length
+    ? hub.state.currentPages
+    : [hub.state?.currentPage].filter((p) => !!p);
   const card = hub.agents.find((a) => a.component)?.component;
   if (!hub.agents.length && !workers.length) return null;
   return (
     <Section title={M.now}>
-      {(page || card) && (
+      {(pages.length > 0 || card) && (
         <dl className="mb-3 flex flex-wrap gap-x-6 gap-y-1 text-sm">
-          {page && (
+          {pages.length > 0 && (
             <div>
-              <dt className="inline text-muted-foreground">{M.page}: </dt>
-              <dd className="inline font-medium">{page}</dd>
+              <dt className="inline text-muted-foreground">{pages.length > 1 ? M.pagesNow : M.page}: </dt>
+              <dd className="inline font-medium">{pages.join(", ")}</dd>
             </div>
           )}
           {card && (
