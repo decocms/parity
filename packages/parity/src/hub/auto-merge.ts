@@ -86,7 +86,7 @@ export type MergeResult =
   | { status: "merged"; repo: string; base: string; sha: string };
 
 /** Each entry is a step and what may stand for it. Always required, whoever calls: a caller can only add. */
-const FLOOR: string[][] = [["reviewer"], ["qa", "deterministic"], ["build"]];
+export const FLOOR: string[][] = [["reviewer"], ["qa", "deterministic"], ["build"]];
 const NAME: Record<string, string> = { reviewer: "review", qa: "QA", deterministic: "QA" };
 const said = (step: string) => NAME[step] ?? step;
 

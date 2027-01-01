@@ -21,6 +21,7 @@ import { resolveCapabilities } from "../scope/capabilities.ts";
 import { resolveRoutesScope } from "../scope/routes.ts";
 import { discoverRuns } from "../storage/fs.ts";
 import { pairRuns } from "../timeline/compute.ts";
+import { FLOOR, mergeScope } from "./auto-merge.ts";
 import { defaultOutput, liveRule, readEvents, readJson } from "./data.ts";
 import { hubLimits } from "./machines.ts";
 import { machineCapacity } from "./milestones.ts";
@@ -344,6 +345,7 @@ export function loadRouterInput(
       confirmed: state.autonomy?.mode === "autonomous" && !!state.autonomy.confirmedAt,
       delegated: state.autonomy?.decisions === "delegated",
       stackPrs: state.budget?.stackPrs === true,
+      mergeFloor: "repo" in mergeScope(state, events) ? FLOOR : [],
       fixMode: state.qa?.fixMode ?? "plugin",
       optimizeRound: num(state.perf?.optimizeRound),
       plan,

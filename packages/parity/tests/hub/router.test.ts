@@ -943,6 +943,19 @@ describe("what must hold", () => {
     expect(line(go({ cards, runs }))).toBe("dispatch qa [A] r0 #1");
   });
 
+  it("runs what the hub's merge will ask for and a light route leaves out", () => {
+    const cards = [card("A", { route: LIGHT, pr: "9" })];
+    const did = (step: string, at: number) => run(step, step, at, "ok", { cards: ["A"] });
+    const runs = [did("fixer", 1), did("gate", 3), did("deterministic", 5)];
+    expect(line(go({ cards, runs }))).toBe("run route-check [A] #1");
+    const mergeFloor = [["reviewer"], ["qa", "deterministic"], ["build"]];
+    expect(line(go({ cards, runs, mergeFloor }))).toBe("run build [A] #1");
+    runs.push(did("build", 7));
+    expect(line(go({ cards, runs, mergeFloor }))).toBe("dispatch reviewer [A] r0 #1");
+    runs.push(did("reviewer", 9));
+    expect(line(go({ cards, runs, mergeFloor }))).toBe("run route-check [A] #1");
+  });
+
   it("trusts state.gates for one change, and not after a rework", () => {
     const cards = [card("C", { pr: "9", recorded: ["build", "reviewer", "qa"] })];
     const f1 = run("f1", "fixer", 1, "ok", { cards: ["C"] });
