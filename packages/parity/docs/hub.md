@@ -2333,7 +2333,8 @@ An agent with a shell or a Playwright tool needs a browser (it can run `parity`)
 browser or parity. Otherwise, or when no worker is joined, or when the task cannot be handed over (no API key, a brief
 that names files a container would not get), it runs on the hub's own worker, and `worker-kept-here` says why for the
 last case. A task waiting for a busy worker goes to the hub's own when the last worker that could take it leaves, or
-when the hub's machine has room before any of them does.
+when the hub's machine has room before any of them does. The checks of a ported component wait for no
+computer: with every joined one busy they run on the hub's own.
 
 | | Joined computer | Hub |
 | --- | --- | --- |
