@@ -257,7 +257,14 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
     Atividade (below): plain words, the state writes left out.
   - **Inside an MCP host** the conversation is not available, because there is no tool behind the
     route.
-- **Uso de LLM** (`GET /api/usage`, `LLM_USAGE`, `summarizeUsage` in `src/llm/usage.ts`): the CLI's
+- **Uso de LLM** leads, in the browser hub, with what a person on a Claude subscription asks
+  (`cockpit/src/lib/usage-words.ts`, from `GET /api/cost?by=role`, the report "Custo e tempo" reads, so the two
+  totals are the same number): the total, a floor when something has no price; what was paid apart, by key (the
+  provider reported its cost); what is list price, for agents on a Claude account, said not to be a bill on a
+  subscription; machine time, or that it is unknown; who used the most; and each Claude account of the hub,
+  Anthropic's own reading with its age when the hub has one, else the hub's estimate, said to be one, and always as
+  the whole account's use, not this migration's share. Everything below sits under a closed "Detalhes técnicos".
+- **Uso de LLM, technical** (`GET /api/usage`, `LLM_USAGE`, `summarizeUsage` in `src/llm/usage.ts`): the CLI's
   `llm-usage.jsonl` totals (tokens, cost, calls, errors, calls that reported no tokens), a bar per
   UTC day (last 30) and a per-feature table, plus a per-round table of the agent dispatches and an *Agentes* table (`GET /api/agents`, `parity agents`: runs, minutes
   and tokens per run, cost, models, first-attempt approval, rework; a dash is "not measured / not judged", never 0% or 100%). Dispatches are priced from the default table in `src/llm/prices.ts`, or `PARITY_PRICES`; models without a price are listed, partly priced runs show a floor. The top tiles are the CLI's own calls only; `/api/usage` also collects new dispatches (throttled per migration directory) and reports `uncollected`. A feature whose newest calls (3 or more) were all empty or failed gets a red banner, and

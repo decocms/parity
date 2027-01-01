@@ -17,7 +17,7 @@ import { BoardScreen } from "./components/hub-board.tsx";
 import { HomeScreen } from "./components/hub-home.tsx";
 import { Wizard } from "./components/hub-wizard.tsx";
 import { GeneralChat } from "./components/hub-general-chat.tsx";
-import { UsageScreen } from "./components/hub-dashboard.tsx";
+import { UsageHome } from "./components/hub-usage.tsx";
 import { SessionKit, SessionsScreen } from "./components/hub-sessions.tsx";
 import { askKit } from "./components/hub-session-ask.tsx";
 import { eventLabel, eventWords } from "./lib/event-words.ts";
@@ -401,7 +401,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
           {screen === "sessions" && <SessionsScreen data={sessions} failed={sessionsFailed} stream={stream} runStatus={st ?? "no-events"} />}
           {/* `refresh` makes a new list each time: that is this screen's beat. */}
           {screen === "approvals" && <ApprovalsScreen beat={questions} onAnswered={() => void refresh()} onStep={(step) => setScreen("sessions", step)} />}
-          {screen === "usage" && <UsageScreen usage={usage} agents={agents} />}
+          {screen === "usage" && <UsageHome usage={usage} agents={agents} />}
         </main>
         </div>
 
