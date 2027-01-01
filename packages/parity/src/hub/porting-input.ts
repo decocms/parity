@@ -34,6 +34,7 @@ import type {
 } from "./porting-router.ts";
 import { folded } from "./section-keys.ts";
 import { slicesOf, toPort } from "./slices.ts";
+import { slugOf } from "./worker.ts";
 
 /**
  * PROVISIONAL, like `AGENT_LIMITS`: a guess for a home and a product page (about 20 components), not a
@@ -215,6 +216,10 @@ export function runsOf(events: MigrationEvent[]): PortRun[] {
 }
 
 /** `sha`: where its branch was after the last landing or fix. The last batch, while its work is not in the target. */
+/** A component's own port branch, off its batch's: where its code is before it lands. */
+export const componentBranch = (b: { branch: string }, name: string) =>
+  `${b.branch}-${slugOf(name)}`;
+
 export function batchOf(
   events: MigrationEvent[],
 ): (PortBatch & { sha?: string; files: string[] }) | null {

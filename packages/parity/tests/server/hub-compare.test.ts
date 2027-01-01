@@ -278,6 +278,49 @@ describe("hub: the compared sites on an origin of their own", () => {
     ]);
   });
 
+  it("a live preview the hub runs opens on the panes' origin only, walked to its component and outlined", async () => {
+    const alpha = await migration("alpha", A.id);
+    const live = await site("live-preview");
+    await start({ migrations: [alpha] });
+    await c.signIn();
+    const pane = (q: string) => c.open("alpha", `${live}${q}`);
+    // Not on record: the proxy does not know it, whoever asks.
+    const unknown = await c.ask(await pane(""));
+    expect([unknown.status, unknown.body]).toEqual([403, "host not allowed"]);
+    writeFileSync(
+      join(alpha.dir, "previews.json"),
+      JSON.stringify({
+        previews: [
+          {
+            key: "live",
+            kind: "live",
+            url: live.slice(0, -1),
+            port: 1,
+            pid: process.pid,
+            cwd: process.cwd(),
+            log: "",
+            at: "",
+          },
+        ],
+      }),
+    );
+    const at = await c.ask(
+      `/m/alpha/api/pane?url=${encodeURIComponent(live)}&scrollTo=${encodeURIComponent("#newsletter")}`,
+      { "sec-fetch-site": "same-origin" },
+    );
+    const entered = await c.ask(at.headers.location as string);
+    const open = new URL(entered.headers.location as string, at.headers.location as string).href;
+    expect(new URL(open).hostname).toMatch(/^[0-9a-f]{32}\.localhost$/);
+    const proxied = await c.ask(open);
+    expect(proxied.status).toBe(200);
+    expect(proxied.body).toContain("<title>live-preview</title>");
+    // Walked down to it (it may be lazy) and outlined for as long as the page is open.
+    expect(proxied.body).toContain('var S="#newsletter"');
+    // Never on the hub's own origin, where the session is.
+    const refused = await c.ask(`/m/alpha/proxy?url=${encodeURIComponent(live)}`);
+    expect(refused.status).toBe(403);
+  });
+
   it("a used, expired, forged or moved grant opens nothing, and none works on the hub", async () => {
     const [alpha, beta] = [await migration("alpha", A.id), await migration("beta", A.id)];
     await start({ migrations: [alpha, beta] });

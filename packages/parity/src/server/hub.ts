@@ -62,6 +62,7 @@ import { type Given, SETTING_KEYS, type SettingKey, createSettings } from "./hub
 import { readQuestions } from "../questions.ts";
 import { intakeApi } from "./intake-routes.ts";
 import { DENIED_TEXT, type Person, type SignInOptions, createSignIn, secureOrigin } from "./hub-sign-in.ts";
+import { liveStopAll } from "../hub/component-live.ts";
 import { compareAddress, createCompare } from "./hub-compare.ts";
 import { LOCAL_ADMIN_PATH, canSignInLocally, createLocalAdmin } from "./hub-local-admin.ts";
 import { HUB_COOKIE, cookieOf, isLoopback, readBody, safeEq, send, sendJson, sha } from "./hub-util.ts";
@@ -981,7 +982,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       if (req.method !== "GET") return sendJson(res, 405, { error: "GET only" }, { allow: "GET" });
       const site = url.searchParams.get("url");
       if (site === null) return sendJson(res, 200, { origin: compare.origin(mig) });
-      const to = compare.enter(req, mig, site, url.searchParams.get("viewport"));
+      const to = compare.enter(req, mig, site, url.searchParams.get("viewport"), url.searchParams.get("scrollTo"));
       if (!to) return sendJson(res, 401, { error: DENIED_TEXT.ended, code: "ended" });
       return void res.writeHead(302, { location: to, "cache-control": "no-store", "referrer-policy": "no-referrer" }).end();
     }
@@ -1837,6 +1838,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
         for (const l of loops.values()) l.abort(new Error("the hub stopped"));
         for (const r of runs.values()) r.abort(new Error("the hub stopped"));
         signIn?.close();
+        // The live previews a person opened are this process's; nobody else would stop them.
+        void liveStopAll();
         server.closeAllConnections();
         server.close(() => done());
       }),

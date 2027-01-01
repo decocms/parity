@@ -97,11 +97,12 @@ export function createCompare(address: CompareAddress, signIn: Pick<SignIn, "hol
     source: address.source,
     origin: (m: Migration) => address.origin(keyOf(m)),
     /** The address that opens `url` in a pane, once, for whoever sent `req`. */
-    enter(req: IncomingMessage, m: Migration, url: string, viewport: string | null): string | null {
+    /** `scrollTo`: a selector the page walks down to and outlines once loaded (proxy-server.ts's `scrollToShim`). */
+    enter(req: IncomingMessage, m: Migration, url: string, viewport: string | null, scrollTo?: string | null): string | null {
       const held = signIn.hold(req);
       if (!held) return null;
       const key = keyOf(m);
-      const to = `/proxy?${new URLSearchParams({ url, ...(viewport ? { viewport } : {}) })}`;
+      const to = `/proxy?${new URLSearchParams({ url, ...(viewport ? { viewport } : {}), ...(scrollTo ? { scrollTo: scrollTo.slice(0, 500) } : {}) })}`;
       return `${address.origin(key)}/c/${key}/enter?grant=${put(grants, { key, mig: m.id, held, to, at: now() })}`;
     },
     /** Everything this origin answers. `find`: the migration, as that person sees it. */

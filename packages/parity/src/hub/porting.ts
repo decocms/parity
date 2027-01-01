@@ -64,7 +64,14 @@ import {
 } from "./page-loop-steps.ts";
 import type { PageLoopOutcome } from "./page-loop.ts";
 import { portingGit } from "./porting-git.ts";
-import { type PortingInput, batchOf, loadPorting, runsOf, targetFile } from "./porting-input.ts";
+import {
+  type PortingInput,
+  batchOf,
+  componentBranch,
+  loadPorting,
+  runsOf,
+  targetFile,
+} from "./porting-input.ts";
 import { MAX_REVIEWS, type PortingDecision, routePorting } from "./porting-router.ts";
 import { ghCall } from "./pr-state.ts";
 import { keyOfTask, localPreviewOff, reservePreview, stopPreview } from "./preview-run.ts";
@@ -79,7 +86,6 @@ import {
   type Worker,
   type WorkerTask,
   lendTo,
-  slugOf,
 } from "./worker.ts";
 
 /** Every one throws when GitHub does not answer: that is not "no PR". */
@@ -232,7 +238,6 @@ export async function runPorting(
     if (!sha) throw new Error("the target's base branch is not on the remote");
     return sha;
   };
-  const componentBranch = (b: { branch: string }, name: string) => `${b.branch}-${slugOf(name)}`;
   /** Where `port` did its work: under the batch it started on, which is not the open one after a merge. */
   const branchOfPort = (port: string, name: string, b: { branch: string }) => {
     const events = readEvents(dir);
