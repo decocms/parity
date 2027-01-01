@@ -103,7 +103,7 @@ describe("the run's details say what happened in Portuguese", () => {
     const tmp = makeTmpDir("details-ready-");
     try {
       // A migration that measured nothing: every item that names a command or a file is here.
-      writeFileSync(join(tmp.path, "migration.json"), JSON.stringify({ phase: "fix" }));
+      writeFileSync(join(tmp.path, "migration.json"), JSON.stringify({ phase: "fix", parity: { target: "high" } }));
       const r = readiness(tmp.path);
       const coded = r.items.filter((i) => i.code);
       expect(coded.length).toBeGreaterThanOrEqual(6);
