@@ -16,6 +16,7 @@ import {
   readingRun,
   readingsDir,
   scenarioArgs,
+  scenarioPages,
 } from "../../src/hub/measure-now.ts";
 import { planStep } from "../../src/hub/page-loop-steps.ts";
 import { loadRouterInput } from "../../src/hub/router-input.ts";
@@ -553,6 +554,26 @@ describe("measure now: scenarios", () => {
     ).toMatchObject({
       refused: expect.stringContaining("candidata"),
     });
+  });
+
+  it("takes its five pages across page kinds, in plan order within, and says the rest", () => {
+    const page = (path: string, kind: string) => ({ path, kind, status: "code", components: [] });
+    put("migration-plan.json", {
+      ...PLAN,
+      pages: [
+        ...[page("/a", "plp"), page("/b", "plp"), page("/c", "plp"), page("/d", "plp")],
+        ...[page("/e", "plp"), page("/", "home"), page("/p", "pdp")],
+      ],
+    });
+    const all = ["/a", "/b", "/c", "/d", "/e", "/", "/p"];
+    expect(scenarioPages(dir, all)).toEqual({
+      pages: ["/a", "/b", "/c", "/", "/p"],
+      left: ["/d", "/e"],
+    });
+    // A page the plan has no kind for is a kind of its own, never dropped.
+    expect(scenarioPages(dir, ["/a", "/zz"], 1)).toEqual({ pages: ["/a"], left: ["/zz"] });
+    // False positive: five or fewer are all taken, and nothing is said left out.
+    expect(scenarioPages(dir, ["/a", "/b", "/"])).toEqual({ pages: ["/a", "/b", "/"], left: [] });
   });
 
   it("checks ids against the registry: none is every automated one; unknown and device-only are refused", () => {

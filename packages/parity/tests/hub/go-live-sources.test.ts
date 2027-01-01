@@ -475,6 +475,28 @@ describe("the go-live scenarios", () => {
     expect(nextAfterGoLiveSources(r)).toMatchObject({ do: "round", pages: ["/c"] });
   });
 
+  it("tests five pages across page kinds, names the ones left out, and does not hold for them", async () => {
+    const plan = JSON.parse(readFileSync(join(dir, "migration-plan.json"), "utf8"));
+    const page = (path: string, kind: string) => ({ path, kind, status: "done", components: [] });
+    put("migration-plan.json", {
+      ...plan,
+      pages: [
+        ...[page("/c", "plp"), page("/c2", "plp"), page("/c3", "plp"), page("/c4", "plp")],
+        ...[page("/", "home"), page("/p1", "pdp"), page("/p2", "pdp")],
+      ],
+    });
+    const x = deps(CLEAN);
+    const r = await runGoLiveSources({ dir }, x.d);
+    const args = x.called.find((a) => a[0] === "run") as string[];
+    // Not the first five in plan order (four listings and the home): a page of each kind first.
+    expect(args[args.indexOf("--pages") + 1]).toBe("/c,/c2,/,/p1,/p2");
+    expect(scen(r)).toMatchObject({ status: "clean" });
+    expect(scen(r)?.reason).toBe(
+      "2 of 7 pages not opened (the pass takes 5, across page kinds): /c3, /c4",
+    );
+    expect(r.status).toBe("passed");
+  });
+
   it("a pass that could not judge a cell holds the go-live, and never reads as clean", async () => {
     const torn = scenarioPass([], (c) =>
       c.scenario === "slow-3g" && c.side === "prod"

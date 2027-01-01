@@ -134,6 +134,34 @@ export function ownRun(
 }
 
 /**
+ * The pages a scenario pass visits, at most `SCENARIO_MAX_PAGES`, and the ones left out (said, never dropped). Taken
+ * across the plan's page kinds, a first page of each kind before a second of any: the first five in plan order are
+ * often one template five times, and a pass that read clean on those says nothing about a PDP. Plan order within.
+ */
+export function scenarioPages(
+  dir: string,
+  pages: string[],
+  max = SCENARIO_MAX_PAGES,
+): { pages: string[]; left: string[] } {
+  const kindOf = new Map((loadPlan(dir)?.pages ?? []).map((p) => [normPath(p.path), p.kind]));
+  const byKind = new Map<string, number[]>();
+  pages.forEach((p, i) => {
+    const k = kindOf.get(normPath(p)) ?? "other";
+    byKind.set(k, [...(byKind.get(k) ?? []), i]);
+  });
+  const picked = new Set<number>();
+  for (let round = 0; picked.size < Math.min(max, pages.length); round++)
+    for (const list of byKind.values()) {
+      const i = list[round];
+      if (i !== undefined && picked.size < max) picked.add(i);
+    }
+  return {
+    pages: pages.filter((_, i) => picked.has(i)),
+    left: pages.filter((_, i) => !picked.has(i)),
+  };
+}
+
+/**
  * The scenario pass on these pages (`--only scenarios`), on LIVE production. The recording cannot serve it: a golden
  * run skips the pass, since prod was never captured under a scenario (`run.ts`, "golden run"), and `--golden` here
  * would answer a reading with no capture at all. Both URLs come from the record, never from the request.
