@@ -1,29 +1,76 @@
 import { Button } from "@ui/components/button.tsx";
 /**
- * Other computers working for this migration (#1071, `parity worker join`): each one, what it is doing and for how
- * long, and the buttons that take it out, after its task or now. Drawn only when one is joined: a hub that works alone
- * has nothing to say here. The list lives in the hub's memory, so a host's view (no tool reads it) draws nothing.
+ * The computers that work for this migration (#1071, `parity worker join`): the hub's own and each joined one, what it
+ * does and for how long, how many more fit and why, and the buttons that take a joined one out, after its task or now.
+ * With none joined, one line says where to add one. The list lives in the hub's memory, so a host's view (no tool
+ * reads it) draws nothing.
  */
 import { useState } from "react";
-import { type JoinedWorkerView, loadJoinedWorkers, removeJoinedWorker } from "../lib/hub.ts";
+import {
+  type HeldTask,
+  loadCapacity,
+  loadJoinedWorkers,
+  removeJoinedWorker,
+} from "../lib/hub.ts";
+import { J, fitText, hasText, tasksText } from "../lib/machines-text.ts";
 import { readOnly } from "../lib/session.ts";
-import { S } from "../lib/strings.ts";
 import { agentName } from "./agent-avatar.tsx";
 import { Elapsed, Section, StatusChip } from "./hub-parts.tsx";
 import { usePoll } from "./hub-time.tsx";
 
-const J = S.mig.joined;
 const POLL_MS = 10_000;
 
-const doing = (t: JoinedWorkerView["tasks"][number]) =>
+const doing = (t: HeldTask) =>
   [t.role === "command" ? J.command : agentName(t.role), t.card ?? t.page].filter(Boolean).join(" · ");
+
+function Tasks({ tasks }: { tasks: HeldTask[] }) {
+  if (!tasks.length) return null;
+  return (
+    <ul className="mt-2 space-y-1 text-sm">
+      {tasks.map((t) => (
+        <li key={t.task} className="flex min-w-0 items-center gap-2">
+          <span className="min-w-0 flex-1 truncate">{J.doing(doing(t))}</span>
+          <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+            {J.forHow} <Elapsed since={t.since} />
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** What it has, how many it runs of how many it can, and why not more; idle with room, that nothing waits for it. */
+function Room({ m, idle }: { m: Parameters<typeof fitText>[0]; idle: boolean }) {
+  const fit = fitText(m);
+  return (
+    <div className="mt-1 text-xs text-muted-foreground">
+      <p>{hasText(m)}</p>
+      <p>
+        {[tasksText(m), fit.text, idle && (fit.more ?? 0) > 0 ? J.waiting : null].filter(Boolean).join(" · ")}
+      </p>
+    </div>
+  );
+}
 
 export function JoinedWorkers({ admin }: { admin: string }) {
   const [tick, setTick] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const v = usePoll(loadJoinedWorkers, tick, POLL_MS);
-  if (!v?.workers.length) return null;
+  const here = usePoll(loadCapacity, tick, POLL_MS);
+  if (!v) return null;
+  const silent = (here?.others ?? []).filter((m) => m.silent && !v.workers.some((w) => w.name === m.name));
+  const add = (
+    <a href="/settings#maquinas" className="underline underline-offset-2">
+      {J.add}
+    </a>
+  );
+  if (!v.workers.length && !silent.length)
+    return (
+      <p className="text-sm text-muted-foreground" data-testid="joined-none">
+        {J.alone} {add}
+      </p>
+    );
   const remove = async (id: string, when: "after" | "now") => {
     setBusy(`${id}-${when}`);
     const r = await removeJoinedWorker(id, when, admin);
@@ -32,15 +79,24 @@ export function JoinedWorkers({ admin }: { admin: string }) {
     setTick((n) => n + 1);
   };
   const may = v.canRemove || (!!admin && !readOnly());
+  const own = v.own ?? [];
   return (
     <Section title={J.title} right={v.queued > 0 ? J.queued(v.queued) : undefined}>
-      <p className="mb-3 text-sm text-muted-foreground">{J.hint}</p>
+      <p className="mb-3 text-sm text-muted-foreground">
+        {J.hint} {add}
+      </p>
       <ul className="space-y-3" data-testid="joined-workers">
+        {here && (
+          <li className="rounded-lg border border-border p-3" data-testid="hub-machine">
+            <b className="text-sm">{J.here}</b>
+            <Room m={here} idle={!own.length} />
+            <Tasks tasks={own} />
+          </li>
+        )}
         {v.workers.map((w) => (
           <li key={w.id} className="rounded-lg border border-border p-3">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <b className="min-w-0 truncate">{w.name}</b>
-              <span className="text-xs text-muted-foreground">{J.size(w.cpus, w.memoryGB)}</span>
+              <b className="min-w-0 truncate text-sm">{w.name}</b>
               <span className="text-xs text-muted-foreground">{w.browser ? J.browser : J.noBrowser}</span>
               {w.account && (
                 <span className="text-xs text-muted-foreground">{w.account === "own" ? J.ownAccount : J.hubAccount}</span>
@@ -49,29 +105,8 @@ export function JoinedWorkers({ admin }: { admin: string }) {
                 {J.joinedAgo} <Elapsed since={w.joinedAt} />
               </span>
             </div>
-            <ul className="mt-2 space-y-1 text-sm">
-              {w.tasks.length === 0 && <li className="text-muted-foreground">{J.waiting}</li>}
-              {w.tasks.map((t) => (
-                <li key={t.task} className="flex min-w-0 items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate">{J.doing(doing(t))}</span>
-                  <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
-                    {J.forHow} <Elapsed since={t.since} />
-                  </span>
-                </li>
-              ))}
-            </ul>
-            {w.limitedUntil && (
-              <StatusChip tone="warn" className="mt-2">
-                {J.accountLimited(
-                  new Date(w.limitedUntil).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }),
-                )}
-              </StatusChip>
-            )}
-            {w.leaving === "after" && (
-              <StatusChip tone="warn" className="mt-2">
-                {J.leaving}
-              </StatusChip>
-            )}
+            <Room m={w} idle={!w.tasks.length} />
+            <Tasks tasks={w.tasks} />
             {may && w.leaving === null && (
               <div className="mt-2 flex flex-wrap gap-2">
                 <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void remove(w.id, "after")}>
@@ -88,6 +123,14 @@ export function JoinedWorkers({ admin }: { admin: string }) {
                 </Button>
               </div>
             )}
+          </li>
+        ))}
+        {silent.map((m) => (
+          <li key={m.machine + m.name} className="rounded-lg border border-border p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <b className="min-w-0 truncate text-sm">{m.name}</b>
+              <StatusChip tone="warn">{fitText(m).text}</StatusChip>
+            </div>
           </li>
         ))}
       </ul>

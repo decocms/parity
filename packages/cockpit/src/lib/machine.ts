@@ -9,7 +9,7 @@
  *    RAM to spare is neutral. It alerts only when `decideCapacity` itself capped on it
  *    (`terms.swapCap !== null`: over the threshold AND RAM short).
  */
-import type { Capacity } from "./hub.ts";
+import type { Capacity, MachineInputs, OtherMachine } from "./hub.ts";
 import type { Tone } from "./strings.ts";
 import { capacityText } from "./time.ts";
 
@@ -85,7 +85,7 @@ export function machineChips(c: Capacity | null | undefined): MachineChip[] | nu
       value,
       tone: i.load1 >= CPU_BAD_RATIO * i.cores ? "bad" : "warn",
       why: `carga de 1 min (${i.load1.toFixed(1)}) acima dos ${i.cores} núcleos: tudo na máquina fica mais lento`,
-      action: "esperar agentes terminarem ou reduzir o paralelismo (`budget.maxParallel`)",
+      action: "esperar agentes terminarem ou baixar o máximo em Configurações → Máquinas",
     };
   })();
 
@@ -116,7 +116,7 @@ export function fitChip(c: Capacity): { text: string; tone: ChipTone; title: str
 
 /** One measure as the header shows it: short enough for three to fit beside the run's own controls. */
 export interface HeaderMeasure {
-  id: ChipId;
+  id: ChipId | "machines" | "fit";
   text: string;
   tone: ChipTone;
   title: string;
@@ -137,12 +137,67 @@ export function headerMachine(c: Capacity | null | undefined): HeaderMeasure[] |
     cpu: i.load1 === null || !i.cores ? "?" : `${Math.round((i.load1 / i.cores) * 100)}% de ${i.cores} núcleos`,
     disk: i.freeDiskGB === null ? "?" : `${gb(i.freeDiskGB)} livres`,
   };
-  return chips
+  const others = c.others ?? [];
+  const one = chips
     .filter((k) => k.id !== "swap" || k.tone === "warn" || k.tone === "bad")
-    .map((k) => ({
+    .map((k): HeaderMeasure => ({
       id: k.id,
       text: `${k.label} ${short[k.id]}`,
       tone: k.tone,
       title: `${k.label} ${k.value}: ${k.why}${k.action ? `. O que fazer: ${k.action}` : ""}`,
     }));
+  const row = others.length ? machinesSum(c, others) : one;
+  // No room for one more agent, and no measure above says so (a busy processor is short of an agent before it alerts).
+  const room = [c, ...others.filter((m) => !m.silent)].some((m) => (m.slots ?? 0) >= 1);
+  if (!room && !row.some((m) => m.id !== "machines" && m.tone !== "ok" && m.tone !== "neutral")) {
+    const fit = fitChip(c);
+    row.push({ id: "fit", text: fit.text, tone: fit.tone, title: fit.title });
+  }
+  return row;
+}
+
+/**
+ * Several computers as one: each measure is the sum of those that could be read, its title has each of them, and its
+ * colour is the best one's, since a full computer beside a free one holds nothing. One that stopped answering is out
+ * of the sum, and the count says so.
+ */
+function machinesSum(c: Capacity, others: OtherMachine[]): HeaderMeasure[] {
+  const live: Array<Partial<Capacity> & { name: string }> = [{ ...c, name: "este computador" }, ...others.filter((m) => !m.silent)];
+  const silent = others.filter((m) => m.silent);
+  const each = live.map((m) => ({ name: m.name, i: m.inputs, chips: machineChips(m as Capacity) }));
+  const total = live.length + silent.length;
+  const count: HeaderMeasure = {
+    id: "machines",
+    text: silent.length ? `${live.length} de ${total} máquinas` : `${total} máquinas`,
+    tone: silent.length ? "warn" : "neutral",
+    title: [...live.map((m) => m.name), ...silent.map((m) => `${m.name}: parou de responder, fora da soma`)].join("\n"),
+  };
+  const rank: ChipTone[] = ["ok", "neutral", "warn", "bad"];
+  const sum = (id: ChipId, of: (i: MachineInputs) => [number | null | undefined, number | null | undefined], say: (x: number, all: number | null) => string): HeaderMeasure => {
+    const read = each.flatMap((m) => {
+      const chip = m.chips?.find((k) => k.id === id);
+      const [x, all] = m.i ? of(m.i) : [];
+      return chip && chip.tone !== "unknown" && typeof x === "number" ? [{ x, all: all ?? null, tone: chip.tone }] : [];
+    });
+    const label = id === "ram" ? "RAM" : id === "cpu" ? "CPU" : id === "disk" ? "disco" : "swap";
+    const all = read.reduce<number | null>((n, r) => (n === null || r.all === null ? null : n + r.all), 0);
+    return {
+      id,
+      text: `${label} ${read.length ? say(read.reduce((n, r) => n + r.x, 0), all) : "?"}`,
+      tone: rank.find((t) => read.some((r) => r.tone === t)) ?? "unknown",
+      title: each
+        .map((m) => {
+          const k = m.chips?.find((x) => x.id === id);
+          return `${m.name}: ${k ? `${k.tone === "unknown" ? "" : `${k.value}, `}${k.why}` : "ainda não disse o que tem"}`;
+        })
+        .join("\n"),
+    };
+  };
+  const row = [
+    sum("ram", (i) => [i.availableGB, i.totalGB], (x, all) => `${gb(x)} livres${all === null ? "" : ` de ${gb(all)}`}`),
+    sum("swap", (i) => [i.swapUsedGB, i.swapTotalGB], (x, all) => `${gb(x)} de ${gb(all ?? 0)} em uso`),
+    sum("cpu", (i) => [i.load1, i.cores], (x, all) => `${Math.round((x / (all || 1)) * 100)}% de ${all} núcleos`),
+    sum("disk", (i) => [i.freeDiskGB, null], (x) => `${gb(x)} livres`),
+  ];
+  return [count, ...row.filter((m) => m.id !== "swap" || m.tone === "warn" || m.tone === "bad")];
 }

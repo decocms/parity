@@ -49,6 +49,7 @@ import { contractGate } from "./contract.ts";
 import { readEvents, readJson } from "./data.ts";
 import { claimLock, newRec, releaseLock, withWriteLock } from "./dir-lock.ts";
 import { remoteDefault, targetBranch } from "./dispatch-git.ts";
+import { roomSomewhere } from "./machines.ts";
 import { machineCapacity } from "./milestones.ts";
 import { type GitAccess, withGitAccess } from "./org-git.ts";
 import { type Json, closeAgent, resultOf } from "./page-loop-record.ts";
@@ -175,7 +176,19 @@ export async function runPorting(
     const r = parkQuestion(dir, q);
     if (!r.ok) throw new Error(`the question could not be written: ${r.error}`);
   };
-  const load = () => loadPorting(dir, deps.admits ?? (() => room(dir)));
+  const load = (): PortingInput => {
+    const hubAdmits = deps.admits ?? (() => room(dir));
+    const s = loadPorting(dir, hubAdmits);
+    const more = deps.worker.elsewhere?.("porter");
+    if (!more) return s;
+    const live = s.runs.filter((r) => r.outcome === undefined).length;
+    const max = s.maxParallel;
+    return {
+      ...s,
+      maxParallel: max + more.ceiling,
+      admits: () => roomSomewhere({ live, max, hubAdmits, more }),
+    };
+  };
   const lend = (task: WorkerTask, signals: string[] = []) =>
     lendKnowing(dir, task, signals, (t) => lendTo(deps.worker, t, signal, deps.renewMs));
 
@@ -921,7 +934,10 @@ export async function runPorting(
         leftOutAppOf(view, inv, namesOf(c)) ??
         (leftOut && !appsOfComponent(view, inv, namesOf(c)).length ? drawn() : undefined);
       if (app && c.status === "pending")
-        setStatus(c.name, "skipped", { by: "human", note: `${APP_LEFT_OUT} ${app.id}: ${app.why}` });
+        setStatus(c.name, "skipped", {
+          by: "human",
+          note: `${APP_LEFT_OUT} ${app.id}: ${app.why}`,
+        });
       else if (!app && c.status === "skipped" && c.reference?.note?.startsWith(APP_LEFT_OUT))
         setStatus(c.name, "pending", { by: "human", note: "its app is no longer left out" });
     }
@@ -1347,9 +1363,7 @@ function appFacts(dir: string, row: PlanComponent, captured?: string): string | 
   if (!inv) return undefined;
   const view = appsView(dir, inv);
   const named = appsOfComponent(view, inv, namesOf(row));
-  const apps = named.length
-    ? named
-    : appsByHandles(view, htmlOf(captured));
+  const apps = named.length ? named : appsByHandles(view, htmlOf(captured));
   return apps.length ? apps.map((a) => appBrief(a.app, a.nested)).join(" ") : undefined;
 }
 

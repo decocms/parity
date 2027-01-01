@@ -167,6 +167,8 @@ export const PREVIEW_POLLS = 60;
 const CAND_STEPS = /^(measure|file-findings|triager|card-reviewer|qa|deterministic)$/;
 /** The writers that check their own work on a preview before handing it over (#1078 gap 6). */
 const SELF_CHECKERS = new Set(["fixer"]);
+/** The judges whose brief names the candidate's own page (`promptFor`). */
+const OPENS_PAGE = new Set(["qa", "triager", "card-reviewer"]);
 /** How often one read of GitHub is asked before its failure is the answer. */
 const GH_TRIES = 3;
 type Action = Extract<Decision, { do: "dispatch" | "run" }>;
@@ -274,12 +276,24 @@ export async function runPageLoop(
 
   // ---- carrying a decision out ----------------------------------------------------------------------
   /** `ended`: a task of ours that is over, for its own last look at the record. */
-  const load = (ended?: string) =>
-    (deps.input ?? loadRouterInput)(dir, o.page, {
+  const load = (ended?: string) => {
+    const input = (deps.input ?? loadRouterInput)(dir, o.page, {
       now: now(),
       worker,
       inFlight: [...inFlight.values()].map((f) => f.run).filter((r) => r.id !== ended),
     });
+    if (deps.worker.elsewhere)
+      input.results.elsewhere = (agent) => {
+        const more = deps.worker.elsewhere?.(agent) ?? null;
+        // A page the hub serves itself opens on the hub only (`joined-workers.ts`): its judges wait for the hub's room.
+        return more &&
+          OPENS_PAGE.has(agent) &&
+          !localPreviewOff(readJson(join(dir, "migration.json")))
+          ? { ...more, free: 0 }
+          : more;
+      };
+    return input;
+  };
 
   /** Ask a person to do the step. The answer comes back as the step's outcome. */
   const handOver = (d: Action, pr: number | undefined, why: string) => {

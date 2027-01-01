@@ -41,6 +41,8 @@ import {
   dispatch,
 } from "./dispatch.ts";
 
+import type { Elsewhere } from "./machines.ts";
+
 /** A name for a file or a branch. Two keys may read the same once they are one; the hash keeps them apart. */
 export const slugOf = (key: string) =>
   `${
@@ -137,6 +139,11 @@ export function localInfo(): WorkerInfo {
 
 export interface Worker {
   run(task: WorkerTask, lease: TaskLease): Promise<TaskResult>;
+  /**
+   * What the computers joined to this migration are to one more `agent` (`joined-workers.ts`). Null or absent: none is
+   * joined, and the hub's own limits are all there is.
+   */
+  elsewhere?(agent: string): Elsewhere | null;
   /** Give the checkouts back. Returns the ones it kept, because they hold something that is nowhere else. */
   close(): Promise<Array<{ path: string; why: string }>>;
 }

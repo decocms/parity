@@ -26,6 +26,7 @@ import {
 } from "../scope/capabilities.ts";
 import { type RoutesResolution, inScope } from "../scope/routes.ts";
 import { AGENT_STALE_MS } from "./data.ts";
+import { type Elsewhere, roomSomewhere } from "./machines.ts";
 import type { QuestionCause, QuestionCode } from "./question-words.ts";
 import type { QueueCard, RouteStep } from "./queue.ts";
 
@@ -154,6 +155,8 @@ export interface RouterResults {
   } | null;
   stagnation: Stagnation;
   capacity: CapacityReport;
+  /** The computers joined to the migration, for one more of that agent; null or absent = none (`machines.ts`). */
+  elsewhere?: (agent: string) => Elsewhere | null;
   /** Tokens spent by the run; null = not measured. */
   tokensUsed: number | null;
 }
@@ -526,9 +529,24 @@ export function route(state: RouterState, results: RouterResults): Decision {
       r.step === "card-reviewer",
   );
   const holds: Array<{ for: "agents" | "capacity"; on: string[]; reason: string }> = [];
-  const admitted = (): boolean => {
+  const admitted = (agent: string): boolean => {
     // The first agent needs no check; an unreadable machine (exit 2) runs one at a time.
     if (!liveAgents.length) return true;
+    const more = results.elsewhere?.(agent);
+    if (more) {
+      const live = liveAgents.length;
+      const hubAdmits = () => capacityExitCode(capacity) === 0;
+      if (roomSomewhere({ live, max: state.maxParallel, hubAdmits, more })) return true;
+      holds.push({
+        for: "capacity",
+        on: liveAgents.map((r) => r.id),
+        reason:
+          live >= state.maxParallel + more.ceiling
+            ? `${live} agents run, the ceiling is ${state.maxParallel} here and ${more.ceiling} on the joined computers`
+            : `no computer has room for one more ${agent}. Here: ${capacity.advice}`,
+      });
+      return false;
+    }
     if (liveAgents.length < state.maxParallel && capacityExitCode(capacity) === 0) return true;
     holds.push({
       for: "capacity",
@@ -590,7 +608,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
       });
       return null;
     }
-    return admitted()
+    return admitted(writerOf(cards))
       ? {
           do: "dispatch",
           agent: writerOf(cards),
@@ -705,7 +723,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
         ? `${step} gave no verdict (${last?.outcome ?? "lost"})`
         : `${step} is next on the route`;
       if (!JUDGE_AGENTS.has(step)) return { do: "run", step, ...w, reason, facts: { step } };
-      return admitted() ? { do: "dispatch", agent: step, ...w, reason, facts: { step } } : null;
+      return admitted(step) ? { do: "dispatch", agent: step, ...w, reason, facts: { step } } : null;
     }
     if (pr === undefined) return null; // a CMS write: nothing to merge
 
@@ -971,7 +989,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
         { count: tries.length },
       );
     // Never null here: that would let the page stop at target with the QA it is owed not run.
-    if (!admitted())
+    if (!admitted("qa"))
       return say({
         ...{ do: "wait", for: "capacity", on: liveAgents.map((r) => r.id) },
         reason: holds.at(-1)?.reason ?? capacity.advice,
@@ -1081,7 +1099,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
         : {}),
     };
     if (step === "file-findings") return say({ do: "run", step, ...w, reason, facts: extra });
-    if (admitted()) return say({ do: "dispatch", agent: step, ...w, reason, facts: extra });
+    if (admitted(step)) return say({ do: "dispatch", agent: step, ...w, reason, facts: extra });
     break;
   }
   return say({

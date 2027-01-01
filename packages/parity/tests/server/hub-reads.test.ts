@@ -280,6 +280,8 @@ describe("the tool answers what the route answers", () => {
     "/api/capabilities": ["canEdit"],
     // The route first files finished dispatches into the ledger and counts the rest; the tool only reads it.
     "/api/usage": ["uncollected"],
+    // What the computers run and which joined live in the hub process: a tool may run in another (`parity mcp`).
+    "/api/capacity": ["running", "others"],
   };
 
   it("has a sample for every route with a tool", () => {

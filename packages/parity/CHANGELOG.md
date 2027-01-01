@@ -16,6 +16,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   question stays under "Detalhes técnicos". The same words on the overview, the chat bot, the alert webhook and the
   browser notification; a failed setup step says whether it will be tried again. Each park line carries `code` and
   `cause` (additive), and `QUESTIONS` returns `words`. See docs/hub.md.
+* **Each computer has a mode and a maximum, changed while a migration runs (#1071).** Configurações → Máquinas shows
+  every computer: what it has and has free, how many tasks it runs, how many more fit and what holds the number. "Uso
+  compartilhado" (the default for the hub's own) keeps memory and processor for the person who works on it and takes
+  no new work while they use more; "Só para migrações" (the default for a joined one) uses nearly all. A maximum is
+  optional: with none the number follows the computer's size and what is free, no longer a fixed five, and the form no
+  longer writes 3. `budget.maxParallel` still holds the hub's own computer until a person sets its mode. The header is
+  the sum of the computers that serve the hub, names one that stopped answering, and says "sem folga" at any width when
+  none has room. Registering a computer gives the two commands that join it. See "Workers that join" in docs/hub.md.
+* **Each computer of a migration is a sandbox of its own (#1071).** With a second computer joined (`parity worker
+  join`), one more agent starts when any computer that can take it has room, not only the hub's own, and goes to the
+  one with more; the most at once is the sum of their ceilings, and the run's spending limits stay one for all. A
+  worker says what it has free with every poll, and joins again by
+  itself after the hub restarts or a tunnel drops. `--own-account` is accepted for the migrations of the hub's
+  `--subscription-org` too, and for no other organization. A writer on a joined computer builds its preview there; a
+  judge of a page the hub serves on its own loopback stays on the hub, where it used to be sent to a computer that
+  could not open it. See "Workers that join" in docs/hub.md.
 * **Configurações says which Claude account runs the organization's migrations.** Signed in, "Contas do Claude"
   opens with the credential in use now (and the next one if it is refused or expires), read the way the server
   picks it; for a subscription, its week and 5-hour session as Anthropic measured them, or "Ler agora", never an

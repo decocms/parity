@@ -525,7 +525,30 @@ export interface Capacity {
   inputs?: MachineInputs;
   /** The per-resource terms `decideCapacity` judged by; `swapCap` is null unless swap is high AND RAM short. */
   terms?: { memSlots: number; cpuSlots: number; swapCap: number | null; diskSlots: number };
-  params?: { reserveGB: number; perAgentGB: number; reserveDiskGB: number; perAgentDiskGB: number; swapThreshold: number; maxParallel: number };
+  params?: { reserveGB: number; perAgentGB: number; reserveDiskGB: number; perAgentDiskGB: number; swapThreshold: number; maxParallel: number; reserveCores?: number };
+  /** Its mode, its ceiling, and the rule that holds it. This and the two below: absent from an older hub. */
+  limits?: MachineLimits;
+  /** Agents it runs now. */
+  running?: number;
+  /** The computers that joined beside this one, with any that stopped answering (`silent`). */
+  others?: OtherMachine[];
+}
+export type MachineMode = "shared" | "dedicated";
+export interface MachineLimits {
+  mode: MachineMode;
+  setBy: "person" | "default";
+  max: number;
+  rule: "manual" | "budget" | "local" | "machine";
+}
+/** A joined computer: its capacity once it said one, else only its name. `machine`: its credential's id. */
+export interface OtherMachine extends Partial<Omit<Capacity, "others">> {
+  machine: string;
+  name: string;
+  silent?: true;
+  seenAt: string;
+  leaving?: "after" | "now" | null;
+  limitedUntil?: string;
+  commandsOnly?: true;
 }
 export interface MachineInputs {
   cores: number | null;
@@ -534,6 +557,7 @@ export interface MachineInputs {
   swapUsedGB: number | null;
   swapTotalGB: number | null;
   freeDiskGB: number | null;
+  totalGB?: number | null;
 }
 export interface MilestonesReport {
   source: string;
@@ -543,7 +567,7 @@ export interface MilestonesReport {
   milestones: MilestoneView[];
 }
 export const loadMilestones = () => get<MilestonesReport>("/api/milestones");
-export type SettingKey = "notifyUrl" | "publicUrl" | "prodUrl" | "candUrl" | "adminToken" | "token" | "chatUrl" | "chatRoom" | "chatBotId" | "chatBotToken" | "chatSigningSecret" | "machinePrices";
+export type SettingKey = "notifyUrl" | "publicUrl" | "prodUrl" | "candUrl" | "adminToken" | "token" | "chatUrl" | "chatRoom" | "chatBotId" | "chatBotToken" | "chatSigningSecret" | "machinePrices" | "machineModes";
 export interface SettingView {
   key: SettingKey;
   secret: boolean;
@@ -1121,26 +1145,29 @@ export async function confirmContract(admin: string, revision: string): Promise<
 }
 
 /** One computer joined with `parity worker join` (packages/parity/src/hub/joined-workers.ts, `JoinedView`). */
-export interface JoinedWorkerView {
+export interface JoinedWorkerView extends OtherMachine {
   id: string;
-  name: string;
   memoryGB?: number;
   cpus?: number;
   browser: boolean;
   roles: string[];
   parallel: number;
   joinedAt: string;
-  seenAt: string;
   leaving: "after" | "now" | null;
   /** Whose model account its agents run on: its own (`--own-account`), or the hub's. Absent from an older hub. */
   account?: "own" | "hub";
-  /** Its own account hit its usage limit: no agent task goes to it until then. */
-  limitedUntil?: string;
-  tasks: Array<{ task: string; role: string; card?: string; page?: string; since: string }>;
+  tasks: HeldTask[];
+}
+export interface HeldTask {
+  task: string;
+  role: string;
+  card?: string;
+  page?: string;
+  since: string;
 }
 /** `GET /api/workers`: the computers joined to this migration, in the hub's memory. Not in a host (no tool reads it). */
 export const loadJoinedWorkers = () =>
-  inHost() ? Promise.resolve(null) : get<{ workers: JoinedWorkerView[]; queued: number; canRemove: boolean }>("/api/workers");
+  inHost() ? Promise.resolve(null) : get<{ workers: JoinedWorkerView[]; queued: number; own?: HeldTask[]; canRemove: boolean }>("/api/workers");
 /** The screen's button: take a joined computer out after its current task, or now (its task goes back to the queue). */
 export async function removeJoinedWorker(worker: string, when: "after" | "now", admin: string): Promise<{ error?: string }> {
   try {

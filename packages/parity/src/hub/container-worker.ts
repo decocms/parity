@@ -24,11 +24,12 @@ import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
+import { capacityExitCode } from "../commands/capacity.ts";
 import { emitEvent } from "../events.ts";
 import { CLAIM_RENEW_MS } from "../migrate/plan.ts";
 import { TASK, openSpan, spanLine } from "../timeline/spans.ts";
 import { getPackageVersion } from "../util/version.ts";
-import { GOLDEN_AT, type Shipment, shipBrief } from "./container-brief.ts";
+import { GOLDEN_AT, HERE, PARITY_AT, type Shipment, shipBrief } from "./container-brief.ts";
 import { readJson } from "./data.ts";
 import { alive, claimLock, newRec, releaseLock, startOf } from "./dir-lock.ts";
 import { git, remoteDefault, targetBranch } from "./dispatch-git.ts";
@@ -502,6 +503,20 @@ export async function taskInput(
       return j == null ? [] : [[f, JSON.stringify(j)]];
     }),
   );
+  // A writer builds its branch's preview where it runs, on the URL its brief names (`parity preview up`), which reads
+  // the reservation here. What the hub itself serves (its pid, its commit) is not the worker's.
+  const reserved = t.write
+    ? (
+        readJson<{ previews?: Array<Record<string, unknown>> }>(join(dir, "previews.json"))
+          ?.previews ?? []
+      ).filter((p) => typeof p.key === "string" && ship.prompt.includes(p.key))
+    : [];
+  if (reserved.length)
+    files["previews.json"] = JSON.stringify({
+      previews: reserved.map(({ pid: _pid, sha: _sha, ...p }) => p),
+    })
+      .split(dir)
+      .join(`${HERE}/${PARITY_AT}`);
   const code = joined ? await codeBundle() : undefined;
   return {
     input: {
@@ -823,7 +838,17 @@ export async function bindWorker(o: LocalWorkerOptions): Promise<Worker> {
   // Workers on other machines take what they can beside it (#1071); with none joined it is the hub's own alone.
   // Imported here: that module builds on this one.
   const { joinedWorker } = await import("./joined-workers.ts");
-  return joinedWorker({ ...o, own });
+  const { machineCapacity } = await import("./milestones.ts");
+  const { hubLimits } = await import("./machines.ts");
+  const room = () => {
+    const max = readJson<{ budget?: { maxParallel?: number } }>(
+      join(resolve(o.dir), "migration.json"),
+    )?.budget?.maxParallel;
+    const c = machineCapacity(o.dir, max);
+    // A machine that could not be read is not one with room, as for the loops.
+    return { slots: capacityExitCode(c) === 0 ? c.slots : 0, max: hubLimits(o.dir, max).max };
+  };
+  return joinedWorker({ ...o, own, room });
 }
 
 async function ownWorker(o: LocalWorkerOptions): Promise<Worker> {

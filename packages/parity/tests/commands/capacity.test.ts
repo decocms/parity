@@ -266,7 +266,7 @@ describe("capacityCommand wiring", () => {
       ["admit", "advice", "inputs", "limitedBy", "running", "slots", "terms", "unknown"].sort(),
     );
     expect(Object.keys(j.inputs).sort()).toEqual(
-      ["availableGB", "cores", "freeDiskGB", "load1", "swapTotalGB", "swapUsedGB"].sort(),
+      ["availableGB", "cores", "freeDiskGB", "load1", "swapTotalGB", "swapUsedGB", "totalGB"].sort(),
     );
     expect(j).toMatchObject({ admit: true, running: 2 });
   });

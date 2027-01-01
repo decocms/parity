@@ -238,7 +238,7 @@ describe("what stops Start, said on the button", () => {
 describe("the summary above the button", () => {
   it("says the whole run in one or two sentences, the missing code in words", () => {
     expect(summary(io(), "FastStore v4")).toBe(
-      "VTEX IO para FastStore v4, igual ao atual, em repositório novo. Sem código-fonte: usamos o site no ar. Até 10 rodadas de correção, 3 agentes ao mesmo tempo, sem pedir confirmação a cada passo.",
+      "VTEX IO para FastStore v4, igual ao atual, em repositório novo. Sem código-fonte: usamos o site no ar. Até 10 rodadas de correção, o número de agentes que o computador aguentar, sem pedir confirmação a cada passo.",
     );
   });
   it("counts the adjustments, names an existing repo and branch, and a supervised run", () => {
@@ -265,8 +265,8 @@ describe("the summary above the button", () => {
             const i = buildIntake(f) as { budget?: { fixRounds?: number; maxParallel?: number; maxUsd?: number }; autonomy?: { huntMinutes?: number } };
             const b = i.budget ?? {};
             const hunt = i.autonomy?.huntMinutes ?? 30;
-            // What changed, as the run reads it, against the preset's 10 rounds, 3 agents, 30 minutes, no ceiling.
-            const changed = [b.fixRounds !== 10, b.maxParallel !== 3, hunt !== 30, b.maxUsd !== undefined].filter(Boolean).length;
+            // What changed, as the run reads it, against the preset's 10 rounds, no number of agents, 30 minutes, no ceiling.
+            const changed = [b.fixRounds !== 10, b.maxParallel !== undefined, hunt !== 30, b.maxUsd !== undefined].filter(Boolean).length;
             const s = summary(f, "FastStore v4");
             const words = contractWords(f).find((w) => w.startsWith("Orçamento:")) ?? "";
             expect(changedOptions(f), at).toHaveLength(changed);
@@ -276,7 +276,7 @@ describe("the summary above the button", () => {
               const r = b.fixRounds;
               expect(text, at).toMatch(r ? new RegExp(`[Aa]té ${r} ${r === 1 ? "rodada" : "rodadas"} de correção`) : /[Ss]em número de rodadas \(o loop de correção não começa sem um\)/);
               const n = b.maxParallel;
-              expect(text, at).toContain(n ? `${n} ${n === 1 ? "agente" : "agentes"} ao mesmo tempo` : "agentes ao mesmo tempo no padrão da máquina");
+              expect(text, at).toContain(n ? `${n} ${n === 1 ? "agente" : "agentes"} ao mesmo tempo` : "o número de agentes que o computador aguentar");
               expect(text, at).not.toMatch(/undefined|abc|até 0 | 0 agentes|padrão de rodadas|Rodadas no padrão/);
               if (b.maxUsd) expect(text, at).toContain(`gasto total até US$ ${b.maxUsd}`);
               else expect(text, at).not.toContain("US$");

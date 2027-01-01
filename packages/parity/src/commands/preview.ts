@@ -3,7 +3,8 @@
  * preview and puts its URL in the brief; the porter or fixer runs `up` after each commit, which rebuilds that same URL
  * at its commit. Nothing here decides anything: it carries out what the registry says and prints where it stands.
  */
-import { dirname, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { git } from "../hub/dispatch-git.ts";
 import { ensurePreview, readPreviews, stopPreview } from "../hub/preview-run.ts";
 
@@ -33,7 +34,8 @@ export async function previewUp(f: PreviewFlags): Promise<number> {
   const head = f.sha ?? (await git(process.cwd(), ["rev-parse", "HEAD"])).out.trim();
   const got = await ensurePreview(dir, {
     ...{ key: rec.key, kind: rec.kind, branch: rec.branch, sha: head },
-    repoDir: dirname(dir),
+    // In a container or on a joined computer `.parity/` is beside the clone, not in it: the caller's checkout is its.
+    repoDir: existsSync(join(dirname(dir), ".git")) ? dirname(dir) : process.cwd(),
   });
   if ("url" in got) {
     say(
