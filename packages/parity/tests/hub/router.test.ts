@@ -1304,6 +1304,58 @@ describe("a page whose open cards all wait for a person", () => {
   });
 });
 
+describe("a triage answers for the measurement in hand", () => {
+  const reading = { score: 71, runId: "r", atMs: min(5) };
+  const go = (runs: RouterRun[], s: Partial<RouterState> = {}) =>
+    route(base({ runs, ...s }), measured({ reading }));
+  const ok = (step: string, at: number) => run(`${step}${at}`, step, at, "ok");
+
+  it("one that ended before it is done again, in the same round, and is no failed attempt", () => {
+    const d = go([ok("triager", 1), ok("card-reviewer", 3)]);
+    expect(line(d)).toBe("dispatch triager [] r0 #1");
+    expect(d.facts.startsOver).toBe(true);
+    expect(d).toMatchObject({ refs: ["plan:/", "run:r"] });
+  });
+
+  it("each step of the chain comes after the one before it", () => {
+    const old = [ok("triager", 1), ok("card-reviewer", 3)];
+    expect(line(go([...old, ok("triager", 6)]))).toBe("dispatch card-reviewer [] r0 #1");
+    expect(line(go([...old, ok("triager", 6), ok("card-reviewer", 8)]))).toBe(
+      "run file-findings [] #1",
+    );
+  });
+
+  it("false positive: a triage of this measurement is not paid for twice", () => {
+    expect(line(go([ok("triager", 6)]))).toBe("dispatch card-reviewer [] r0 #1");
+    // A page beside this one moved the run's round meanwhile.
+    expect(line(go([ok("triager", 6)], { round: 4 }))).toBe("dispatch card-reviewer [] r0 #1");
+  });
+
+  it("the attempts that failed still count, and a second one does not start over", () => {
+    const one = [ok("triager", 1), run("t6", "triager", 6, "failed")];
+    const again = go(one);
+    expect(line(again)).toBe("dispatch triager [] r0 #2");
+    expect(again.facts.startsOver).toBeUndefined();
+    expect(line(go([...one, run("t8", "triager", 8, "failed")]))).toBe(
+      "park page /: triage of round 0",
+    );
+  });
+
+  it("an issue only a merged card names is on no card; one an open card names is", () => {
+    const issues = [
+      { id: "i-merged", summary: "a", cards: ["M"] },
+      { id: "i-held", summary: "b", cards: ["H"] },
+    ];
+    const cards = [
+      card("M", { status: "done", mergedAtMs: min(4) }),
+      card("H", { status: "deferred", reason: "later" }),
+    ];
+    const d = route(base({ cards }), measured({ reading: { ...reading, issues } }));
+    expect(line(d)).toBe("dispatch triager [] r0 #1");
+    expect((d.facts.issues as Array<{ id: string }>).map((i) => i.id)).toEqual(["i-merged"]);
+  });
+});
+
 describe("loadRouterInput", () => {
   let tmp: ReturnType<typeof makeTmpDir>;
   beforeEach(() => {

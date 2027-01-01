@@ -1211,9 +1211,18 @@ export function route(state: RouterState, results: RouterResults): Decision {
 
   // ---- triage --------------------------------------------------------------------------------
   const triage = `page ${page}: triage of round ${next}`;
+  // Each step answers for what was there when it started: a triage from before this measurement read an older page,
+  // and its drafts are held as already fixed. So does a review of drafts that were written again after it.
+  let after = fresh.atMs;
   for (const step of TRIAGE_STEPS) {
-    const tries = inTriage(step).filter((r) => r.round === next && r.startMs >= retriedAt(triage));
-    if (tries.some((r) => r.outcome === "ok")) continue;
+    const all = inTriage(step).filter((r) => r.round === next && r.startMs >= retriedAt(triage));
+    const done = all.filter((r) => r.outcome === "ok" && r.startMs >= after).at(-1);
+    if (done) {
+      after = done.stopMs ?? done.startMs;
+      continue;
+    }
+    // One that ended well on an older page is no failed attempt: it counts neither way.
+    const tries = all.filter((r) => r.outcome !== "ok");
     if (tries.length >= MAX_ATTEMPTS)
       return ask(
         "page-step-silent",
@@ -1241,6 +1250,8 @@ export function route(state: RouterState, results: RouterResults): Decision {
       next,
       stagnation: stagnation.verdict,
       issues,
+      // The round's files are still the older triage's: its drafts, and the review that held them.
+      ...(step === "triager" && all.at(-1)?.outcome === "ok" ? { startsOver: true } : {}),
       ...(fresh.setAside?.length
         ? { setAside: fresh.setAside.slice(0, MAX_LISTED), setAsideCount: fresh.setAside.length }
         : {}),

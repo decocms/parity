@@ -51,6 +51,7 @@ export const EVENT_WORDS: Record<string, string> = {
   "drift-now-end": "comparação com a loja atual terminou",
   "drift-now-start": "comparação com a loja atual começou",
   "final-measure-end": "medição final terminou",
+  "findings-left-out": "achados que a triagem deixou sem card",
   "framework-upgrade-end": "atualização do framework terminou",
   "gate-no-baseline": "verificação sem medição de partida",
   "golive-source": "fonte de verificação do go-live",
