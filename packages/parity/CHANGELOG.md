@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **Five findings that were the check's own, not the page's, cost nothing now.** They held good pages under 100. More links or
+  buttons than production is recorded, and only what is missing counts; on a local candidate, widgets that scripts add to
+  `<body>` after load (accessibility bar, cookie notice) are set apart and named; a banner count of 0 on a page too long to
+  read to the end is not a count; a sort option we guessed that changes nothing is not judged without production; a console
+  error production logs too, or a message of the browser itself, is reported only.
 * **`parity heatmap` says its verdict and what differs first**, and the verdict again last: the text was cut with `head`
   or `tail`, and the verdict was only at the end. Nothing left the output; `--json` is the same.
 * **`parity tools` no longer counts an answer as a failure.** `probe`, `heatmap` and the other comparisons exit 1 when they

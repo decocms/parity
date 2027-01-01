@@ -155,6 +155,7 @@ describe("banner census of 0 on a side with large images", () => {
     candHtml: string,
     boxes: { prod?: [number, number][]; cand?: [number, number][] } = {},
     pageWidth = 1440,
+    truncated = false,
   ) => {
     const { prod, cand } = makePairedPages({
       prodHtml: html(prodHtml),
@@ -172,7 +173,7 @@ describe("banner census of 0 on a side with large images", () => {
       visualProbes.set(s === "prod" ? "/p.png" : "/c.png", {
         side: {} as never,
         repeatScreenshot: null,
-        boxTree: { found: true, truncated: false, nodes },
+        boxTree: { found: true, truncated, nodes },
       });
     }
     return bannerAspectRatio(makeContext({ prodPages: [prod], candPages: [cand], visualProbes }));
@@ -199,6 +200,11 @@ describe("banner census of 0 on a side with large images", () => {
     ["a VTEX size", '<img src="https://cdn.example.com/arquivos/ids/155400-1920-600/h.jpg">'],
   ])("FALSE POSITIVE: no visual pass, but the image asks for a banner's width by %s", (_n, img) =>
     unjudged(run(img, banners(21))));
+
+  it("FALSE POSITIVE: a tree cut short still shows the large images it got to", () =>
+    unjudged(run(plain, banners(7), { prod: [[738, 492]] }, 1440, true)));
+  it("a tree cut short with no large image proves nothing: counted as today", () =>
+    counted(run(plain, banners(7), { prod: [[200, 200]] }, 1440, true)));
 
   it("prod whose images are all small really has no banner: counted", () =>
     counted(run(plain, banners(21), { prod: [[200, 200], [1440, 2]] })));

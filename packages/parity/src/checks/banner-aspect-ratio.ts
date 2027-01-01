@@ -131,19 +131,19 @@ function blindCensus(
 
 /**
  * Large images of a page, from what the recording holds. The box tree of the visual pass measured
- * them, so it decides when it is there and read the page to the end; without it, an image with no
- * width attribute counts when its own srcset or URL asks for a banner's width. An image that says
+ * them, so it decides when it read the page to the end. One cut short still shows the large images
+ * it got to, and only its "none" means nothing. Without it, an image with no width attribute counts when its own srcset or URL asks for a banner's width. An image that says
  * neither is unknown, and unknown is not evidence.
  */
 function largeImages(ctx: CheckContext, page: PageCapture): { large: number; by: string } {
   const tree = ctx.visualProbes?.get(page.screenshotPath)?.boxTree;
-  if (tree?.found && !tree.truncated) {
+  if (tree?.found) {
     // On a phone no image reaches the threshold: the full width of the page is large there.
     const wide = Math.min(BANNER_WIDTH_THRESHOLD, 0.9 * (tree.nodes[0]?.rect.width ?? Number.POSITIVE_INFINITY));
     const large = tree.nodes.filter(
       (n) => n.tag === "img" && n.rect.width >= wide && n.rect.height >= MIN_BANNER_HEIGHT,
     ).length;
-    return { large, by: "the page as rendered" };
+    if (large > 0 || !tree.truncated) return { large, by: "the page as rendered" };
   }
   const $ = loadHtml(page.html ?? "");
   const files = new Set<string>();

@@ -163,7 +163,9 @@ export function consoleErrorsBaseline(ctx: CheckContext): CheckResult {
     issues.push({
       id: `console:${hash(key)}`,
       severity,
-      ...(verdict === "staging" || verdict === "unconfirmed" ? { inconclusive: true } : {}),
+      // Only a confirmed error is a difference. One prod logs too, or the browser's own message, is
+      // reported and costs nothing: no fix on cand closes it, and it would hold the page under 100.
+      ...(verdict === "confirmed" ? {} : { inconclusive: true }),
       category: "console",
       page: agg.pages[0],
       check: "console-errors-baseline",
