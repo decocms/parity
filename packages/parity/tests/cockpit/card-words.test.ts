@@ -90,3 +90,12 @@ describe("a card's history, in words", () => {
     expect(W.cand).toBe("Site novo");
   });
 });
+
+describe("what a person said on the live preview, in the card's history", () => {
+  it("says who, what, and that 'está certo' approves nothing", () => {
+    const ok = historyLine(row({ type: "component-live-said", outcome: "ok", by: "bia", text: "component-live-said ok at 1440px" }));
+    expect(ok).toBe("bia testou ao vivo e disse que está certo (não aprova: quem aprova é o QA)");
+    const bad = historyLine(row({ type: "component-live-said", outcome: "problem", by: "hub admin token", text: "component-live-said problem at 390px: o menu não abre" }));
+    expect(bad).toBe("Alguém testou ao vivo e apontou um problema: “o menu não abre”");
+  });
+});
