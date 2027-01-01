@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **`parity tools` no longer counts an answer as a failure.** `probe`, `heatmap` and the other comparisons exit 1 when they
+  find a difference and 2 when they cannot judge: both have their own count now (`differs`, `inconclusive`), and failures
+  that share nothing but the exit code are not grouped as one cause.
 * **The command policy reads `cd "$TMPDIR"` and a loop over literal words.** Every value is checked as if it were written
   out; what cannot be proven is refused as before, now with the accepted form. A command that gives `$TMPDIR` another
   value, or goes through a link that leads out of it, was let through and is refused.

@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderTimeline, timelineCommand } from "../../src/commands/timeline.ts";
 import { emitMeasure } from "../../src/measure-event.ts";
 import { computeTimeline } from "../../src/timeline/compute.ts";
+import { registry } from "../../src/timeline/registry.ts";
+import { EXIT_ANSWERS } from "../../src/timeline/tool-usage.ts";
 import { ev, fixtureLog, toJsonl } from "./helpers.ts";
 
 describe("parity timeline", () => {
@@ -85,6 +87,13 @@ describe("registration and consumers", () => {
     expect(flags.length).toBeGreaterThan(4);
     for (const f of ["--dir", "--since", "--round", "--transcripts", "--prices", "--json"])
       expect(flags).toContain(f);
+  });
+
+  it("every command whose exit code is read as its answer exists under that name", async () => {
+    await import("../../src/cli.ts");
+    const paths = (registry() ?? []).map((e) => e.path);
+    expect(EXIT_ANSWERS.size).toBeGreaterThan(20);
+    for (const c of EXIT_ANSWERS) expect(paths).toContain(c);
   });
 
   it("the cockpit feed renders any event type, with no closed per-type table to miss one", () => {

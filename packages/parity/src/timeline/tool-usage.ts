@@ -61,6 +61,38 @@ const CAPABILITY_OF: Record<string, string> = {
   cms: "cms-content",
 };
 
+/**
+ * The commands whose exit code is their answer: 1 = it found what it looks for (a difference, a regression, a gap),
+ * 2 = it could not judge. Read as failures, the command that works best looked like the one that fails most. Each is
+ * what its own description in `cli.ts` says; a command that is not here fails with any code but 0.
+ */
+export const EXIT_ANSWERS = new Set([
+  ...[
+    "probe",
+    "heatmap",
+    "section",
+    "html",
+    "gate",
+    "run",
+    "bench",
+    "plan audit",
+    "open-states compare",
+  ],
+  ...[
+    "overlay",
+    "buy",
+    "locate",
+    "replay",
+    "variance",
+    "ab-detect",
+    "design diff",
+    "design changes",
+  ],
+  ...["coverage", "readiness", "drift", "deps", "route check", "css-modules"],
+]);
+/** It exited 1 because it broke: bad arguments (commander) or an exception nobody caught. */
+const BROKE = /^(?:error: |[A-Z]?\w*Error: )/m;
+
 /** The parity command that answers the same question as a kind of hand work, when one does. */
 const ANSWERED_BY: Partial<Record<HandKind, string>> = {
   fetch: "html",
@@ -111,6 +143,9 @@ export interface CommandRow {
   byRole: Record<string, number>;
   viaExec: number;
   failed: number;
+  /** Its exit code was its answer (`EXIT_ANSWERS`): found a difference, could not judge. Neither is in `failed`. */
+  differs: number;
+  inconclusive: number;
   refused: Record<string, number>;
   /** Over the calls where it was the only parity command of the call; null = none was. */
   ms: { total: number; median: number; n: number } | null;
@@ -138,7 +173,14 @@ export interface ToolUsageReport {
     withGaps: Array<{ migration: string; id: string; lost: number }>;
   };
   phases: string[];
-  tools: Array<{ tool: string; calls: number; failed: number; refused: number }>;
+  tools: Array<{
+    tool: string;
+    calls: number;
+    failed: number;
+    differs: number;
+    inconclusive: number;
+    refused: number;
+  }>;
   shell: { calls: number; unreadable: number; truncatedInput: number };
   commands: CommandRow[];
   roles: Array<{
@@ -167,7 +209,7 @@ export interface ToolUsageReport {
   refusals: { total: number; byReason: Record<string, number>; withoutCall: number };
   failures: {
     total: number;
-    /** Failed calls that share one error, by a hash of its first line: one cause behind many calls. */
+    /** Failed calls that share one error, by a hash of the first line that says something: one cause behind many calls. */
     common: Array<{ cause: string; calls: number; dispatches: string[]; programs: string[] }>;
   };
   output: {
@@ -284,7 +326,7 @@ interface Call {
   commands: string[];
   help: string[];
   viaExec: Set<string>;
-  outcome: "ok" | "failed" | "refused" | "open";
+  outcome: "ok" | "differs" | "inconclusive" | "failed" | "refused" | "open";
   refusal?: string;
   failCause?: string;
   outputChars: number | null;
@@ -580,8 +622,13 @@ function readCalls(
       const cut = end.truncated?.output;
       call.outputChars = typeof cut === "number" ? cut : text.length;
       call.outputTruncated = typeof cut === "number";
-      if (call.outcome === "failed")
-        call.failCause = fingerprint("tool", text.split("\n").find((l) => l.trim()) ?? "");
+      if (call.outcome === "failed") {
+        // `Exit code 1` opens every failed command's text, and `[exec] exit 1` its summary's: a code is no cause.
+        const line = text
+          .split("\n")
+          .find((l) => l.trim() && !/^(?:Error: )?Exit code \d+\s*$|^\[exec\] exit /.test(l));
+        if (line) call.failCause = fingerprint("tool", line);
+      }
     }
     if (tool === "Bash" && typeof input.command === "string") {
       const sh = readShell(input.command);
@@ -595,6 +642,7 @@ function readCalls(
         }
       }
       call.targets = sh.targets;
+      if (call.outcome === "failed") call.outcome = answerOf(call, textOf(end?.output));
     } else if (typeof input.file_path === "string") call.targets = [`file:${input.file_path}`];
     else if (typeof input.url === "string") call.targets = [`url:${input.url}`];
     out.push(call);
@@ -602,6 +650,17 @@ function readCalls(
   const withoutCall = [...denied.keys()].filter((k) => !starts.has(k)).length;
   return { calls: out, deniedWithoutCall: withoutCall };
 }
+
+/** What a call that did not exit 0 says, when the code is a parity command's own and not of what ran around it. */
+function answerOf(c: Call, text: string): Call["outcome"] {
+  const code = /^(?:Error: )?Exit code (\d+)/.exec(text)?.[1];
+  const ran = c.commands.filter((x) => x !== "exec");
+  const own = c.shell?.programs.at(-1) === "parity" && ran.length > 0;
+  if (!own || !ran.every((x) => EXIT_ANSWERS.has(x)) || BROKE.test(text)) return "failed";
+  return code === "1" ? "differs" : code === "2" ? "inconclusive" : "failed";
+}
+/** It ran and gave its answer, "could not judge" included. */
+const answered = (c: Call) => /^(ok|differs|inconclusive)$/.test(c.outcome);
 
 /** The first three lines of a command, 240 characters at most, secrets redacted: enough to see what it did. */
 function firstLines(text: string): string {
@@ -671,12 +730,11 @@ function filtered(c: Call): boolean {
 }
 
 function toolRows(calls: Call[]): ToolUsageReport["tools"] {
-  const by = new Map<string, { calls: number; failed: number; refused: number }>();
+  const by = new Map<string, Omit<ToolUsageReport["tools"][number], "tool">>();
   for (const c of calls) {
-    const r = by.get(c.tool) ?? { calls: 0, failed: 0, refused: 0 };
+    const r = by.get(c.tool) ?? { calls: 0, failed: 0, differs: 0, inconclusive: 0, refused: 0 };
     r.calls++;
-    if (c.outcome === "failed") r.failed++;
-    if (c.outcome === "refused") r.refused++;
+    if (c.outcome !== "ok" && c.outcome !== "open") r[c.outcome]++;
     by.set(c.tool, r);
   }
   return [...by].map(([tool, r]) => ({ tool, ...r })).sort((a, b) => b.calls - a.calls);
@@ -720,6 +778,8 @@ function commandRows(
         byRole: {},
         viaExec: 0,
         failed: 0,
+        differs: 0,
+        inconclusive: 0,
         refused: {},
         ms: null,
         outputChars: null,
@@ -748,7 +808,8 @@ function commandRows(
       r._m.add(c.d.migration);
       inc(r.byRole, c.d.role);
       if (c.viaExec.has(command)) r.viaExec++;
-      if (c.outcome === "failed") r.failed++;
+      if (c.outcome === "failed" || c.outcome === "differs" || c.outcome === "inconclusive")
+        r[c.outcome]++;
       if (c.outcome === "refused") inc(r.refused, c.refusal ?? "other");
       if (filtered(c)) r.filtered++;
       if (main === command) {
@@ -990,7 +1051,7 @@ function skippedRows(
       r.expected++;
       if (d.expectsNow) r.fromAgentFileNow++;
       const tries = mine.filter((c) => c.commands.includes(command));
-      if (tries.some((c) => c.outcome === "ok")) {
+      if (tries.some(answered)) {
         r.used++;
         continue;
       }
@@ -1243,9 +1304,7 @@ function lateRows(
     if (bare(String(v.by ?? "")) !== "qa" || v.verdict !== "changes" || !str(v.id)) continue;
     const qa = byId.get(`${migration}/${v.id}`);
     if (!qa?.card) continue;
-    const ran = new Set(
-      calls.filter((c) => c.d === qa && c.outcome === "ok").flatMap((c) => c.commands),
-    );
+    const ran = new Set(calls.filter((c) => c.d === qa && answered(c)).flatMap((c) => c.commands));
     const producers = read.filter(
       (d) =>
         d.migration === migration &&

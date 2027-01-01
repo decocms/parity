@@ -1379,17 +1379,18 @@ Read by code from what the hub already stores: every tool call of every dispatch
 target repos holding one) add up; they are numbered `m1`, `m2`… in the order given. **Names and counts only**: no
 command text, URL, path or output is printed; a file or page read again is a short hash.
 
-- **Usage**, per parity command and per agent role: calls, `--help` reads apart, dispatches, failures, refusals by the
-  policy's reason (`unreadable`, `not-granted`…, or `approval-deny` / `approval-parked`), time from start to end, and
+- **Usage**, per parity command and per agent role: calls, `--help` reads apart, dispatches, the calls that found a difference
+  (`differs`) and that could not judge (`inconclusive`), failures, refusals by the policy's reason (`unreadable`, `not-granted`…, or `approval-deny` / `approval-parked`), time from start to end, and
   the size of the output returned to the agent. Time and size are over the calls where it was the only parity
   command; a call with two is `shared`. The commands inside `parity exec` (its heredoc, or after `--`) count as
   themselves. The shell is read with the dispatch policy's own parser, so a `.parity/` in a path, a `parity probe`
-  inside a quoted text and a `--help` are not calls.
+  inside a quoted text and a `--help` are not calls. For a command whose exit code is its answer (`probe`, `heatmap`,
+  `gate`…: 1 = it found something, 2 = it could not judge) neither is a failure; bad arguments and a crash are.
 - **By hand instead** (`work`): the calls whose purpose is `read-production`, `measure`, `measure-script` or
   `fetch-store`, by purpose, with calls, dispatches and roles. And per kind (`hand`): `browser-script`, `own-parser` (python/node inline), `script-file`, `fetch` (curl or
   wget on the store), `gh`, `git`, `grep`; with the parity command that answers the same question where one does
   (`fetch` → `html`, `browser-script` → `probe`). Failed calls that share one error are grouped by a hash of its first
-  line: one cause behind many calls.
+  line after the exit code, which alone is no cause: one cause behind many calls.
 - **Where the text agents read came from**: the output split by source, the shell by purpose (`parity`,
   `parity-help` (a `--help` read: the manual, not a use), `read-code`, `write-code` (a file the shell writes,
   `cat > src/x.tsx <<EOF`: the agent writing the target's code, not a script of its own), `git-gh`, `fetch-store`
