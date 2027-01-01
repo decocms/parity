@@ -1289,6 +1289,10 @@ describe("the inventory beside the setup (#1066)", () => {
     });
     await run({ steps: { inventory, "target-repo": target } });
     expect(inventoryEnds()).toMatchObject([{ status: "failed", reason: "boom" }]);
+    // Nothing stopped the run: a failure is a failure.
+    const all = readJsonl<{ type: string }>(join(s.dir, "events.jsonl"));
+    expect(all.filter((e) => e.type === "run-step-start").length).toBeGreaterThan(0);
+    expect(all.filter((e) => e.type === "run-step-paused")).toEqual([]);
   });
 });
 
@@ -1457,6 +1461,16 @@ describe("production's recording beside the setup (#908)", () => {
     expect(cut.decisions.slice(0, 2)).toEqual(["golden #1", "template #1"]);
     const ends = log().filter((e) => e.type === "golden-end" || e.type === "run-loop-end");
     expect(ends.map((e) => e.type)).toEqual(["golden-end", "run-loop-end"]);
+    // Each try the stop ended is said so, after its own end: the recording's "failed" is a pause, not a crash.
+    const marks = log().filter((e) => e.type === "run-step-paused");
+    expect(marks.map((e) => [e.step, e.attempt]).sort()).toEqual([
+      ["golden", 1],
+      ["template", 1],
+    ]);
+    const at = (type: string) => log().findIndex((e) => e.type === type);
+    expect(at("golden-end")).toBeLessThan(
+      log().findIndex((e) => e.type === "run-step-paused" && e.step === "golden"),
+    );
     const again = await run({ steps: { ...setup(5), template: steps.template } });
     expect(again.decisions[0]).toBe("golden #2");
   });

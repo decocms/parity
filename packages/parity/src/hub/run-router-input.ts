@@ -178,6 +178,12 @@ export function loadRunInput(
     steps,
     slices: slicesOf(events),
     running: o.running ?? [],
+    paused: events.reduce<Partial<Record<string, number[]>>>((m, e) => {
+      const at = Date.parse(e.ts);
+      if (e.type === "run-step-paused" && typeof e.step === "string" && Number.isFinite(at))
+        m[e.step] = [...(m[e.step] ?? []), at];
+      return m;
+    }, {}),
     stepStarts: Object.fromEntries(
       events
         .filter((e) => e.type === "run-step-start" && typeof e.step === "string")

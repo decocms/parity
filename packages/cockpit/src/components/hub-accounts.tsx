@@ -32,6 +32,7 @@ import {
   buildWindow,
   dayPreset,
   capText,
+  agoText,
   etaText,
   expiresText,
   fmtTokens,
@@ -615,7 +616,7 @@ export function MachinesTab({ s, admin }: { s: AccountsState; admin: string }) {
               </div>
             )}
           >
-            <p className="text-meta mt-0.5 sm:truncate">{ms.joined(m.id) ? "" : `${m.lastSeen ? `visto ${m.lastSeen.slice(0, 16).replace("T", " ")}` : "nunca visto"} · `}{scopeText(m)}</p>
+            <p className="text-meta mt-0.5 sm:truncate">{ms.joined(m.id) ? "" : `${m.lastSeen ? `visto ${agoText(m.lastSeen)}` : "nunca visto"} · `}{scopeText(m)}</p>
             {!ms.joined(m.id) && m.name !== "local" && (
               <details className="mt-1 text-sm">
                 <summary className="cursor-pointer text-muted-foreground">Como conectar</summary>

@@ -26,7 +26,7 @@ import { loadParityRc } from "../ignore/parser.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { type GoldenPointer, goldenPages, replaceGolden } from "../migrate/golden.ts";
 import { type ProdVaries, measureProdVaries, readProdVaries } from "../migrate/prod-varies.ts";
-import { loadPlan } from "../migrate/plan.ts";
+import { type MigrationPlan, loadPlan } from "../migrate/plan.ts";
 import { capabilitiesOff, offOwner } from "../scope/capabilities.ts";
 import { filterInScope, resolveRoutesScope } from "../scope/routes.ts";
 import { stepProgress } from "../step-progress.ts";
@@ -133,6 +133,16 @@ async function measured(
   }
 }
 
+/** The pages a recording is asked for: the plan's, not skipped, in the routes' scope. Also what the hub counts against. */
+export function recordablePages(dir: string, plan: MigrationPlan): string[] {
+  const routes = resolveRoutesScope(dir);
+  return filterInScope(
+    plan.pages.filter((p) => p.status !== "skipped"),
+    routes.state === "valid" ? routes.scope : null,
+    (p) => p.path,
+  ).kept.map((p) => p.path);
+}
+
 export async function runGolden(
   o: { dir: string; signal?: AbortSignal },
   deps: { parity: PageLoopDeps["parity"]; measure?: typeof measureProdVaries },
@@ -164,12 +174,7 @@ export async function runGolden(
   const plan = loadPlan(dir);
   const prod = state.source?.prodUrl ?? plan?.url;
   if (!plan || !prod) return failed(`no ${plan ? "production URL" : "plan"} is recorded`);
-  const routes = resolveRoutesScope(dir);
-  const pages = filterInScope(
-    plan.pages.filter((p) => p.status !== "skipped"),
-    routes.state === "valid" ? routes.scope : null,
-    (p) => p.path,
-  ).kept.map((p) => p.path);
+  const pages = recordablePages(dir, plan);
   // `--pages` is comma-separated: a path with one cannot be asked for, and ends as missing.
   const asked = pages.filter((p) => !p.includes(","));
   if (!asked.length) return failed("the plan has no page in scope to record");

@@ -119,6 +119,19 @@ class NoAnswer extends Error {}
 /** How long a worker stopped now waits for the hub to take its tasks back: well inside a container's stop grace. */
 const LEAVE_NOW_MS = 5_000;
 
+/**
+ * The hub refuses a credential with the same words whatever the cause, and on purpose (`workerDoor`): it does not say
+ * whether a migration exists to someone who may not see it. Here, on the computer that holds the credential, the usual
+ * causes and the way out are said, since the refusal alone left a person with nothing to do.
+ */
+const REFUSED = [
+  "",
+  "  The usual reasons: this computer's credential was revoked, or it expired; it was registered for another",
+  "  organization than this migration's; or --migration names a migration this hub does not have (its id is the",
+  "  <id> in the hub's address /m/<id>).",
+  "  Register this computer again on the hub, Configurações > Máquinas, and use the new credential it shows.",
+].join("\n");
+
 export async function joinWorker(o: JoinOptions): Promise<number> {
   const log = o.log ?? ((l: string) => console.error(l));
   const env = o.env ?? process.env;
@@ -198,7 +211,10 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
   );
   const said = async (r: Response) => {
     const j = (await r.json().catch(() => ({}))) as { error?: unknown };
-    return typeof j.error === "string" ? j.error : `HTTP ${r.status}`;
+    return (
+      (typeof j.error === "string" ? j.error : `HTTP ${r.status}`) +
+      (r.status === 401 ? REFUSED : "")
+    );
   };
 
   /**

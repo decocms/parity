@@ -93,6 +93,7 @@ export const EVENT_WORDS: Record<string, string> = {
   "run-ceiling-set": "teto do run definido",
   "run-loop-start": "a migração começou",
   "run-loop-wait": "a migração espera",
+  "run-step-paused": "passo pausado",
   "run-step-start": "passo começou",
   "scaffold-end": "estrutura do projeto criada",
   "section-keys": "chaves das seções",
@@ -226,6 +227,8 @@ export function eventWords(events: HubEvent[]): (e: HubEvent) => Partial<Row> | 
     switch (e.type) {
       case "run-loop-start":
         return { ...out, what: "o hub começou a conduzir a migração" };
+      case "run-step-paused":
+        return { ...out, what: `pausado: ${stepName(str(e.step))}; não conta como falha` };
       case "run-step-start": {
         const attempt = num(e.attempt);
         return {

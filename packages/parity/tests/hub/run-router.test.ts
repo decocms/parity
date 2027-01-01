@@ -324,6 +324,35 @@ describe("the setup steps after discovery", () => {
     ...(question ? { question } : {}),
   });
 
+  it("does not count a try that a pause ended as a failure, for the recording or any other step", () => {
+    const planned = { plan: [end(5, "done")] };
+    // One real failure, then a person paused the run 10 minutes into the next try: its end said "exit null".
+    const failThenPause = { ...planned, golden: [end(6, "failed"), end(20, "failed")] };
+    const paused = { golden: [min(20)] };
+    expect(next({ phase: "reconcile", steps: failThenPause })).toBe("park run: golden");
+    const d = runRoute(base({ phase: "reconcile", steps: failThenPause, paused }));
+    expect(line(d)).toBe("golden #3");
+    expect(d.reason).toBe("the last recording of production was paused: it runs again");
+    // A failure after the pause is the first of a new count, not the second in a row.
+    const after = { ...planned, golden: [end(6, "failed"), end(20, "failed"), end(30, "failed")] };
+    expect(next({ phase: "reconcile", steps: after, paused })).toBe("golden #4");
+    // A marker of another try, or of another step, changes nothing.
+    expect(next({ phase: "reconcile", steps: failThenPause, paused: { golden: [min(10)] } })).toBe(
+      "golden #3",
+    );
+    expect(next({ phase: "reconcile", steps: failThenPause, paused: { plan: [min(20)] } })).toBe(
+      "park run: golden",
+    );
+    // A foreground step the same way: the target repository, in repo-setup.
+    const repo = { "target-repo": [end(5, "failed"), end(8, "failed")] };
+    expect(next({ phase: "repo-setup", steps: repo })).toBe("park run: target-repo");
+    const r = runRoute(
+      base({ phase: "repo-setup", steps: repo, paused: { "target-repo": [min(8)] } }),
+    );
+    expect(line(r)).toBe("target-repo #3");
+    expect(r.reason).toBe("the last target-repo was paused: it runs again");
+  });
+
   it("plans in reconcile, then sets the target repository up, and forks on the migration's kind", () => {
     expect(next({ phase: "reconcile", steps: { plan: [end(5, "failed")] } })).toBe("plan #2");
     const planned = { plan: [end(5, "done")] };

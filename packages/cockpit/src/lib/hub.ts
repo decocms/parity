@@ -1173,7 +1173,7 @@ export interface HeldTask {
 }
 /** `GET /api/workers`: the computers joined to this migration, in the hub's memory. Not in a host (no tool reads it). */
 export const loadJoinedWorkers = () =>
-  inHost() ? Promise.resolve(null) : get<{ workers: JoinedWorkerView[]; queued: number; own?: HeldTask[]; canRemove: boolean }>("/api/workers");
+  inHost() ? Promise.resolve(null) : get<{ workers: JoinedWorkerView[]; queued: number; own?: HeldTask[]; canRemove: boolean; hubOnly?: { steps: string[]; setup: boolean } | null }>("/api/workers");
 /** The screen's button: take a joined computer out after its current task, or now (its task goes back to the queue). */
 export async function removeJoinedWorker(worker: string, when: "after" | "now", admin: string): Promise<{ error?: string }> {
   try {

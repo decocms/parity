@@ -826,9 +826,31 @@ atual há … e, ao mesmo tempo, escrevendo os componentes das páginas", and th
   gets a new one with `parity run --record` and `parity golden replace`.
 - `failed` (nothing recorded, no page answered) installs nothing; two in a row park `run: golden`. The setup and
   porting go on meanwhile (what is written stays), and leaving the green build waits on the answer.
+- A try that a pause ended (a person's, or the hub stopping) is no failure, for this step and every other one the run
+  loop starts: the loop writes `run-step-paused {step, attempt}` after the step's own end, the router does not count
+  it toward two in a row (`paused` in its state), and the setup says "a 1ª foi pausada após 10 min".
 
 A run already past the plan is not sent back for one. Event: `golden-end {status, reason, recordedAt?, pages?,
 missing?, ab?}`; the reason ends with how many page views vary, are unsteady or were not checked.
+
+**Looking at it while it records.** The overview has a block "Loja atual: N de M páginas gravadas" (web app only, and
+the recording's own row in the setup links to it): a small picture per page, desktop or phone, in the order they
+arrived, and the pages of the plan not recorded yet. A click opens the page: its picture, in bands loaded as they
+scroll into view, and the sections the plan found on it (a header and its menu first, a footer last), each with its
+picture from the plan's capture and "aparece em N páginas". After the recording it reads the installed one. A
+try that stopped keeps no picture, and the block says so instead of "nothing recorded yet". It reads file names only
+(`src/hub/recorded.ts`): `run --record` writes each page's production picture (`visual-<path>-<viewport>-prod.png`)
+long before its `context.json`, and the installed recording keeps the names behind a counter. Pictures are made small
+by a streaming PNG reader (`src/engine/png-scale.ts`: no full decode, a thumbnail stops at the rows it needs), one at a
+time, and kept under `.parity/migrate/recorded-view/` for the recording in use. Read only, behind the migration's
+access; a page, viewport or section is looked up in the plan and the listing, never used as a path:
+
+| Route | What |
+| --- | --- |
+| `GET /m/<id>/api/recorded` | `{state: recording \| installed \| none, recordedAt, total, pages: [{path, kind, viewports, at}], waiting}` |
+| `GET /m/<id>/api/recorded/page?path=` | `{viewports: {desktop?, mobile?: {bands, width, height}}, sections: [{name, role, scope, pages, shot}], planned, known}` |
+| `GET /m/<id>/api/recorded/shot?path=&vp=&part=` | A JPEG: `part=thumb`, or the index of a band of 1,200 rows |
+| `GET /m/<id>/api/recorded/section?name=` | A JPEG of the section's picture in the plan's capture |
 
 What reads it:
 - the porter's, the fixer's and QA's brief get `production_varies:` (one line per page: each viewport's answer, the
@@ -2236,7 +2258,8 @@ person is in when the request names none, as the screen's does), or none: the op
 is every migration of a hub without sign-in. A credential that is missing, wrong, revoked, expired
 (`expiresInDays` when it is created) or another organization's, and a migration that does not exist, all get the same
 401 bytes. Every body has a cap: 16 KB to join, 4 KB to poll, renew, leave and ask for the recording, and the answer's (two given-back files of
-4 MB, the result's text, and the commits) to deliver.
+4 MB, the result's text, and the commits) to deliver. The worker's command adds, under that refusal, the usual causes (revoked, expired, another organization,
+a `--migration` the hub does not have) and the way out: register the computer again on Configurações > Máquinas.
 
 **What it is handed, and what it is not.** Exactly what a container gets (`taskInput`, `runWorkerTask`), with two
 differences: the recording is named, not sent (below), and the code comes as a git bundle for an agent too, and goes
@@ -2249,6 +2272,13 @@ hub's own address (`/api/worker/relay/<lease>`) and a token for its task, which 
 task's models and money, as for a container. It needs an API key: with a subscription login, an agent task stays with
 the hub's own worker, unless a worker brought its own account (below). The worker keeps that token in memory and in the agent's environment: parity writes it to no file. It takes
 this machine's own Claude, GitHub and hub credentials out of its environment before any task starts.
+
+**When none comes.** Only porting, a page's loop and the perf optimization hand tasks out (the callers of `bindWorker`);
+the setup and every other step run on the hub's computer. While only such steps are open under a live run loop, read
+from the log and not from the phase (`hubOnlyNow`, `src/hub/hub-only.ts`, `hubOnly` in `GET /m/<id>/api/workers`), the
+overview's "Computadores desta migração" says of an idle joined computer "sem tarefa agora: a preparação roda no
+computador do hub; recebe agentes quando a migração das páginas começar", and of the hub's own what it works on. The
+join commands on Configurações > Máquinas name the migration that is running.
 
 **Where a task goes.** Every loop's worker (`bindWorker`) is the hub's own (local or container) with the joined ones
 beside it. A task goes to the computer with more room, among the hub's own and the joined workers of its migration that

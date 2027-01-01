@@ -21,6 +21,7 @@ import { type SiteDirectory, fleetDirectoryFromEnv, searchSites, webDirectory } 
 import { runPageLoopIn } from "../commands/loop-page.ts";
 import { readToolUsage } from "../commands/tools.ts";
 import { runRunLoop } from "../hub/run-loop.ts";
+import { hubOnlyNow } from "../hub/hub-only.ts";
 import { type JoinBoard, joinBoard } from "../hub/joined-workers.ts";
 import { runSteps } from "../hub/run-steps.ts";
 import { loadPlanBoard } from "../hub/plan-board.ts";
@@ -1366,7 +1367,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (!src) return sendJson(res, 404, { error: "a joined worker works on a migration on this machine" });
     if (rest === "/api/workers") {
       if (req.method !== "GET") return sendJson(res, 405, { error: "GET only" }, { allow: "GET" });
-      return sendJson(res, 200, { ...board.view(src.dir), canRemove: isAdmin(req) });
+      return sendJson(res, 200, { ...board.view(src.dir), hubOnly: hubOnlyNow(src.dir), canRemove: isAdmin(req) });
     }
     if (req.method !== "POST") return sendJson(res, 405, { error: "POST only" }, { allow: "POST" });
     if (!isAdmin(req)) return sendJson(res, 403, { error: "só administradores fazem isto: sua conta acompanha a migração" });

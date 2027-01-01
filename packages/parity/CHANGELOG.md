@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **What is recorded of the current store, while it is recorded.** The overview shows "Loja atual: N de M páginas
+  gravadas" (the recording's row in the setup links to it): a small picture per page, desktop or phone, in the order
+  they arrive, and the pages not recorded yet. A click opens the page with its picture and the sections the plan found
+  on it, in order, each with its capture and "aparece em 12 páginas": what will be migrated. It reads the installed
+  recording afterwards, and says when there is nothing yet and why. File names only, no capture JSON parsed; pictures
+  are made small by a streaming PNG reader, one at a time, never a whole 20,000 px page decoded or sent
+  (`GET /m/<id>/api/recorded`, `/page`, `/shot`, `/section`; see "Production, recorded once" in docs/hub.md).
+
 * **The hub shows the spend against the run's ceiling, and an admin changes it there.** The overview and Uso de LLM
   say what the migration spent of `budget.maxUsd` at list price, a floor as a floor, running agents apart, an
   unreadable log as unreadable. "Mudar o teto" writes a new one before the run stops at it, and closes the question
@@ -179,6 +187,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   recorded once" in docs/hub.md.
 
 ### Fixed
+
+* **A paused step is no failure.** A pause by a person, or the hub stopping, ended the running step as failed ("exit
+  null"): after one real failure and one pause the run asked "failed 2 times in a row", and the step said "o processo
+  do parity caiu". The run loop now writes `run-step-paused` after such a try's end, for every step it starts; the
+  router does not count it toward two in a row, and the setup says "a 1ª foi pausada após 10 min".
+* **Joining a second computer, said for a person.** The join commands name the migration that is running, not the
+  first of the list; a computer's "visto" is "há 3 min", not a UTC date; a refused `parity worker join` adds the usual
+  causes and the way out under the hub's unchanged refusal; and a joined computer with no task says when the reason is
+  that the current steps run on the hub's computer ("a preparação roda no computador do hub"), read from the log, not
+  the phase, while the hub's own says what it works on.
 
 * **What the first resume of a large store showed.** A header or footer only one page has is that page's row: it was
   planned as the store's shell, ported alone before everything else, and named like the real one on the board (a

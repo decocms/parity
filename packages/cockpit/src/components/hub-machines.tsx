@@ -19,7 +19,7 @@ import {
   loadSettings,
   saveSettings,
 } from "../lib/hub.ts";
-import { J, MODE, fitText, hasText, joinCommands, ruleText, tasksText } from "../lib/machines-text.ts";
+import { J, MODE, fitText, hasText, joinCommands, joinDefault, ruleText, tasksText } from "../lib/machines-text.ts";
 import { Pick } from "./hub-add-account.tsx";
 import { StatusChip } from "./hub-parts.tsx";
 import { usePoll } from "./hub-time.tsx";
@@ -138,7 +138,7 @@ export function JoinSteps({ credential }: { credential: string | null }) {
   const list = usePoll(loadMigrations, 0, 60_000);
   const local = (list ?? []).filter((m) => m.kind === "local");
   const [picked, setPicked] = useState("");
-  const migration = picked || local[0]?.id || "<id da migração>";
+  const migration = picked || joinDefault(local) || "<id da migração>";
   const { commands, tunnel } = joinCommands({ origin: location.origin, migration, credential });
   return (
     <div className="mt-2 grid gap-2" data-testid="join-steps">

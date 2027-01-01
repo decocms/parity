@@ -171,3 +171,23 @@ describe("where an optimize run's page stands", () => {
     });
   });
 });
+
+describe("tries the run's stop ended", () => {
+  it("are read by step, from the run loop's marker after the step's own end", () => {
+    const dir = dirWith({});
+    emitEvent(dir, "run-step-start", { id: "r1", step: "golden", attempt: 1 });
+    emitEvent(dir, "golden-end", {
+      status: "failed",
+      reason: "parity run left no recording (exit null)",
+    });
+    emitEvent(dir, "run-step-paused", { id: "r1", step: "golden", attempt: 1 });
+    emitEvent(dir, "run-step-paused", { id: "r1" });
+    const s = loadRunInput(dir, { now: Date.now() });
+    expect(s.steps.golden).toHaveLength(1);
+    expect(s.steps.golden?.[0]?.status).toBe("failed");
+    expect(s.paused?.golden).toHaveLength(1);
+    expect(s.paused?.golden?.[0]).toBeGreaterThanOrEqual(s.steps.golden?.[0]?.atMs ?? Number.NaN);
+    // A marker with no step names nothing.
+    expect(Object.keys(s.paused ?? {})).toEqual(["golden"]);
+  });
+});
