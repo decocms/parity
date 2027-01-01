@@ -32,7 +32,7 @@ import { skillPart } from "../llm/skill.ts";
 import { type ModelTokens, appendAgentUsage, priceLines, sinceResume } from "../llm/usage.ts";
 import { capabilitiesOff, offMessage, offOwner } from "../scope/capabilities.ts";
 import { resolveRoutesScope } from "../scope/routes.ts";
-import type { OrgCredential, OrgTools } from "../server/hub-accounts.ts";
+import type { AccountRequest, OrgCredential, OrgTools } from "../server/hub-accounts.ts";
 import { openSteps } from "../steps/ledger.ts";
 import { namedCommands } from "../timeline/shell-usage.ts";
 import { serversOf } from "./agent-grants.ts";
@@ -86,7 +86,7 @@ export interface DispatchInput {
    * The Claude credential of the migration's organization, asked for at each start (`orgAccess`). Given, it is
    * the only one: its error ends the dispatch, and neither the hub's pool nor this process's own login is used.
    */
-  credential?: () => OrgCredential;
+  credential?: (request?: AccountRequest) => OrgCredential;
   /**
    * The credential is a token of the hub's model relay for this one task (`model-relay.ts`), set only by a container
    * worker's entry. The model's key never reached this process, so the agent's shell has nothing to hide, and the
@@ -470,6 +470,7 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
     stepsLost: 0,
   };
   let label: string | undefined;
+  let onward: string | undefined;
   let hide = hider([]);
   let endAsks = () => {};
   try {
@@ -488,13 +489,15 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
       // (`parity tools`): the brief is not kept anywhere else, and the agent file changes between versions.
       expects: { agent: namedCommands(def.prompt), brief: namedCommands(input.prompt) },
     });
-    const own = input.credential?.();
+    const own = input.credential?.({ role: input.agent, model });
     const tools = input.tools?.(input.agent);
     const missing = [own, tools].flatMap((c) => (c && "error" in c ? [c.error] : []));
     const given = tools && "env" in tools ? tools : undefined;
     hide = hider(Object.values(given?.secrets ?? {}));
     const account = missing.length
-      ? { refused: missing.join("; "), unreachable: true as const }
+      ? own && "error" in own && own.earliestAt && missing.length === 1
+        ? { refused: own.error, earliestAt: own.earliestAt } // only resting: a limit to wait for, not a failure
+        : { refused: missing.join("; "), unreachable: true as const }
       : own && "env" in own
         ? { env: own.env } // no label: the pool is not told about an account that is not its own
         : await leaseCredential(model, input.agent);
@@ -528,6 +531,16 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
         heard.thrown = hide((e as Error).message || String(e));
       }
       out = { ...out, ...outcome(heard, controller.signal) };
+    }
+    if (out.limit === "usage" && own && "env" in own && own.limited) {
+      own.limited(out.resetAt);
+      const next = input.credential?.({ role: input.agent, model });
+      if (next && "env" in next && next.label !== own.label) {
+        // Another account can go on: the work waits a minute, not for this account's reset.
+        onward = next.label;
+        out.reason = `${out.reason}; "${own.label}" rests until ${out.resetAt ?? "it is tried again"} and the work goes on with "${next.label}"`;
+        out.resetAt = new Date(Date.now() + 60_000).toISOString();
+      } else if (next && "error" in next && next.earliestAt) out.resetAt = next.earliestAt;
     }
     await sweepBoxFiles(repo.root);
     if (out.status !== "done")
@@ -597,7 +610,7 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
         keys: verdict.keys,
         id,
       });
-    if (out.limit === "usage")
+    if (out.limit === "usage" && !onward)
       startHalt(dir, "usage-limit", {
         detail: `dispatch ${id}`,
         resetAt: out.resetAt ? Date.parse(out.resetAt) : undefined,

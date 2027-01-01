@@ -275,8 +275,14 @@ const nearLimit = (e, marginPct) =>
     ? Math.max(e.pct5h, e.pctWeek) >= 1 - marginPct / 100
     : false;
 
+// Anthropic's own reading of a window (0-1), or null without one. A reading whose window has reset since is a new
+// window with nothing known used; before that, an old one is still a floor: use only grows until the reset.
+const readShare = (w, now) => (!w ? null : Date.parse(w.resetAt ?? "") <= now ? 0 : w.pct);
+
 // Why `label` cannot be used right now, or null. Order: parked, role, model, limited, window.
-export function whyNot({ label, meta, limits, now, request, rows }) {
+// `live` is what the last check of the account read ({ h5, d7 }); with it the caps judge the whole account, whoever
+// used it, and without it the estimate.
+export function whyNot({ label, meta, limits, now, request, rows, live }) {
   const a = meta?.accounts?.[label];
   if (a) {
     if (a.parked) return "parked";
@@ -287,11 +293,12 @@ export function whyNot({ label, meta, limits, now, request, rows }) {
   }
   if ((Date.parse(limits?.limited?.[label] ?? "") || 0) > now) return "limited";
   if (a?.window && !inWindow(a.window, now)) return "outside-window";
-  // Caps judge the ESTIMATE (see the header): they can only stop an account early, never late.
+  // With no reading, caps judge the ESTIMATE (see the header), which stops late when others use the account.
   if (a && (a.cap5h || a.capWeek)) {
     const e = estimate({ type: a.type, meta, rows, now });
-    if (e.allowance && a.cap5h && e.pct5h >= a.cap5h / 100) return "cap-5h";
-    if (e.allowance && a.capWeek && e.pctWeek >= a.capWeek / 100) return "cap-week";
+    const over = (read, guess, cap) => Boolean(cap) && (read ?? (e.allowance ? guess : 0)) >= cap / 100;
+    if (over(readShare(live?.h5, now), e.pct5h, a.cap5h)) return "cap-5h";
+    if (over(readShare(live?.d7, now), e.pctWeek, a.capWeek)) return "cap-week";
   }
   return null;
 }
@@ -300,6 +307,18 @@ export function whyNot({ label, meta, limits, now, request, rows }) {
 // usage row rolls out of the window; compute that if 15 min of idling ever matters.
 export const CAP_RECHECK_MS = 15 * 60 * 1000;
 export const hasCaps = (meta) => Object.values(meta?.accounts ?? {}).some((a) => a.cap5h || a.capWeek);
+
+// When an account passed over for `reason` may serve again (ms); Infinity = not by waiting.
+export function backAt({ label, reason, meta, limits, now, live }) {
+  if (["parked", "expired", "role", "model"].includes(reason)) return Number.POSITIVE_INFINITY;
+  if (reason === "cap-5h" || reason === "cap-week") {
+    const reset = Date.parse((reason === "cap-5h" ? live?.h5 : live?.d7)?.resetAt ?? "");
+    return reset > now ? reset : now + CAP_RECHECK_MS;
+  }
+  const t = Math.max(Date.parse(limits?.limited?.[label] ?? "") || 0, now);
+  const a = meta?.accounts?.[label];
+  return (a?.window ? nextOpen(a.window, t) : t) ?? Number.POSITIVE_INFINITY;
+}
 
 // The env a leased credential goes into: an API key and an OAuth token are different variables,
 // and the other one is unset so an inherited value cannot win over the leased one.
@@ -356,14 +375,7 @@ export function selectAccount({
     }
     return { to, switched };
   }
-  const backAt = (l) => {
-    if (["parked", "expired", "role", "model"].includes(reasons[l])) return Number.POSITIVE_INFINITY;
-    if (reasons[l] === "cap-5h" || reasons[l] === "cap-week") return now + CAP_RECHECK_MS;
-    const t = Math.max(Date.parse(limits?.limited?.[l] ?? "") || 0, now);
-    const a = meta?.accounts?.[l];
-    return (a?.window ? nextOpen(a.window, t) : t) ?? Number.POSITIVE_INFINITY;
-  };
-  const wait = Math.min(...labels.map(backAt));
+  const wait = Math.min(...labels.map((l) => backAt({ label: l, reason: reasons[l], meta, limits, now })));
   return Number.isFinite(wait)
     ? { wait, earliestAt: new Date(wait).toISOString(), reasons }
     : { none: true, reasons };

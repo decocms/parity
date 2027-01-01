@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **An organization's Claude accounts take turns, each within its own rules.** What the plugin's hub had for its pool works
+  for the accounts that run migrations: a share of the 5-hour session and of the week, the hours it may work, pause, and
+  the agents and models it is kept for. The share is judged by Anthropic's own reading of the account. At a usage limit
+  the work goes on with the next account after a minute instead of waiting for the reset.
 * **`parity preview up` waits for its place by itself.** With the machine full it waits up to `--wait` seconds (60 by
   default), says so on one line and, with no place at the end, exits 2 with what to do. Agents wrote that loop by hand in
   some 150 commands of one run. `--no-wait` answers at once.

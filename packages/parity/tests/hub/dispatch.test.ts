@@ -680,6 +680,42 @@ describe("an organization's credential", () => {
     expect(sdk.seen).toHaveLength(0);
     expect(pool).not.toHaveBeenCalled();
   });
+  it("none able to work now is a limit to wait for, not a failure", async () => {
+    const earliestAt = new Date(Date.now() + 3_600_000).toISOString();
+    const sdk = fakeSdk([INIT, success()]);
+    const out = await dispatch(
+      r.input({ credential: () => ({ error: "resting", earliestAt }) }),
+      sdk.deps,
+    );
+    expect(out).toMatchObject({ status: "limited", limit: "usage", resetAt: earliestAt });
+    expect(sdk.seen).toHaveLength(0);
+  });
+  it("at its limit the next account goes on in a minute and nothing halts; with no other, the run waits for it", async () => {
+    const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+    const limit = {
+      ...{ type: "rate_limit_event", session_id: SESSION, uuid: "u" },
+      rate_limit_info: { status: "rejected", resetsAt },
+    };
+    const run = (labels: string[]) => {
+      const rested: Array<string | undefined> = [];
+      const credential = () => ({
+        label: labels[rested.length] ?? labels[0] ?? "",
+        env: { CLAUDE_CODE_OAUTH_TOKEN: "x" },
+        limited: (at?: string) => void rested.push(at),
+      });
+      const sdk = fakeSdk([INIT, limit, failure("error_during_execution")] as never);
+      return dispatch(r.input({ credential }), sdk.deps).then((out) => ({ out, rested }));
+    };
+    const reset = new Date(resetsAt * 1000).toISOString();
+    const two = await run(["a", "b"]);
+    expect(two.rested).toEqual([reset]);
+    expect(two.out).toMatchObject({ status: "limited", limit: "usage" });
+    expect(Date.parse(two.out.resetAt ?? "") - Date.now()).toBeLessThan(61_000);
+    expect(r.events("halt-start")).toHaveLength(0);
+    const one = await run(["a"]);
+    expect(one.out.resetAt).toBe(reset);
+    expect(r.events("halt-start")).toHaveLength(1);
+  });
 });
 
 describe("an agent whose capability is off", () => {
