@@ -6,6 +6,7 @@ import {
   headline,
   laneGroups,
   portingLine,
+  roleWords,
   rowsOf,
   titleOf,
 } from "../../../cockpit/src/lib/plan-board.ts";
@@ -251,6 +252,11 @@ describe("the sentence over the board", () => {
     // Nothing mapped is never "all done".
     expect(headline(board([], { plan: "empty" }), [])).toMatch(/^O plano está vazio/);
     expect(headline(board([], { plan: "none" }), [])).toMatch(/^Ainda não há plano/);
+  });
+
+  it("tells a second header from the store's own", () => {
+    expect(roleWords("header", "header")).toBe("Cabeçalho");
+    expect(roleWords("header", "header-2")).toBe("Cabeçalho 2");
   });
 
   it("the overview's porting line: written of in scope, and what is written now", () => {

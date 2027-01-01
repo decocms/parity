@@ -175,6 +175,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **What the first resume of a large store showed.** A header or footer only one page has is that page's row: it was
+  planned as the store's shell, ported alone before everything else, and named like the real one on the board (a
+  second one now reads "Cabeçalho 2"). The overview's "N of M written" line no longer stays behind after the last
+  event before a long wait. A gate that cannot run because the machine lacks a program (`yarn`) says so in the
+  question, instead of only under the technical details.
 * **The recording says when it is checking.** Its screen stood at "captura 167 de 168" for the minutes the checks took,
   which read as stuck. The step now turns to "conferindo as fotos: 12 de 57 verificações" at once.
 * **A joined computer's late answer is always on record.** One that woke after its lease ended, and answered while it

@@ -263,6 +263,15 @@ export function declaredPlan(input: readonly DeclaredPageInput[]): DeclaredPlan 
     nameOf.set(port, name);
   }
 
+  // The store's shell is the header (or footer) most pages have. Another one, of a landing page or a blog, is that
+  // page's row: a global row is ported alone, before everything else, and counts on every page.
+  const pagesOf = (ms: Member[]) => new Set(ms.map((m) => m.page)).size;
+  const shell = new Map<string, number>();
+  for (const ms of groups.values()) {
+    const slot = ms[0]?.s.slot;
+    if (slot) shell.set(slot, Math.max(shell.get(slot) ?? 0, pagesOf(ms)));
+  }
+
   const rows: PlanComponent[] = [...groups].map(([port, ms]) => {
     const first = ms.find((m) => m.s.selector) ?? (ms[0] as Member);
     const ids = [...new Set(ms.map((m) => m.s.id))];
@@ -273,13 +282,13 @@ export function declaredPlan(input: readonly DeclaredPageInput[]): DeclaredPlan 
         if (!parts.has(k))
           parts.set(k, { role: p.role, id: p.id, ...(p.selector ? { selector: p.selector } : {}) });
       }
-    const pages = new Set(ms.map((m) => m.page)).size;
+    const pages = pagesOf(ms);
     const name = nameOf.get(port) as string;
     const unmatched = ms.every((m) => m.kind === "unmatched");
     return {
       name,
       role: first.s.slot ?? name,
-      scope: first.s.slot ? "global" : "page",
+      scope: first.s.slot && pages === shell.get(first.s.slot) ? "global" : "page",
       origin: "live-only",
       status: "pending",
       file: null,
