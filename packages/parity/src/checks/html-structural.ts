@@ -115,15 +115,15 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
     // (a content site: "imgs 80→25" while the settled DOM had cand > prod).
     // Keep structural counts high; demote imgs to informational (#252).
     const NOISY = new Set(["imgs"]);
-    // A <script> DROP is the same kind of noise: the new stack bundles what the old one shipped as
-    // dozens of separate tags (`scripts: 203→9`, `57→7` on pages whose buttons/links/forms match),
-    // so the count measures the bundler, not the page. A script INCREASE stays judged — cand
-    // shipping many more tags than prod is bloat worth a look — and a script that is really
-    // missing shows up where it matters (console errors, flows, the elements it renders).
-    const scriptsDropped = (k: string, v?: { delta: number }) => k === "scripts" && (v?.delta ?? 0) < 0;
+    // The <script> count is the same kind of noise, in both directions: one stack bundles what the
+    // other ships as dozens of tags (`scripts: 203→9`), another streams its state in inline chunks
+    // whose number changes between two loads of one page. It measures the bundler, and no fix
+    // closes it. It is recorded, never judged. What extra scripts cost is the network and vitals
+    // checks' to judge (network-summary-delta reads the request volume), and a script that is
+    // really missing shows up where it matters (console errors, flows, the elements it renders).
     const entries = Object.entries(diff.countsDelta);
-    const bundling = entries.filter(([k, v]) => scriptsDropped(k, v));
-    const structural = entries.filter(([k, v]) => !NOISY.has(k) && !scriptsDropped(k, v));
+    const bundling = entries.filter(([k]) => k === "scripts");
+    const structural = entries.filter(([k]) => !NOISY.has(k) && k !== "scripts");
     const noisy = entries.filter(([k]) => NOISY.has(k));
 
     if (structural.length > 0) {
@@ -143,6 +143,7 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
               ? "cand em host de staging: scripts/iframes contados só first-party (inline, relativos ou do domínio do site); os de terceiros estão no issue html-structural:staging-vendors."
               : "",
             structural.some(([k]) => k === "links") ? whichLinks(pair.prod, pair.cand) : "",
+            whichControls(pair.prod.html ?? "", pair.cand.html ?? "", structural.map(([k]) => k)),
           ].filter(Boolean);
           return details.length ? { details: details.join("\n") } : {};
         })(),
@@ -161,9 +162,9 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
         page: pair.key,
         check: "html-structural-diff",
         inconclusive: true,
-        summary: `Menos <script> em cand em ${pair.key} (informativo — bundling da nova stack): ${bundling.map(([k, v]) => `${k}: ${v?.prod}→${v?.cand} (Δ${v?.delta})`).join(", ")}`,
+        summary: `${(bundling[0]?.[1]?.delta ?? 0) < 0 ? "Menos" : "Mais"} <script> em cand em ${pair.key} (informativo — como cada stack empacota o JS): ${bundling.map(([k, v]) => `${k}: ${v?.prod}→${v?.cand} (Δ${v?.delta})`).join(", ")}`,
         details:
-          "A contagem de <script> mede como cada stack empacota o JS, não a estrutura da página. Uma queda não é julgada; um aumento ainda é.",
+          "A contagem de <script> mede como cada stack empacota o JS, não a estrutura da página: não é julgada, nem na queda nem no aumento. O peso dos scripts aparece nos checks de network e vitals.",
       });
     }
 
@@ -289,6 +290,86 @@ function whichLinks(
     d.extraOnCand.length ? `links only on cand (${d.extraOnCand.length}): ${fmt(d.extraOnCand)}` : "",
   ].filter(Boolean);
   return lines.join("\n");
+}
+
+const CONTROLS: Record<string, string> = { inputs: "input", buttons: "button", forms: "form" };
+const WHICH_CONTROLS = 10;
+
+interface Control {
+  type: string;
+  /** What a person or a screen reader calls it; "" when nothing names it. */
+  label: string;
+  ids: string[];
+  desc: string;
+}
+
+/**
+ * `buttons: 20→10` is a card nobody can work on: name the controls one side has and the other does
+ * not. Each is paired once, by what it is called, then by `name`/`id`, then (nothing names either)
+ * by type. One that was renamed is on both lists, so the lists can be longer than the delta.
+ */
+function whichControls(prodHtml: string, candHtml: string, counts: string[]): string {
+  const lines: string[] = [];
+  for (const count of counts) {
+    const tag = CONTROLS[count];
+    if (!tag) continue;
+    const prod = listControls(prodHtml, tag);
+    const cand = listControls(candHtml, tag);
+    for (const same of [
+      (a: Control, b: Control) => a.label !== "" && a.label.toLowerCase() === b.label.toLowerCase(),
+      (a: Control, b: Control) => a.ids.some((id) => b.ids.includes(id)),
+      (a: Control, b: Control) => !a.label && !b.label && a.type === b.type,
+    ]) {
+      for (const p of [...prod]) {
+        const i = cand.findIndex((c) => same(p, c));
+        if (i < 0) continue;
+        cand.splice(i, 1);
+        prod.splice(prod.indexOf(p), 1);
+      }
+    }
+    for (const [side, left] of [
+      ["prod", prod],
+      ["cand", cand],
+    ] as const) {
+      if (left.length === 0) continue;
+      const times = new Map<string, number>();
+      for (const c of left) times.set(c.desc, (times.get(c.desc) ?? 0) + 1);
+      const shown = [...times].slice(0, WHICH_CONTROLS);
+      const more = times.size - shown.length;
+      lines.push(
+        `${count} only on ${side} (${left.length}): ${shown.map(([d, n]) => (n > 1 ? `${d} ×${n}` : d)).join("; ")}${more > 0 ? `; … +${more} more` : ""}`,
+      );
+    }
+  }
+  return lines.join("\n");
+}
+
+function listControls(html: string, tag: string): Control[] {
+  const $ = loadHtml(html);
+  const clean = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+  return $(tag)
+    .toArray()
+    .map((el) => {
+      const e = $(el);
+      const type = clean(e.attr("type"));
+      const label =
+        clean(e.attr("aria-label")) ||
+        // A form's text is everything inside it, which names nothing.
+        (tag === "button" ? clean(e.text()) : "") ||
+        clean(e.attr("placeholder")) ||
+        clean(e.attr("title")) ||
+        (/^(submit|button|reset)$/i.test(type) ? clean(e.attr("value")) : "") ||
+        clean(e.find("img[alt]").attr("alt"));
+      const ids = [clean(e.attr("name")), clean(e.attr("id"))].filter(Boolean);
+      const box = e
+        .parents("[id],[aria-label],[data-section],form,dialog,header,footer,nav,main")
+        .first();
+      const boxName =
+        clean(box.attr("data-section")) || clean(box.attr("aria-label")) || clean(box.attr("id"));
+      const where = box.length ? ` in <${box.prop("tagName")?.toLowerCase()}${boxName ? ` "${boxName}"` : ""}>` : "";
+      const desc = `<${tag}${type ? ` type=${type}` : ""}> ${label ? `"${label}"` : ids.length ? "" : "(no name)"}${ids.length ? ` [${ids.join(", ")}]` : ""}${where}`;
+      return { type, label, ids, desc: desc.replace(/\s+/g, " ") };
+    });
 }
 
 function hostDomain(url: string): string | null {

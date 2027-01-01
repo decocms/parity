@@ -113,6 +113,8 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
   // used to fall through them all and the run said "working on both sides" about a side it never
   // read (same flaw as plp-sorting, which had it on the sort order).
   const unjudged: Partial<Record<"prod" | "cand", string>> = {};
+  /** What prod answered for page N; absent when it was not asked. */
+  const prodStatus: Record<number, number> = {};
 
   for (const [side, plp] of [
     ["prod", prodPlp],
@@ -137,10 +139,32 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
     // like `/category?page=2` is a legitimate paired PLP, and fetching it as "page 1" compared page
     // 2 with itself and filed a critical "?page=N is being ignored" on a site that paginates fine.
     const page1 = await fetchPlpProducts(withoutPage(plp));
+    if (side === "prod") prodStatus[1] = page1.status;
+    if (page1.status !== 200) {
+      data[`${side}_page_counts`] = { page1: { status: page1.status, products: 0 } };
+      unjudged[side] = `listing ${answered(page1.status)}`;
+      // The page itself is missing: one finding. Its `?page=N` fail for the same reason, and each
+      // filed its own.
+      if (side === "cand")
+        issues.push({
+          id: `plp-pagination:cand:page1:status-${page1.status}`,
+          severity: "high",
+          category: "functional",
+          check: "plp-pagination",
+          summary: `[cand] the listing itself ${answered(page1.status)} (expected 200) — there is no pagination to judge`,
+          page: urlPageKey(plp, PROBE_VIEWPORT),
+          details: `Probed URL: ${withoutPage(plp)}`,
+        });
+      continue;
+    }
     const page2 = await fetchPlpProducts(withPage(plp, 2));
     const page3 = await fetchPlpProducts(withPage(plp, 3));
+    if (side === "prod") {
+      prodStatus[2] = page2.status;
+      prodStatus[3] = page3.status;
+    }
     if (page1.productPaths.length === 0) {
-      unjudged[side] = page1.status === 200 ? page1.why : `listing answered HTTP ${page1.status}`;
+      unjudged[side] = page1.why;
     } else if (page1.productPaths.length < MIN_LISTING_PRODUCTS) {
       // A content page with a shelf is not a paginated listing: one product on /lookbook (a blog
       // home) was "page=2 shows the same 1 products", filed critical on both sides every round.
@@ -245,20 +269,36 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
   // `high` findings, one of them filed on prod's URL, counted against a candidate that matched prod.
   // The SAME code, not any non-200: prod 404 with a candidate 500 is the candidate breaking, and it
   // stays a live finding.
-  const page2Unanswered: Issue[] = [];
+  const nothingCompared: Issue[] = [];
   for (const n of [2, 3]) {
     const prod = issues.find((i) => i.id.startsWith(`plp-pagination:prod:page${n}:status-`));
     const cand = issues.find((i) => i.id.startsWith(`plp-pagination:cand:page${n}:status-`));
     if (!prod || !cand) continue;
     // Whatever the codes, a page 2 neither side served compared no product: that is "nothing
     // compared", never a pass (it goes to `notJudged` below).
-    if (n === 2) page2Unanswered.push(prod, cand);
+    if (n === 2) nothingCompared.push(prod, cand);
     if (prod.id.split(":status-")[1] !== cand.id.split(":status-")[1]) continue;
     for (const i of [prod, cand]) {
       i.inconclusive = true;
       i.severity = "low";
       i.summary += " — prod does the same";
     }
+  }
+  // Prod not read (no answer, a block, its own 5xx, or no listing at all) is no reference: whether
+  // it ignores `?page=N` or 404s the same way is unknown, so the candidate is not blamed for it. A
+  // 5xx of the candidate needs no reference, unless prod answered the very same.
+  for (const i of issues) {
+    const m = /^plp-pagination:cand:page(\d)(?:-identical|:status-(\d+))$/.exec(i.id);
+    if (!m || i.inconclusive) continue;
+    const n = Number(m[1]);
+    const code = Number(m[2] ?? 200);
+    // "Identical" is page N against page N-1, so prod's both have to be read to say it does not.
+    const unread = (m[2] ? [1, n] : [1, n - 1, n]).find((k) => prodStatus[k] !== undefined && !prodRead(k, prodStatus[k]!));
+    if (unread === undefined || (code >= 500 && code !== prodStatus[n])) continue;
+    i.inconclusive = true;
+    i.severity = "low";
+    i.summary += ` — not judged: prod's page ${unread} ${answered(prodStatus[unread]!)}`;
+    if (n <= 2) nothingCompared.push(i);
   }
   // What is left on prod's side alone is about the reference, not the candidate (which then does
   // better): recorded, never a defect of the site under test.
@@ -291,7 +331,7 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
     (i) =>
       i.id.endsWith(":unjudged") ||
       (i.inconclusive && i.id.endsWith("-identical")) ||
-      (i.inconclusive && page2Unanswered.includes(i)),
+      (i.inconclusive && nothingCompared.includes(i)),
   );
   const status: CheckResult["status"] =
     live.length > 0 ? "fail" : notJudged.length > 0 ? "skipped" : "pass";
@@ -315,6 +355,36 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
     issues,
     data,
   };
+}
+
+const answered = (status: number) => (status === 0 ? "never answered" : `answered HTTP ${status}`);
+
+/** Page 1 is the listing, so only a 200 is a reference; a later page may be a real 404 (fewer pages). */
+const prodRead = (page: number, status: number) =>
+  status === 200 || (page > 1 && (status === 404 || status === 410));
+
+/**
+ * nav-links-health probes the header's links, so a listing missing on the candidate is filed there
+ * too: one dead link, scored twice. Checks cannot read each other's results while they run, so this
+ * runs after them, on what was really filed (predicting it would drop a link nav did not probe).
+ * Only a `high` of nav takes it over: a `low` one would make the missing page cheaper.
+ */
+export function foldMissingListing(results: CheckResult[]): void {
+  const plp = results.find((r) => r.name === "plp-pagination");
+  const own = plp?.issues.find((i) => i.id.startsWith("plp-pagination:cand:page1:status-"));
+  if (!plp || !own || own.inconclusive) return;
+  const bare = (path: string) => path.replace(/(.)\/+$/, "$1");
+  const path = bare((own.page ?? "").split("::")[0] ?? "");
+  const nav = results
+    .find((r) => r.name === "nav-links-health")
+    ?.issues.find((i) => i.severity === "high" && !i.inconclusive && i.id.startsWith("nav:broken:") && bare(i.id.slice("nav:broken:".length)) === path);
+  if (!nav) return;
+  own.inconclusive = true;
+  own.severity = "low";
+  own.summary += ` — counted once, as ${nav.id}`;
+  if (plp.issues.some((i) => !i.inconclusive)) return;
+  plp.status = "skipped";
+  plp.summary = `nothing compared: ${own.summary}`;
 }
 
 interface PlpFetchResult {

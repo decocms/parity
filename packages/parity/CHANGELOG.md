@@ -20,6 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **Checks no longer charge the candidate for what they could not read.** Each of these is now said as inconclusive, and the
+  real defect beside it is still found. `html-structural-diff`: more `<script>` tags (they count the bundler, not the page).
+  `banner-aspect-ratio`: no banner recognised on a side that plainly has large images. `meta-seo-parity`: a JSON-LD type
+  that only prod's tag manager writes. `plp-pagination`: a candidate judged against a prod that did not answer.
+* **`html-structural-diff` names the inputs, buttons and forms behind its count**, with the container each one is in.
+* **A listing missing on the candidate is one finding**, not one per `?page=N` and one more from the header link.
+* **`link-target-content` no longer counts the shapes of an inlined SVG sprite as cards.**
+* **`picture-missing-dims` compares with every `<img>` of prod that has no dimensions**, not only those in a `<picture>`,
+  and files under the `path::viewport` page like the other checks (the ids are the same).
 * **A page is triaged on the measurement in hand.** A triage that had started before it still counted, and its drafts were
   held as already fixed: a real page kept its score for three rounds while fixes merged. The triage, its review and the
   filing now each start after what they answer for.
