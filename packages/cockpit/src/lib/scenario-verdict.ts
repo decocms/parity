@@ -26,7 +26,7 @@ export function verdictOf(requested: boolean, c: ScenarioCell | undefined): Verd
 export function plainReason(r: string | undefined): string {
   if (!r) return "";
   const known: Array<[RegExp, string]> = [
-    [/^não capturado|^a página não respondeu/, r],
+    [/^não capturado|^a página não respondeu|^só a abertura/, r],
     [/never answered|net::|ERR_/i, "a página não respondeu"],
     [/timeout|timed out/i, "a página passou do tempo limite"],
     [/scenario not applied/i, "o navegador não conseguiu aplicar a condição do cenário"],

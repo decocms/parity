@@ -422,6 +422,9 @@ describe("the go-live scenarios", () => {
     const at = (f: string) => args[args.indexOf(f) + 1];
     expect(at("--scenario")?.split(",")).toEqual(automatedScenarios());
     expect(automatedScenarios().length).toBeGreaterThan(5);
+    // No check judges these yet: in the pass, a cell that only opened would count as judged.
+    expect(at("--scenario")?.split(",")).not.toContain("keyboard");
+    expect(at("--scenario")?.split(",")).not.toContain("a11y-tree");
     // No milestone: the pages the plan closed. Production from the record, never a recording.
     expect(at("--pages")).toBe("/,/c");
     expect(at("--prod")).toBe("https://shop.example.com");

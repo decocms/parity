@@ -208,6 +208,7 @@ export function ScenariosScreen({ admin = "", pages = [], setAdmin }: { admin?: 
                         key={s.id}
                         id={s.id}
                         label={s.label}
+                        unchecked={s.unchecked}
                         runId={m.run?.id ?? ""}
                         verdict={verdict}
                         cell={cell}
@@ -271,7 +272,8 @@ async function ask(body: object, admin: string): Promise<string> {
 }
 
 function TestNow({ m, pages, admin, setAdmin, canAsk, asks, running, onAsked, onChecklist }: { m: ScenarioMatrix; pages: string[]; admin: string; setAdmin?: (v: string) => void; canAsk: boolean; asks: Ask[]; running?: Ask; onAsked: () => void; onChecklist: () => void }) {
-  const [picked, setPicked] = useState<Set<string>>(() => new Set(m.automated.map((s) => s.id)));
+  // What no check judges yet starts unticked, as the default ask leaves it out: ticked, it only says the page opened.
+  const [picked, setPicked] = useState<Set<string>>(() => new Set(m.automated.filter((s) => !s.unchecked).map((s) => s.id)));
   const [page, setPage] = useState("");
   const [err, setErr] = useState("");
   const last = asks.find((a) => a.kind === "scenarios" && !a.running);
@@ -296,6 +298,7 @@ function TestNow({ m, pages, admin, setAdmin, canAsk, asks, running, onAsked, on
                 <label key={s.id} className={`flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs ${picked.has(s.id) ? "border-ring bg-accent" : "border-border text-muted-foreground"}`} title={s.id}>
                   <input type="checkbox" checked={picked.has(s.id)} onChange={() => toggle(s.id)} className="size-3" />
                   {s.label}
+                  {s.unchecked && <span className="text-muted-foreground">(sem verificação ainda)</span>}
                 </label>
               ))}
             </div>
@@ -375,7 +378,7 @@ function Tally({ m, page }: { m: ScenarioMatrix; page: string | null }) {
   );
 }
 
-function ScenarioRow({ id, label, runId, verdict, cell, onOpen, test }: { id: string; label: string; runId: string; verdict: Verdict; cell?: ScenarioCell; onOpen?: () => void; test?: () => void }) {
+function ScenarioRow({ id, label, unchecked, runId, verdict, cell, onOpen, test }: { id: string; label: string; unchecked?: boolean; runId: string; verdict: Verdict; cell?: ScenarioCell; onOpen?: () => void; test?: () => void }) {
   const v = VERDICT[verdict];
   const live = (cell?.findings ?? []).filter((f) => !f.inconclusive);
   const why = verdict === "unjudged" ? (cell?.reason ?? cell?.findings[0]?.summary) : undefined;
@@ -388,7 +391,11 @@ function ScenarioRow({ id, label, runId, verdict, cell, onOpen, test }: { id: st
         </div>
         <div className="font-mono text-[11px] text-muted-foreground">{id}</div>
         {verdict === "same" && <p className="text-xs text-muted-foreground">Os dois lados abriram e foram comparados nesta condição, sem diferença.</p>}
-        {verdict === "not-run" && <p className="text-xs text-muted-foreground">Esta passada não testou este cenário. Não conta como igual.</p>}
+        {verdict === "not-run" && (
+          <p className="text-xs text-muted-foreground">
+            {unchecked ? "Ainda não há verificação para este cenário, por isso o teste completo não o inclui. Testado sozinho, só mostra se a página abre." : "Esta passada não testou este cenário. Não conta como igual."}
+          </p>
+        )}
         {why && (
           <p className="text-xs text-tone-warn" title={why}>
             {plainReason(why)}

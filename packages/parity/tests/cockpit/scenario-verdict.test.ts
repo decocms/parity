@@ -31,6 +31,9 @@ describe("the Cenários screen's four states", () => {
     expect(plainReason("page never answered")).toBe("a página não respondeu");
     expect(plainReason("page.goto: Timeout 120000ms exceeded")).toMatch(/tempo limite/);
     expect(plainReason("não capturado na prod")).toBe("não capturado na prod");
+    expect(plainReason("só a abertura da página foi verificada: x")).toBe(
+      "só a abertura da página foi verificada: x",
+    );
     expect(plainReason("something new")).toBe("o resultado não pôde ser lido");
     expect(plainReason(undefined)).toBe("");
   });

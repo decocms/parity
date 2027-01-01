@@ -558,9 +558,16 @@ describe("measure now: scenarios", () => {
   it("checks ids against the registry: none is every automated one; unknown and device-only are refused", () => {
     const all = askedScenarios(undefined) as string[];
     expect(all.length).toBeGreaterThan(5);
-    expect(all).toEqual(SCENARIOS.filter((s) => !s.manualOnly).map((s) => s.id));
+    // Every automated one some check judges: `keyboard` and `a11y-tree` have none yet, and a cell that only
+    // opened would read "igual". Asked by name, they run, and read as not judged.
+    expect(all).toEqual(
+      SCENARIOS.filter((s) => !s.manualOnly && !["keyboard", "a11y-tree"].includes(s.id)).map(
+        (s) => s.id,
+      ),
+    );
     expect(askedScenarios([])).toEqual(all);
     expect(askedScenarios(["inapp-whatsapp"])).toEqual(["inapp-whatsapp"]);
+    expect(askedScenarios(["keyboard"])).toEqual(["keyboard"]);
     expect(askedScenarios(["nope"])).toMatchObject({
       refused: expect.stringContaining("unknown scenario"),
     });
@@ -607,6 +614,22 @@ describe("measure now: scenarios", () => {
       new AbortController().signal,
     );
     expect(torn).toMatchObject({ outcome: "inconclusive", reason: "no capture was readable" });
+    // Asked by name, a scenario no check judges opened on both sides and proved only that.
+    const kb = (side: string) => cap(side, { scenario: "keyboard", key: "/::mobile::keyboard" });
+    const opened = await measureNow(
+      dir,
+      ask({ kind: "scenarios", id: "m-3" }),
+      measureArgs(dir, "scenarios", ["/"], ["keyboard"]) as string[],
+      fake({
+        ...pass([kb("prod"), kb("cand")]),
+        scenarioRun: { requested: ["keyboard"], captures: [kb("prod"), kb("cand")] },
+      }),
+      new AbortController().signal,
+    );
+    expect(opened).toMatchObject({
+      outcome: "inconclusive",
+      reason: expect.stringContaining("only the page load was checked"),
+    });
   });
 
   it("knows the candidate's commit only from a preview the hub started on that address", () => {

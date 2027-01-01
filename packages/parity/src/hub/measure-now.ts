@@ -13,9 +13,15 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
+import { SCENARIO_OWNERS, isJudged } from "../checks/lib/scenario-owners.ts";
 import { type CapacityReport, capacityExitCode } from "../commands/capacity.ts";
 import { loadMilestones } from "../commands/milestones.ts";
-import { SCENARIOS, SCENARIO_MAX_PAGES, resolveScenarios } from "../engine/scenarios.ts";
+import {
+  SCENARIOS,
+  SCENARIO_MAX_PAGES,
+  resolveScenarios,
+  scenarioById,
+} from "../engine/scenarios.ts";
 import { emitEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { isExpired, loadPlan } from "../migrate/plan.ts";
@@ -171,8 +177,13 @@ export function scenarioArgs(
   ];
 }
 
-/** Every scenario a browser reproduces, in the registry's order: what "all" means. */
-export const automatedScenarios = () => SCENARIOS.filter((s) => !s.manualOnly).map((s) => s.id);
+/**
+ * What "all" means, in the registry's order: every scenario a browser reproduces AND some check judges. One nothing
+ * judges (`keyboard`, `a11y-tree` today) would be a cell that only says the page opened, read as "igual" and counted
+ * as judged by the go-live; it stays askable by name, where it reads as not judged.
+ */
+export const automatedScenarios = (owners = SCENARIO_OWNERS) =>
+  SCENARIOS.filter((s) => !s.manualOnly && isJudged(s, owners)).map((s) => s.id);
 
 /**
  * The scenarios of an ask, checked against the registry: none named is every automated one; an unknown or
@@ -267,15 +278,24 @@ export async function measureNow(
       const read = Array.isArray(sr?.captures)
         ? sr.captures.filter((c: Json) => c?.status && !c.error)
         : [];
+      // A capture of a scenario no check judges proves the page opened, nothing about the scenario.
+      const judged = read.filter((c: Json) => {
+        const s = scenarioById(String(c.scenario));
+        return !!s && isJudged(s);
+      });
       end =
-        !sr || sr.skippedReason || !read.length
+        !sr || sr.skippedReason || !judged.length
           ? {
               outcome: "inconclusive",
               runId: run.id,
               findings,
               reason:
                 sr?.skippedReason ??
-                (sr ? "no capture was readable" : `run ${run.id} has no scenarioRun`),
+                (!sr
+                  ? `run ${run.id} has no scenarioRun`
+                  : read.length
+                    ? "no check judges these scenarios yet: only the page load was checked"
+                    : "no capture was readable"),
             }
           : { outcome: "measured", runId: run.id, findings };
     } else {

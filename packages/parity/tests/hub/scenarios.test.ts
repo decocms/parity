@@ -90,6 +90,24 @@ describe("scenarioMatrix", () => {
     expect(m.notRun.map((s) => s.id)).not.toContain("slow-3g");
   });
 
+  it("a scenario no check judges reads as not judged when both sides opened clean, and says why", () => {
+    writeRun("2026-12-02T00-00-00Z", {
+      scenarioRun: { requested: ["keyboard", "a11y-tree", "private"], captures: [...both("keyboard"), ...both("a11y-tree"), ...both("private")] },
+      issues: [],
+      checks: [],
+    });
+    const m = scenarioMatrix(dir, output);
+    const row = m.cells["/p/x::mobile"];
+    for (const id of ["keyboard", "a11y-tree"]) {
+      expect(row?.[id]?.state).toBe("inconclusive");
+      expect(row?.[id]?.reason).toMatch(/^só a abertura da página foi verificada/);
+    }
+    // False positive: the clean context's question is the page load itself, and a check answers it.
+    expect(row?.private?.state).toBe("pass");
+    expect(m.counts.pass).toBe(1);
+    expect(m.automated.filter((s) => s.unchecked).map((s) => s.id)).toEqual(["keyboard", "a11y-tree"]);
+  });
+
   it("fails a cell on a high finding and reads the newest run that has scenarios", () => {
     writeRun("2026-12-03T00-00-00Z", {
       scenarioRun: { requested: ["slow-3g"], captures: both("slow-3g", "/::mobile") },

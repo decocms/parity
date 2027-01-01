@@ -337,8 +337,9 @@ of passes (`runs`, newest first) says when each was measured, who asked, whether
 go-live's own pass or a `parity run --scenario`, and the commit the new site served when the hub started that preview
 (`previews.json`); otherwise it says the commit is not known.
 
-- **Testar agora** (admins; the web app only): the scenarios to test (every automated one by default; each row also
-  has **Testar só este**) and the page (default: the current milestone's pages, the first five, since the pass visits
+- **Testar agora** (admins; the web app only): the scenarios to test (by default every automated one that a check
+  judges; `keyboard` and `a11y-tree` have no check yet, start unticked, and asked by name read as `não deu para
+  julgar`: "só a abertura da página foi verificada"; each row also has **Testar só este**) and the page (default: the current milestone's pages, the first five, since the pass visits
   five at most; the ones left out are said). It is a third kind of measure-now, `scenarios`: `parity run --only
   scenarios --scenario <ids> --pages <pages> --flows none --vitals-pages 0 --llm none --output <.parity>/readings`,
   with production and the candidate from the migration's record, never from the request. Ids are checked against the
@@ -360,7 +361,7 @@ go-live's own pass or a `parity run --scenario`, and the commit the new site ser
 - **The limit, on the screen:** the in-app scenarios (Instagram, Facebook, WhatsApp) reproduce the app's user agent
   and tracking parameters, not the real app's webview. The real app is the Checklist's "No aparelho" section
   (`inapp-instagram-app`, a device-only scenario).
-- **Before go-live** the hub runs every automated scenario once per round, as a go-live source (`scenarios` in
+- **Before go-live** the hub runs every automated scenario a check judges once per round, as a go-live source (`scenarios` in
   `src/hub/go-live-sources.ts`), on the milestone's pages (with no milestone, the pages the plan closed), into
   `readings/`. Its findings become cards through `parity qa file --source scenarios`, on the plan page of their pair
   key, with a `verify` that reruns the one scenario on that page; a cell it could not judge, with nothing found,
