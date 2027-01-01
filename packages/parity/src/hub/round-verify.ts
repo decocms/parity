@@ -177,7 +177,8 @@ export function nextAfterVerification(
 
 /**
  * Whether another round can change anything. The rounds are each page's (`router.ts`), so a page sent back with none
- * left would stop at once and the site be verified again as it was; and the verifications are held to the same number.
+ * left would stop at once and the site be verified again as it was; and the rounds a verification starts are held to
+ * the same number.
  */
 function roundsLeft(events: Ev[], v: VerifyRecord, fixRounds: number): boolean {
   const failed = new Set(
@@ -187,7 +188,8 @@ function roundsLeft(events: Ev[], v: VerifyRecord, fixRounds: number): boolean {
         : [],
     ),
   );
-  if (failed.add(v.key).size >= fixRounds) return false;
+  // The first one judges the pages as they were made: it is what sends them back, and spends no round.
+  if (failed.add(v.key).size > fixRounds) return false;
   const ok = new Set(
     events.flatMap((e) => (e.type === "step-stop" && e.outcome === "ok" ? [e.id] : [])),
   );
