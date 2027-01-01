@@ -254,6 +254,8 @@ describe("readiness: coverage (#810)", () => {
     plan();
     expect(item()?.status).toBe("fail");
     expect(item()?.detail).toMatch(/^nada comparado: nenhum relatório de run desta prod foi lido \(0 em \S*parity-output\/runs, 0 em \S*\.parity\/runs\)$/);
+    // The screen says it in words by this code; the sentence with the paths stays behind "Ver o motivo técnico".
+    expect(item()?.code).toBe("no-runs");
   });
 
   it("runs under .parity/runs count, and the score reads the newest run with a verdict wherever it is", () => {

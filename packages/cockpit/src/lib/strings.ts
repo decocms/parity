@@ -499,6 +499,7 @@ export const S = {
       "no-target": "Nenhuma nota-alvo foi definida",
       "site-index-never": "O mapa das páginas do site ainda não foi feito",
       "plan-no-pages": "Nada foi comparado: o plano ainda não tem páginas",
+      "no-runs": "Nada foi comparado ainda: nenhuma medição das páginas rodou",
       "login-never": "O teste de login ainda não rodou",
       "checkout-never": "O teste de checkout até o Pix ainda não rodou",
       "purchase-journey-never": "A jornada de compra ainda não rodou na candidata",

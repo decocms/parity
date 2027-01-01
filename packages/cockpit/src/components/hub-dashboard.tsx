@@ -38,7 +38,7 @@ export function roundScores(hub: HubOverview): RoundPoint[] {
 
 // ── tiles ───────────────────────────────────────────────────────────────────────────────────────
 
-function Tile({ label, tip, children, onClick, ring }: { label: string; tip?: string; children: React.ReactNode; onClick?: () => void; ring?: string }) {
+export function Tile({ label, tip, children, onClick, ring }: { label: string; tip?: string; children: React.ReactNode; onClick?: () => void; ring?: string }) {
   const cls = `flex h-full min-h-24 min-w-0 flex-col gap-1 rounded-xl border bg-card p-3 text-left ${ring ?? "border-border"}`;
   const body = (
     <>
@@ -52,13 +52,13 @@ function Tile({ label, tip, children, onClick, ring }: { label: string; tip?: st
     <div className={cls}>{body}</div>
   );
 }
-const Big = ({ children }: { children: React.ReactNode }) => <div className="text-2xl font-semibold leading-none tabular-nums">{children}</div>;
-const Sub = ({ children }: { children: React.ReactNode }) => <div className="min-w-0 break-words text-xs text-muted-foreground">{children}</div>;
+export const Big = ({ children }: { children: React.ReactNode }) => <div className="text-2xl font-semibold leading-none tabular-nums">{children}</div>;
+export const Sub = ({ children }: { children: React.ReactNode }) => <div className="min-w-0 break-words text-xs text-muted-foreground">{children}</div>;
 
 // ── charts (inline SVG; the cockpit has no chart lib) ───────────────────────────────────────────
 
-const fmtTokens = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n));
-const fmtUsd = (n: number) => `US$ ${n.toFixed(2)}`;
+export const fmtTokens = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n));
+export const fmtUsd = (n: number) => `US$ ${n.toFixed(2)}`;
 /** An agent bucket's cost: a floor (`≥`) when any run in it was not priced in full. */
 const fmtBucketUsd = (b: { costUsd: number | null; costPartial?: boolean; unpricedRuns?: number }) =>
   b.costUsd == null ? "—" : `${b.costPartial || (b.unpricedRuns ?? 0) > 0 ? "≥" : ""}${fmtUsd(b.costUsd)}`;

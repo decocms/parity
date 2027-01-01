@@ -45,6 +45,9 @@ import {
   stateText,
   usageText,
   OWN_CLAUDE,
+  SKIP_TEXT,
+  isSubscriptionSource,
+  orgInUse,
 } from "../lib/accounts.ts";
 import { StatusChip } from "./hub-parts.tsx";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
@@ -362,6 +365,45 @@ function Unavailable({ view }: { view: AccountsView | null }) {
 
 const OPERATOR_ONLY = <p className="text-meta">Só quem opera este hub vê as contas e as máquinas dele.</p>;
 
+const hm = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+
+/**
+ * The credential an organization's migrations spend now, and how much of it is used. The use is Anthropic's own reading
+ * from the last "Verificar", and only while fresh: this screen never shows an estimate in its place. Who reads it is
+ * who may check it, the organization's admins; a member sees which one runs, as the list below already told them.
+ */
+function ClaudeNow({ view, canWrite, run, org }: { view: AccountsView; canWrite: boolean; run: Run; org: string }) {
+  const use = orgInUse(view);
+  const a = view.accounts.find((x) => x.label === use.current);
+  if (!a) return <p className="surface p-4 text-sm text-tone-warn" data-testid="org-in-use">{`Nenhuma conta serve agora: as migrações de ${org} não começam até um admin adicionar uma.`}</p>;
+  const sub = isSubscriptionSource(a.source);
+  const live = a.live?.fresh && !a.live.invalid ? a.live : null;
+  return (
+    <div className="surface grid gap-3 p-4" data-testid="org-in-use">
+      <p className="text-sm">
+        Agora: <b>{a.label}</b> <span className="text-muted-foreground">· {sub ? "assinatura do Claude" : "API key, cobrada por uso"}</span>
+      </p>
+      {!sub ? (
+        <p className="text-meta">Uma API key não tem limite de 5 horas nem da semana: cada chamada é cobrada.</p>
+      ) : canWrite && live ? (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2 sm:gap-6">
+            <Meter label="Semana" pct={null} cap={100} used={0} real={live.d7} />
+            <Meter label="Sessão de 5 horas" pct={null} cap={100} used={0} real={live.h5} />
+          </div>
+          <p className="text-meta">lido na Anthropic às {hm(live.at)}</p>
+        </>
+      ) : canWrite ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-meta">{a.live ? `Uso da semana e das 5 horas: a última leitura, às ${hm(a.live.at)}, já passou.` : "Uso da semana e das 5 horas: ainda não lido."}</p>
+          <Button size="sm" variant="outline" onClick={() => void run("POST", `/probe/${a.label}`, undefined, "Uso lido na Anthropic.")}>Ler agora</Button>
+        </div>
+      ) : null}
+      {use.next && <p className="text-meta">Se ela for recusada ou expirar, o hub passa para {use.next}.</p>}
+    </div>
+  );
+}
+
 /**
  * Signed in: the active organization's API keys of the Claude, or its credentials for one tool. Its admins add,
  * check and remove them; a member sees which exist and no control. The hub decides both, this only draws them.
@@ -374,13 +416,18 @@ export function OrgAccounts({ admin, text: given }: { admin: string; text: OrgCr
   if (view === undefined) return <RowsSkeleton />;
   if (!view?.configured) return <Unavailable view={view} />;
   const add = canWrite && <Button onClick={() => setAdding(true)}><Plus className="size-4" />Adicionar {text.unit}</Button>;
+  // The Claude credential is the one a person asks about ("which one does the migration spend?"): said first, above the list.
+  const claude = given.base === "/api/org-accounts";
+  const use = claude ? orgInUse(view) : null;
+  const skipped = new Map(use?.skipped.map((x) => [x.label, SKIP_TEXT[x.why]]));
   return (
-    <section className="flex flex-col gap-4" data-testid={text.base.slice("/api/".length)}>
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-sm font-medium">{text.title} de {me()?.org.name}</h2>
+    <section className="flex min-w-0 flex-col gap-4" data-testid={text.base.slice("/api/".length)}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-sm font-medium">{claude ? `Quem roda as migrações de ${me()?.org.name}` : `${text.title} de ${me()?.org.name}`}</h2>
         {view.accounts.length > 0 && add}
       </div>
       <Outcome msg={msg} />
+      {claude && view.accounts.length > 0 && <ClaudeNow view={view} canWrite={canWrite} run={run} org={me()?.org.name ?? ""} />}
       {view.accounts.length === 0 ? (
         <div className="surface"><EmptyState title={`${text.unit === "token" ? "Nenhum token" : `Nenhuma ${text.unit}`} ainda`} description={text.empty} buttonComponent={add || undefined} /></div>
       ) : (
@@ -388,11 +435,12 @@ export function OrgAccounts({ admin, text: given }: { admin: string; text: OrgCr
           {view.accounts.map((a) => (
             <li key={a.label} className="surface flex items-center gap-3 p-4">
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span className="truncate text-sm font-medium">{a.label}</span>
                   <StatusChip tone={a.live ? (a.live.invalid ? "bad" : "ok") : "neutral"}>{keyText(a, undefined, text.by)}</StatusChip>
+                  {use?.current === a.label && <StatusChip tone="info">em uso</StatusChip>}
                 </div>
-                <p className="text-meta mt-0.5 sm:truncate">{[text.unit, lastUsedText({ ...a, lastMachine: null }), expiresText(a.expiresAt)].filter(Boolean).join(" · ")}</p>
+                <p className="text-meta mt-0.5 sm:truncate">{[claude ? (isSubscriptionSource(a.source) ? "assinatura" : "API key") : text.unit, lastUsedText({ ...a, lastMachine: null }), expiresText(a.expiresAt), skipped.get(a.label) && `não usada: ${skipped.get(a.label)}`].filter(Boolean).join(" · ")}</p>
               </div>
               {canWrite && (
                 <div className="flex shrink-0 items-center gap-0.5">
@@ -404,6 +452,7 @@ export function OrgAccounts({ admin, text: given }: { admin: string; text: OrgCr
           ))}
         </ul>
       )}
+      {claude && view.accounts.length > 0 && <p className="text-meta">{canWrite ? "Para trocar, adicione a nova e remova a atual." : `Quem troca é um admin de ${me()?.org.name}.`} Com várias, vale a primeira em ordem de nome que a Anthropic não recusou.</p>}
       {text.note && <p className="text-meta">{text.note}</p>}
       <AddAccountDialog org={text} open={adding} onOpenChange={setAdding} admin={admin} plans={view.plans} onAdded={(v, label) => { setView(v); setMsg({ ok: true, text: `Credencial “${label}” adicionada.` }); setAdding(false); }} />
       <Confirm
