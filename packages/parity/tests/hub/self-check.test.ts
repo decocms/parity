@@ -46,6 +46,13 @@ describe("what an author is told to measure", () => {
     expect(text).toMatch(/approves nothing/);
   });
 
+  it("measures into a folder of the component's own: it goes along with the task", () => {
+    const out = (component: string) =>
+      /--out-dir (\S+)/.exec(selfCheckBrief({ ...full, component }))?.[1];
+    expect(out("Hero")).toMatch(/\/qa\/self-check\/hero-/);
+    expect(out("Hero")).not.toBe(out("Shelf"));
+  });
+
   it("what opens from it is compared open, also for a row that is only an opening (no element at load)", () => {
     const text = selfCheckBrief({ ...full, opens: 2 });
     const cmds = commands(text);

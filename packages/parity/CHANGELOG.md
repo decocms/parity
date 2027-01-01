@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A joined computer keeps being given ports as a migration goes on.** Every port measured into one folder, which went
+  along with each task: some dozens of components later it was over what a task may carry.
 * **The pages of a store with no repository are composed from the components that were ported.** On a real run 26 of 42
   pages had no file, and two ports of one page both wrote it: 7 of 9 conflicts. Now a porter saves only its section's
   content, and the content step puts the sections on each page in the plan's order. It never changes what a page
