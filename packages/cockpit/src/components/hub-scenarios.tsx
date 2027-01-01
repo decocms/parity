@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@ui/components
 import { agoText } from "../lib/accounts.ts";
 import { type ScenarioCell, type ScenarioMatrix, type ScenarioRunRef, base, canShots, loadScenarios, scenarioShotUrl } from "../lib/hub.ts";
 import { asksAdminToken, hubFetch } from "../lib/session.ts";
-import { ORDER, type Verdict, VERDICT, plainReason, verdictOf } from "../lib/scenario-verdict.ts";
+import { ORDER, type Verdict, VERDICT, pageParts, plainReason, testOneAsk, verdictOf } from "../lib/scenario-verdict.ts";
 import { QaChecklist } from "./hub-qa-checklist.tsx";
 import { Empty, Section, Skeleton, StatusChip } from "./hub-parts.tsx";
 import { usePoll } from "./hub-time.tsx";
@@ -23,11 +23,6 @@ const FROM: Record<ScenarioRunRef["from"], string> = { reading: "testado no hub"
 /** The page frame every screen draws for itself (see hub-tasks). */
 const WRAP = "mx-auto w-full max-w-6xl p-3 sm:p-4";
 
-/** `/p/x::mobile` → `/p/x` + `mobile`. */
-const pageParts = (key: string) => {
-  const i = key.lastIndexOf("::");
-  return i < 0 ? { path: key, vp: "" } : { path: key.slice(0, i), vp: key.slice(i + 2) };
-};
 const when = (ts: string) => {
   const d = new Date(ts);
   return Number.isNaN(d.getTime()) ? ts : `${d.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })} (${agoText(ts)})`;
@@ -213,7 +208,7 @@ export function ScenariosScreen({ admin = "", pages = [], setAdmin }: { admin?: 
                         verdict={verdict}
                         cell={cell}
                         onOpen={cell ? () => setBig({ id: s.id, label: s.label, cell }) : undefined}
-                        test={canAsk && !running ? () => ask({ kind: "scenarios", scope: "milestone", scenarios: [s.id] }, admin).then((e) => { setRowErr(e); asked(); }) : undefined}
+                        test={canAsk && !running ? () => ask(testOneAsk(s.id, shown), admin).then((e) => { setRowErr(e); asked(); }) : undefined}
                       />
                     ))}
                 </ul>
