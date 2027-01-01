@@ -70,6 +70,13 @@ export function lastPlan(
     : null;
 }
 
+/**
+ * A page took 1 to 1.5 minutes on a real store with 42 templates: the 30 minutes every other command gets cut that
+ * capture at two thirds. The time follows the pages asked for.
+ */
+const PLAN_MIN_MS = 30 * 60_000;
+const PLAN_PAGE_MS = 4 * 60_000;
+
 /** Where the capture writes, stable per host so a second run resumes (`state-layout.md`, `migrate/`). */
 export const captureOut = (dir: string) => join(dir, "migrate");
 
@@ -157,7 +164,10 @@ export async function runPlan(o: PlanOptions, deps: PlanDeps = {}): Promise<Plan
   emitEvent(dir, "plan-start", { args: built.args });
   const parity = deps.parity ?? parityProcess(dir);
   const signal = o.signal ?? new AbortController().signal;
-  const ran = await parity(built.args, signal);
+  const pages = built.args[built.args.indexOf("--pages") + 1]?.split(",").length ?? 0;
+  const ran = await parity(built.args, signal, {
+    timeoutMs: Math.max(PLAN_MIN_MS, pages * PLAN_PAGE_MS),
+  });
   if (ran.exit !== 0)
     return end({
       status: "failed",
