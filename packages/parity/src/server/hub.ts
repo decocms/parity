@@ -1324,7 +1324,50 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   if (shared) console.error(`hub: ${shared}`);
   const logins = opts.logins ?? createLogins();
   /** The account fields a sign-in carries from its start to its end (the token comes from the CLI). */
-  const pendingLogin = new Map<string, unknown>();
+  /** `org`: whose sign-in it is, so one started for an organization ends in it; none = the operator's own accounts. */
+  const pendingLogin = new Map<string, { fields: unknown; org?: string }>();
+  /** "Entrar com a conta", for the operator's accounts and for the operator's own organization alike: start, paste the code, give up. */
+  async function loginRoute(
+    req: IncomingMessage,
+    res: ServerResponse,
+    id: string | undefined,
+    store: Pick<typeof accounts, "precheck" | "addLoggedIn">,
+    view: () => object,
+    org?: string,
+  ) {
+    let body: unknown = {};
+    if (req.method !== "DELETE") {
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        return sendJson(res, 400, { error: "the body must be JSON" });
+      }
+    }
+    // Start: check the name first, so nobody signs in to Anthropic only to be told it is taken.
+    if (!id) {
+      const why = store.precheck((body as { label?: unknown } | null)?.label);
+      if (why) return sendJson(res, 400, { error: why });
+      const s = await logins.start();
+      if ("error" in s) return sendJson(res, 502, { error: s.error });
+      pendingLogin.clear();
+      pendingLogin.set(s.id, { fields: body, org });
+      return sendJson(res, 200, { login: s });
+    }
+    const pending = pendingLogin.get(id);
+    if (pending && pending.org !== org) return sendJson(res, 404, { error: "not found" });
+    if (req.method === "DELETE") {
+      logins.cancel(id);
+      pendingLogin.delete(id);
+      return sendJson(res, 200, { ok: true });
+    }
+    const code = (body as { code?: unknown } | null)?.code;
+    if (typeof code !== "string") return sendJson(res, 400, { error: "code: o código que a página da Anthropic mostrou" });
+    const got = await logins.finish(id, code);
+    pendingLogin.delete(id);
+    if ("error" in got) return sendJson(res, 400, { error: got.error });
+    const r = store.addLoggedIn(pending?.fields, got.token);
+    return sendJson(res, r.status, r.status === 200 ? { ...view(), ...r.body } : r.body);
+  }
   const accountsMachineCredential = (req: IncomingMessage) => {
     const m = /^Bearer (.+)$/i.exec(req.headers.authorization ?? "");
     return m?.[1]?.trim();
@@ -1397,6 +1440,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (!allowed.includes(req.method ?? "")) return sendJson(res, 405, { error: "method not allowed" });
     if (!adminOn(req)) return sendJson(res, 403, { error: "changing the accounts is off: give the hub an admin token (--admin-token, PARITY_HUB_ADMIN_TOKEN or adminToken in hub-settings.json)" });
     if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to change the accounts (x-parity-admin)" });
+    if (kind === "login") return loginRoute(req, res, id, accounts, view);
     let body: unknown = {};
     if (req.method !== "DELETE") {
       try {
@@ -1407,31 +1451,6 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     }
     if (kind === "probe") {
       const r = await accounts.probe(id as string);
-      return sendJson(res, r.status, r.status === 200 ? { ...view(), ...r.body } : r.body);
-    }
-    if (kind === "login") {
-      // Start: check the name first, so nobody signs in to Anthropic only to be told it is taken.
-      if (!id) {
-        const why = accounts.precheck((body as { label?: unknown } | null)?.label);
-        if (why) return sendJson(res, 400, { error: why });
-        const s = await logins.start();
-        if ("error" in s) return sendJson(res, 502, { error: s.error });
-        pendingLogin.clear();
-        pendingLogin.set(s.id, body);
-        return sendJson(res, 200, { login: s });
-      }
-      if (req.method === "DELETE") {
-        logins.cancel(id);
-        pendingLogin.delete(id);
-        return sendJson(res, 200, { ok: true });
-      }
-      const code = (body as { code?: unknown } | null)?.code;
-      if (typeof code !== "string") return sendJson(res, 400, { error: "code: o código que a página da Anthropic mostrou" });
-      const got = await logins.finish(id, code);
-      const fields = pendingLogin.get(id);
-      pendingLogin.delete(id);
-      if ("error" in got) return sendJson(res, 400, { error: got.error });
-      const r = accounts.addLoggedIn(fields, got.token);
       return sendJson(res, r.status, r.status === 200 ? { ...view(), ...r.body } : r.body);
     }
     // With sign-in every migration has an organization, and a machine without one joins none of them (workerDoor). The
@@ -1461,8 +1480,13 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const view = () => ({ ...store.view().body, canWrite: Boolean(isAdmin(req) && store.dir), ...(!tool && org === opts.subscriptionOrg ? { subscription: true } : {}) });
     if (req.method === "GET" && !kind) return sendJson(res, 200, view());
     if (!isAdmin(req)) return sendJson(res, 403, { error: "só administradores fazem isto: sua conta acompanha a migração" });
-    if (!tool && (kind === "login" || kind === "import")) return sendJson(res, 403, { error: SUBSCRIPTION_REFUSED });
-    const allowed = !kind ? "POST" : kind === "accounts" && id ? "DELETE" : kind === "probe" && id ? "POST" : null;
+    if (!tool && kind === "login" && org === opts.subscriptionOrg) {
+      if (req.method !== "POST" && !(id && req.method === "DELETE")) return sendJson(res, 405, { error: "method not allowed" });
+      return loginRoute(req, res, id, store, view, org);
+    }
+    const subscription = org === opts.subscriptionOrg;
+    if (!tool && !subscription && (kind === "login" || kind === "import")) return sendJson(res, 403, { error: SUBSCRIPTION_REFUSED });
+    const allowed = !kind || (!tool && kind === "import" && !id) ? "POST" : kind === "accounts" && id ? "DELETE" : kind === "probe" && id ? "POST" : null;
     if (req.method !== allowed) return sendJson(res, 405, { error: "method not allowed" });
     let r: ReturnType<typeof store.view>;
     if (kind === "accounts") r = store.removeAccount(id as string);
@@ -1474,7 +1498,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       } catch {
         return sendJson(res, 400, { error: "the body must be JSON" });
       }
-      r = store.addAccount(body);
+      r = kind === "import" ? store.importLocal(body) : store.addAccount(body);
     }
     return sendJson(res, r.status, r.status === 200 ? { ...view(), ...r.body } : r.body);
   }

@@ -141,7 +141,7 @@ export type OrgCredential = { label: string; env: ChildEnv } | { error: string }
 /** The same for its tools. `secrets`: the tokens in `env`, by variable, for whoever must keep them out of a record. */
 export type OrgTools = { env: ChildEnv; secrets: Record<string, string> } | { error: string };
 /** What an organization may do with its own: add, check, remove. Machines, leases and sign-ins are the operator's. */
-export type OrgAccounts = Pick<Accounts, "dir" | "view" | "addAccount" | "removeAccount" | "probe">;
+export type OrgAccounts = Pick<Accounts, "dir" | "view" | "addAccount" | "removeAccount" | "probe" | "precheck" | "addLoggedIn" | "importLocal">;
 
 /** Read by the hub and by `parity loop page`, which is another process on the same store. */
 export const SUBSCRIPTION_ORG_ENV = "PARITY_HUB_SUBSCRIPTION_ORG";
