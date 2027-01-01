@@ -329,10 +329,12 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
       }
     }
     // The plan judged before anyone ports (`plan-judge.ts`), and its redo from what is on disk (`plan-redo.ts`). The
-    // judgement and what a redo would change are reads (the hub token); writing the redo takes the admin token, like
+    // judgement and what a redo would change take the hub token; writing the redo takes the admin token, like
     // the route list, and `plan redo` itself refuses while an agent holds a page. A redo reads every recorded page
     // (half a minute on a real store): it runs as its own process, so the hub keeps answering meanwhile.
-    if (path === "/api/plan/judgement" && req.method === "GET") {
+    // Asked as the plan itself (`?judgement`), a read the browser makes: a route of its own would have to be named in
+    // the MCP bundle's list of browser-only reads, and that bundle has no byte left.
+    if (path === "/api/plan" && url.searchParams.has("judgement") && req.method === "GET") {
       const plan = loadPlan(opts.dir);
       const routes = resolveRoutesScope(opts.dir);
       const paths =

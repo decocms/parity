@@ -755,7 +755,7 @@ Each run ends with a `plan-end {status, reason?, pages?, carried?, keptUncapture
 questionId?}` event.
 
 **"O plano", on the overview** (web app only, beside "Medir agora"): the judgement of the plan on record
-(`GET /api/plan/judgement`: the thin pages in scope, each with its share and what is missing, and whether an agent
+(`GET /api/plan?judgement`: the thin pages in scope, each with its share and what is missing, and whether an agent
 works) and **"Refazer o plano"**, admin only. It shows what a redo would change first (`POST
 /api/plan/redo/preview`: rows added, kept, taken out as `vanished`, folded into another, rows before and after, thin
 pages before and after), then applies it (`POST /api/plan/redo`, the admin token). Both run `parity plan redo` as

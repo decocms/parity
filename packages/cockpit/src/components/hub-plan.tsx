@@ -36,7 +36,7 @@ interface Redo {
 }
 
 const load = async (): Promise<Judgement | null> => {
-  const r = await hubFetch(`${base()}/api/plan/judgement`).catch(() => null);
+  const r = await hubFetch(`${base()}/api/plan?judgement`).catch(() => null);
   return r?.ok ? r.json() : null;
 };
 
