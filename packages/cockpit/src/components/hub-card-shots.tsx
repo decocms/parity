@@ -6,7 +6,7 @@
 import { type ReactNode, createContext, useContext, useMemo, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { agentName } from "./agent-avatar.tsx";
-import { type Attempt, W, attemptsOf, historyLine, whyWords } from "../lib/card-words.ts";
+import { type Attempt, W, attemptsOf, historyLine, untestedOf, whyWords } from "../lib/card-words.ts";
 import { type CardDetail, type SessionsView, ago, base, canShots, componentShotUrl, shotUrl } from "../lib/hub.ts";
 import { hubFetch, readOnly } from "../lib/session.ts";
 import { cardParts, verdictOf } from "./studio-card-detail.tsx";
@@ -36,7 +36,8 @@ function Big({ src, alt, onClose }: { src: string; alt: string; onClose: () => v
 /** One side: its picture (click to enlarge) under its name and where it came from, or one sentence of why not. */
 function Side({ label, shot, capture, name, onBig }: { label: string; shot?: Shot; capture?: string; name: string; onBig: (src: string, alt: string) => void }) {
   const src = shot?.file ? shotUrl(shot.file) : shot?.from === "capture" ? capture : undefined;
-  const note = shot?.target === "page" ? W.wholePage : shot?.from === "capture" ? W.fromCapture : shot?.from === "recording" ? W.fromRecording : null;
+  const from = shot?.target === "page" ? W.wholePage : shot?.from === "capture" ? W.fromCapture : shot?.from === "recording" ? W.fromRecording : null;
+  const note = [shot?.open && W.open, from].filter(Boolean).join(", ") || null;
   const alt = `${label}: ${name}${note ? ` (${note})` : ""}`;
   return (
     <figure className="min-w-0">
@@ -124,8 +125,10 @@ export function CardShots({ c, onSide, onChanged }: { c: CardDetail; onSide: () 
   }
   const empty = c.shooting ? W.shooting : working ? W.working(agentName(working.agent)) : c.queue ? W.noneYet : W.none;
   const v = verdictOf(c);
+  const untested = untestedOf(c.timeline);
   return (
     <div className="space-y-3">
+      {untested && <p role="status" title={untested} className="rounded-md border border-tone-warn/50 p-2 text-xs text-tone-warn">{W.untested}</p>}
       {v && <p className="text-xs">{W.verdictLine(W.verdict[v.label] ?? v.label, v.at ? ago(v.at) : null)}</p>}
       {a && (
         <div className="flex flex-wrap items-center gap-2">
