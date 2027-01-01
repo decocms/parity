@@ -127,6 +127,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **The preview of a deco Next target whose build generates its content first.** The template's build script is
   `yarn generate && next build --webpack`, and the hub only accepted a script that starts with `next build`. Every
   preview was refused, so the agents that port and fix never saw, measured or photographed their own component.
+* **A joined computer gets the work of a large store (#1071).** A page's brief carries the store's capture, which is
+  80 MB on a store with 42 templates, over the 64 MB a task could take: every task stayed on the hub's own computer. The
+  cap is 256 MB. And its copy of the recording is no longer thrown away, about once in six, for the padding that Linux's
+  `tar` leaves unread.
 * **The recording of a large store is no longer killed at 30 minutes.** `parity run` was given time for its pages, but
   the hub's own process limit stayed at 30 minutes and stopped it with everything captured, on each try. Both now
   follow the pages asked for, for every `parity run` the hub starts, and a step that ran out of time says so instead of
