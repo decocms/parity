@@ -6,6 +6,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { git } from "../hub/dispatch-git.ts";
+import { PREVIEW_ASK, askPreview } from "../hub/preview-ask.ts";
 import { ensurePreview, readPreviews, stopPreview } from "../hub/preview-run.ts";
 
 export interface PreviewFlags {
@@ -32,11 +33,14 @@ export async function previewUp(f: PreviewFlags): Promise<number> {
   }
   // The commit the caller sits on: its worktree belongs to the same clone, so its local commit is there.
   const head = f.sha ?? (await git(process.cwd(), ["rev-parse", "HEAD"])).out.trim();
-  const got = await ensurePreview(dir, {
-    ...{ key: rec.key, kind: rec.kind, branch: rec.branch, sha: head },
-    // In a container or on a joined computer `.parity/` is beside the clone, not in it: the caller's checkout is its.
-    repoDir: existsSync(join(dirname(dir), ".git")) ? dirname(dir) : process.cwd(),
-  });
+  const asks = process.env[PREVIEW_ASK];
+  const got = asks
+    ? await askPreview(asks, { key: rec.key, sha: head })
+    : await ensurePreview(dir, {
+        ...{ key: rec.key, kind: rec.kind, branch: rec.branch, sha: head },
+        // In a container or on a joined computer `.parity/` is beside the clone, not in it: the caller's checkout is its.
+        repoDir: existsSync(join(dirname(dir), ".git")) ? dirname(dir) : process.cwd(),
+      });
   if ("url" in got) {
     say(
       f.json,
@@ -55,6 +59,11 @@ export async function previewUp(f: PreviewFlags): Promise<number> {
 
 export async function previewDown(f: PreviewFlags): Promise<number> {
   if (!f.key) return 2;
+  // The hub's server cannot be seen from an agent's shell on Linux: it would read as gone and lose its record alive.
+  if (process.env[PREVIEW_ASK]) {
+    say(f.json, { error: "hub-owned" }, "the hub serves this preview and stops it with the task");
+    return 2;
+  }
   const stopped = await stopPreview(resolve(f.dir), f.key);
   say(
     f.json,

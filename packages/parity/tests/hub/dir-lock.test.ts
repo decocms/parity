@@ -38,6 +38,19 @@ describe("claimLock", () => {
     expect(readdirSync(t.path)).toEqual(["l"]); // no `.break` left over
     t.cleanup();
   });
+  it("leaves a lock of another process namespace alone: its pid says nothing here, until it is too old", () => {
+    const t = makeTmpDir();
+    const lock = join(t.path, "l");
+    const gone = { pid: 2 ** 22 + 1, pst: "", token: "x", ns: "pid:[1]" };
+    writeFileSync(lock, JSON.stringify({ ...gone, start: Date.now() }));
+    expect(claimLock(lock, Number.POSITIVE_INFINITY, newRec())).toBe(false);
+    // The caller's own limit still counts: the short write lock is 10 s.
+    writeFileSync(lock, JSON.stringify({ ...gone, start: Date.now() - 11_000 }));
+    expect(claimLock(lock, 10_000, newRec())).toBe(true);
+    writeFileSync(lock, JSON.stringify({ ...gone, start: Date.now() - 31 * 60_000 }));
+    expect(claimLock(lock, Number.POSITIVE_INFINITY, newRec())).toBe(true);
+    t.cleanup();
+  });
   it("does not steal a lock whose claimer has created it but not yet written it", () => {
     const t = makeTmpDir();
     const lock = join(t.path, "l");
