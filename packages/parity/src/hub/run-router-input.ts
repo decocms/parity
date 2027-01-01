@@ -106,7 +106,7 @@ export function loadRunInput(
       ];
     });
   const loops = runsOf("page-loop-start", "page-loop-end").flatMap(
-    ({ page, questions: _, ...r }) => (page ? [{ ...r, page }] : []),
+    ({ page, ...r }) => (page ? [{ ...r, page }] : []),
   );
   const porting = runsOf("porting-start", "porting-end").map(({ page: _, ...r }) => r);
   const steps = Object.fromEntries(

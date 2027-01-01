@@ -1321,6 +1321,15 @@ describe("what it waits for", () => {
     expect(next({ loops: both, questions: done })).toBe("page / #2");
   });
 
+  it("waits for a question asked before the page's last loop began, and asks no second one", () => {
+    const older = [q("q-router-1", "card C-1", 3)];
+    const again = loop("l2", "/", 10, "waiting", "answer");
+    const named = { loops: [{ ...again, questions: ["q-router-1"] }], questions: older };
+    expect(next(named)).toBe("page /b #1");
+    // An end that names nothing is still a page that stopped for no reason a person can see.
+    expect(next({ loops: [again], questions: older })).toBe("park run: page /");
+  });
+
   it("holds a page whose loop stopped on a question, and runs it again once it is answered", () => {
     const loops = [
       loop("l1", "/", 10, "stop", "nothing-measured"),

@@ -148,6 +148,8 @@ describe("replay", () => {
     // The hub does not merge: it asks, and leaves.
     expect(out).toMatchObject({ end: "waiting", why: "answer", questions: ["q-router-1"] });
     expect(readQuestions(s.dir)[0]).toMatchObject({ step: "merge", cards: ["shelf-order"] });
+    // Its end names the question: a later loop of the page may end on this same one.
+    expect(s.events("page-loop-end").at(-1)?.questions).toEqual(["q-router-1"]);
 
     s.github.merged();
     expect(answerQuestion(s.dir, "q-router-1", "done", { by: "user" }).ok).toBe(true);

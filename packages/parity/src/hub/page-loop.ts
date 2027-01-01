@@ -184,7 +184,10 @@ const OPENS_PAGE = new Set(["qa", "triager", "card-reviewer"]);
 /** How often one read of GitHub is asked before its failure is the answer. */
 const GH_TRIES = 3;
 type Action = Extract<Decision, { do: "dispatch" | "run" }>;
-type End = Pick<PageLoopOutcome, "end" | "why" | "reason" | "resetAt">;
+type End = Pick<PageLoopOutcome, "end" | "why" | "reason" | "resetAt"> & {
+  /** What it waits for: a question asked before this loop too, which the run cannot tell from its time. */
+  questions?: string[];
+};
 
 const stepOf = (d: Action) => (d.do === "dispatch" ? d.agent : d.step);
 export const nameOf = (d: Decision): string =>
@@ -901,7 +904,7 @@ export async function runPageLoop(
       else if (d.do === "wait") {
         const ours = [...inFlight.values()].map((f) => f.ended);
         if (!ours.length && d.for === "answer")
-          finish({ end: "waiting", why: d.for, reason: d.reason });
+          finish({ end: "waiting", why: d.for, reason: d.reason, questions: d.on });
         // Someone else's work, or the machine, frees up without telling us: look again after a while.
         else await Promise.race([...ours, nap(pollMs)]);
       } else {

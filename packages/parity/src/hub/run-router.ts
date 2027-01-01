@@ -41,6 +41,8 @@ export interface PageLoopRun {
    * included). A time at or before the loop's end is an old limit's, and says nothing about this one.
    */
   resetMs?: number;
+  /** The questions it waits for, those asked before it began too. */
+  questions?: string[];
 }
 
 /**
@@ -179,7 +181,7 @@ export interface RunState {
    * Each porting, from its `porting-start` / `porting-end`, oldest first; no `end` = it was killed. `questions`:
    * the ones open when it ended, which it may be waiting on although another part of the run parked them.
    */
-  porting: Array<Omit<PageLoopRun, "page"> & { questions?: string[] }>;
+  porting: Array<Omit<PageLoopRun, "page">>;
   /** `state.kind`: the migration's kind (`framework-upgrade` forks after repo-setup). */
   kind: string | null;
   /** `state.round`: the verification and the hunt are found by it, so it only moves forward. */
@@ -1564,8 +1566,10 @@ export function runRoute(state: RunState): RunDecision {
           (q) => q.status === "answered" && at(q) > (last.stopMs ?? last.startMs),
         );
         if (!answered) {
-          // One page at a time, so what was parked while its loop ran is its loop's.
-          const left = open.filter((q) => at(q) >= last.startMs).map((q) => q.id);
+          // One page at a time, so what was parked while its loop ran is its loop's; so is an older one it waits for.
+          const left = open
+            .filter((q) => at(q) >= last.startMs || last.questions?.includes(q.id))
+            .map((q) => q.id);
           if (left.length) {
             for (const id of left) waitOn.add(id);
             deferred.push({ page, reason: `waits for ${left.join(", ")}` });

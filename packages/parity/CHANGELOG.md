@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A page that waits for an older question no longer asks a second one.** Run again for another page's answer, it ended on
+  questions asked before, and the run read that as "stopped with no question" and asked a person to look at the log.
 * **A step a person did by hand no longer stops the hub's merge.** Its verdict named no commit, so the merge was refused and
   asked for again. The question now records the commit it is about.
 * **The overview no longer says "Nada precisa de você agora" before it has read the questions.** While the page loaded,
