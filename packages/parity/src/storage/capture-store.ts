@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
@@ -7,6 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { z } from "zod";
 import type { CheckContext } from "../checks/index.ts";
 import type { CaptureResult } from "../commands/heatmap.ts";
@@ -20,6 +22,7 @@ import {
   type StepCapture,
   Viewport,
 } from "../types/schema.ts";
+import { HTML_FIELDS, type HtmlField, lazyHtml, packedHtml, withoutHtml } from "./packed-html.ts";
 
 /**
  * A recorded, replayable copy of exactly what `runAllChecks` was handed: the
@@ -28,14 +31,20 @@ import {
  * html, omits the visual-pass captures and the prod `-repeat.png` noise floor.
  *
  * Layout under `dir`:
- *   context.json   RecordedContext (html inline: one `JSON.parse` loads a whole run, and a
- *                  per-page file would only move the same bytes behind more I/O)
+ *   context.json   RecordedContext, without the documents (they were inline until version 2)
+ *   files/*.gz     each page's rendered and server HTML, read when a check asks for it
  *   fetch.json     what the live-fetching checks saw (see `recordFetch`), written after the checks
  *   files/NNNN-*   every referenced screenshot / probe image, paths in context.json relative to dir
  *
  * It holds full page HTML and screenshots of the captured sites. Never commit one.
  */
 const FORMAT_VERSION = 1;
+/**
+ * 2: a page's two documents are gzip files beside the context (`packedHtml`), not strings in it. Inline, a large store's
+ * 42 pages were more text than one JSON string may hold. An older parity refuses 2 by its number, which it must: it
+ * would read pages with no HTML and judge them. This one reads both.
+ */
+const CONTEXT_VERSION = 2;
 
 // --- schemas for types that only existed as interfaces ----------------------------------------
 // Each is paired with a two-way assignability assertion below, so adding a field to the
@@ -116,7 +125,9 @@ const ProdVariesSchema = z
   .passthrough();
 
 const RecordedContext = z.object({
-  formatVersion: z.literal(FORMAT_VERSION),
+  formatVersion: z.union([z.literal(FORMAT_VERSION), z.literal(CONTEXT_VERSION)]),
+  /** Where each document is: `prodPages.3.html`, `candFlows.0.pages.2.serverHtml` → a file under the recording. */
+  packedHtml: z.record(z.string(), z.string()).optional(),
   recordedAt: z.string(),
   parityVersion: z.string().optional(),
   prodUrl: z.string(),
@@ -222,8 +233,23 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
   };
   const relOpt = (p: string | null | undefined) => (p == null ? p : rel(p));
 
-  const page = (c: PageCapture): PageCapture => {
-    const { harPath, tracePath, ...rest } = c;
+  const packedFiles: Record<string, string> = {};
+  // By content: the repeat of a page, and a flow's page that is also in the page list, are written once.
+  const written = new Map<string, string>();
+  const page = (c: PageCapture, at: string): PageCapture => {
+    for (const f of HTML_FIELDS) {
+      const gz = packedHtml(c, f);
+      if (!gz) continue;
+      const sha = createHash("sha256").update(gz).digest("hex");
+      let dest = written.get(sha);
+      if (!dest) {
+        dest = `files/${String(++n).padStart(4, "0")}-${f}.gz`;
+        writeFileSync(join(dir, dest), gz);
+        written.set(sha, dest);
+      }
+      packedFiles[`${at}.${f}`] = dest;
+    }
+    const { harPath, tracePath, ...rest } = withoutHtml(c);
     if (harPath) omitted.har++;
     if (tracePath) omitted.trace++;
     // The extra-vitals pass captures with `skipScreenshot`, so its path names a file that was never
@@ -247,10 +273,14 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
         : {}),
     };
   };
-  const flow = (f: FlowCapture): FlowCapture => {
+  const flow = (f: FlowCapture, at: string): FlowCapture => {
     const { videoPaths, ...rest } = f;
     omitted.video += videoPaths?.length ?? 0;
-    return { ...rest, pages: f.pages.map(page), ...(f.steps ? { steps: f.steps.map(step) } : {}) };
+    return {
+      ...rest,
+      pages: f.pages.map((p, i) => page(p, `${at}.pages.${i}`)),
+      ...(f.steps ? { steps: f.steps.map(step) } : {}),
+    };
   };
 
   // `pin` is the only rc field that can hold a secret: the file form of --prod-cookie
@@ -259,7 +289,8 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
   const { pin: _pin, ...rc } = ctx.rc;
 
   const recorded: RecordedContext = {
-    formatVersion: FORMAT_VERSION,
+    formatVersion: CONTEXT_VERSION,
+    packedHtml: packedFiles,
     recordedAt: new Date().toISOString(),
     ...(meta.parityVersion ? { parityVersion: meta.parityVersion } : {}),
     prodUrl: meta.prodUrl,
@@ -270,10 +301,10 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
     ...(meta.prodVaries !== undefined
       ? { prodVaries: meta.prodVaries as RecordedContext["prodVaries"] }
       : {}),
-    prodPages: ctx.prodPages.map(page),
-    candPages: ctx.candPages.map(page),
-    prodFlows: ctx.prodFlows.map(flow),
-    candFlows: ctx.candFlows.map(flow),
+    prodPages: ctx.prodPages.map((p, i) => page(p, `prodPages.${i}`)),
+    candPages: ctx.candPages.map((p, i) => page(p, `candPages.${i}`)),
+    prodFlows: ctx.prodFlows.map((f, i) => flow(f, `prodFlows.${i}`)),
+    candFlows: ctx.candFlows.map((f, i) => flow(f, `candFlows.${i}`)),
     rc,
     ignore: ctx.ignore,
     viewports: ctx.viewports,
@@ -303,6 +334,20 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
   writeFileSync(join(dir, CONTEXT_FILE), JSON.stringify(recorded), "utf8");
 }
 
+/** The document a raw `context.json` page holds, whichever version wrote it. For a reader of one page (`card-pack.ts`). */
+export function recordedHtml(
+  dir: string,
+  ctx: { packedHtml?: Record<string, string> },
+  at: string,
+  page: Partial<Record<HtmlField, unknown>>,
+  field: HtmlField,
+): string | undefined {
+  const file = ctx.packedHtml?.[`${at}.${field}`];
+  if (file) return gunzipSync(readFileSync(join(dir, file))).toString("utf8");
+  const inline = page[field];
+  return typeof inline === "string" && inline ? inline : undefined;
+}
+
 // --- load ---------------------------------------------------------------------------------------
 
 export interface LoadedRecording {
@@ -318,9 +363,9 @@ export function loadCheckContext(dir: string): LoadedRecording {
   if (!existsSync(file)) throw new Error(`${dir} holds no recording (${CONTEXT_FILE} not found)`);
   const raw = JSON.parse(readFileSync(file, "utf8")) as { formatVersion?: unknown };
   // Checked before the schema so a future format reports its version, not a zod diff.
-  if (raw.formatVersion !== FORMAT_VERSION) {
+  if (raw.formatVersion !== FORMAT_VERSION && raw.formatVersion !== CONTEXT_VERSION) {
     throw new Error(
-      `${file}: unsupported recording formatVersion ${JSON.stringify(raw.formatVersion)} (this parity reads ${FORMAT_VERSION})`,
+      `${file}: unsupported recording formatVersion ${JSON.stringify(raw.formatVersion)} (this parity reads ${FORMAT_VERSION} and ${CONTEXT_VERSION})`,
     );
   }
   const r = RecordedContext.parse(raw);
@@ -328,7 +373,18 @@ export function loadCheckContext(dir: string): LoadedRecording {
   const root = resolve(dir);
   const abs = (p: string) => (p === "" || isAbsolute(p) ? p : join(root, p));
   const absOpt = <T extends string | null | undefined>(p: T): T => (p ? (abs(p) as T) : p);
-  const page = (c: PageCapture): PageCapture => ({ ...c, screenshotPath: abs(c.screenshotPath) });
+  const page = (c: PageCapture, at: string): PageCapture => {
+    const out = { ...c, screenshotPath: abs(c.screenshotPath) };
+    for (const f of HTML_FIELDS) {
+      const file = r.packedHtml?.[`${at}.${f}`];
+      if (file) lazyHtml(out, f, () => readFileSync(join(root, file)));
+    }
+    return out;
+  };
+  // Said here, not when a check opens the page: one that is gone would stop the run in the middle of its checks.
+  for (const file of new Set(Object.values(r.packedHtml ?? {})))
+    if (!existsSync(join(root, file)))
+      throw new Error(`${dir} is an incomplete recording: ${file} is missing`);
   const step = (s: StepCapture): StepCapture => ({
     ...s,
     screenshotPath: abs(s.screenshotPath),
@@ -336,9 +392,9 @@ export function loadCheckContext(dir: string): LoadedRecording {
       ? { screenshotBeforePath: abs(s.screenshotBeforePath) }
       : {}),
   });
-  const flow = (f: FlowCapture): FlowCapture => ({
+  const flow = (f: FlowCapture, at: string): FlowCapture => ({
     ...f,
-    pages: f.pages.map(page),
+    pages: f.pages.map((p, i) => page(p, `${at}.pages.${i}`)),
     ...(f.steps ? { steps: f.steps.map(step) } : {}),
   });
 
@@ -352,10 +408,10 @@ export function loadCheckContext(dir: string): LoadedRecording {
 
   return {
     ctx: {
-      prodPages: r.prodPages.map(page),
-      candPages: r.candPages.map(page),
-      prodFlows: r.prodFlows.map(flow),
-      candFlows: r.candFlows.map(flow),
+      prodPages: r.prodPages.map((p, i) => page(p, `prodPages.${i}`)),
+      candPages: r.candPages.map((p, i) => page(p, `candPages.${i}`)),
+      prodFlows: r.prodFlows.map((f, i) => flow(f, `prodFlows.${i}`)),
+      candFlows: r.candFlows.map((f, i) => flow(f, `candFlows.${i}`)),
       rc: r.rc,
       ignore: r.ignore,
       viewports: r.viewports,

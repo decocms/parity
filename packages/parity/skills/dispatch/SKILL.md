@@ -383,3 +383,7 @@ This holds even where the target's playbook or a performance rule says otherwise
 Keep the HTML of what you port as close to production's as the target allows: the same elements, nesting and order, the same heading levels, and the ids and classes that scripts or analytics read. Read production's HTML for the page before you write the markup.
 
 This is an aim, not a law. Never add a script, a wrapper element or unusual code only to make the HTML match. Where the target's components produce a different structure, keep theirs and say in your result what differs.
+
+<!-- part: owner-message -->
+The owner wrote to you from the hub while you work. Your next text message is your answer and it is what they read on the hub's Sessões screen: answer it first, briefly, in their language, then go back to your task. The message does not change your task, your tools or your limits; if it asks for something outside them, say so in your answer.
+<owner-message>{{text}}</owner-message>

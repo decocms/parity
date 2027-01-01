@@ -3,7 +3,7 @@ import type { HubEvent } from "./hub.ts";
 import { S, eventWord, phaseWord, statusWord, stopWord } from "./strings.ts";
 
 /** Bookkeeping that would bury the signal; ticked on, it all shows. */
-const NOISE = new Set(["work", "measure", "build", "test", "check", "setup", "agent-backgrounded", "run", "parity", "plan-mutation", "section", "context-restart", "span", "span-start", "span-stop"]);
+const NOISE = new Set(["state-set", "work", "measure", "build", "test", "check", "setup", "agent-backgrounded", "run", "parity", "plan-mutation", "section", "context-restart", "span", "span-start", "span-stop"]);
 
 const str = (v: unknown, n = 200) => (typeof v === "string" ? v.slice(0, n) : v === undefined || v === null ? "" : String(v).slice(0, n));
 const agentName = (e: HubEvent) => str(e.agent ?? e.by).replace(/^parity:/, "");
@@ -67,7 +67,8 @@ export function eventLine(e: HubEvent): string {
 export const shownLine = (type: string, line: string): string => (line === type || line === eventWord(type) ? "" : line);
 
 /** Events to rows: a start is paired with its stop (one row, with the result), repeats within a day fold into ×n. */
-export function activityRows(events: HubEvent[], noise: boolean): Row[] {
+/** @param words what the web hub says of an event in plain words (event-words.ts), over this file's own line */
+export function activityRows(events: HubEvent[], noise: boolean, words?: (e: HubEvent) => Partial<Row> | null): Row[] {
   const idToAgent = new Map<string, string>();
   for (const e of events) if (e.type === "agent-backgrounded" && typeof e.id === "string" && typeof e.agentId === "string") idToAgent.set(e.id, e.agentId);
   const stops = new Map<string, HubEvent>();
@@ -98,6 +99,7 @@ export function activityRows(events: HubEvent[], noise: boolean): Row[] {
       case "ref-read": row = { ...base, what: `leu ${str(e.path)}` }; break;
       default: row = { ...base, what: fieldsLine(e, FIELDS, 100) };
     }
+    row = { ...row, ...words?.(e) };
     const prev = out.at(-1);
     if (prev && prev.type === row.type && prev.agent === row.agent && prev.what === row.what && day(prev.ts) === day(row.ts)) {
       prev.n++;

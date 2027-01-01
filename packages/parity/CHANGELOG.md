@@ -17,6 +17,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `--subscription-org` too, and for no other organization. A writer on a joined computer builds its preview there; a
   judge of a page the hub serves on its own loopback stays on the hub, where it used to be sent to a computer that
   could not open it. See "Workers that join" in docs/hub.md.
+* **Configurações says which Claude account runs the organization's migrations.** Signed in, "Contas do Claude"
+  opens with the credential in use now (and the next one if it is refused or expires), read the way the server
+  picks it; for a subscription, its week and 5-hour session as Anthropic measured them, or "Ler agora", never an
+  estimate. The machine's own accounts are apart, for who operates the hub, with what they serve. Credenciais says
+  what its credentials are for first (they were said to be unused, which stopped being true), and its "not yet" last.
+  The settings page no longer runs past a phone's edge. See docs/hub.md.
+* **The header's machine says free or used, and of how much.** "RAM 7.7 GB livres", "CPU 40% de 12 núcleos",
+  "disco 49 GB livres"; swap, when it alerts, "7.5 GB de 8.0 GB em uso". "RAM 2.3 GB" did not say which. At
+  1280 px the three fit beside the menu; the route text gives way before the store's name.
+* **The overview answers first, and no longer hides what a person uses.** Three questions on top ("Está rodando?",
+  "O que me bloqueia?", "Quando termina?"), then the card with the setup steps (or the rounds' bar once they run),
+  the numbers as tiles, the milestones and "Pronto para ir ao ar?", then "Quanto já foi feito" and the score and
+  components over time. They were all behind "Detalhes". A tile or panel with nothing measured yet is left out; the
+  go-live list is one closed line during the setup. The coverage item with no run read carries `code: "no-runs"`
+  (additive), so its sentence with the paths stays behind "Ver o motivo técnico". See docs/hub.md.
 * **The first screen, read as a person reads it.** While the store is prepared, the card says first whether it needs
   you, what runs now and what comes next. A setup step that ran more than once says so, with why the try before
   stopped and the time of every try ("2ª tentativa; a 1ª parou após 30 min porque passou do tempo · 38 min no
@@ -87,6 +102,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `<script>`, `<iframe>` and `<img>` sources and an inline address only when the script loads it (a file it fetches,
   an address it gives `src`/`url`/`fetch`, or the start of one it builds); a domain with the store's own name is never
   a third party. An inventory written before keeps its rows until the next crawl.
+* **Empty screens give the right advice.** Lado a lado told the person to run `bun run dev` by hand; the hub makes the
+  previews. Quadro, Tarefas and Lado a lado now say what will appear, after which step, and the step the run is on
+  now. Tarefas no longer says "o orquestrador decide quando" in a run that has no orchestrator.
+* **Uso de LLM answers a person first.** It opened on file names and `PARITY_PRICES`. It now leads with the
+  migration's total (the same number as "Custo e tempo"), what was paid apart by key, what is list price and not a
+  bill on a subscription, who used the most, and the Claude accounts' own reading when the hub has it. The
+  technical tables are under a closed disclosure.
+* **Atividade and a session's events speak Portuguese.** They showed `run-step-start golden`, `state-set
+  provenance`, `target-repo-end`, English counts, run ids as the agent and empty Alvo/Resultado columns. Every event
+  type the repo emits now has words (a test fails on one without), each step's end has a result, a failure shows as
+  one with its reason, the hub's own parts read as "o hub", and state writes are behind "incluir ruído".
+* **An agent's task reads as a task.** Sessões showed the start of the agent's prompt ("task: full-discovery ##
+  Discovery Your task is…"). It now says what the agent does and on which component or page; the prompt is one
+  click away.
+* **"terminou · 47 min" read as how long a session took.** It was the time since it ended (it took 20 s). Sessões
+  now says both: "levou 20 s · terminou há 47 min".
+* **Sessões opens on an agent, and the migration reads as itself.** It opened on an empty "orchestrator" that said it
+  had not dispatched any agent, with one already finished in the list. In a run the hub drives, that entry is now
+  "A migração", showing the step it is on and the steps done, in the overview's words; the screen opens on the
+  running agent, or the last one. No "phase: reconcile".
+* **"3 erros" on a session that did its job.** A tool the agent's policy does not grant, a helper it may not call,
+  or a file that does not exist was counted as an error, in red, on sessions that ended well. Sessões now says each
+  in a sentence ("Tentou usar Bash, que este agente não tem; seguiu sem ele.") and counts them as "tentativas sem
+  efeito"; only what failed is an error. A session that failed reads "falhou", with what stopped it.
+* **A message in Sessões is answered, or refused before it is sent.** A question to an agent that had ended, or to
+  "the orchestrator" of a run the hub drives, used to sit in `inbox.jsonl` forever while the screen said "aguardando
+  a sessão". Now a running hub dispatch gets the message after its next tool call and answers in its conversation;
+  anything else is answered by the hub's chat, given the session's steps, and the answer is shown under the
+  question. When the chat cannot answer (off, no admin token, several organizations), the box says so before
+  anything is written. Messages nobody read show "sem resposta", with "Perguntar ao chat do hub". `parity task add
+  --to` and `TASK_ADD` refuse a message nobody would read.
 * **Two ports in parallel no longer conflict on the target's registry files (#1078).** On `faststore-deco-file` and
   `tanstack-deco` every port adds an import and an entry to the same files and regenerates `.deco/schema.gen.json`,
   so nearly every pair of parallel ports ended as a conflict and was ported again. A target now declares those files
@@ -99,6 +145,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **An optimize run counts the pages nobody measured after a kept round too (#1069).** A round leaves out a page the
   baseline could not measure, so it vanished from the count and the target read as reached. When only such pages are
   missing, the run stops as `inconclusive` and names them, in place of spending rounds on pages at the target.
+- **Recording a large store no longer runs out of memory.** A run kept the full HTML of every page as text to its
+  end: a store with about 10 million characters per page passed the 4 GB a process may have at 42 pages, after 27
+  minutes and with nothing saved. Pages are held compressed and opened when a check reads them, and a recording keeps
+  them as files instead of one JSON (format 2; format 1 is still read). A step that dies this way says "the process
+  ran out of memory" instead of the last lines of a stack trace.
 - **hub:** a card for a change of the source carries the change itself (`.parity/qa/drift/*.patch`). An agent in a container gets the source at the migration's cut, without history, and could not run the card's `git diff` (#907, #1071).
 * **A joined worker runs a command that writes, and its commits come back (#1071).** A command task reached a joined
   worker with the code bundle itself as its remote, which has no default branch: a task that writes failed before it

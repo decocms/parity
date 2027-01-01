@@ -131,7 +131,10 @@ export function tools(
 }
 export type Tools = ReturnType<typeof tools>;
 export const said = (r: { out: string; err: string }) =>
-  (r.err || r.out).trim().split("\n").slice(-2).join(" / ").slice(0, 300) || "no output";
+  // V8 prints its reason first and a stack of addresses after: the last lines alone say nothing to anybody.
+  /JavaScript heap out of memory/.test(r.err)
+    ? "the process ran out of memory"
+    : (r.err || r.out).trim().split("\n").slice(-2).join(" / ").slice(0, 300) || "no output";
 
 /**
  * Whether the run may write to `branch` of `repo`: null when it may, else why not. The run writes to the

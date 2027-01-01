@@ -21,6 +21,7 @@ import { loadCoverage } from "../migrate/coverage.ts";
 import { inventoryView } from "./inventory-step.ts";
 import { checklistView } from "../qa/checklist.ts";
 import { readTasks } from "../task/inbox.ts";
+import { noReader } from "./session-ask.ts";
 import { agentsReport } from "../timeline/agents.ts";
 import { capabilitiesView } from "../scope/capabilities.ts";
 import {
@@ -350,6 +351,9 @@ export function hubTools(
       },
       handler: (a) => {
         const side = str(a, "side");
+        // A message nobody will read is refused before it is written, with where it can be asked instead.
+        const unread = str(a, "kind") === "message" ? noReader(dir, str(a, "to")) : null;
+        if (unread) return fail(unread);
         const r = addTask(dir, str(a, "text"), via, {
           component: str(a, "component"),
           page: str(a, "page"),

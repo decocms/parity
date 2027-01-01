@@ -38,7 +38,8 @@ export function MeasureNow({ pages, admin }: { pages: string[]; admin: string })
   const [page, setPage] = useState("");
   const [kind, setKind] = useState("parity");
   const [err, setErr] = useState("");
-  if (!v) return null;
+  // Nothing to ask here and nothing asked before: the panel would be a title over an empty box.
+  if (!v || (!(v.canAsk && admin) && !v.asks.length)) return null;
   const live = v.asks.some((a) => a.running);
   const act = async (path: string, body: object) => {
     const r = await hubFetch(`${base()}/api/measure-now${path}`, {

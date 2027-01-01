@@ -50,6 +50,12 @@ One server, two faces:
   sent → received → queued / deferred(reason) → in-progress → done(PR)), **Activity**
   (events, the hunter's findings).
 - **The first screen of a migration (#1075)** is one layout from a phone to a wide desktop, in this order:
+  - **Three questions** (web app): *Está rodando?* (the card's own state in one or two words; during the setup the
+    step that runs and for how long, never the raw phase; in the rounds, "Rodada 3 de 10"; the last event's time),
+    *O que me bloqueia?* ("Nada te bloqueia" only where the card says "nada precisa de você"; an open question with
+    **Responder**; a stopped run says what its button below is for; **Aumentar orçamento** while the rounds run or
+    once they ran out), *Quando termina?* (the active milestone's estimate; "Sem previsão ainda" with why). The
+    judgement is `blockAnswer` (`packages/cockpit/src/lib/open-overview.ts`), which a test pins.
   - **What happens now**: one sentence with the store's name and one button, from `homeState`
     (`packages/cockpit/src/lib/home.ts`, a pure function the tests pin) over what the hub already serves
     (`/api/hub`, `/api/loop/run`, `/api/contract`, the questions, the event log). *Não iniciada*: "Tudo pronto
@@ -79,6 +85,12 @@ One server, two faces:
     failed read of the run, a missing event log (the steps are "desconhecido", never "na fila"), or a host
     without the run route (the event log's status stands in, never "não iniciada"). The server's own reason, in
     its words, is one click away ("Ver o motivo técnico").
+  - Under the card (web app): once the setup is over, **Onde a migração está** (the rounds as one bar); then the
+    numbers as tiles, each left out until it has something to count (score, round, components, pages, coverage,
+    waiting for you, your tasks, open cards, LLM, agents now); the **Marcos**; and **Pronto para ir ao ar?**, which
+    during the setup is one closed line ("Ainda não: a lista começa a ser medida depois da preparação"), since every
+    item would read "never ran". A reason the server names by `code` is said in words, its sentence (which may name
+    a path) behind "Ver o motivo técnico": `no-runs` is the coverage item with no run report read yet.
   - **How much is done**: the store's % from the inventory (`GET /api/inventory`, each page kind once), pages
     ready, the score of record and the estimate, and a table of page kinds: routes, % migrated, parity score
     (the lowest of its templates), next step. No inventory and no plan: not drawn. A kind whose score leaves a
@@ -94,12 +106,16 @@ One server, two faces:
     when that decision changes: both when porting starts, so a change during it holds from the next start.
   - **Now** (agents and workers) while it runs, then **Custo e tempo** (`/api/time`, and `/api/cost` where the
     hub has it: a total with a part unpriced is "pelo menos"). A panel with nothing to say is not drawn.
-  - **Detalhes**, closed and mounted only when opened: the go-live checklist, the contract item by item in
-    words (raw values one more click away), capabilities, routes, coverage, where the run is, milestones,
-    charts, rounds and the activity table.
+    After it, in the web app, the score over the rounds (from two measured rounds) and the components by status over
+    time (once one left "pending").
+  - **Detalhes**, closed and mounted only when opened: the contract item by item in words (raw values one more
+    click away), capabilities, routes, coverage, rounds and the activity table. The MCP App, which has no room for
+    the open overview, keeps the go-live checklist, where the run is, milestones and charts in here too.
   The header names the store and the move ("VTEX IO → FastStore v4", from `state.stack` / `state.platform` of
-  `/api/hub`, the record's or the form's ids), the state in two words and Pausar / Retomar. The machine is one
-  chip, only when it limits the run. The MCP App draws the same screen. The **Board** shows work only (queue and hunter cards, owner
+  `/api/hub`, the record's or the form's ids), the state in two words and Pausar / Retomar. The machine's memory,
+  processor and disk, each with its unit and, where one is measured, its total ("RAM 7.7 GB livres", "CPU 40% de 12
+  núcleos", "disco 49 GB livres"); swap only when it alerts ("swap 7.5 GB de 8.0 GB em uso"). Below 1280 px only a
+  measure that alerts stays, and the route ("VTEX IO → FastStore") gives way before the store's name. The MCP App draws the same screen. The **Board** shows work only (queue and hunter cards, owner
   tasks, components with an agent, an open task or finding, or a failed check); the whole plan
   inventory is the **Components** lens. On a phone the board is one lane per screen, swiped with
   scroll-snap. Motion is CSS only and off under `prefers-reduced-motion`.
@@ -192,23 +208,63 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
     each run of tool calls between two messages folds into one "N ferramentas" line, open only
     for the last group of a running session. "Rodando agora" lists every running session above
     the history, and each role's finished sessions fold to the latest 3.
-  - **The composer** sits under the conversation. A message is an inbox line of `kind: "message"`
-    with `to` = this session's dispatch id (or `orchestrator`). It goes out mid-turn: the
-    `deliver-messages` PostToolUse hook hands it to the orchestrator on its next tool call (main
-    thread only; the Stop hook delivers whatever is left, never twice). The hub types
-    `/parity:resume` into an idle tmux session so it reads the message instead of waiting for
-    a next turn. To the orchestrator it is a conversation: it answers in prose (the reply shows
-    here) and acts on it — a new task becomes an owner card, a setup step goes to runner, an
-    agent is redirected with SendMessage, and a progress question gets an answer with numbers.
-    To a subagent it is relayed verbatim with SendMessage, which resumes a finished agent. It
-    never becomes a card and is not listed in Tarefas. Your messages appear in the conversation
-    in time order, marked "aguardando a sessão" until they are delivered and "entregue" after.
-    The equivalent `parity task add "<text>" --to <id>` is printed under it.
+  - **The composer** sits under the conversation, and says who will read the message before it is
+    sent (`src/hub/session-ask.ts`):
+    - **A running hub dispatch** reads it itself. The line goes to `inbox.jsonl` (`kind: "message"`,
+      `to` = the dispatch id), and the dispatch's own `PostToolUse` hook hands it over after the
+      agent's next tool call (`chat-delivered`, `via: "dispatch"`). The agent answers in its
+      conversation. A runner's calls do not hand it over: the person is talking to the session
+      they picked.
+    - **An agent that ended, or the migration itself** (in V1 the loop is the hub's code: there is
+      no orchestrator agent to read it) is answered by the **hub's chat**. `POST
+      /api/sessions/ask {key, text}` writes the line, sends the chat one turn that names the
+      session, its task and its steps file (`skills/general-chat`, parts `session-question`,
+      `about-session` and `about-migration`), and records `hub-chat-asked {message, to, turn}`.
+      The answer is shown under the question, read from the chat's own stream: the stream path is
+      the hub's, never the event's. This is the admin's, like the chat itself, and it is refused
+      before sending, with the reason and where to ask, when the chat is off, the token is
+      missing, the hub serves several organizations, or the migration is remote.
+    - **With a Claude Code orchestrator session** (`pane.json` exists), the plugin's hooks relay
+      messages as before: mid-turn (`deliver-messages`), at the Stop hook, and with
+      `/parity:resume` typed into an idle tmux session.
+
+    Your messages appear in the conversation in time order, with what became of each:
+    "entregue", "ainda não entregue", the hub chat's answer, or **"sem resposta"** when nobody
+    will read it (a message left before this existed). "Perguntar ao chat do hub"
+    (`{retry: <message id>}`) asks it again without a second copy. `TASK_ADD` and `parity task
+    add --to` refuse a message nobody will read. A message never becomes a card and is not listed
+    in Tarefas.
+  - **The migration's own entry.** In a run the hub drives (`run-loop-start`) there is no orchestrator agent: the
+    loop is the hub's code. Its entry (`key: "orchestrator"`, `loop: true`) is "A migração", with no raw phase
+    for a task; its pane shows the step it is on and the setup steps with their state, in the overview's words
+    (`setupSteps`), instead of a conversation (`reason: "loop"`). The screen opens on the agent running now, or
+    else on the latest one, not on this entry.
+  - **The task in a line.** The list and the header say what the agent does and on which component or page
+    ("Porta · componente Header, página /", "Lê a loja atual: plataforma, código e jornada de compra"), not the
+    start of its prompt; the prompt as recorded is one click away ("Ver o começo do pedido que o agente recebeu").
+    An agent the screen has no verb for shows the first line of its prompt, never nothing.
+  - **Time, said apart.** A session's line says how long it took and when it ended ("levou 20 s · terminou há 47
+    min"; "rodando há 3 min" while it runs; "começou há …" when it never ended), never one bare number that reads
+    as either.
+  - **Errors and refusals are told apart.** A tool result that is a "no" (a tool the agent's policy does not
+    grant, a helper it may not call, another rule, an approval answered no) or a file that does not exist is
+    tagged `refusal` (`refusalOf` in `src/hub/chat.ts`) and counted as "tentativas sem efeito", not as an
+    error: each reads as a sentence ("Tentou usar Bash, que este agente não tem; seguiu sem ele."), the raw text
+    one click away. Only what really failed is red. A session whose stop says `ok: false` reads "falhou", with
+    the stop's `reason` ("O que parou o trabalho"); one that ended well never does.
   - **The entry's own events** are in a column beside the conversation, newest first: matched by
-    dispatch `id`/`agentId`, plus events naming the agent inside its run window.
+    dispatch `id`/`agentId`, plus events naming the agent inside its run window. In the browser hub they read as in
+    Atividade (below): plain words, the state writes left out.
   - **Inside an MCP host** the conversation is not available, because there is no tool behind the
     route.
-- **Uso de LLM** (`GET /api/usage`, `LLM_USAGE`, `summarizeUsage` in `src/llm/usage.ts`): the CLI's
+- **Uso de LLM** leads, in the browser hub, with what a person on a Claude subscription asks
+  (`cockpit/src/lib/usage-words.ts`, from `GET /api/cost?by=role`, the report "Custo e tempo" reads, so the two
+  totals are the same number): the total, a floor when something has no price; what was paid apart, by key (the
+  provider reported its cost); what is list price, for agents on a Claude account, said not to be a bill on a
+  subscription; machine time, or that it is unknown; who used the most; and each Claude account of the hub,
+  Anthropic's own reading with its age when the hub has one, else the hub's estimate, said to be one, and always as
+  the whole account's use, not this migration's share. Everything below sits under a closed "Detalhes técnicos".
+- **Uso de LLM, technical** (`GET /api/usage`, `LLM_USAGE`, `summarizeUsage` in `src/llm/usage.ts`): the CLI's
   `llm-usage.jsonl` totals (tokens, cost, calls, errors, calls that reported no tokens), a bar per
   UTC day (last 30) and a per-feature table, plus a per-round table of the agent dispatches and an *Agentes* table (`GET /api/agents`, `parity agents`: runs, minutes
   and tokens per run, cost, models, first-attempt approval, rework; a dash is "not measured / not judged", never 0% or 100%). Dispatches are priced from the default table in `src/llm/prices.ts`, or `PARITY_PRICES`; models without a price are listed, partly priced runs show a floor. The top tiles are the CLI's own calls only; `/api/usage` also collects new dispatches (throttled per migration directory) and reports `uncollected`. A feature whose newest calls (3 or more) were all empty or failed gets a red banner, and
@@ -1447,7 +1503,8 @@ The hub's own conversation, which belongs to no migration. Inside a migration, *
 - how all the migrations are going;
 - a setup step;
 - a task for one migration;
-- a message for a running orchestrator (it runs `parity task add --dir <dir> --to orchestrator`).
+- a message for a running Claude Code orchestrator (it runs `parity task add --dir <dir> --to orchestrator`, which is refused when there is none);
+- a question about one session or the migration, sent from Sessões (see "The composer" above).
 
 How it works:
 
@@ -1589,7 +1646,8 @@ Each account is a label plus a long-lived OAuth token (from `claude setup-token`
 (Configurações): add, edit, park ("Pausar"), unpark, remove with a confirmation. Reads need the hub token,
 every write the admin token (403 without it); a hub with no admin token shows the section read-only.
 
-The page has three tabs: **Contas do Claude**, **Máquinas** and **Hub** (the runtime variables). Editing
+The page has three tabs: **Contas do Claude**, **Máquinas** and **Hub** (the runtime variables); with sign-in a
+fourth, **Credenciais** (below). Editing
 is unlocked once per browser tab with the admin token, from the lock in the header. Each account row shows
 only non-secret facts: name, state, plan, how it was added (`login`, `token`, `API key`, `importada`),
 when and on which machine it was last handed out ("usada há 12 min em sandbox-2", from the lease log),
@@ -2437,6 +2495,13 @@ admin of the active organization adds, checks and removes; a member sees the nam
   asked for one token, which also brings its limits. `401` marks the key as refused
   and it is not handed out again until a check passes. Any other failure decides nothing. A key nobody checked is used.
 - To change a key, remove it and add the new one. With several, the first in name order that is not refused is used.
+- **The screen says which one runs** ("Quem roda as migrações de Acme"): the credential in use now, marked "em uso" in
+  the list, and the next one if it is refused or expires, read the way the server picks (`orgInUse` in
+  `packages/cockpit/src/lib/accounts.ts`, held to `credentialFor` by a test). A credential passed over says why. For a
+  subscription, the organization's admins see its week and its 5-hour session as Anthropic measured them at the last
+  check while that reading is fresh, and "Ler agora" otherwise: never an estimate. An API key says it has no such
+  limit. With sign-in, the machine's own accounts are drawn apart ("Contas desta máquina", for who operates the hub
+  only), saying what they serve; what does not use the organization's credential yet is said once, at the end.
 
 Routes: `GET` / `POST /api/org-accounts` (`{label, token}`), `POST /api/org-accounts/probe/<label>`,
 `DELETE /api/org-accounts/accounts/<label>`. They are 404 on a hub without sign-in.
@@ -2815,6 +2880,21 @@ a repeat (×n) or the end of an agent already listed updates its row and is not 
 `NEW_SINCE` polling (the event stream in the browser), with no timer of their own. An empty log, a filter that
 nothing passes and a log that could not be read are three screens; a failed read after a good one keeps the list
 and says that it may be incomplete.
+
+**Empty screens** (browser hub) say what will appear there, after which step, and the step the run is on now
+(`cockpit/src/lib/empty-words.ts`, from the overview's `setupSteps`): Quadro (a card per component to port and per
+defect the hunter finds, once pages are being ported), the open cards in Tarefas, and Lado a lado, whose candidate
+the hub previews itself (`preview-run.ts`) once pages are being ported, one more per port or fix: it no longer tells
+anyone to run a server by hand. Tarefas says what happens to an owner task in a run the hub drives: it is recorded
+and listed on its component's card, and no step hands it to an agent yet.
+
+In the browser hub each event reads in plain Portuguese (`cockpit/src/lib/event-words.ts`): a label for every type
+the repo emits (a test lists them from the code, with a floor, and fails on one without words; a type that still
+arrives without words reads as its name in words), a line with the step, the numbers and the target ("inventário:
+733 rotas, 42 modelos de página…", "começou: Plano das páginas (2ª tentativa)"), a result for every step's end
+("feito", or "falhou" in red with the first clause of its reason), and who did it as a person knows them: an agent's
+persona, a person's address, and "o hub" for the hub's own parts (the loop, a step, a run id, a machine). State
+writes (`state-set`) are noise, shown only with "incluir ruído". The MCP App keeps the shorter list of `S.event`.
 
 **Aprovações** is the same screen in the browser (`?v=approvals`) and in the App: what an agent may not do without
 your yes. It reads `GET /api/approvals` (`APPROVALS`, `src/hub/approvals.ts`):

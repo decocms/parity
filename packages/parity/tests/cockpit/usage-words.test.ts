@@ -1,0 +1,150 @@
+import { describe, expect, it } from "vitest";
+import type { AccountView } from "../../../cockpit/src/lib/hub.ts";
+import { type RoleCost, accountLines, usageLead } from "../../../cockpit/src/lib/usage-words.ts";
+import type { CostPart } from "../../src/timeline/cost.ts";
+
+const part = (
+  model: Partial<CostPart["model"]>,
+  machine: Partial<CostPart["machine"]> = {},
+): CostPart => {
+  const m = {
+    calls: 0,
+    tokens: 0,
+    measuredUsd: null,
+    estimatedUsd: null,
+    unpriced: 0,
+    floor: false,
+    ...model,
+  };
+  const mc = {
+    seconds: 0,
+    open: 0,
+    usd: null,
+    price: "not recorded" as const,
+    byKind: {},
+    ...machine,
+  };
+  const known = (m.measuredUsd ?? 0) + (m.estimatedUsd ?? 0) + (mc.usd ?? 0);
+  return {
+    model: m,
+    machine: mc,
+    totalUsd: mc.price === "not recorded" || m.unpriced ? null : known,
+    knownUsd: known,
+  };
+};
+const name = (k: string) => (k === "scout" ? "Bia Batedora" : k);
+
+describe("what this migration used, first", () => {
+  // The numbers of a real run's first half hour: 42 calls of parity's own functions through a provider that reports
+  // its cost, and one agent on a Claude account, priced from the table.
+  const real: RoleCost = {
+    noData: false,
+    total: part({ calls: 43, tokens: 517395, measuredUsd: 1.440072, estimatedUsd: 0.1186583 }),
+    rows: [
+      {
+        key: "(parity's own LLM calls)",
+        ...part({ calls: 42, tokens: 404796, measuredUsd: 1.440072 }),
+      },
+      { key: "scout", ...part({ calls: 1, tokens: 112599, estimatedUsd: 0.1186583 }) },
+    ],
+  };
+
+  it("leads with the overview's total, a floor when machine time is unknown", () => {
+    const l = usageLead(real, name);
+    expect(l?.total).toBe(
+      'Pelo menos US$ 1.56 nesta migração — o mesmo número de "Custo e tempo", na Visão geral.',
+    );
+  });
+
+  it("says what was billed apart and what is list price, never as one fact", () => {
+    const parts = usageLead(real, name)?.parts ?? [];
+    expect(parts).toHaveLength(3);
+    expect(parts[0]).toMatch(/^US\$ 1\.44 pagos à parte, por chave de API/);
+    expect(parts[1]).toMatch(/^US\$ 0\.12 é preço de tabela .*Numa assinatura isso não é cobrado/);
+    expect(parts[2]).toMatch(/tempo de máquina não entrou/);
+  });
+
+  it("a run all on a subscription says nothing was paid by key (false-positive guard)", () => {
+    const sub: RoleCost = {
+      noData: false,
+      total: part(
+        { calls: 1, tokens: 1000, estimatedUsd: 0.5 },
+        { price: "no machine time", usd: 0 },
+      ),
+      rows: [{ key: "porter", ...part({ calls: 1, tokens: 1000, estimatedUsd: 0.5 }) }],
+    };
+    const l = usageLead(sub, name);
+    expect(l?.parts.join(" ")).not.toMatch(/por chave de API: o provedor/);
+    expect(l?.total).toMatch(/^US\$ 0\.50/);
+  });
+
+  it("names who used the most, with the kind of dollar each is", () => {
+    expect(usageLead(real, name)?.top).toEqual([
+      "As funções de LLM do próprio parity (detecção de componentes, seletores…): US$ 1.44 pagos por chave, 42 chamadas, 405 mil tokens.",
+      "Bia Batedora (scout): US$ 0.12 preço de tabela, 1 chamada, 113 mil tokens.",
+    ]);
+  });
+
+  it("nothing recorded is said, not drawn as zero", () => {
+    expect(usageLead({ noData: true, reason: "none" }, name)).toBeNull();
+  });
+});
+
+describe("the subscription, as the hub reads it", () => {
+  const acct = (o: Partial<AccountView>): AccountView =>
+    ({
+      label: "conta-a",
+      parked: false,
+      source: "login",
+      live: null,
+      usage: {
+        estimated: true,
+        used5h: 0,
+        usedWeek: 0,
+        allowance: null,
+        pct5h: null,
+        pctWeek: null,
+        etaMs: null,
+        basis: "no-allowance",
+      },
+      ...o,
+    }) as AccountView;
+  const NOW = Date.parse("2027-01-01T03:00:00.000Z");
+
+  it("Anthropic's own reading, with its age; else the hub's estimate, said to be one", () => {
+    const live = acct({
+      live: {
+        at: "2027-01-01T02:57:00.000Z",
+        fresh: true,
+        invalid: false,
+        status: null,
+        claim: null,
+        h5: { pct: 0.34, resetAt: null, status: null },
+        d7: { pct: 0.12, resetAt: null, status: null },
+      },
+    });
+    const est = acct({
+      label: "conta-b",
+      usage: {
+        estimated: true,
+        used5h: 1,
+        usedWeek: 1,
+        allowance: { fiveHour: 1, week: 1 },
+        pct5h: 0.4,
+        pctWeek: 0.1,
+        etaMs: null,
+        basis: "recent-rate",
+      },
+    });
+    expect(
+      accountLines(
+        [live, est, acct({ label: "conta-c" }), acct({ label: "chave", source: "apiKey" })],
+        NOW,
+      ),
+    ).toEqual([
+      "conta-a: 34% da janela de 5 horas, 12% da semana — leitura da Anthropic há 3 min.",
+      "conta-b: cerca de 40% da janela de 5 horas, 10% da semana — estimativa do hub, não a leitura da Anthropic.",
+      "conta-c: sem leitura ainda.",
+    ]);
+  });
+});
