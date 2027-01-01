@@ -954,7 +954,8 @@ loop does not call it yet. It holds `.parity/porting.lock` while its process liv
 
 - **Scope.** The global components, then the ones on the active milestone's pages that `routes.json` allows, where
   the plan says `pending`. A page with no component list, a name with no row, or no page at all is a question.
-- **Order.** Globals first, one by one. Then a component after the ones its source imports, up to
+- **Order.** Globals first, one by one: they set the patterns. A row that is only an opening (a minicart, a side
+  menu) sets none, so it is ported beside the rest. Then a component after the ones its source imports, up to
   `budget.maxParallel` at once, and never two that bring the same shared file over.
 - **What a porter gets.** Its source file and every local file that one imports, its props, its entry of the
   newest capture, the file to write in the target, the target's rules and gates, and what the last attempts came

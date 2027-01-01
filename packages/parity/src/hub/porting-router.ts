@@ -26,6 +26,7 @@ export const MAX_REVIEWS = 2;
 
 export interface PortComponent {
   name: string;
+  /** It is ported alone, before the rest (`goesAlone`). */
   global: boolean;
   /** False once the plan says anything but `pending`. */
   todo: boolean;

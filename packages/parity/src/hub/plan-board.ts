@@ -25,7 +25,7 @@ import {
   runOutline,
   runRoute,
 } from "./run-router.ts";
-import { toPort } from "./slices.ts";
+import { goesAlone, toPort } from "./slices.ts";
 
 export type PlanLane = "done" | "in_review" | "doing" | "todo";
 /** The board's filter by kind of task (`preparar`, `componente`, `página/QA`, `correção`, `publicação`). */
@@ -329,9 +329,11 @@ export function planBoard({ run, porting, live }: PlanBoardInput): PlanBoard {
     const names = [...new Set([...order, ...rows.map((c) => c.name)])];
     const runs = porting?.runs ?? [];
     const batch = porting?.batch ?? null;
-    const globals = names.filter(
-      (n) => byName.get(n)?.scope === "global" && byName.get(n) && toPort(byName.get(n) as never),
-    );
+    const alone = (n: string) => {
+      const c = byName.get(n) as Parameters<typeof goesAlone>[0] | undefined;
+      return !!c && goesAlone(c);
+    };
+    const globals = names.filter((n) => alone(n) && toPort(byName.get(n) as never));
     for (const name of names) {
       const row = byName.get(name);
       const status = row?.status ?? "pending";
@@ -376,7 +378,7 @@ export function planBoard({ run, porting, live }: PlanBoardInput): PlanBoard {
         continue;
       }
       // Everything waits for the shared ones (`choose` in porting-router.ts): they set the patterns.
-      const waits = row?.scope === "global" ? [] : globals.map((n) => `component:${n}`);
+      const waits = alone(name) ? [] : globals.map((n) => `component:${n}`);
       push({
         ...base,
         lane: "todo",

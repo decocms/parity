@@ -22,6 +22,14 @@ export const slicesOf = (events: MigrationEvent[]): string[][] =>
 export const toPort = (c: PlanComponent) => c.status === "pending" || c.status === "partial";
 
 /**
+ * Ported with nothing beside it: on every page and there from the start (header, nav, footer), it sets the patterns
+ * the others follow. A row that is only an opening (a minicart, a side menu) is on every page too and sets none, so
+ * several are ported at once; two that wire into one header meet at the landing, which already handles a conflict.
+ */
+export const goesAlone = (c: Pick<PlanComponent, "scope" | "opens">) =>
+  c.scope === "global" && !c.opens?.some((o) => o.as === "row");
+
+/**
  * Whether `page` waits for a slice of its own: no slice named it, and it has a component to port. Never on a run
  * with no slice. A page a slice did name is never sent back: a component left there is a card's, or the owner's.
  */
