@@ -1039,6 +1039,7 @@ export const S = {
     },
     now: "Agora",
     page: "Página",
+    pagesNow: "Páginas em andamento",
     card: "Cartão",
     agents: "Agentes",
     workers: "Máquinas",

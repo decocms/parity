@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type CapacityInputs, decideCapacity } from "../../src/commands/capacity.ts";
+import { issuesFile } from "../../src/hub/page-loop-steps.ts";
 import { loadRouterInput, qaOwed } from "../../src/hub/router-input.ts";
 import {
   type Decision,
@@ -1034,6 +1035,59 @@ describe("a step a person does for the hub", () => {
   });
 });
 
+describe("a page worked beside this one", () => {
+  const go = (s: Partial<RouterState>, r: Partial<RouterResults> = {}) =>
+    line(route(base(s), measured(r)));
+  const there = (id: string, step: string, extra: Partial<RouterRun> = {}) =>
+    run(id, step, 58, undefined, { page: "/p", own: true, ...extra });
+  const ready = card("C-1", { pr: "7", status: "in_review" });
+  const passed = ["fixer", "build", "reviewer", "qa", "route-check"].map((x, i) =>
+    run(`c${i}`, x, 10 + i * 2, "ok", { cards: ["C-1"] }),
+  );
+
+  it("is not merged under while its candidate is read, and is not read while this one merges", () => {
+    const cards = [ready];
+    expect(go({ cards, runs: passed })).toBe("run merge [C-1] #1");
+    for (const step of ["measure", "triager", "card-reviewer", "qa", "merge"])
+      expect(go({ cards, runs: [...passed, there("x", step)] })).toBe("wait agents [x]");
+    // One a killed hub left open is nobody's: it would hold every merge for hours.
+    const ghost = there("x", "measure", { own: undefined });
+    expect(go({ cards, runs: [...passed, ghost] })).toBe("run merge [C-1] #1");
+    // QA of a card's PR reads that PR's preview, not the candidate.
+    const qa = there("x", "qa", { cards: ["C-9"] });
+    expect(go({ cards, runs: [...passed, qa] })).toBe("run merge [C-1] #1");
+
+    const stale = { reading: null };
+    expect(go({}, stale)).toBe("run measure [] #1");
+    expect(go({ runs: [there("x", "measure")] }, stale)).toBe("wait agents [x]");
+    expect(go({ runs: [there("x", "merge")] }, stale)).toBe("wait agents [x]");
+    expect(go({ runs: [there("x", "merge")] })).toBe("wait agents [x]");
+    expect(go({ runs: [there("x", "fixer", { cards: ["C-9"] })] }, stale)).toBe(
+      "run measure [] #1",
+    );
+  });
+
+  it("drives a card both pages carry once: its run there is this page's too", () => {
+    const both = card("C-1", { page: "home" });
+    const p = plan();
+    Object.assign(p.pages[1] as object, { kind: "home" });
+    const runs = [there("x", "fixer", { cards: ["C-1"] })];
+    for (const page of ["/", "/p"])
+      expect(go({ page, plan: p, cards: [both], runs })).toBe("wait agents [x]");
+  });
+
+  it("does not spend this page's five cards of the round, nor start its triage again by moving the round", () => {
+    const runs = ["1", "2", "3", "4", "5"].map((n) =>
+      run(`f${n}`, "fixer", 1, "ok", { page: "/p", cards: [`K${n}`] }),
+    );
+    expect(go({ cards: [card("C-1")], runs })).toBe("dispatch fixer [C-1] r0 #1");
+
+    const triaged = [run("t", "triager", 5, "ok")];
+    expect(go({ runs: triaged })).toBe("dispatch card-reviewer [] r0 #1");
+    expect(go({ runs: triaged, round: 1 })).toBe("dispatch card-reviewer [] r0 #1");
+  });
+});
+
 describe("a component another page is already fixing", () => {
   const mine = card("C-1");
   const other = (extra: Partial<RouterCard> = {}) =>
@@ -1285,6 +1339,30 @@ describe("loadRouterInput", () => {
     };
     expect(next("faststore-deco-file")).toMatchObject({ do: "dispatch", agent: "fixer" });
     expect(next("faststore-v4")).toMatchObject({ do: "dispatch", agent: "cms-writer" });
+  });
+
+  it("gives each of two pages that file at once its own filing", () => {
+    put("migration-plan.json", plan());
+    put("migration.json", STATE);
+    const filing = (page: string) => ({
+      ...{ type: "findings-filed", source: "triage", round: 1, created: 1 },
+      file: issuesFile(tmp.path, page, 1),
+    });
+    const step = (id: string, page: string) => ({ id, step: "file-findings", page, round: 1 });
+    // `/p` files and ends inside the filing of `/`, which files after it.
+    log([
+      { ts: iso(1), type: "step-start", ...step("a", "/"), cards: [] },
+      { ts: iso(2), type: "step-start", ...step("b", "/p"), cards: [] },
+      { ts: iso(3), ...filing("/p") },
+      { ts: iso(4), type: "step-stop", ...step("b", "/p"), outcome: "ok" },
+      { ts: iso(5), ...filing("/") },
+      { ts: iso(6), type: "step-stop", ...step("a", "/"), outcome: "ok" },
+    ]);
+    const runs = load().state.runs.filter((r) => r.step === "file-findings");
+    expect(runs.map((r) => [r.id, r.outcome])).toEqual([
+      ["a", "ok"],
+      ["b", "ok"],
+    ]);
   });
 
   it("reads the recorded state, and a gate's rejection is a verdict, not a dead dispatch", () => {

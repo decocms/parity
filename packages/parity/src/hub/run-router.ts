@@ -163,6 +163,10 @@ export interface RunState {
    * Only the live loop knows: a loop that was killed left none running, and the router starts them again.
    */
   running?: RunStep[];
+  /** The pages whose loop this run started and has not seen end (`run-loop.ts`), as `running`. */
+  inHand?: string[];
+  /** Agents the run could still start, read only while a page is in hand; absent = not read, which is never room. */
+  seats?: number;
   /** Each step's last start by the run loop (`run-step-start`): a start that left no end is still on record here. */
   stepStarts?: Partial<Record<RunStep, number>>;
   /**
@@ -398,6 +402,11 @@ export const LIMIT_PROBE_MS = 30 * 60_000;
  * hours, past the 5-hour window; a weekly limit, or an account that never comes back, is a person's call.
  */
 export const MAX_LIMIT_TRIES = 12;
+/**
+ * Pages worked side by side. PROVISIONAL: nothing measured it. Each has a few cards at once, so three fill a usual
+ * ceiling of agents; the pages also share one candidate, its measurements and its merges, which go one at a time.
+ */
+export const MAX_PAGES = 3;
 /** `phases/pages.md`, "Order": after the milestones, the rest of the site by kind. */
 const KIND_ORDER = ["home", "plp", "pdp"];
 /** The same for a run that ports by slices (`slices.ts`), inside a milestone too: the product page first. */
@@ -673,7 +682,21 @@ export function runOutline(state: RunState): Array<{ phase: string; steps: RunSt
   return out;
 }
 
+/**
+ * What the run does next. While pages are in hand that is another page, or closing one that ended: a phase, a
+ * verification, a question or a stop would be decided, and carried out, under work that still moves.
+ */
 export function runRoute(state: RunState): RunDecision {
+  const d = decide(state);
+  const on = state.inHand ?? [];
+  if (!on.length || d.do === "page" || (d.do === "step" && d.step === "close")) return d;
+  return {
+    ...{ do: "wait", for: "page", on, facts: d.facts, deferred: d.deferred },
+    reason: `${on.join(", ")} in hand, and nothing else goes beside: ${d.reason}`,
+  };
+}
+
+function decide(state: RunState): RunDecision {
   const { now } = state;
   const deferred: Deferred[] = [];
   const phase = state.phase ?? "discovery";
@@ -1206,13 +1229,19 @@ export function runRoute(state: RunState): RunDecision {
     );
   }
   /** Ends on the usage limit in a row, since the owner's last "retry" of `run: limit`: past a dozen, a person. */
-  function limitStreak(runs: Array<{ startMs: number; end?: string; why?: string }>): number {
+  function limitStreak(
+    runs: Array<{ startMs: number; stopMs?: number; end?: string; why?: string }>,
+  ): number {
     const lq = asked("run: limit", 0);
     const since = lq?.status === "answered" && answer(lq) === "retry" ? at(lq) : 0;
     let streak = 0;
+    // Loops that ran side by side met one limit: together they are one try of it.
+    let from = Number.POSITIVE_INFINITY;
     for (const l of runs.filter((l) => l.startMs >= since).reverse()) {
       if (l.end !== "paused" || l.why !== "usage-limit") break;
+      if ((l.stopMs ?? l.startMs) > from) continue;
       streak++;
+      from = l.startMs;
     }
     return streak;
   }
@@ -1340,7 +1369,7 @@ export function runRoute(state: RunState): RunDecision {
     );
   }
 
-  // ---- the pages, one at a time ------------------------------------------------------------
+  // ---- the pages ---------------------------------------------------------------------------
   /** The plan's pages in the order they are worked: the active milestone's, the others', then the rest by kind. */
   function pageOrder(): PlanPage[] {
     return pageOrderOf(state);
@@ -1480,7 +1509,11 @@ export function runRoute(state: RunState): RunDecision {
         else atTarget++;
         continue;
       }
-      // Someone's page loop is on it, maybe started by hand: one page at a time, so the run waits.
+      if (state.inHand?.includes(page)) {
+        deferred.push({ page, reason: "its loop runs now" });
+        continue;
+      }
+      // Someone else's page loop is on it, maybe started by hand: the run does not go past it.
       if (row.claim && !isExpired(row.claim, now))
         return say({
           do: "wait",
@@ -1566,9 +1599,14 @@ export function runRoute(state: RunState): RunDecision {
           (q) => q.status === "answered" && at(q) > (last.stopMs ?? last.startMs),
         );
         if (!answered) {
-          // One page at a time, so what was parked while its loop ran is its loop's; so is an older one it waits for.
+          // What was parked while its loop ran is its loop's, but for what a page worked beside it parked; so is an
+          // older one it waits for.
+          const others = (q: Question) =>
+            /^\//.test(q.page ?? q.blocks ?? "")
+              ? normPath(q.page ?? q.blocks ?? "") !== page
+              : loops.some((l) => normPath(l.page) !== page && l.questions?.includes(q.id));
           const left = open
-            .filter((q) => at(q) >= last.startMs || last.questions?.includes(q.id))
+            .filter((q) => last.questions?.includes(q.id) || (at(q) >= last.startMs && !others(q)))
             .map((q) => q.id);
           if (left.length) {
             for (const id of left) waitOn.add(id);
@@ -1615,6 +1653,20 @@ export function runRoute(state: RunState): RunDecision {
           "run",
           { count: failed.length, reason: last?.reason },
         );
+      }
+      // Beside another page only with an agent free for it, and never into a usage limit one of them just met.
+      if (state.inHand?.length) {
+        const out = loops.find(
+          (l) => l.end === "paused" && l.why === "usage-limit" && limitOf(l).until > now,
+        );
+        if (out || state.inHand.length >= MAX_PAGES || !((state.seats ?? 0) > 0))
+          return say({
+            ...{ do: "wait", for: "page", on: state.inHand },
+            reason: out
+              ? `${page} is next, and the loop of ${out.page} met the usage limit`
+              : `${page} is next, and the run has no agent free for one more page`,
+            facts: { page },
+          });
       }
       return say({
         do: "page",
