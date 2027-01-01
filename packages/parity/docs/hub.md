@@ -749,10 +749,17 @@ report folder that is dropped; it takes twice the captures.
 
 It starts in `reconcile` once the plan went through, and runs in the background, as the inventory does: the target
 repository, the template, the conventions, the workflows, the transpiler and the scaffold go on beside it, since none
-of them reads it. Leaving the setup (for porting, the green build, an optimize run's baseline or an upgrade in place)
-waits for its end. The transpiler's install and the scaffold's build ask the machine's capacity (`machineCapacity`)
-before they start beside it; with no room they wait for it to end, and the wait says so. A hub killed under it starts
-it again (its `run-step-start` is on record, its end is not).
+of them reads it. Porting and the green build go on beside it too: a porter builds from the plan's capture, and the
+batch is merged on the reviewer, the build and the target's gates, none of which reads the recording. Porting starts
+beside it only where a computer has room (the hub's own by `machineCapacity`, or a joined one with room for a porter);
+otherwise it waits for the recording's end and the wait says so. While it records, a porter's self check is "not yet:
+production is being recorded" (`selfCheck.measured: false`), never live production in its place, and no preview is
+built for it. Leaving the green build (and any other phase: an optimize run's baseline, an upgrade in place, the page
+phases) waits for its end, so no page's gate, QA, heatmap, card pack or verification runs before it is in. The
+transpiler's install and the scaffold's build ask the hub's capacity before they start beside it; with no room they
+wait for it to end, and the wait says so. A hub killed under it starts it again (its `run-step-start` is on record,
+its end is not), then goes on porting from porting's own record. The overview says both at once: "Gravando a loja
+atual há … e, ao mesmo tempo, escrevendo os componentes das páginas", and that no page is compared before it ends.
 
 - `recorded` says when it was taken (`recordedAt`) and names the pages it does not hold (`missing`). A page the
   recording does not hold (`state.golden.pages`), or one added to the plan later, is measured on live production.
@@ -770,8 +777,8 @@ it again (its `run-step-start` is on record, its end is not).
   `steady`. A failed measurement never stops the recording.
 - `kept`: there was a recording already, and it is measured as above when it never was. A store that changed since
   gets a new one with `parity run --record` and `parity golden replace`.
-- `failed` (nothing recorded, no page answered) installs nothing; two in a row park `run: golden`. The setup goes on
-  meanwhile, and leaving it waits on the answer.
+- `failed` (nothing recorded, no page answered) installs nothing; two in a row park `run: golden`. The setup and
+  porting go on meanwhile (what is written stays), and leaving the green build waits on the answer.
 
 A run already past the plan is not sent back for one. Event: `golden-end {status, reason, recordedAt?, pages?,
 missing?, ab?}`; the reason ends with how many page views vary, are unsteady or were not checked.

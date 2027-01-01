@@ -29,6 +29,14 @@ export const PARITY_AT = ".parity";
 export const GOLDEN_AT = "golden";
 const OUTPUT_AT = "parity-output";
 export const SOURCE_AT = "source";
+
+/**
+ * A file a worker gives back, and the text of a result: what keeps its one line under the hub's cap. Here and not in
+ * `worker-task.ts`: the hub's side reads it while it loads, and that module is inside an import cycle with it.
+ */
+export const GIVEN_CAP = 4 << 20;
+/** The commits a joined worker gives back, as a bundle: the hub reads no more than this of one. */
+export const COMMITS_CAP = 64 << 20;
 /** What an agent writes into `.parity/` for the hub to read next: the brief's line that names it. */
 const WRITES: Record<string, string[]> = {
   triager: ["issues_path"],

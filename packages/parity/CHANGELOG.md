@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Pages are ported while production is still being recorded.** Porting and the green build no longer wait for the
+  recording: a porter builds from the plan's capture. They start beside it where a computer has room (the hub's own,
+  or a joined one); otherwise they wait, and the wait says so. What judges a page against production waits for the
+  recording: a porter's self check says "not yet: production is being recorded", and leaving the green build waits for
+  the recording's end (or the answer to its parked question), so no page gate runs on live production. The overview
+  says both things at once.
 * **A joined computer keeps one copy of production's recording.** A joined worker used to get the recording inside
   each task, held in memory on both ends and capped at 512 MB: a large store's recording passed it, and the agents on
   that computer read live production instead, which changes between two reads. The worker now downloads the recording
@@ -124,6 +130,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The recording says when it is checking.** Its screen stood at "captura 167 de 168" for the minutes the checks took,
+  which read as stuck. The step now turns to "conferindo as fotos: 12 de 57 verificações" at once.
 * **A joined computer's late answer is always on record.** One that woke after its lease ended, and answered while it
   was joining again, sent the answer with no id: the hub refused it unread and the migration's log did not say so.
 * **Resuming a migration in the hub, said for a person.** "Tentar de novo" (and "Já fiz", "Já fiz o merge",

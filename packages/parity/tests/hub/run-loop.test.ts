@@ -1337,13 +1337,12 @@ describe("production's recording beside the setup (#908)", () => {
     portingAt.length = 0;
   });
 
-  it("the template, conventions and workflows run while it records; porting only after its end", async () => {
+  // Changed on purpose: porting waited for the recording's end. A porter builds from the plan's capture, so with room it
+  // runs beside the recording now; what judges a page waits for it (run-router.test.ts, "porting beside it").
+  it("the template, conventions, workflows and porting run while it records", async () => {
     s = site({ phase: "reconcile" }, ["/"]);
     const out = await run({
-      // Until porting is asked for and told to wait, which is after the setup's last step.
-      steps: setup(() =>
-        routed().some((d) => d.do === "wait" && d.reason.startsWith("porting reads")),
-      ),
+      steps: setup(() => portingAt.length > 0),
       input: (d, o) => loadRunInput(d, { ...o, capacity: () => decideCapacity(ROOMY) }),
     });
     expect(out.decisions.slice(0, 10)).toEqual([
@@ -1359,19 +1358,40 @@ describe("production's recording beside the setup (#908)", () => {
       expect(x.to, step).toBeLessThan(g.to);
     }
     expect(portingAt).toHaveLength(1);
-    expect(portingAt[0]).toBeGreaterThanOrEqual(g.to);
-    // The wait before porting is on the ledger's record with why.
-    expect(
-      routed().some(
-        (d) =>
-          d.do === "wait" && d.reason === "porting reads production's recording, which is running",
-      ),
-    ).toBe(true);
+    expect(portingAt[0]).toBeLessThan(g.to);
+    expect(out.decisions).toContain("porting #1");
     // Two steps started and neither ended: what the first screen draws as two running.
     const at = (pred: (e: Record<string, unknown>) => boolean) => log().findIndex(pred);
     expect(at((e) => e.type === "run-step-start" && e.step === "template")).toBeLessThan(
       at((e) => e.type === "golden-end"),
     );
+  });
+
+  it("porting waits for it where no computer has room, says why, and runs beside it on a joined computer's", async () => {
+    s = site({ phase: "reconcile" }, ["/"]);
+    await run({
+      steps: setup(300),
+      input: (d, o) => loadRunInput(d, { ...o, capacity: full, joined: () => 0 }),
+    });
+    const g = spans.get("golden") as { from: number; to: number };
+    expect(portingAt).toHaveLength(1);
+    expect(portingAt[0]).toBeGreaterThanOrEqual(g.to);
+    const why = routed().filter((d) => d.do === "wait" && d.reason.startsWith("porting waits"));
+    expect(why.length).toBeGreaterThanOrEqual(1);
+    expect(why[0]?.reason).toContain(
+      "no computer has room for both (0 slot(s), limited by memory)",
+    );
+
+    s.cleanup();
+    s = site({ phase: "reconcile" }, ["/"]);
+    spans.clear();
+    portingAt.length = 0;
+    await run({
+      steps: setup(() => portingAt.length > 0),
+      input: (d, o) => loadRunInput(d, { ...o, capacity: full, joined: () => 1 }),
+    });
+    expect(portingAt).toHaveLength(1);
+    expect(portingAt[0]).toBeLessThan((spans.get("golden") as { to: number }).to);
   });
 
   it("with no room for both, the transpiler's install and the scaffold's build wait for it, and say why", async () => {

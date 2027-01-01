@@ -362,6 +362,9 @@ export function homeState(i: HomeInput): HomeState {
       const names = (st: string) => steps.filter((x) => x.state === st).map((x) => x.label.toLowerCase()).join(", ");
       const now = names("running");
       const next = names("pending");
+      // Porting beside production's recording (run-router.ts, `BESIDE_GOLDEN`): two things at once, and no page is
+      // judged before the recording is in.
+      const beside = phase === "porting" && steps.some((x) => x.id === "golden" && x.state === "running");
       return {
         kind: "setting-up",
         tone: "ok",
@@ -370,7 +373,7 @@ export function homeState(i: HomeInput): HomeState {
         lines: i.events
           ? [
               ...plugin,
-              `Nada precisa de você agora.${now ? ` Agora: ${now}.` : ""}`,
+              `Nada precisa de você agora.${beside ? " A gravação e os componentes andam juntos." : now ? ` Agora: ${now}.` : ""}`,
               `Depois: ${next ? `${next}; então ` : ""}começa a migração das páginas.`,
             ]
           : [...plugin, "Não deu para ler o registro dos passos agora."],

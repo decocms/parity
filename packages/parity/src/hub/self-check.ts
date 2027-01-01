@@ -23,6 +23,8 @@ export interface SelfCheckInput {
   preview?: { url: string; key: string };
   planDir: string;
   goldenDir?: string;
+  /** Production's recording is being made now (`goldenPending`): nothing is measured until it is in. */
+  recording?: boolean;
   prodUrl?: string;
   component: string;
   /** Prod's selector of the component, from the plan. */
@@ -49,6 +51,13 @@ export function selfCheckBrief(o: SelfCheckInput): string {
       "## Self check: off",
       "This run measures ports without it, to compare. Do not run it.",
       result("off for this run"),
+    ].join("\n");
+  // Not "no recording": live production in its place would be judged by another ruler than every gate after it.
+  if (o.recording && !o.goldenDir)
+    return [
+      "## Self check: not yet",
+      "Production is being recorded right now, and your component is measured against that recording, never against live production. Hand over without the check: the page's own gate measures it once the recording is in.",
+      result("not yet: production is being recorded"),
     ].join("\n");
   if (!o.preview || !o.goldenDir || !o.prodUrl || !o.selector)
     return [

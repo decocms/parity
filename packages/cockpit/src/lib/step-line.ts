@@ -32,6 +32,8 @@ export function stepLeft(s: SetupStep, progress: StepsProgress | null | undefine
   // Only this try's count (as `stepLine`): a file an earlier try left is not this one's pace.
   if (s.state !== "running" || !p || (s.startedAt && Date.parse(p.at) < Date.parse(s.startedAt))) return null;
   if (p.done === undefined || p.total === undefined || p.since === undefined || p.from === undefined) return null;
+  // A check takes a millisecond or two minutes: the pace of the first ones says nothing about the rest.
+  if (p.what === "checks") return null;
   const counted = p.done - p.from;
   const spent = Date.parse(p.at) - Date.parse(p.since);
   if (p.done >= p.total || counted < ESTIMATE_MIN_ITEMS || !(spent >= ESTIMATE_MIN_MS)) return null;
@@ -116,9 +118,10 @@ const GOLDEN: Partial<Record<StepProgressRead["what"], string>> = {
 };
 const PARTS = Object.keys(GOLDEN);
 function goldenLine(p: StepProgressRead): string {
-  const count = p.total === undefined ? "" : `: ${W.of(p.done ?? 0, p.total)} fotos`;
+  const of = p.what === "capture" ? "fotos" : p.what === "checks" ? "verificações" : null;
+  const count = p.total === undefined || !of ? "" : `: ${W.of(p.done ?? 0, p.total)} ${of}`;
   const part = `parte ${PARTS.indexOf(p.what) + 1} de ${PARTS.length}`;
-  return [part, `${GOLDEN[p.what]}${p.what === "capture" ? count : ""}`, p.label].filter(Boolean).join(" · ");
+  return [part, `${GOLDEN[p.what]}${count}`, p.label].filter(Boolean).join(" · ");
 }
 
 /**
