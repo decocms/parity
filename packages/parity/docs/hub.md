@@ -115,7 +115,7 @@ One server, two faces:
   `/api/hub`, the record's or the form's ids), the state in two words and Pausar / Retomar. The machine's memory,
   processor and disk, each with its unit and, where one is measured, its total ("RAM 7.7 GB livres", "CPU 40% de 12
   núcleos", "disco 49 GB livres"); swap only when it alerts ("swap 7.5 GB de 8.0 GB em uso"). Below 1280 px only a
-  measure that alerts stays, and the route ("VTEX IO → FastStore") gives way before the store's name. The MCP App draws the same screen. The **Board** shows work only (queue and hunter cards, owner
+  measure that alerts stays ("sem folga · CPU" when no agent fits and none does), and the route ("VTEX IO → FastStore") gives way before the store's name. The MCP App draws the same screen. The **Board** shows work only (queue and hunter cards, owner
   tasks, components with an agent, an open task or finding, or a failed check); the whole plan
   inventory is the **Components** lens. On a phone the board is one lane per screen, swiped with
   scroll-snap. Motion is CSS only and off under `prefers-reduced-motion`.
@@ -1863,7 +1863,7 @@ The Overview carries two panels and one sentence (all read-only, all also MCP to
   the reason, how many commands nobody called and over how much, and what was found late. Names and counts only, the
   same JSON as `parity tools --json`. Drawn on the dashboard only: no MCP tool yet, so the MCP App does not show it.
 - **Capacity** (`GET /api/capacity`, `CAPACITY`; unscoped in the wizard): "esta maquina aguenta N agentes em paralelo (limitado por
-  RAM/CPU)", from `decideCapacity` with `budget.maxParallel` as the ceiling. It is a reading of this machine right now: 0 slots
+  RAM/CPU)", from `decideCapacity` by the computer's mode and maximum ("Workers that join"). It is a reading of this machine right now: 0 slots
   while agents are already loading it is a true answer, and the estimate then assumes one at a time.
 
 ## Where a task runs: the local and the container worker
@@ -2051,12 +2051,22 @@ parity worker join --hub http://192.168.1.20:4400 --migration acme --private-htt
 ```
 
 **The worker dials in; the hub never reaches out.** It makes only outgoing connections, so a laptop behind a home
-router, a container and a sandbox are the same case. The doors, each behind the machine credential:
+router, a container and a sandbox are the same case. A hub that listens on loopback only is reached through a tunnel the hub's computer opens to the other one, which then
+calls its own loopback (no `--private-http`):
+
+```sh
+# on the hub's computer, kept open:
+ssh -N -R 4477:127.0.0.1:4477 second-computer
+# on the second computer, with the same parity version as the hub and a Claude login of its own:
+PARITY_MACHINE_TOKEN=pmt_… parity worker join --hub http://127.0.0.1:4477 --migration acme --own-account
+```
+
+The doors, each behind the machine credential:
 
 | Route | What |
 | --- | --- |
 | `POST /m/<id>/api/worker/join` | What it has: name, memory, cores, whether it has a browser, the roles it takes, tasks at once, its parity version. Answers `{worker, leaseMs}`. Another parity version is a 409: the task line is the hub's internal types. |
-| `POST /m/<id>/api/worker/poll` | `{worker, waitMs}`. Held open up to 25 s. A task comes as bytes (the same line and bundles a container gets on stdin) with its lease in `x-parity-lease`; nothing is a 204; `{leave: true}` when the screen removed it; 410 when the hub forgot it (a restart), and it joins again. |
+| `POST /m/<id>/api/worker/poll` | `{worker, waitMs, room}`. `room` is what it measures now (`cores`, `load1`, `availableGB`, `totalGB`, `swapUsedGB`, `swapTotalGB`, `freeDiskGB`), as at join, and the hub judges it by that computer's mode; `{full: true}` at once when it has no room for one more. Held open up to 25 s. A task comes as bytes (the same line and bundles a container gets on stdin) with its lease in `x-parity-lease`; nothing is a 204; `{leave: true}` when the screen removed it; 410 when the hub forgot it (a restart), and it joins again. |
 | `POST /m/<id>/api/worker/renew` | `{worker, lease}`. A 410 means the lease ended: the worker stops the task. |
 | `POST /m/<id>/api/worker/deliver` | `{worker, lease, output}`: the result, the agent's own lines, and its commits as a bundle. 409 for an answer under a lease that ended. |
 | `POST /m/<id>/api/worker/leave` | Whatever it still holds goes back to the queue. |
@@ -2081,11 +2091,61 @@ the hub's own worker, unless a worker brought its own account (below). The worke
 this machine's own Claude, GitHub and hub credentials out of its environment before any task starts.
 
 **Where a task goes.** Every loop's worker (`bindWorker`) is the hub's own (local or container) with the joined ones
-beside it. A task goes to a joined worker of its migration that takes its role and, when it needs one, has a browser.
+beside it. A task goes to the computer with more room, among the hub's own and the joined workers of its migration that
+take its role and, when it needs one, have a browser; a tie goes to the joined one.
 An agent with a shell or a Playwright tool needs a browser (it can run `parity`), and so does a command that names a
 browser or parity. Otherwise, or when no worker is joined, or when the task cannot be handed over (no API key, a brief
 that names files a container would not get), it runs on the hub's own worker, and `worker-kept-here` says why for the
-last case. A task waiting for a busy worker goes to the hub's own when the last worker that could take it leaves.
+last case. A task waiting for a busy worker goes to the hub's own when the last worker that could take it leaves, or
+when the hub's machine has room before any of them does.
+
+| | Joined computer | Hub |
+| --- | --- | --- |
+| porter, fixer, builder, perf-optimizer and the other writers | yes: code, captures, recording (`golden`), source at its cut. Each builds its branch's preview there, on the same loopback URL, and it is stopped with the task | yes |
+| reviewer | yes | yes |
+| qa, triager, card-reviewer | only when a host deploys the previews | when the hub serves them: their brief names a page of the hub's own loopback |
+| the target's install, build and gates on a commit | yes: the code is all they read | yes |
+| `parity` commands the hub runs (measure, gate, heatmap, probe, capture, go-live), previews, git merges and pushes, GitHub | no: they read and write `.parity/`, its runs and its recording | always |
+
+**Each computer is a sandbox of its own.** One more agent starts when any computer that can take it has room: it runs
+fewer than its maximum, and what it has free now fits one more. So a full laptop no longer holds a run that a second computer
+could carry, and the most at once is the sum. An agent that has started and has no computer yet counts against the
+room it will take. What the run may spend stays one number for the whole run, whichever computer spends it: porting's
+dollars, turns and dispatches, `budget.tokens` and the run's dollar ceiling are asked before every start, and what is
+in flight counts at its whole ceiling. With none joined, the hub's own limits are all there is, as before. Previews
+the hub serves and "Medir agora" still ask the hub's own machine: that is where they run.
+
+**A mode and a maximum per computer** (`src/hub/machines.ts`), set by the operator in Configurações → Máquinas and
+kept in the hub's settings (`machineModes`, never in a migration). A change holds from the next task on, with no
+restart; what runs goes on.
+
+| Mode | Default for | Keeps free |
+| --- | --- | --- |
+| Uso compartilhado (`shared`) | the computer the hub runs on | 3.5 GB and 2 cores: the reserve of `parity capacity` and one agent's share of each. On the laptop its constants were measured on (~5 GB available) that is one agent, where three slowed everything |
+| Só para migrações (`dedicated`) | a joined computer | 2 GB: the reserve of `parity capacity`, what keeps it from swapping |
+
+Both keep 3 GB of disk. The number comes from what is free as each task starts, so a shared computer takes no new
+work while its person uses more, and an idle one under load takes none; an idle one that is only for migrations
+always takes one. The most at once is, in this order:
+
+1. the maximum set by hand on the screen (1 to 16); a joined one's own `--parallel` holds too, the lower of the two;
+2. for the hub's own computer only, `budget.maxParallel` of the migration, until a person sets that computer's mode;
+3. the computer's size: what would fit with nothing else on it (12 cores and 15 GB: 6, or 5 when shared).
+
+The hub's own maximum is one for all its migrations (a migration's budget is its own), and each may always run one. A
+joined computer's is one for every migration it joined with the same credential and name. A reading the worker could
+not make (`null`) is never room: that computer runs one at a time.
+
+**On the screens.** Máquinas shows every computer: what it has and has free, how many tasks it runs, how many more fit
+and the rule or the resource that holds the number, its mode and its maximum; registering another one gives the two
+commands to type on it, and the page says when it connected. A migration's first screen lists the computers that work
+for it with what each does. The header is the sum ("2 máquinas · RAM 15 GB livres de 31 GB · CPU 30% de 22 núcleos ·
+disco 250 GB livres"), its title has each one, and its colour is the best one's: a full computer beside a free one
+holds nothing. One that missed its calls for half a lease (45 s) is out of the sum and said ("1 de 2 máquinas"), until
+it joins again. `GET /api/capacity` carries it: `limits` (`mode`, `setBy`, `max`, `rule`), `running`, `others`.
+
+Measured on one shared 12-core machine, both as processes of it, 6 ports of 3 s with a fake agent: 8.9 s on the hub
+alone at 3 at once, 4.4 s with a second one at 3 (`tests/hub/two-machines.drive.test.ts`).
 
 **Its own account (`--own-account`).** A worker may say at join that it runs agents on the Claude login of its own
 computer. The hub receives that it does, nothing of the login, and no name for the account beyond the worker's
@@ -2096,8 +2156,10 @@ no file and no log. A command task never sees it: its environment is `commandEnv
 offer, or with it refused, a task sent for the worker's own account fails there: it never falls back to whatever login
 the computer has.
 
-- *Who may.* Only a migration with no organization: every migration of a hub without sign-in, and the operator's own.
-  A subscription login is one person's and never serves an organization's work, so for an organization's migration the
+- *Who may.* A migration with no organization (every migration of a hub without sign-in), and a migration of the one
+  organization the operator named with `--subscription-org`, the same that may add a subscription to the hub, when the
+  machine credential is that organization's too. A subscription login is one person's and serves no other
+  organization's work: for any other organization's migration the
   hub refuses the offer at join (the answer's `ownAccount: {accepted: false, reason}`, which the worker prints, and
   `ownAccountRefused` on `worker-joined`) and the worker joins as one without. The board decides this, not the worker.
 - *Which wins.* The relay, whenever the hub's credential can go through it: that is the account the migration was set
@@ -2118,7 +2180,8 @@ the computer has.
 (90 s). One that stops renewing loses it, and the task ends `lost`, the outcome the loops already hand over again. An
 answer under a lease that ended is refused, changes nothing (no event, no push) and is written as a
 `worker-answer-refused` event. The board is in the hub's memory: a restart forgets the joined workers, and each one
-joins again on its next call.
+joins again on its next call. A worker whose hub or tunnel is away keeps asking, every 30 s at most, and holds a finished
+task's answer for as long as its lease could still live.
 
 **What it records.** `worker-joined` and `worker-left` (with why), `worker-task-start` and `worker-task` per task, and
 the task's span with `worker: joined-<id>`, `workerKind: joined` and the size it said, so `parity cost` and
@@ -2126,8 +2189,8 @@ the task's span with `worker: joined-<id>`, `workerKind: joined` and the size it
 usage line. So do its wait in the queue and its own checkout, install and command spans ("Adding a container", "Its
 times in the record").
 
-**On the worker.** One task at a time by default; `--parallel <n>` (up to 16), and before each new task `parity
-capacity` must give room. Each task runs in a folder of its own under `--root` (a new temp folder by default), removed
+**On the worker.** As many tasks at once as its mode and its maximum allow (above), or at most `--parallel <n>` (up to
+16); it measures itself again before each. Each task runs in a folder of its own under `--root` (a new temp folder by default), removed
 after it; the root is removed at the end when it made it. Ctrl-C once: no more tasks, it finishes the current one,
 answers and leaves. Twice (or SIGTERM): it gives the tasks back at once, so the hub hands them on, and leaves.
 

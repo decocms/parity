@@ -215,7 +215,7 @@ export async function runWorkerTask(
   if (input.source) await untar(raw.subarray(after), join(root, SOURCE_AT));
   if (!("argv" in input.task.job)) input.task.job.prompt = land(input.task.job.prompt);
   for (const [name, text] of Object.entries(input.files))
-    if (/^[\w.-]+$/.test(name)) writeFileSync(join(dir, name), text);
+    if (/^[\w.-]+$/.test(name)) writeFileSync(join(dir, name), land(text));
   const state = JSON.parse(input.files["migration.json"] ?? "{}") ?? {};
   writeFileSync(
     join(dir, "migration.json"),
@@ -277,6 +277,9 @@ export async function runWorkerTask(
     input.git ? () => ({ token: input.git as string }) : undefined,
     () => worker.run(input.task, { signal, beat: () => o.say({ beat: true }) }),
   );
+  // The preview its agent built is a server of its own process group: on a joined computer nothing else ends it.
+  if (existsSync(join(dir, "previews.json")))
+    await (await import("./preview-run.ts")).stopPreviews(dir);
   const read = (names: string[]) =>
     Object.fromEntries(
       names.flatMap((f) =>

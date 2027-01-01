@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readEvents } from "../../src/hub/data.ts";
 import { type JoinBoard, SMALL_BODY, createJoinBoard } from "../../src/hub/joined-workers.ts";
+import { setMachineRules } from "../../src/hub/machines.ts";
 import type { TaskResult } from "../../src/hub/worker.ts";
 import { createAccounts } from "../../src/server/hub-accounts.ts";
 import { startHub } from "../../src/server/hub.ts";
@@ -157,6 +158,111 @@ describe("the hub's doors for joined workers", () => {
     expect(board.view(acme).workers.find((w) => w.id === plain.worker)?.account).toBe("own");
     board.remove(acme, plain.worker, "now");
     board.remove(other, said.worker, "now");
+  });
+
+  it("takes it for the one organization the operator lets work on a subscription, and for no other", async () => {
+    const own = createJoinBoard();
+    const two = await startHub({
+      ...{ port: 0, uiDir: "", accountsDir, joinBoard: own, subscriptionOrg: "org_example" },
+      migrations: [
+        { id: "mine", dir: other, orgId: "org_example" },
+        { id: "theirs", dir: acme, orgId: "org_other" },
+      ],
+    });
+    const ask = async (mig: string, credential?: string) => {
+      const r = await fetch(`${two.url}/m/${mig}/api/worker/join`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${credential}` },
+        body: JSON.stringify({
+          ...{ ...caps, ownAccount: true },
+          room: { cores: 4, availableGB: 13, load1: -1, freeDiskGB: "<b>" },
+        }),
+      });
+      return { status: r.status, body: await r.json() };
+    };
+    try {
+      expect((await ask("mine", cred.orgA)).body.ownAccount).toEqual({ accepted: true });
+      // What it measured is kept as far as it can be read: a number that is none is unknown, and that is not room.
+      expect(own.view(other).workers[0]).toMatchObject({
+        ...{ slots: 0, inputs: { cores: 4, availableGB: 13, load1: null, freeDiskGB: null } },
+        unknown: expect.arrayContaining(["load1", "freeDiskGB"]),
+      });
+      // Allowed for the first one only, and another organization's machine is not let in at all.
+      expect((await ask("theirs", cred.orgB)).body.ownAccount).toMatchObject({ accepted: false });
+      expect((await ask("mine", cred.orgB)).status).toBe(401);
+      expect((await ask("mine", cred.plain)).status).toBe(401);
+    } finally {
+      own.close();
+      await two.close();
+    }
+  });
+
+  it("shows the joined computers beside the hub's own, and an operator's change of one holds at once", async () => {
+    const own = createJoinBoard();
+    const two = await startHub({
+      ...{ port: 0, uiDir: "", accountsDir, joinBoard: own, adminToken: "an-admin-token" },
+      settingsFile: join(tmp.path, "settings.json"),
+      migrations: [{ id: "acme", dir: acme }],
+    });
+    const room = { cores: 12, load1: 0, availableGB: 14, totalGB: 15.5 };
+    const get = async () => (await fetch(`${two.url}/m/acme/api/capacity`)).json();
+    const put = (set: object, admin?: string) =>
+      fetch(`${two.url}/api/hub-settings`, {
+        method: "PUT",
+        headers: {
+          "content-type": "application/json",
+          ...(admin ? { "x-parity-admin": admin } : {}),
+        },
+        body: JSON.stringify({ set }),
+      });
+    try {
+      const { name: _, parallel: _p, ...rest } = caps;
+      const r = await fetch(`${two.url}/m/acme/api/worker/join`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${cred.plain}` },
+        body: JSON.stringify({
+          ...rest,
+          room: { ...room, swapUsedGB: 0, swapTotalGB: 0, freeDiskGB: 99 },
+        }),
+      });
+      expect(r.status).toBe(200);
+      const before = await get();
+      expect(before.limits).toMatchObject({ mode: "shared", setBy: "default" });
+      // Called by the name its credential was registered with, when it gives none.
+      expect(before.others).toMatchObject([
+        {
+          name: expect.stringMatching(/./),
+          slots: 6,
+          limits: { mode: "dedicated", rule: "machine" },
+        },
+      ]);
+      const rules = {
+        hub: { mode: "dedicated", max: 2 },
+        [before.others[0].machine]: { mode: "shared", max: 3 },
+      };
+      const modes = { machineModes: JSON.stringify(rules) };
+      expect((await put(modes)).status).toBe(403);
+      expect((await get()).limits.setBy).toBe("default");
+      expect(
+        (await put({ machineModes: '{"hub":{"mode":"fast"}}' }, "an-admin-token")).status,
+      ).toBe(400);
+      expect((await put(modes, "an-admin-token")).status).toBe(200);
+      const after = await get();
+      expect(after.limits).toMatchObject({
+        mode: "dedicated",
+        setBy: "person",
+        max: 2,
+        rule: "manual",
+      });
+      expect(after.others[0]).toMatchObject({
+        slots: 3,
+        limits: { mode: "shared", rule: "manual" },
+      });
+    } finally {
+      setMachineRules(undefined);
+      own.close();
+      await two.close();
+    }
   });
 
   it("caps every body, and refuses a worker of another version", async () => {

@@ -724,6 +724,19 @@ describe("what must hold", () => {
     expect(line(go({ cards, runs }, { capacity: full }))).toBe("wait capacity [f1]");
     expect(line(go({ cards, runs }, { capacity: blind }))).toBe("wait capacity [f1]");
     expect(line(go({ cards, runs, maxParallel: 1 }))).toBe("wait capacity [f1]");
+    // Another computer with room takes it, past the hub's own ceiling too; a full or unread one changes nothing.
+    const pc = (free: number, placed = { hub: 1, joined: 0 }) => ({
+      elsewhere: () => ({ ceiling: 2, free, placed }),
+    });
+    const next = line(go({ cards, runs }, {}));
+    expect(next).toMatch(/^dispatch/);
+    expect(line(go({ cards, runs }, { capacity: full, ...pc(1) }))).toBe(next);
+    expect(line(go({ cards, runs, maxParallel: 1 }, pc(1)))).toBe(next);
+    expect(line(go({ cards, runs }, { capacity: full, ...pc(0) }))).toBe("wait capacity [f1]");
+    expect(line(go({ cards, runs }, { capacity: blind, ...pc(0) }))).toBe("wait capacity [f1]");
+    // `f1` has no computer yet: the one place is its.
+    const coming = pc(1, { hub: 0, joined: 0 });
+    expect(line(go({ cards, runs }, { capacity: full, ...coming }))).toBe("wait capacity [f1]");
   });
 
   it("caps a round at 5 cards, names the rest, and gives them the next round even at target", () => {

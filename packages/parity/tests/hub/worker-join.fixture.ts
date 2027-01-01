@@ -84,6 +84,7 @@ process.exit(
     dispatch: agent,
     probeBrowser: async () => true,
     waitMs: 1_000,
+    parallel: Number(env.DRIVE_PARALLEL || 1),
     ownAccount: !!env.DRIVE_OWN_ACCOUNT,
     log: (l) => console.error(`[${name}] ${l}`),
   }),

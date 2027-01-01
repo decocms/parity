@@ -4,7 +4,6 @@
  */
 import { join, resolve } from "node:path";
 import { judgedNothing } from "../agent-runtime/parity-result.mjs";
-import { CAPACITY_DEFAULTS } from "../commands/capacity-tolerances.ts";
 import type { CapacityReport } from "../commands/capacity.ts";
 import { stagnation } from "../commands/loop.ts";
 import { loadMilestones } from "../commands/milestones.ts";
@@ -21,6 +20,7 @@ import { resolveRoutesScope } from "../scope/routes.ts";
 import { discoverRuns } from "../storage/fs.ts";
 import { pairRuns } from "../timeline/compute.ts";
 import { defaultOutput, liveRule, readEvents, readJson } from "./data.ts";
+import { hubLimits } from "./machines.ts";
 import { machineCapacity } from "./milestones.ts";
 import { queueOf } from "./queue-overlay.ts";
 import { parseQueueItem, prNumbers } from "./queue.ts";
@@ -300,7 +300,7 @@ export function loadRouterInput(
     );
     return { issues, ...(setAside.length ? { setAside } : {}) };
   };
-  const maxParallel = num(state.budget?.maxParallel) ?? CAPACITY_DEFAULTS.maxParallel.value;
+  const stated = num(state.budget?.maxParallel) ?? undefined;
 
   return {
     state: {
@@ -310,7 +310,7 @@ export function loadRouterInput(
       round: num(state.round) ?? 0,
       fixRounds: num(state.budget?.fixRounds),
       tokenLimit: num(state.budget?.tokens),
-      maxParallel,
+      maxParallel: hubLimits(dir, stated).max,
       target: targetOf(milestones, state, row.path),
       confirmed: state.autonomy?.mode === "autonomous" && !!state.autonomy.confirmedAt,
       delegated: state.autonomy?.decisions === "delegated",
@@ -338,7 +338,7 @@ export function loadRouterInput(
           ? { score: read.score, runId: read.runId, atMs: at, ...measured() }
           : null,
       stagnation: stagnation(events),
-      capacity: o.capacity ?? machineCapacity(dir, maxParallel),
+      capacity: o.capacity ?? machineCapacity(dir, stated),
       tokensUsed: num(events.filter((e) => e.type === "budget-usage").at(-1)?.used),
     },
   };

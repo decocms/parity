@@ -103,10 +103,11 @@ describe("milestonesReport", () => {
       expect(Object.keys(viaHttp).sort()).toEqual(Object.keys(viaTool).sort());
       expect(viaHttp.milestones[0].id).toBe("purchase");
       const cap = await get("/api/capacity");
-      // Additive: the original four stay, the machine chips read `inputs` / `terms` / `params`.
-      expect(Object.keys(cap).sort()).toEqual(["advice", "inputs", "limitedBy", "params", "slots", "terms", "unknown"]);
-      expect(Object.keys(cap.inputs).sort()).toHaveLength(6);
-      expect(cap).toEqual(JSON.parse(((await tools.find((t) => t.name === "CAPACITY")!.handler({})).content[0] as { text: string }).text));
+      // Additive: the original four stay, the machine chips read `inputs` / `terms` / `params`, the sum `others`.
+      expect(Object.keys(cap).sort()).toEqual(["advice", "inputs", "limitedBy", "limits", "others", "params", "running", "slots", "terms", "unknown"]);
+      expect(Object.keys(cap.inputs).sort()).toHaveLength(7);
+      // What the computers run, and the joined ones, are the hub's own process's: a tool call may be another one.
+      expect({ ...cap, running: undefined, others: undefined }).toEqual(JSON.parse(((await tools.find((t) => t.name === "CAPACITY")!.handler({})).content[0] as { text: string }).text));
     } finally {
       await h.close();
     }
@@ -114,8 +115,8 @@ describe("milestonesReport", () => {
 
   it("carries the measurement the machine chips judge by, and reuses one reading for a few seconds", () => {
     const v = capacityView(tmp.path);
-    // Floor: six inputs, four terms, or the chips have nothing to judge.
-    expect(Object.keys(v.inputs)).toHaveLength(6);
+    // Floor: seven inputs, four terms, or the chips have nothing to judge.
+    expect(Object.keys(v.inputs)).toHaveLength(7);
     expect(Object.keys(v.terms)).toHaveLength(4);
     expect(v.params.reserveGB).toBeGreaterThan(0);
     expect(capacityView(tmp.path)).toBe(v); // `measure()` shells out and every open screen polls
