@@ -1786,7 +1786,7 @@ program
       )
       .requiredOption("--hub <url>", "The hub: https, plain http only to loopback, or to a private network address with --private-http")
       .requiredOption("--migration <id>", "The migration to work for, as the hub names it (/m/<id>/)")
-      .option("--parallel <n>", "Tasks at once (default: what `parity capacity` gives room for as it starts); each still waits for room", (v) => Number(v))
+      .option("--parallel <n>", "The most tasks at once (default: the hub decides, by this machine's mode and what it has free)", (v) => Number(v))
       .option("--roles <list>", "Only these roles (comma-separated: fixer,porter,command…); default any the credential allows")
       .option("--name <name>", "How the hub's screen names this worker")
       .option("--no-browser", "Take no task that needs a browser")

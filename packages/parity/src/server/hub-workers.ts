@@ -130,7 +130,7 @@ export function workerDoor(o: WorkerDoorOptions) {
       return sendJson(res, 400, { error: "the body must be JSON" });
     }
     if (op === "join") {
-      const caps = capsOf(b);
+      const caps = capsOf({ ...b, name: b.name ?? machine.name });
       if (typeof caps === "string") return sendJson(res, 400, { error: caps });
       // The task line is the hub's internal types: both ends are one build, as a container's image is.
       if (caps.version !== getPackageVersion())

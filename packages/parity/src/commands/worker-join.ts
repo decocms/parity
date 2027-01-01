@@ -205,7 +205,7 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
   let leaseMs = 90_000;
   const join_ = async () => {
     const r = await post("join", {
-      name: o.name ?? `worker-${availableParallelism()}c`,
+      name: o.name, // Unset, the hub calls it by the name its credential was registered with.
       memoryGB: Math.round((totalmem() / 2 ** 30) * 10) / 10,
       cpus: availableParallelism(),
       browser: o.browser !== false && (await (o.probeBrowser ?? hasBrowser)()),
