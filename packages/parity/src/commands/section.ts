@@ -400,6 +400,7 @@ async function gatherSide(
       waitMs: opts.waitMs,
       dismissCookies: true,
       scroll: opts.wantScreenshot,
+      scrollUntilPast: opts.selector,
     });
     result.settle = settled.settle;
 
