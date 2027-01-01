@@ -90,7 +90,7 @@ export function ThreeQuestions({ hub, home, questions, ms, onRefresh, resume }: 
               <Elapsed since={steps[now]!.startedAt} />.{" "}
             </>
           )}
-          {home.kind === "working" && typeof hub.state?.round === "number" && <>{Q.round(hub.state.round, b?.fixRounds)} </>}
+          {home.kind === "working" && typeof hub.state?.round === "number" && <>{Q.round(hub.state.round)} </>}
           {last && Q.lastEvent(last)}
         </Line>
       </Cell>
