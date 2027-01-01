@@ -272,16 +272,18 @@ export function homeState(i: HomeInput): HomeState {
   const run = i.run ?? null;
   const rs = hub?.runState;
   const phase = hub?.state?.phase;
-  if (hub === undefined && i.run === undefined)
-    return {
-      kind: "loading",
-      tone: "neutral",
-      chip: "lendo…",
-      title: `Lendo ${n}…`,
-      lines: [],
-      since: null,
-      action: null,
-    };
+  const loading: HomeState = {
+    kind: "loading",
+    tone: "neutral",
+    chip: "lendo…",
+    title: `Lendo ${n}…`,
+    lines: [],
+    since: null,
+    action: null,
+  };
+  if (hub === undefined && i.run === undefined) return loading;
+  /** Only once the questions were read: eight of them waited behind "nothing needs you" while the page loaded. */
+  const quiet = i.questions ? "Nada precisa de você agora." : "As perguntas ainda não foram lidas.";
 
   if (run?.state === "done" || phase === "done") {
     const pr = goLivePr(i.events);
@@ -354,6 +356,8 @@ export function homeState(i: HomeInput): HomeState {
     ? run.state === "running" || (Boolean(run.plugin) && rs?.status === "running")
     : rs?.status === "running";
   if (live) {
+    // The run is read before its phase: until then a run deep in its pages read as one being prepared.
+    if (hub === undefined) return loading;
     const setup = hub?.loop ? !hub.loop.setup.done : !phase || SETUP_PHASES.has(phase);
     const plugin = run?.plugin ? ["Uma sessão do plugin conduz esta migração; pause por lá."] : [];
     if (setup) {
@@ -374,7 +378,7 @@ export function homeState(i: HomeInput): HomeState {
         lines: i.events
           ? [
               ...plugin,
-              `Nada precisa de você agora.${beside ? " A gravação e os componentes andam juntos." : now ? ` Agora: ${now}.` : ""}`,
+              `${quiet}${beside ? " A gravação e os componentes andam juntos." : now ? ` Agora: ${now}.` : ""}`,
               `Depois: ${next ? `${next}; então ` : ""}começa a migração das páginas.`,
             ]
           : [...plugin, "Não deu para ler o registro dos passos agora."],
@@ -391,9 +395,7 @@ export function homeState(i: HomeInput): HomeState {
       // Only here: the run runs and no question is open (checked above), so nothing waits on the person.
       lines: [
         ...plugin,
-        i.questions
-          ? "Nada precisa de você agora."
-          : "Não deu para ler as perguntas agora: abra Aprovações para conferir.",
+        quiet,
       ],
       since: run?.since ?? hub?.stepSince ?? null,
       action: null,
