@@ -815,6 +815,24 @@ export function route(state: RouterState, results: RouterResults): Decision {
     if (step) return say(step);
   }
 
+  /**
+   * A component shown on several pages is one file: each page's triage files its defect, and two fixers would pay for
+   * it twice and conflict. `write` holds the second while the first fixer runs; this, while its PR is open. What that
+   * PR fixed, the second writer then says and QA confirms (`NOT_THERE`). Never behind a card that itself waits for a
+   * person: that could last for days.
+   */
+  const fixedElsewhere = (c: RouterCard) =>
+    component(c.component) &&
+    state.cards.find(
+      (x) =>
+        x.page !== undefined &&
+        x.page !== c.page &&
+        key(x.component ?? "") === key(c.component ?? "") &&
+        hasPr(x) &&
+        !merged(x) &&
+        !heldBack(x) &&
+        delivered(x),
+    );
   const startedNow = new Set(
     runs.filter((r) => WRITERS.has(r.step) && r.round === round).flatMap((r) => r.cards),
   );
@@ -830,6 +848,15 @@ export function route(state: RouterState, results: RouterResults): Decision {
           dispatches: tries.map((r) => r.id),
         }),
       );
+    const other = tries.length ? undefined : fixedElsewhere(c);
+    if (other) {
+      holds.push({
+        for: "agents",
+        on: [`pr:${other.pr}`],
+        reason: `${c.component} is being fixed by card ${idOf(other)} of ${other.page}`,
+      });
+      continue;
+    }
     if (!startedNow.has(idOf(c)) && room-- <= 0) {
       waiting++;
       defer(c, `over the ${MAX_CARDS_PER_ROUND} cards of round ${round}: it goes in the next one`);

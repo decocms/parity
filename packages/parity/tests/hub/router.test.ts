@@ -1034,6 +1034,34 @@ describe("a step a person does for the hub", () => {
   });
 });
 
+describe("a component another page is already fixing", () => {
+  const mine = card("C-1");
+  const other = (extra: Partial<RouterCard> = {}) =>
+    card("C-2", { page: "/p", pr: "8", status: "in_review", ...extra });
+  const next = (extra: Partial<RouterCard> = {}, state: Partial<RouterState> = {}) =>
+    route(base({ cards: [mine, other(extra)], ...state }), measured());
+
+  it("waits for that fix, and says whose it is", () => {
+    expect(next()).toMatchObject({
+      ...{ do: "wait", for: "agents", on: ["pr:8"] },
+      reason: "Shelf is being fixed by card C-2 of /p",
+    });
+  });
+
+  it("goes on with its other cards meanwhile", () => {
+    const d = next({}, { cards: [mine, other(), card("C-3", { component: "Hero" })] });
+    expect(d).toMatchObject({ do: "dispatch", agent: "fixer", cards: ["C-3"] });
+  });
+
+  it("does not wait for one that merged, has not started, waits for a person, or is another component", () => {
+    const go = { do: "dispatch", agent: "fixer", cards: ["C-1"] };
+    expect(next({ status: "done", mergedAtMs: min(2) })).toMatchObject(go);
+    expect(next({ pr: undefined, status: "todo" })).toMatchObject(go);
+    expect(next({}, { questions: [parked("card C-2")] as never })).toMatchObject(go);
+    expect(next({ component: "Hero" })).toMatchObject(go);
+  });
+});
+
 describe("a card whose writer found nothing to fix", () => {
   const on = { cards: ["C-1"] };
   const claim = run("f1", "fixer", 1, "ok", { ...on, noChange: true });
