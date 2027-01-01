@@ -111,6 +111,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A computer registered on the Máquinas screen of a hub with sign-in can join (#1071).** The screen sent only the
+  name, so the credential had no organization and every migration refused it ("a valid machine credential for this
+  migration is required"). It now belongs to the organization of the person who registers it.
 * **Time in a run-loop step is work.** "Custo e tempo" and `parity time` read a plan that captured routes for 30
   minutes as "30min parada": a step writes nothing between its start and its end, and a silence over 30 minutes was
   an `unknown` stop. A step from its `run-step-start` to its end is now work; a named stop inside it (a usage limit)

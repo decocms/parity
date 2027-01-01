@@ -1634,6 +1634,31 @@ describe("hub: sign in with Studio", () => {
     }
   });
 
+  it("a machine registered by name belongs to the organization of the person who registered it", async () => {
+    await start();
+    await b.signIn();
+    const add = async (body: object) => {
+      const r = await b.go("/api/hub-accounts/machines", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: hub.url },
+        body: JSON.stringify(body),
+      });
+      expect(r.status).toBe(200);
+      return (await r.json()).credential as string;
+    };
+    const joining = async (credential: string) =>
+      (
+        await fetch(`${hub.url}/m/alpha/api/worker/join`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${credential}` },
+          body: "{}",
+        })
+      ).status;
+    // Past the door: 409, no run to work for here. At the door: 401.
+    expect(await joining(await add({ name: "pc" }))).toBe(409);
+    expect(await joining(await add({ name: "pc-b", org: B.id }))).toBe(401);
+  });
+
   it("what is one for the whole hub is the operator's, and the general chat is off with several organizations", async () => {
     const WHOLE = [
       "GET /api/chat",

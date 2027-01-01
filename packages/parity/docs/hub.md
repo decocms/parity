@@ -2100,8 +2100,8 @@ The doors, each behind the machine credential:
 | `POST /m/<id>/api/worker/leave` | Whatever it still holds goes back to the queue. |
 | `* /api/worker/relay/<lease>/…` | The model relay of one lease, for its agent. |
 
-**Who gets in.** A machine credential has an organization (`org` when the operator creates it), or none: the
-operator's. It joins only a migration of that same organization; one with none joins only a migration with none, which
+**Who gets in.** A machine credential has an organization (`org` when the operator creates it; with sign-in, the one the
+person is in when the request names none, as the screen's does), or none: the operator's. It joins only a migration of that same organization; one with none joins only a migration with none, which
 is every migration of a hub without sign-in. A credential that is missing, wrong, revoked, expired
 (`expiresInDays` when it is created) or another organization's, and a migration that does not exist, all get the same
 401 bytes. Every body has a cap: 16 KB to join, 4 KB to poll, renew and leave, and the answer's (two given-back files of
