@@ -162,9 +162,11 @@ export interface RouterResults {
     runId: string;
     atMs: number;
     /** What it lists for the page, worst first, one per root cause. `cards`: those whose finding names it. */
-    issues?: Array<{ id: string; summary: string; cards: string[] }>;
+    issues?: Array<{ id: string; summary: string; cards: string[]; missingFromPlan?: string }>;
     /** Ids of the page's findings the run set aside as production's own variation (#908): not in `issues`. */
     setAside?: string[];
+    /** Links to pages the plan has as `pending`: out of the score and not in `issues` (`page-score.ts`, `waitingOn`). */
+    waiting?: Array<{ id: string; waitsFor: string }>;
   } | null;
   stagnation: Stagnation;
   capacity: CapacityReport;
@@ -1254,6 +1256,9 @@ export function route(state: RouterState, results: RouterResults): Decision {
       ...(step === "triager" && all.at(-1)?.outcome === "ok" ? { startsOver: true } : {}),
       ...(fresh.setAside?.length
         ? { setAside: fresh.setAside.slice(0, MAX_LISTED), setAsideCount: fresh.setAside.length }
+        : {}),
+      ...(fresh.waiting?.length
+        ? { waiting: fresh.waiting.slice(0, MAX_LISTED), waitingCount: fresh.waiting.length }
         : {}),
     };
     if (step === "file-findings") return say({ do: "run", step, ...w, reason, facts: extra });
