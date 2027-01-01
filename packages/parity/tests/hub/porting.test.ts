@@ -93,6 +93,11 @@ describe("a page from zero", () => {
     expect(s.prs[0]?.branch).toBe(s.batch());
     expect(open().map((q) => q.blocks)).toEqual(["porting: merge PR 1"]);
 
+    // One of its branches is gone already: the others still go with it, in one push.
+    const mine = git(s.remote, "branch", "--list", "--format=%(refname)", "parity/*Hero*", "parity/*hero*").split("\n");
+    expect(mine.length).toBeGreaterThan(0);
+    for (const ref of mine) git(s.remote, "update-ref", "-d", ref);
+    expect(git(s.remote, "branch", "--list", "parity/*").split("\n").length).toBeGreaterThan(2);
     // Merged on GitHub: the next start says so, answers its own question and stops.
     (s.prs[0] as { state: string }).state = "merged";
     expect(await s.run(good)).toMatchObject({ end: "stop", why: "ported", questions: [] });
