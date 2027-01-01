@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The board shows the whole plan.** The browser hub's Quadro listed only the one component an agent was on, so a
+  plan that mapped 200 tasks read as one. It now lists every step the run will take, in its order, from the routers'
+  own code: setup, each component, the batch's review and merge, install and build, each page's measurement, QA, fixes
+  and close, and go-live. "A fazer" is in the run's order with "próximo" on what the router runs next; a waiting card
+  says what it waits for, a landed component what it misses, and each says which agent will do it. Grouped by page or
+  by kind, filtered by kind of task, a count per lane and the tail collapsed. While porting runs, the overview says
+  how many components are written and which one is being written now. The MCP App keeps its board. See "Board" in
+  docs/hub.md.
 * **Pages are ported while production is still being recorded.** Porting and the green build no longer wait for the
   recording: a porter builds from the plan's capture. They start beside it where a computer has room (the hub's own,
   or a joined one); otherwise they wait, and the wait says so. What judges a page against production waits for the
