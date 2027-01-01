@@ -155,6 +155,19 @@ rejecting.
    matched the wrong number of elements, the two sides are different sizes, the
    fonts had not loaded, or prod is not stable against itself).
 
+   **One exception, with a `pr`: only the sizes stopped it** (`different dimensions`, or a base that is not comparable
+   with prod). Two images of different heights never compare, however many times you run them, and the two questions of
+   step 2 can be answered without them:
+   1. Measure the card's own finding with its own verification, on prod and on the candidate.
+   2. For each viewport, `parity probe --page <page> --text-anchor '<text>'` on prod, on `base_url` and on the
+      candidate, for the section's height and for a heading or first text of each block in it. Name what you measured.
+
+   The finding gone, and nothing further from prod than it was on the base → `identical`, `diffPixels: null`, with one
+   `findings` line per viewport that gives the numbers; what still differs and the base had is `pre-existing — …`.
+   Something further from prod than on the base → `differs`, naming it. A block you could not measure on all three
+   sides → `inconclusive` as before. Content that is blank on prod's side is such a block for its pixels, not for its
+   position.
+
 4. **`differs` → reject, and say what is wrong.** The JSON already carries
    `findings[]` — each one names the element, the property, the numbers and the
    hotspot. Your job is to make them actionable:
@@ -309,8 +322,8 @@ only step 2's re-check can produce. Fill the rest like this,
 so two runs of the same situation produce the same object:
 
 - `diffPixels` — the sum across every viewport that `differs`. `0` when the
-  verdict is `identical`. **`null` when `inconclusive`**; `0` there would read
-  downstream as a clean measurement.
+  verdict is `identical`. **`null` when `inconclusive`**, or when step 3's exception answered by positions; `0` there
+  would read downstream as a clean measurement.
 - `verdict` — `inconclusive` whenever you could not judge, whatever stopped you: you are run again, then a
   person looks. `differs` with no defect to name sends a fixer to fix nothing. The other way round, a
   defect you can name is `differs` even when another part could not be measured: put that part in `findings`.

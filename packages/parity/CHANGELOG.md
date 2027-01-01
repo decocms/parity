@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **QA answers when only the heights differ.** Two images of different sizes never compare, so a PR whose findings were
+  all measured as fixed got `inconclusive` twice and the run asked a person. QA now measures the positions on prod, on the
+  base and on the PR, and refuses only what moved further from prod.
+
 * **Checks no longer charge the candidate for what they could not read.** Each of these is now said as inconclusive, and the
   real defect beside it is still found. `html-structural-diff`: more `<script>` tags (they count the bundler, not the page).
   `banner-aspect-ratio`: no banner recognised on a side that plainly has large images. `meta-seo-parity`: a JSON-LD type
