@@ -1023,6 +1023,29 @@ Each outcome is an event: `hub-merged {pr, repo, base, sha, verdicts: [{step, id
 what, reason}`. After a merge the page loop syncs the queue from GitHub and goes on; the next task is cut from the
 new `origin/<target.branch>`. Agents are given nothing new.
 
+### A page's components, measured after the page
+
+When the page loop's `measure` has a reading of its page, the hub also measures the page's components
+(`src/hub/page-components.ts`): `parity plan audit --page <path>` on the same candidate, with production from the
+recording when it holds the page. So Componentes and Páginas show a current result during the run, and not only after
+the verification of a whole round.
+
+- **Which.** The ported rows (`partial`, `done`) of the page, and the globals, that were never measured, or that changed
+  after `verified.at`: a PR of the page was merged, a merged card names the component, or a writer worked on it. What a QA
+  said of a pull request is not a measurement. One that was `inconclusive` is tried again only after a change. With
+  none, no process starts and no event is written.
+- **Cost.** It starts no component after 3 minutes, and is stopped at 5. The ones left are measured after the page's next
+  measurement, or by the round's verification. It runs beside the page's next step, one page at a time for the
+  migration; only the end of the page's loop waits for it.
+- **Room.** It starts only when the machine has room for it and one more agent, and it is stopped when a page loop's agent
+  waits for a full machine. A run that is paused or stopped stops it.
+- **The same commit.** It measures the commit the page was measured at. When the hub's preview is gone, or moves to
+  another commit meanwhile, it does not start, or stops, and keeps what it had read.
+- **Facts only.** It writes `verified` in the plan and one event, `page-components {page, commit?, outcome, asked,
+  identical, differs, inconclusive, left, seconds, reason?}`, with `outcome` `measured`, `skipped`, `stopped` or `failed`.
+  The router reads neither: a component that differs by a pixel opens no round, moves no status and holds no page that is
+  at its target.
+
 ### The verification at the end of a round
 
 `runVerification` (`src/hub/round-verify.ts`) is the measured part of a round's verification, in code. Over

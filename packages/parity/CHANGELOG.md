@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Components are measured when their page is.** Only the verification of a whole round compared them, so many rounds in
+  nearly every ported component still read "sem medição". After each measurement of a page, the hub now runs
+  `parity plan audit` on that page's components that were never measured or changed since, beside the next step, for
+  about 3 minutes at most. It gives facts only: a difference opens no round and holds no page. Skipped, stopped or
+  failed, it is a `page-components` event with the reason (see `docs/hub.md`).
+* **`parity plan audit --page <path>`, and production from `--golden`.** `--page` measures on one page and reads no other
+  page of production. `--golden` now gives each component's production side, not only pages to scan. The command writes
+  each verdict on the plan as it is at that moment, so it no longer undoes what page loops and people wrote meanwhile.
 * **The scores of each page on the hub's home.** A migration whose pages were not all measured together showed only "—".
   Its card now lists the measured pages with Visual, Funcionamento and SEO beside their targets, the pages in hand first,
   and the overview draws the same instead of a line of text. A score of the previous recording says so. Páginas shows

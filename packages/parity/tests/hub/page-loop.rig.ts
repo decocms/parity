@@ -106,6 +106,17 @@ export function site(state: object = {}, pages = ["/"]) {
       ...{ flowCaptures: [side("prod"), side("cand")], verdict: { status, score }, checks: JUDGED },
     });
   };
+  /** What `plan audit` leaves: a verdict read on the page, for each component asked. */
+  const audited = (args: string[], verdict: "pass" | "fail") => {
+    const of = (flag: string) => args[args.indexOf(flag) + 1] ?? "";
+    const plan = JSON.parse(readFileSync(join(r.dir, "migration-plan.json"), "utf8"));
+    const names = of("--only").split(",");
+    for (const c of plan.components)
+      if (names.includes(c.name))
+        c.verified = { at: new Date().toISOString(), verdict, against: "prod", page: of("--page") };
+    put("migration-plan.json", plan);
+    return { exit: verdict === "pass" ? 0 : 1 };
+  };
   type Reply = { exit: number | null; out?: string };
   const next = <T>(xs: T[]): T => (xs.length > 1 ? xs.shift() : xs[0]) as T;
   const commands: Record<string, Array<(args: string[]) => Reply>> = {
@@ -138,6 +149,7 @@ export function site(state: object = {}, pages = ["/"]) {
     baseline: [() => ({ exit: 0 })],
     heatmap: [() => ({ exit: 0 })],
     budget: [() => ({ exit: 0 })],
+    "plan audit": [(args) => audited(args, "pass")],
     build: [() => ({ exit: 0 })],
   };
 
@@ -214,6 +226,6 @@ export function site(state: object = {}, pages = ["/"]) {
   };
   return {
     git: (...args: string[]) => git(r.work, ...args),
-    ...{ ...r, put, agents, commands, scores, report, tasks, called, github, deps, shots },
+    ...{ ...r, put, audited, agents, commands, scores, report, tasks, called, github, deps, shots },
   };
 }

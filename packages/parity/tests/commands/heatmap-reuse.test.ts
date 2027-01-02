@@ -3,8 +3,10 @@ import { join } from "node:path";
 import { PNG } from "pngjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type CaptureResult, heatmapCommand } from "../../src/commands/heatmap.ts";
+import { planAuditCommand } from "../../src/commands/plan-audit.ts";
 import { CACHE_DIR } from "../../src/engine/measure-cache.ts";
 import type { PreviewRecord } from "../../src/hub/preview-run.ts";
+import { type MigrationPlan, loadPlan, savePlan } from "../../src/migrate/plan.ts";
 import { saveCheckContext, saveFetchLog } from "../../src/storage/capture-store.ts";
 import { makeContext } from "../helpers/make-context.ts";
 import { makePageCapture } from "../helpers/make-page-capture.ts";
@@ -332,5 +334,32 @@ describe("heatmap: a whole viewport, the candidate at the hub preview's commit",
     await heatmap();
     await heatmap();
     expect(gotos).toHaveLength(2);
+  });
+});
+
+describe("plan audit --golden", () => {
+  it("cuts a component's prod side from the recording, and loads prod only for one that is not in it", async () => {
+    const row = (name: string) => ({ name, scope: "page", status: "done", selector: `#${name}` });
+    savePlan(parity, {
+      ...{ url: PROD, source: { kind: "live-only", label: "", dir: null } },
+      components: [row("hero"), row("absent")],
+      pages: [{ path: "/", kind: "home", components: ["hero", "absent"] }],
+    } as unknown as MigrationPlan);
+    const audit = async (only: string) => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+      gotos.length = 0;
+      await planAuditCommand({
+        ...{ prod: PROD, cand: CAND, dir: parity, golden, viewports: "mobile", wait: "0" },
+        ...{ page: "/", only: [only], json: true },
+      });
+      const out = JSON.parse(String(log.mock.calls.at(-1)?.[0]));
+      log.mockRestore();
+      return out;
+    };
+    expect(await audit("hero")).toMatchObject({ identical: 1, prodLive: 0 });
+    expect(gotos).toEqual([`${CAND}/`]);
+    expect(loadPlan(parity)?.components[0]?.verified).toMatchObject({ verdict: "pass", page: "/" });
+    expect(await audit("absent")).toMatchObject({ audited: 1, prodLive: 1 });
+    expect([...gotos].sort()).toEqual([`${CAND}/`, `${PROD}/`]);
   });
 });
