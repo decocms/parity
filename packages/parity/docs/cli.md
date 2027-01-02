@@ -32,9 +32,9 @@
 | `parity check` | Run a single check (`<name>`) — skips sitemap + LLM aggregation; sub-10s loop |
 | `parity check content-freshness` | Is the candidate serving the CMS content on the repo's main? Read-only; run it instead of a deploy or `sync:kv` ([below](#parity-check-content-freshness--served-cms-content-vs-main-484)) |
 | `parity console` | Sub-10s capture of console errors/warnings + network failures for one URL |
-| `parity html` | Dump page/selector HTML or unified diff prod×cand (prettier + jsdiff). Resolves deferred (htmx `hx-get` + `intersect`/`revealed`/`load`) sections first so they are not placeholders; `--no-resolve-deferred` keeps the raw load |
+| `parity html` | Dump page/selector HTML or unified diff prod×cand (prettier + jsdiff). Resolves deferred (htmx `hx-get` + `intersect`/`revealed`/`load`) sections first so they are not placeholders; `--no-resolve-deferred` keeps the raw load. Inside a migration a clean read of production is reused for 15 minutes, said on stderr and in `reused`; `--fresh` reads it again |
 | `parity css-modules` | Scan a FastStore/CSS-Modules source tree for module classes passed as literal strings (`"a--half"` instead of `styles["a--half"]`) — silently dead styles. Exit 1 on findings, 2 when nothing was scanned |
-| `parity css-trace` | Inspect which CSS rules affect a DOM element; single-URL rule listing or prod×cand computed-style diff |
+| `parity css-trace` | Which CSS rules apply to an element, numbered in the order the cascade applies them (the element's `style` attribute after its rules, then its ancestors' rules), and per property the declaration that **wins** it (`Wins:`; `winners` in `--json`): the last one, `!important` first, the element's own before its nearest ancestor's. `--filter` names the properties; one no rule declares is said with its computed value. Single URL, or prod×cand with a computed-style diff |
 | `parity heatmap` | Is the candidate PIXEL-IDENTICAL to prod — `identical` / `differs` / `inconclusive`. Zero tolerance, every viewport, no LLM, no flag to loosen it; `--golden <dir>` reads prod's frames from a recording ([below](#parity-heatmap--the-zero-tolerance-gate), [`--golden`](#--golden-on-section-heatmap-and-locate)) |
 | `parity section` | Focused prod×cand diff of a section: HTML + screenshot + computed styles, plus an opt-in numeric box-tree diff (`--box-tree`). `--all` turns on every facet (box-tree + heatmap + CSS source + LLM-ready Markdown prompt) — `parity fix` is a deprecated alias for `section --all`. `--task <dir>` takes the prod/cand pair, page and exact frame size from a cockpit task. `--golden <dir>` reads prod's HTML facet from a recording ([`--golden`](#--golden-on-section-heatmap-and-locate)) |
 | `parity ab-detect` | Is prod A/B-testing a component? N fresh sessions, a structural hash of `--selector` (or the page) per session, plus the experiment signals each saw. Exit 0 no A/B, 1 A/B detected or possible (same structure, differing signals), 2 inconclusive ([below](#prod-runs-an-ab-test-parity-ab-detect---prod-cookie-487)) |
@@ -66,6 +66,7 @@
 | `parity preview` | The previews the hub serves itself when nothing deploys the target: `up` builds and serves one commit (default the caller's HEAD) for production, on loopback, on the URL the hub reserved for that key, refreshed in place when the commit moves; `down` stops it (by pid and directory); `list` names the commit each serves. Exit 0 served, 1 its install, build or start failed (the log's end is printed), 2 not started. With no place on the machine, `up` waits for one by itself for `--wait <seconds>` (default 60, one line says so), then exits 2 and says what to do; `--no-wait` answers at once ([hub.md](hub.md#previews-the-hub-serves-itself)) |
 | `parity exec` | Run ONE command and keep its whole output out of the caller's context: stdout+stderr go to `.parity/logs/<id>.log`; printed are the exit code, the time, every error/warning line with its line number, the last 20 lines and the log path. Deterministic, no LLM; the runner subagent uses it ([below](#parity-exec--a-long-log-never-enters-an-agents-context)) |
 | `parity deco port-page` | Port ONE CMS page block from a v7 source into a v8 target, deterministically: unwrap the `Lazy`/`SingleDeferred`/`Deferred` wrappers, apply the legacy type renames, rejoin strings spread into numeric keys, report `ids: [null]`, copy the saved blocks it references under the same name, remove the keys `deco check` calls `unknown field`. Exit 0 written and checked clean, 1 needs a decision (never a pass), 2 nothing written ([below](#parity-deco-port-page--the-hygiene-a-porter-improvised)) |
+| `parity deco field` | Read or change ONE field of a content block in a decofile: `parity deco field .deco/blocks/Hero.json cta.label [--set <json> \| --text <s>]` (a JSON pointer, `/Header v1.2/logo`, for a key with a dot). A field the file does not have is refused with the fields it has; only that value's bytes change, checked before it is written. Exit 0 read or written, 2 refused and nothing written ([below](#parity-deco-field--one-field-of-a-block)) |
 | `parity loop state` | Is the run draining for a context restart? Reads the `loop.json` next to the nearest `.parity/migration.json` (the file the Stop hook writes); exit 0 not draining, 1 draining (dispatch nothing), 2 unreadable |
 | `parity loop stagnation` | The round-level stagnation gate: did the last 2 rounds file any card the board had never seen (`findings-filed` from `parity qa file --dir --round`), and did the score rise (or any of the `groups` of the `score` event)? Exit 0 moving, 1 stagnant (nothing new, score flat), 2 cannot judge (a round with no filing or no score). Not the Stop hook's `noProgress`, which counts turns with no progress event |
 | `parity loop page <path> [--run]` | Experimental: the hub's loop for one page of the plan. Without `--run` it prints what the router would do next and starts nothing. With `--run` it starts paid model sessions, pushes branches and opens PRs, files cards, and parks a question for each step only a person may do. Where people sign in on the hub, an agent's call that needs an approval is refused here and never parked: only a loop the hub started takes a person's sealed yes ([hub.md](hub.md), "Who can say yes"). Exit 0 stopped at its target (or only looked), 1 ended before it, 2 could not run. See [migrate.md](migrate.md) |
@@ -1677,6 +1678,21 @@ file is reported `unchanged` only when it ends up byte-identical to what was the
 Every source file is parsed before any is written (an invalid one is exit 2 with the target untouched). With no check available a rerun does NOT rewrite a file that is a pruned variant of the source: it is kept and reported `kept (unchecked)`, since re-pruning is impossible. A rewrite lists each key it brought back as `key-restored`. `--prune-from` is validated before anything is written (no `problems` array is exit 2). Paths in the forms `a[0]`, `a["key"]`
 are understood; one that cannot be located is reported as not removed.
 
+## `parity deco field` — one field of a block
+
+```bash
+parity deco field .deco/blocks/Hero.json title                      # prints the value, as JSON
+parity deco field .deco/blocks/Hero.json cta.label --text "Comprar"  # a string
+parity deco field .deco/blocks/Hero.json slides.0 --set '{"image": "https://example.com/c.webp", "alt": "C"}'
+parity deco field .decofile.json "/Header v1.2/logo" --text a.svg    # a file of many blocks: the block's name first
+```
+
+What agents did with a throwaway script. The file is edited as text at that one value, so indentation, key order,
+escapes and the final newline stay as they were; an object or list is written indented as the file is at that line.
+The new file is parsed and compared with the old one with only that value changed before it is written. A path the
+file does not have is refused, with the fields that are there, and nothing is written (exit 2): a typo never adds a
+key that no section reads. `--json` prints `{ok, file, path, before, after}` or `{ok: false, refused}`.
+
 ## `parity capacity` — may one more agent start?
 
 The orchestrator used to dispatch "up to 5" agents whatever the machine was doing.
@@ -1946,6 +1962,41 @@ an `unsteady` or `unchecked` page stay. A viewport whose only findings were set 
 never `identical`; one with others left still `differs`, and its reason counts what was set aside. Each viewport's
 `prodVaries` carries the page's state (`unchecked` when the recording was never measured); a prod read live has
 none, because its pixels are another load. `section` needs none of this: its pixel facets always read prod live.
+
+## Asked again: `.parity/measure-cache/`
+
+An agent asks the same measurement again, often minutes later, and often of a side that cannot have moved:
+production inside one recording, or the candidate at one commit the hub serves. Inside a migration (a `.parity` with
+`migration.json`, found from `--golden` or the working directory, worktrees included) these answers are kept in
+`.parity/measure-cache/` and reused:
+
+| Command | Reused | Keyed by | Kept for |
+| --- | --- | --- | --- |
+| `heatmap --golden --selector` | production's cut of the component from the recorded frame (its crop, repeat, subtree, placement) | the recording's identity (its `context.json` bytes), page, viewport, selector | the recording's life |
+| `heatmap --golden` | a whole viewport's answer, when the candidate is a hub preview (`previews.json`, its server alive) and production came from the recording | the above, plus the preview's commit, the candidate's path, `--cand-selector`, `--wait`, the viewport's size | 2 hours |
+| `html --url` / `--prod` of `html --diff` | the page's HTML, on production's own origin (`source.prodUrl`) only | URL, viewport, `--wait`, deferred resolution | 15 minutes |
+
+Every key also names parity's build (its version and the running bundle), so a new recording, commit or build never
+reads an old entry. What is not kept: a cut the recording could not make, an `inconclusive` viewport or one with a side
+error, a viewport with `--base` or `--cand-storage-state`, a preview that was rebuilt while it was measured, an HTML
+read that answered an HTTP error or left deferred sections as placeholders, any candidate that is not a hub preview
+(an agent's own server), and anything outside a migration.
+
+Who reads the candidate back: only an author's own run (`PARITY_AGENT` porter, fixer, fallbacker, perf-optimizer,
+reconciler, builder). QA, the reviewer, security, the hub's own page gate (no agent) and `parity run` always measure
+the new site; production's side from the recording they may reuse, since a recording never changes.
+
+Every reused answer says so on stderr (`prod's cut of .hero reused from <time> (3 min ago, the recording): --fresh
+measures again`) and in `--json` as `reused` (`at`, `age`, `source`, and the viewport or URL). `--fresh` measures again
+and replaces the entry. `PARITY_MEASURE_CACHE=off` turns it off. The directory is bounded (512 MB; the oldest entries
+go first), each entry is a directory renamed into place whole, a newer measurement replaces an older one, and two
+agents writing one key at once leave one whole entry. It is safe to delete.
+
+On a made-up store page of 2.2 MB of HTML and a mobile frame of 980×35,000 px (first call → second call, the same
+findings byte for byte): `heatmap --golden --selector` 12.4 s → 4.8 s for QA (production's cut reused) and 0.9 s for a
+porter at the same preview commit; a whole-page `heatmap --golden` 62 s → 1.3 s for that porter, and unchanged for
+anyone else (loading, scrolling and photographing the candidate is 46 s of it, comparing 29 s, of which production's
+own noise floor is 6 s); `html --url` of production 3.7 s → 0.8 s. Starting the process is about 1 s of every call.
 
 ## `parity locate` — where is this element on each side?
 

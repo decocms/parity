@@ -50,6 +50,7 @@ import {
 } from "./commands/design.ts";
 import { driftCommand } from "./commands/drift.ts";
 import { milestonesCommand } from "./commands/milestones.ts";
+import { decoFieldCommand } from "./commands/deco-field.ts";
 import { portPageCommand } from "./commands/deco-port-page.ts";
 import { depsCommand } from "./commands/deps.ts";
 import { readinessCommand } from "./commands/readiness.ts";
@@ -1834,6 +1835,19 @@ program
     process.exit(await workerTaskCommand());
   });
 
+// One component's facts for its porter (`hub/port-facts.ts`), made in a process of their own so the hub keeps
+// answering while two pages of megabytes and production's stylesheets are parsed. Hidden: the porting loop runs it.
+program
+  .command("port-facts", { hidden: true })
+  .description("Make ONE component's port facts from --input (JSON) and print them as one JSON line.")
+  .requiredOption("--input <json>", "What `portFacts` takes, as JSON")
+  .action(async (opts) => {
+    const { portFacts } = await import("./hub/port-facts.ts");
+    const line = `${JSON.stringify(await portFacts(JSON.parse(opts.input)))}\n`;
+    // Out first, then exit: a keep-alive socket of a download would otherwise hold the process open.
+    process.stdout.write(line, () => process.exit(0));
+  });
+
 program
   .command("site")
   .description("Whole-site maps built in the background while a migration runs.")
@@ -2644,6 +2658,11 @@ program
     "--no-resolve-deferred",
     "Do not resolve deferred (htmx hx-get + intersect/revealed/load) sections; the HTML keeps their placeholders",
   )
+  .option(
+    "--fresh",
+    "Read production live even when the migration keeps a read of the same page younger than 15 minutes. Without it, inside a migration a page of production (source.prodUrl) read cleanly is reused, and stderr and `reused` say from when; a candidate or any other URL is always read.",
+    false,
+  )
   .option("--json", "Emit one-line JSON instead of pretty text", false)
   .action(async (opts) => {
     process.exit(await htmlCommand(opts));
@@ -2772,10 +2791,16 @@ program
     "Where to write the screenshots and heatmaps",
     "./parity-output/heatmap",
   )
+  .option(
+    "--fresh",
+    "Measure again even when the migration's .parity/measure-cache/ holds this answer. Without it, production's cut of the component from the same recording is reused, and so is a whole viewport whose candidate is a hub preview at the same commit (only for the porter's or fixer's own run; QA and the hub's gate always measure the candidate). Every reused answer says so on stderr and in `reused`, with when it was measured.",
+    false,
+  )
   .option("--json", "Emit one-line JSON instead of pretty text", false)
   .action(async (opts) => {
     process.exit(
       await heatmapCommand({
+        fresh: opts.fresh,
         prod: opts.prod,
         golden: opts.golden,
         cand: opts.cand,
@@ -3428,6 +3453,20 @@ program
       .option("--json", "Emit the report as one line of JSON", false)
       .action((block, opts) => {
         process.exit(portPageCommand(block, opts));
+      }),
+  )
+  .addCommand(
+    new Command("field")
+      .description(
+        "Read or change ONE field of a content block in a decofile (a `.deco/blocks/*.json`, or a file of many blocks: start the path with the block's name). Without --set/--text it prints the field's value. A field the file does not have is refused with the fields that are there; only that value's bytes change, and the result is checked to differ from the file in that value alone. Exit 0 read or written; 2 refused, nothing written.",
+      )
+      .argument("<file>", "The decofile or block file")
+      .argument("<path>", "The field: dotted (sections.0.props.title) or a JSON pointer (/Header - Desktop/logo)")
+      .option("--set <json>", "The new value, as JSON ('\"text\"', 3, true, {…})")
+      .option("--text <string>", "The new value, as a string, without JSON quoting")
+      .option("--json", "Emit one line of JSON: {ok, file, path, before, after} or {ok: false, refused}", false)
+      .action((file, path, opts) => {
+        process.exit(decoFieldCommand(file, path, opts));
       }),
   );
 

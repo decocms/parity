@@ -73,6 +73,14 @@ A card with `"from": "owner"` is a request of the migration's owner, not a measu
 - To judge it: look at that place on the candidate, in the viewport named (both when none is), and say what you saw there. A heatmap, a gate or a score that passes says nothing about the request. Refuse when what was asked is not there, and name what is missing.
 - You cannot tell what was asked, or could not see the place: that is `inconclusive`, never an approval.
 
+<!-- part: go-live-task -->
+## A task of the go-live list
+
+A card with `"from": "go-live-list"` is a task the hub put on the run from the go-live list, not a measured difference. Its `details`, in the findings file, say what to do, where, and what proves it.
+- To fix it: do what the details say, no more. A tag manager loads only on the store's real address, never on localhost, a preview or a deploy URL, so that no test reaches the store's analytics.
+- To judge it: check the proof the details name (the code, and the answer of the card's `verify` command). A heatmap, a gate or a score that passes says nothing about it.
+- You could not check the proof: that is `inconclusive`, never an approval.
+
 <!-- part: measured-page -->
 Page {{page}} is judged in three groups, each with its own target: `visual` (how it looks), `behaviour` (what works) and `seo`. Every group has to reach its own. Below target: {{below}}. Their average is {{score}}: it only shows progress. The score in `run` is the whole run's: both are right.
 
@@ -125,6 +133,7 @@ Port the one component above. The hub measured and looked up everything it could
 - Put the component in `target_file`. When the target's conventions name another directory for it, follow them and keep the file's name.
 - `register_as` is the exact section key the pages' content names (`site/sections/<Name>.tsx`): register the component under that key, with props shaped like `content_props`. Do not rename it. `also_ports` lists rows this one port covers.
 - Port only this component and the local files it imports that the target does not have yet. Register it the way the target registers its others.
+- `bench_route` is the file of the target's bench route, already on the batch's branch: use it to mount your component alone. Never write, move or change it; another port would conflict with you there.
 - Commit everything on your branch and push it. Never rewrite a commit that is pushed. Do not open a pull request: the hub opens one for the whole batch.
 - No deployed site judges this port yet: skip `parity gate` (its baseline is a deployed site's) and do not stop for a missing gate baseline. The one measurement you run is the self check below, on your own preview when the brief gives one. Run the target's gates listed below yourself; the hub runs them again on your commit merged into the batch, and that run is what counts. A gate that already fails on the batch's branch without your change is not yours to fix and does not count against you: port the component, and name that gate in `notes`.
 - When the last attempt ended in a merge conflict, run `git fetch origin {{batch}}` and `git merge origin/{{batch}}` first (the only merge you may make), and keep what both sides added.
@@ -133,6 +142,15 @@ Port the one component above. The hub measured and looked up everything it could
 <!-- part: review-batch -->
 Why now: the batch's PR builds and passes the target's gates at {{head}}; the hub merges it only after your review. Attempt {{attempt}}.
 Name each blocker's `file`: a refusal goes back to the porter of the component whose file it names.
+
+<!-- part: bench-route -->
+## The bench route
+
+No port has started, and the target has no `/__parity/bench` route. Every porter mounts its component alone there, and when each added the route in parallel, their landings conflicted. Add it once, on this branch, before the ports start. Port no component.
+- Follow `skills/knowledge/parity/bench-harness.md` and the target's playbook: resolve the component through the registry the target already has, render only it, load the site's global CSS, and guard it behind `PARITY_BENCH` in production. The hub's previews set `PARITY_BENCH=1`.
+- Spell the file's path the way the target's router makes `/__parity/bench` a route: a router may read a leading `_` as private or pathless, and the reference shapes in `bench-harness.md` show the escaped spelling.
+- `build_cmd` and every gate pass on your commit. Commit on this branch and push it. Do not open a pull request.
+- When it cannot be done (the target has no registry to resolve a name through), commit nothing and say why in `notes`, with `"ok": false`. The ports go on without it.
 
 <!-- part: building -->
 ## This build

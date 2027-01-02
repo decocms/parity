@@ -43,7 +43,7 @@ a feature.
 **TanStack Start / deco** — a route file that reads the sections registry:
 
 ```tsx
-// src/routes/__parity.bench.tsx
+// src/routes/[__parity].bench.tsx: escaped, since a leading `_` makes a file route pathless
 export const Route = createFileRoute("/__parity/bench")({
   validateSearch: (s: Record<string, unknown>) => ({
     component: String(s.component ?? ""),
@@ -69,7 +69,7 @@ function Bench() {
 `CUSTOM_COMPONENTS`:
 
 ```tsx
-// app/__parity/bench/page.tsx
+// app/%5F%5Fparity/bench/page.tsx: escaped, since a folder that starts with `_` is private, never a route
 export default function Bench({ searchParams }: { searchParams: Record<string, string> }) {
   const Component = CUSTOM_COMPONENTS[searchParams.component ?? ""];
   if (!Component) notFound();

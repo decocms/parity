@@ -235,7 +235,10 @@ export function batchOf(
     (e) => e.type === "port-end" && e.step === "land" && e.outcome === "ok",
   );
   const moved = mine.filter(
-    (e) => e.type === "port-end" && e.sha && (e.step === "builder" || landed.includes(e)),
+    (e) =>
+      e.type === "port-end" &&
+      e.sha &&
+      (e.step === "builder" || e.step === "bench" || landed.includes(e)),
   );
   const pr = mine.filter((e) => e.type === "port-pr").at(-1)?.pr as number | undefined;
   // The newer of the two decides: a PR that was closed and reopened is recorded again, and is open.
@@ -246,7 +249,8 @@ export function batchOf(
     closed: shut?.type === "port-closed",
     ...(shut?.type === "port-closed" ? { closedMs: Date.parse(shut.ts) || 0 } : {}),
     files: [...new Set(landed.flatMap((e) => (e.file ? [String(e.file)] : [])))],
-    fixed: moved.some((e) => e.step === "builder"),
+    // The bench route too: on a branch with nothing else on it, the batch would move back to the base without it.
+    fixed: moved.some((e) => e.step === "builder" || e.step === "bench"),
     sha: moved.at(-1)?.sha as string | undefined,
   };
 }

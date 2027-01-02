@@ -1,8 +1,17 @@
 import chalk from "chalk";
 import * as cheerio from "cheerio";
 import * as diff from "diff";
+import type { Browser } from "playwright";
 import prettier from "prettier";
 import { launchBrowser, newContext } from "../engine/browser.ts";
+import {
+  LIVE_TTL_MS,
+  type Reused,
+  migrationDir,
+  migrationProdOrigin,
+  openMeasureCache,
+  reusedLine,
+} from "../engine/measure-cache.ts";
 import {
   resolveDeferredContent,
   stripParityMarkers,
@@ -31,6 +40,8 @@ export interface HtmlOptions {
   json?: boolean;
   /** Default true. `--no-resolve-deferred` leaves lazy sections as the placeholders the page loaded with. */
   resolveDeferred?: boolean;
+  /** Read production live even when the migration keeps a read of it younger than `LIVE_TTL_MS`. */
+  fresh?: boolean;
 }
 
 /**
@@ -69,16 +80,20 @@ export async function htmlCommand(opts: HtmlOptions): Promise<number> {
     return 2;
   }
 
-  const browser = await launchBrowser({ headless: true });
+  // Launched on the first page actually read: a reused read of production needs no browser.
+  let launched: Promise<Browser> | undefined;
+  const browser = () => {
+    launched ??= launchBrowser({ headless: true });
+    return launched;
+  };
+  const read = liveReads(opts, viewport, waitMs);
+  const snapshot = async (url: string) =>
+    read(url, async () =>
+      fetchSnapshot(await browser(), url, viewport, waitMs, opts.resolveDeferred !== false),
+    );
   try {
     if (mode.kind === "single") {
-      const html = await fetchSnapshot(
-        browser,
-        mode.url,
-        viewport,
-        waitMs,
-        opts.resolveDeferred !== false,
-      );
+      const html = await snapshot(mode.url);
       const piece = extractSelector(html, opts.selector);
       if (piece.error) {
         console.error(chalk.red(piece.error));
@@ -93,6 +108,7 @@ export async function htmlCommand(opts: HtmlOptions): Promise<number> {
             viewport,
             selector: opts.selector ?? null,
             html: finalText,
+            ...(read.reused.length ? { reused: read.reused } : {}),
           }),
         );
       } else {
@@ -101,10 +117,7 @@ export async function htmlCommand(opts: HtmlOptions): Promise<number> {
       return 0;
     }
     // Diff mode
-    const [prodHtml, candHtml] = await Promise.all([
-      fetchSnapshot(browser, mode.prod, viewport, waitMs, opts.resolveDeferred !== false),
-      fetchSnapshot(browser, mode.cand, viewport, waitMs, opts.resolveDeferred !== false),
-    ]);
+    const [prodHtml, candHtml] = await Promise.all([snapshot(mode.prod), snapshot(mode.cand)]);
     const prodPiece = extractSelector(prodHtml, opts.selector);
     const candPiece = extractSelector(candHtml, opts.selector);
     if (prodPiece.error) {
@@ -132,6 +145,7 @@ export async function htmlCommand(opts: HtmlOptions): Promise<number> {
           prodHtml: prodFmt,
           candHtml: candFmt,
           diff: patch,
+          ...(read.reused.length ? { reused: read.reused } : {}),
         }),
       );
     } else {
@@ -148,8 +162,55 @@ export async function htmlCommand(opts: HtmlOptions): Promise<number> {
       .some((part) => part.added === true || part.removed === true);
     return hasDiff ? 1 : 0;
   } finally {
-    await browser.close().catch(() => undefined);
+    if (launched) await (await launched).close().catch(() => undefined);
   }
+}
+
+/**
+ * Reads of live production, kept for the migration a short while (`LIVE_TTL_MS`): agents read the same page again
+ * within minutes, 13 to 18 s a time on a real store, and two agents each read it too. Only production's own origin
+ * (`source.prodUrl`) and only inside a migration: a candidate, or any other URL, is read every time. A read that
+ * failed, came back an HTTP error or left deferred sections as placeholders is not kept. Every reused read says so.
+ */
+function liveReads(
+  opts: HtmlOptions,
+  viewport: Viewport,
+  waitMs: number,
+): ((url: string, measure: () => Promise<Snapshot>) => Promise<string>) & {
+  reused: Array<Reused & { url: string }>;
+} {
+  const parityDir =
+    process.env.PARITY_MEASURE_CACHE === "off" ? null : migrationDir([process.cwd()]);
+  const prod = parityDir ? migrationProdOrigin(parityDir) : null;
+  const cache = parityDir && prod ? openMeasureCache(parityDir) : null;
+  const reused: Array<Reused & { url: string }> = [];
+  const read = async (url: string, measure: () => Promise<Snapshot>): Promise<string> => {
+    if (!cache || new URL(url).origin !== prod) return (await measure()).html;
+    const key = {
+      kind: "html-live",
+      source: "a live read of production",
+      url,
+      viewport,
+      waitMs,
+      resolveDeferred: opts.resolveDeferred !== false,
+    };
+    const hit = opts.fresh ? null : cache.get<string>(key, { maxAgeMs: LIVE_TTL_MS });
+    if (hit) {
+      reused.push({ ...hit.reused, url });
+      console.error(chalk.dim(`  ${reusedLine(`${url}`, hit.reused)}`));
+      return hit.value;
+    }
+    const s = await measure();
+    if (s.complete) cache.put(key, s.html);
+    return s.html;
+  };
+  return Object.assign(read, { reused });
+}
+
+interface Snapshot {
+  html: string;
+  /** Answered 2xx with every deferred section resolved: the only kind of read worth keeping. */
+  complete: boolean;
 }
 
 type Mode =
@@ -210,20 +271,22 @@ async function fetchSnapshot(
   viewport: Viewport,
   waitMs: number,
   resolveDeferred = true,
-): Promise<string> {
+): Promise<Snapshot> {
   const ctx = await newContext(browser, { viewport });
   const page = await ctx.newPage();
   try {
     if (resolveDeferred) await trackDeferredFromStart(page);
-    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    const res = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
     if (waitMs > 0) await page.waitForTimeout(waitMs);
+    let unresolved = 0;
     // A page that defers its sections (htmx `hx-get` + `intersect`) answers a
     // plain snapshot with placeholders, which is what this command returned
     // for them. No scroll pass here — this is a sub-10s debug loop — only the
     // targeted nudge and the direct request. A no-op on a page with none.
     if (resolveDeferred) {
       const r = await resolveDeferredContent(page, async () => undefined);
+      unresolved = r.unresolved.length;
       if (r.unresolved.length > 0)
         console.error(
           chalk.yellow(
@@ -232,7 +295,10 @@ async function fetchSnapshot(
         );
     }
     // Our bookkeeping attributes are not the site's markup.
-    return stripParityMarkers(await page.content());
+    return {
+      html: stripParityMarkers(await page.content()),
+      complete: Boolean(res?.ok()) && unresolved === 0,
+    };
   } finally {
     await page.close().catch(() => undefined);
     await ctx.close().catch(() => undefined);

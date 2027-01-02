@@ -14,7 +14,13 @@ import {
   attributeHotspots,
   groupFindings,
 } from "../diff/hotspot-findings.ts";
-import { MAX_MASK_COVERAGE, applyMask, buildNoiseMask, maskRects, readPngSize } from "../diff/noise-mask.ts";
+import {
+  MAX_MASK_COVERAGE,
+  applyMask,
+  buildNoiseMask,
+  maskRects,
+  readPngSize,
+} from "../diff/noise-mask.ts";
 import { notHeldToProd, viewportDelta } from "../diff/pr-delta.ts";
 import { diffScreenshots } from "../diff/visual.ts";
 import { parseCookieFlags } from "../engine/ab-detect.ts";
@@ -29,6 +35,18 @@ import { settlePage } from "../engine/collect.ts";
 import { goldenNote, goldenPage, pathAndQuery, usableProbe } from "../engine/golden-read.ts";
 import { type Covered, type Placement, goldenSection } from "../engine/golden-section.ts";
 import { loadGolden } from "../engine/golden.ts";
+import {
+  CANDIDATE_TTL_MS,
+  type MeasureCache,
+  type Reused,
+  mayReadCandidate,
+  migrationDir,
+  openMeasureCache,
+  previewAt,
+  recordingId,
+  reusedLine,
+  samePreview,
+} from "../engine/measure-cache.ts";
 import { captureSectionScreenshot } from "../engine/section-capture.ts";
 import { readProdVaries, variesMap } from "../migrate/prod-varies.ts";
 import { postQaComment } from "../report/qa-comment.ts";
@@ -95,6 +113,8 @@ export interface HeatmapOptions {
    * introduces over it; the verdict against prod stays on each viewport as `absolute`.
    */
   base?: string;
+  /** Measure again even where `.parity/measure-cache/` holds this answer (the new answer replaces it). */
+  fresh?: boolean;
 }
 
 export type HeatmapVerdict = "identical" | "differs" | "inconclusive";
@@ -234,6 +254,11 @@ export interface HeatmapReport {
   prodFrom?: Record<string, "golden" | "live">;
   goldenRecordedAt?: string;
   viewports: HeatmapViewportResult[];
+  /**
+   * What was answered from `.parity/measure-cache/` instead of measured: production's cut of the component from the
+   * recording (`prod`), or the whole viewport, the candidate at the hub preview's commit included (`viewport`).
+   */
+  reused?: Array<Reused & { viewport: string; what: "prod" | "viewport" }>;
 }
 
 /** One entry of `--viewports`: a named preset, optionally resized. */
@@ -494,6 +519,24 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
   mkdirSync(opts.outDir, { recursive: true });
   const prefix = `heatmap-${hashSelector(`${prodUrl}|${opts.cand}|${selector ?? "page"}`)}`;
   const prodFrom: Record<string, "golden" | "live"> = {};
+  // What did not change is answered from the migration's cache, keyed by the recording (see engine/measure-cache.ts).
+  const parityDir = rec ? migrationDir([opts.golden, process.cwd()]) : null;
+  const recording = opts.golden && parityDir ? recordingId(opts.golden) : null;
+  const cache =
+    recording && parityDir && process.env.PARITY_MEASURE_CACHE !== "off"
+      ? openMeasureCache(parityDir)
+      : null;
+  const reused: NonNullable<HeatmapReport["reused"]> = [];
+  // Imported here, not at the top: the hub's preview module at load time closes an import cycle through the checks.
+  const previews = cache ? await import("../hub/preview-run.ts") : null;
+  const previewOf: PreviewOf = (url) =>
+    previews && parityDir
+      ? previewAt(previews.readPreviews(parityDir), url, (p) => previews.isOurs(p))
+      : null;
+  const said = (what: "prod" | "viewport", label: string, r: Reused, line: string) => {
+    reused.push({ ...r, viewport: label, what });
+    console.error(chalk.dim(`  ${label}: ${reusedLine(line, r)}`));
+  };
   let read: Map<string, VaryingPage> | undefined;
   const varies = () => {
     read ??= variesMap(readProdVaries(opts.golden));
@@ -518,12 +561,21 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
           if (!prodGolden) why = `the recording has no complete frame of ${page} at ${spec.label}`;
           else if (selector && g) {
             // One element: cut from the recorded frame where the recorded page has it, or read live.
-            const cut = goldenSection(
-              g,
-              prodGolden,
+            const at = artifactPaths(opts.outDir, prefix, spec.label);
+            const key = {
+              kind: "heatmap-golden-cut",
+              source: "the recording",
+              recording,
+              page,
+              viewport: spec.label,
               selector,
-              artifactPaths(opts.outDir, prefix, spec.label),
-            );
+            };
+            const files = { "prod.png": at.prod, "prod-repeat.png": at.prodRepeat };
+            const hit = cache && !opts.fresh ? cache.get<GoldenCut>(key, { files }) : null;
+            if (hit) said("prod", spec.label, hit.reused, `prod's cut of ${selector}`);
+            const cut = hit ? placedAt(hit.value, at) : goldenSection(g, prodGolden, selector, at);
+            // Decoding the recorded page's frame twice was half of a component's heatmap (10 s of 20 on a long page).
+            if (!hit && !("why" in cut)) cache?.put(key, cut, files);
             prodGolden = "why" in cut ? undefined : { ...cut.capture, placement: cut.placement };
             if ("why" in cut) why = `\`${selector}\` cannot be placed in the recording: ${cut.why}`;
           }
@@ -555,9 +607,30 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
       };
       const settle = (r: HeatmapViewportResult) =>
         varying ? setAsideProdVaries(r, varies().get(varying.key), varying.offset) : r;
+      const whole =
+        cache && prodGolden && !opts.base && !opts.candStorageState
+          ? viewportKey(previewOf, opts.cand, {
+              recording,
+              page,
+              spec,
+              selector,
+              candSelector,
+              waitMs,
+            })
+          : null;
+      if (whole && !opts.fresh && mayReadCandidate()) {
+        const hit = reuseViewport(cache as MeasureCache, whole.key, opts.outDir);
+        if (hit) {
+          said("viewport", spec.label, hit.reused, "this viewport's verdict");
+          results.push(hit.value);
+          continue;
+        }
+      }
       const cand = await compareViewportSafely(browser, args);
       if (!opts.base) {
-        results.push(settle(cand));
+        const r = settle(cand);
+        if (whole) keepViewport(cache as MeasureCache, whole, r, opts.outDir, previewOf, opts.cand);
+        results.push(r);
         continue;
       }
       // The base goes through the same pair of captures (same prod, same viewport), so what it
@@ -618,6 +691,7 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
     ...(rec ? { prodFrom, goldenRecordedAt: rec.meta.recordedAt } : {}),
     ...(opts.base ? { baseUrl: opts.base } : {}),
     viewports: results,
+    ...(reused.length ? { reused } : {}),
   };
 
   if (opts.pr) {
@@ -815,6 +889,102 @@ export function withPlacement(
     verdict: "differs",
     reason: r.verdict === "differs" ? r.reason : `placement: ${judged.join("; ")}`,
   };
+}
+
+/** The commit a hub preview serves at a URL, or null (`previewAt`). */
+type PreviewOf = (url: string) => { sha: string; pid: number } | null;
+
+type GoldenCut = Exclude<ReturnType<typeof goldenSection>, { why: string }>;
+
+/** A stored cut, its two crops already copied to this run's paths (`MeasureCache.get`). */
+const placedAt = (cut: GoldenCut, at: ArtifactPaths): GoldenCut => ({
+  ...cut,
+  capture: {
+    ...cut.capture,
+    side: { ...cut.capture.side, screenshot: at.prod },
+    repeatScreenshot: at.prodRepeat,
+  },
+});
+
+/**
+ * The key of one viewport's whole answer, or null when the candidate has no commit to key by. Only a hub preview
+ * has one (it serves exactly one commit, `previewAt`); an agent's own server or any other URL is measured every time.
+ */
+function viewportKey(
+  previewOf: PreviewOf,
+  cand: string,
+  k: {
+    recording: string | null;
+    page: string;
+    spec: ViewportSpec;
+    selector: string | null;
+    candSelector: string | null;
+    waitMs: number;
+  },
+): { key: object; preview: { sha: string; pid: number } } | null {
+  const preview = previewOf(cand);
+  if (!preview) return null;
+  const { spec, ...rest } = k;
+  return {
+    preview,
+    key: {
+      kind: "heatmap-viewport",
+      source: `the candidate at commit ${preview.sha.slice(0, 7)}`,
+      ...rest,
+      commit: preview.sha,
+      candPath: pathAndQuery(cand),
+      viewport: spec.label,
+      size: spec.size,
+    },
+  };
+}
+
+/** The artifacts a result names under `outDir` (the prod frame of a recording is not one of them: it stays there). */
+function artifactsOf(r: HeatmapViewportResult, outDir: string): Record<string, string> {
+  const root = `${resolve(outDir)}/`;
+  const json = JSON.stringify(r);
+  const files: Record<string, string> = {};
+  for (const m of json.matchAll(/"([^"]+\.png)"/g)) {
+    const path = m[1] as string;
+    if (path.startsWith(root) && !path.slice(root.length).includes("/"))
+      files[path.slice(root.length)] = path;
+  }
+  return files;
+}
+
+/** Stores a clean, whole answer measured on a preview that served one commit throughout; anything else is not kept. */
+function keepViewport(
+  cache: MeasureCache,
+  at: { key: object; preview: { sha: string; pid: number } },
+  r: HeatmapViewportResult,
+  outDir: string,
+  previewOf: PreviewOf,
+  cand: string,
+): void {
+  if (r.verdict === "inconclusive" || r.prod.error || r.cand.error) return;
+  if (!samePreview(at.preview, previewOf(cand))) return;
+  cache.put(at.key, { outDir: resolve(outDir), result: r }, artifactsOf(r, outDir));
+}
+
+/** A kept answer, its files copied into this run's `outDir` and every path in it pointed there. */
+function reuseViewport(
+  cache: MeasureCache,
+  key: object,
+  outDir: string,
+): { value: HeatmapViewportResult; reused: Reused } | null {
+  type Kept = { outDir: string; result: HeatmapViewportResult };
+  const to = `${resolve(outDir)}/`;
+  const hit = cache.get<Kept>(key, {
+    maxAgeMs: CANDIDATE_TTL_MS,
+    files: (kept) =>
+      Object.fromEntries(
+        Object.keys(artifactsOf(kept.result, kept.outDir)).map((n) => [n, to + n]),
+      ),
+  });
+  if (!hit) return null;
+  const from = `${hit.value.outDir}/`;
+  const value = JSON.parse(JSON.stringify(hit.value.result).split(from).join(to));
+  return { value, reused: hit.reused };
 }
 
 /**
@@ -1109,7 +1279,12 @@ export function judgePair(args: JudgeArgs): HeatmapViewportResult {
   // `minComponentPixels: 1` — the default 50px floor exists to keep
   // anti-aliasing specks out of an LLM's way. Here a speck is a failure, so a
   // hotspot list that hid it would disagree with the verdict beside it.
-  const analysis = analyzeHeatmapRegions(paths.diff, { minComponentPixels: 1 });
+  // Nothing differs: decoding the diff again to find no region cost 4 s on a long page, on the answer every fix loop
+  // is waiting for.
+  const analysis =
+    diff.diffPixels === 0
+      ? { boundingBox: null, hotspots: [] }
+      : analyzeHeatmapRegions(paths.diff, { minComponentPixels: 1 });
 
   // What floated over production hides the component there. The rest is judged to zero as always, and a difference in
   // it stands; a clean rest says "identical" only when little was hidden, by the same ceiling as prod's own motion.

@@ -22,6 +22,8 @@ process.exit(
       Number(env.DRIVE_TOGETHER || 1),
     ),
     probeBrowser: async () => true,
+    // The agent is a fake: what this machine has installed (a CI runner has no bubblewrap) is not what is tested here.
+    probeTools: () => ({ packageManagers: ["bun", "npm", "pnpm", "yarn"], sandbox: true }),
     ownAccount: !!env.DRIVE_OWN_ACCOUNT,
     waitMs: 500,
     log: (l) => console.error(l),

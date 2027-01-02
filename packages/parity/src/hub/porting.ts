@@ -65,14 +65,27 @@ import {
   selfCheckOf,
   selfCheckOn,
 } from "./page-loop-steps.ts";
-import type { PageLoopOutcome } from "./page-loop.ts";
-import { type PortFacts, factsLines, portFacts } from "./port-facts.ts";
+import { type PageLoopOutcome, parityProcess } from "./page-loop.ts";
+import {
+  type PortFacts,
+  type PortFactsInput,
+  factsLines,
+  portFacts,
+  portFactsApart,
+} from "./port-facts.ts";
 import { portingGit } from "./porting-git.ts";
 import { type PortingInput, batchOf, loadPorting, runsOf, targetFile } from "./porting-input.ts";
-import { MAX_REVIEWS, type PortingDecision, routePorting } from "./porting-router.ts";
+import { MAX_REVIEWS, type PortingDecision, benchRouteIn, routePorting } from "./porting-router.ts";
 import { ghCall } from "./pr-state.ts";
-import { keyOfTask, localPreviewOff, reservePreview, stopPreview } from "./preview-run.ts";
+import {
+  keyOfTask,
+  localPreviewOff,
+  previewPlaceFree,
+  reservePreview,
+  stopPreview,
+} from "./preview-run.ts";
 import { redactSecrets } from "./redact.ts";
+import { type RepoDigest, digestFor } from "./repo-digest.ts";
 import { assignSectionKeys, folded, portedBy } from "./section-keys.ts";
 import { captureOf, selfCheckBrief } from "./self-check.ts";
 import { lendKnowing } from "./shared-findings.ts";
@@ -104,6 +117,8 @@ export interface PortingDeps {
   repoDir: string;
   /** The picture of each port's component at its commit (`component-shot.ts`); injected by tests. */
   shots?: typeof recordComponentShots;
+  /** A component's facts (`port-facts.ts`): in a process of their own in the hub. Absent: made in this one (tests). */
+  facts?: (i: PortFactsInput) => Promise<PortFacts>;
   /** The rest is injected by tests. */
   admits?: () => boolean;
   pollMs?: number;
@@ -175,6 +190,8 @@ export async function runPorting(
     return over({ end: "paused", reason: "another porting loop runs this migration" });
 
   let ledger: ReturnType<typeof openSteps> | undefined;
+  /** The target's bench route at the last head read, read again only when the head moves; ports are told it. */
+  let bench: { sha: string; at: string | null } | undefined;
   const inFlight = new Map<string, Promise<void>>();
   let ending: End | null = null;
   const finish = (e: End) => {
@@ -187,6 +204,9 @@ export async function runPorting(
   const load = (): PortingInput => {
     const hubAdmits = deps.admits ?? (() => room(dir));
     const s = loadPorting(dir, hubAdmits);
+    // The same test as the one that reserves the preview in `port`.
+    if (selfCheckOn(s.state) && !localPreviewOff(s.state) && !goldenPending(dir))
+      s.previewRoom = () => previewPlaceFree(dir);
     const more = deps.worker.elsewhere?.("porter");
     if (!more) return s;
     const live = s.runs.filter((r) => r.outcome === undefined).length;
@@ -424,7 +444,9 @@ export async function runPorting(
     const prompt = porterPrompt(dir, deps.repoDir, s, {
       ...{ ...d, branch, batch: b.branch },
       preview: preview && { url: preview.url, key },
-      facts: await factsFor(dir, s, d.component),
+      facts: await factsFor(dir, s, d.component, deps.facts),
+      repo: await digestFor(dir, g, from, s.state.target?.platform ?? s.plan.target.name),
+      bench: bench?.at ?? undefined,
     });
     const about = { batch: b.id, step: "port", component: d.component, slot: d.slot };
     const limits = AGENT_LIMITS.porter as { maxTurns: number; maxBudgetUsd: number };
@@ -895,6 +917,40 @@ export async function runPorting(
     });
   }
 
+  /** The target's bench route, once, on the batch's branch before any port (`routePorting`'s `bench`). */
+  async function addBench(s: PortingInput): Promise<void> {
+    const b = await batch();
+    const pm = s.state.conventions?.packageManager;
+    const target = getTarget(s.state.target?.platform ?? s.plan.target.name ?? "");
+    const prompt = [
+      "target: the bench route",
+      "",
+      "## Task brief",
+      `References: skills/knowledge/parity/bench-harness.md${target ? `, skills/target-${target.id}/SKILL.md` : ""}`,
+      `build_cmd: ${pm} run build`,
+      `gates: ${JSON.stringify(gatesOf(s.state))}`,
+      `branch: ${b.branch}`,
+      `Conventions (target repo): ${JSON.stringify(s.state.conventions?.rules ?? [])}`,
+      "",
+      skillPart("dispatch", "bench-route"),
+    ].join("\n");
+    const limits = AGENT_LIMITS.porter as { maxTurns: number; maxBudgetUsd: number };
+    start({ batch: b.id, step: "bench", from: b.sha }, async (id) => {
+      const out = await lend({
+        ...{ id, isolation: "port-check", branch: b.branch, write: true },
+        job: { ...{ agent: "porter", prompt, ...limits }, task: { phase: "porting", attempt: 1 } },
+      });
+      const end = dispatched(id, "porter", out);
+      const sha = await g.tip(b.branch);
+      if (!sha || sha === b.sha)
+        return end.outcome === "ok"
+          ? { ...end, outcome: "failed", reason: "the bench route was not committed" }
+          : end;
+      if (sha !== (await g.remote(b.branch))) await g.push(sha, b.branch);
+      return { ...end, sha };
+    });
+  }
+
   function setStatus(
     name: string,
     to: "done" | "skipped" | "pending",
@@ -1002,7 +1058,7 @@ export async function runPorting(
       const row = loadPlan(dir)?.components.find((c) => c.name === e.component);
       const landed = e.step === "land" && row?.status === "done";
       // Killed after its push: the fix is on the batch's branch, and only a `sha` here says it is to be built.
-      const moved = e.step === "builder" ? await pushed(was) : undefined;
+      const moved = e.step === "builder" || e.step === "bench" ? await pushed(was) : undefined;
       emitEvent(dir, "port-end", {
         ...{ id: e.id, batch: was?.batch, step: e.step, component: e.component, slot: e.slot },
         ...{ outcome: landed ? "ok" : "lost", reason: "its loop ended without closing it" },
@@ -1016,7 +1072,12 @@ export async function runPorting(
     while (!ending && !signal.aborted) {
       const s = load();
       // Read when nothing of ours can move it. What becomes of a closed PR is the owner's to say first.
-      if (!inFlight.size && !s.batch?.closed) s.head = await headOf(s);
+      if (!inFlight.size && !s.batch?.closed) {
+        s.head = await headOf(s);
+        if (bench?.sha !== s.head)
+          bench = { sha: s.head, at: benchRouteIn(await g.files(s.head)) ?? null };
+        s.bench = { at: bench.at };
+      }
       const d = routePorting(s);
       // A wait is asked again at every poll; the ledger needs it once.
       const line = JSON.stringify(d);
@@ -1045,6 +1106,7 @@ export async function runPorting(
         else if (d.do === "pr") await openPr(s);
         else if (d.do === "build") await build(d.sha, s);
         else if (d.do === "builder") await fixBuild(d, s);
+        else if (d.do === "bench") await addBench(s);
         else if (d.do === "land") await land(d, s);
         else if (d.do === "review") await review(d, s);
         else await port(d, s);
@@ -1238,7 +1300,7 @@ export function reviewPrompt(
     source_dir: s.sourceDir,
     prod_url: state.source?.prodUrl ?? plan.url,
     pages: pagesOf(s, b.landed).join(", ") || undefined,
-    routes_file: join(dir, "routes.json"),
+    routes_file: existsSync(join(dir, "routes.json")) ? join(dir, "routes.json") : undefined,
     pr_number: b.pr,
     repo: state.target?.repo,
     head: d.sha,
@@ -1274,6 +1336,10 @@ export function porterPrompt(
     preview?: { url: string; key: string };
     /** The files made for it (`port-facts.ts`): absent = not made for this prompt. */
     facts?: PortFacts;
+    /** The target repository at the commit it starts from (`repo-digest.ts`): absent = not made for this prompt. */
+    repo?: { line: string; digest?: RepoDigest };
+    /** The target's bench route at the batch's head, there for every port; absent = none, or not read. */
+    bench?: string;
   },
 ): string {
   const { plan, state, sourceDir } = s;
@@ -1310,7 +1376,8 @@ export function porterPrompt(
     capture: captured?.file,
     prod_url: state.source?.prodUrl ?? plan.url,
     pages: pages.map((p) => p.path).join(", ") || "every page",
-    routes_file: join(dir, "routes.json"),
+    // Only a scope that is there: the route rules of its file are dropped without one (`agent-brief.ts`).
+    routes_file: existsSync(join(dir, "routes.json")) ? join(dir, "routes.json") : undefined,
     target: JSON.stringify({ name: target, dir: "the current directory" }),
     target_file: targetFile(targetDir, target, row) ?? "where the target's conventions put it",
     // A store nobody gave us the account of: its public APIs are where product, listing, search and cart come from.
@@ -1328,6 +1395,7 @@ export function porterPrompt(
     production_varies: varies?.fact,
     // What opens from it (a drawer, a minicart): captured closed it is a shell, so the open capture rides beside it.
     open_states: openStatesFact(row),
+    bench_route: d.bench,
   };
   const before = refusals(s, d.component);
   return [
@@ -1338,6 +1406,7 @@ export function porterPrompt(
     ...(references.length ? [`References: ${references.join(", ")}`] : []),
     ...Object.entries(facts).flatMap(([k, v]) => (v ? [`${k}: ${v}`] : [])),
     ...(d.facts ? factsLines(d.facts) : []),
+    ...(d.repo ? [d.repo.line] : []),
     ...(detail?.propsBlock ? ["", "Its props in the source:", detail.propsBlock] : []),
     ...(before.length
       ? ["", "What came back from the last attempts:", ...before.map((r) => `- ${r.reason}`)]
@@ -1357,6 +1426,7 @@ export function porterPrompt(
       ...{ component: row.name, selector: row.selector, opens: row.opens?.length },
       pages: pages.map((p) => ({ path: p.path, kind: p.kind })),
       interactions: captured?.interactions,
+      benchRoute: d.repo?.digest ? d.repo.digest.benchRoute : undefined,
     }),
   ].join("\n");
 }
@@ -1369,6 +1439,7 @@ async function factsFor(
   dir: string,
   s: PortingInput,
   component: string,
+  make: (i: PortFactsInput) => Promise<PortFacts> = portFacts,
 ): Promise<PortFacts | undefined> {
   const row = s.plan.components.find((c) => c.name === component);
   if (!row) return undefined;
@@ -1376,7 +1447,7 @@ async function factsFor(
   const page = s.plan.pages.find((p) =>
     p.components?.some((c) => names.some((n) => key(n) === key(c))),
   )?.path;
-  const facts = await portFacts({
+  const facts = await make({
     ...{ dir, component: row.name, selector: row.selector ?? undefined, page },
     ...{
       captureFile: captureOf(dir, row)?.file,
@@ -1502,6 +1573,7 @@ export function runPortingIn(
         github: portingGitHub(repoDir, repo),
         merger: ghMerger((args) => ghCall(args, repoDir, 60_000)),
         repoDir,
+        facts: (i) => portFactsApart(i, parityProcess(dir), o.signal),
       },
     ),
   );

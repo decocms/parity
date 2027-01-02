@@ -96,7 +96,8 @@ export async function runGoLive(o: GoLiveOptions, deps: GoLiveDeps): Promise<GoL
   const items = out.items as Array<{ id: string; status: string; detail?: string }>;
   rec.failing = items.filter((i) => i.status === "fail").map((i) => i.id);
   rec.unknown = items.filter((i) => i.status === "unknown").map((i) => i.id);
-  const ready = r.exit === 0 && out.ready === true;
+  // With no cutover item the gate compared nothing at the switch (`cutoverNote`): an empty go-live list is not ready.
+  const ready = r.exit === 0 && out.ready === true && items.some((i) => i.id === "cutover");
   emitEvent(dir, "go-live", { ready, failing: rec.failing });
   const before = items.filter((i) => i.id !== "cutover");
   if (!before.length) return end("inconclusive", "readiness judged no item");

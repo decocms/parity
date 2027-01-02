@@ -35,6 +35,7 @@ import { resolveRoutesScope } from "../scope/routes.ts";
 import type { AccountRequest, OrgCredential, OrgTools } from "../server/hub-accounts.ts";
 import { openSteps } from "../steps/ledger.ts";
 import { namedCommands } from "../timeline/shell-usage.ts";
+import { briefFacts, fitBrief } from "./agent-brief.ts";
 import { serversOf } from "./agent-grants.ts";
 import type { ApprovalVerifier } from "./approval-seal.ts";
 import { readJsonl } from "./data.ts";
@@ -366,9 +367,13 @@ export async function dispatch(
   for (const k of ["maxTurns", "maxBudgetUsd"] as const)
     if (!(Number.isFinite(input[k]) && input[k] > 0))
       throw new Error(`${k} must be a positive number`);
-  const def = loadAgent(input.agent, deps.agentsDir);
-  const runner = def.tools.includes("Agent") ? loadAgent("runner", deps.agentsDir) : null;
   const dir = resolve(input.dir);
+  // Only the parts of its file that apply to this migration (`agent-brief.ts`): what it is told, and what
+  // `expects` counts it on.
+  const facts = briefFacts(dir);
+  const fit = (a: AgentFile): AgentFile => ({ ...a, prompt: fitBrief(a.prompt, facts) });
+  const def = fit(loadAgent(input.agent, deps.agentsDir));
+  const runner = def.tools.includes("Agent") ? fit(loadAgent("runner", deps.agentsDir)) : null;
   const id = input.id ?? `d-${randomUUID()}`;
   // #903 (c): the ONE place an agent whose capability is off is refused. An invalid file throws: it is never "all on".
   // A refusal is written as the plugin's hook writes one (hooks/emit-agent-lifecycle.mjs): a start and a stop with

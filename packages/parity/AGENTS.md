@@ -158,6 +158,8 @@ These flags override sitemap sampling entirely. Every listed path gets captured 
 
 `--no-cache` / `--clear-cache` are accepted and do nothing: they controlled the LLM visual verdict cache, and the heatmap verdict is deterministic, so there is nothing left to cache.
 
+Inside a migration, `heatmap --golden` and `html` reuse a measurement of a side that did not change (production in the same recording, a live production page for 15 minutes, the candidate at the same hub preview commit for an author's own run) from `.parity/measure-cache/`. A reused answer says so on stderr and in `reused`, with when it was measured; `--fresh` measures again. See `docs/cli.md`, "Asked again".
+
 Hard caps already in place:
 
 - 8 max selector recovery calls per run

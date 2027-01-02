@@ -269,6 +269,18 @@ describe("a page from zero", () => {
     expect(of("Shelf")).not.toMatch(/^capture:/m);
   });
 
+  it("hands a porter the target's digest, made once at the commit it starts from", async () => {
+    s.only("Hero");
+    await s.run(good);
+    const line = /^repo_digest: (\S+) \(the target repository at ([0-9a-f]{12})/m.exec(
+      s.seen[0]?.prompt ?? "",
+    );
+    expect(line?.[1]).toMatch(new RegExp(`/briefs/repo/${line?.[2]}[0-9a-f]{28}\\.md$`));
+    expect(readFileSync(line?.[1] as string, "utf8")).toContain(
+      "## How content blocks are registered",
+    );
+  });
+
   it("names the live site's playbook to a porter of a live-only run", async () => {
     s.cleanup();
     s = store({
@@ -723,6 +735,52 @@ describe("a PR closed and reopened", () => {
     pr1.state = "open";
     expect(await s.run(good)).toMatchObject({ end: "waiting" });
     expect(open().map((x) => x.blocks)).toEqual(["porting: merge PR 1"]);
+  });
+});
+
+describe("the bench route", () => {
+  const ROUTE = "src/routes/[__parity].bench.tsx";
+  const isBench = (o: { prompt: string }) => o.prompt.startsWith("target: the bench route");
+
+  it("is added once, on the batch's branch, before any port: each porter starts from it and is told it is there", async () => {
+    s.cleanup();
+    s = store({}, { bench: false });
+    s.only("Hero", "Card");
+    await s.run((o) => {
+      if (!isBench(o)) return good(o);
+      commit(o.cwd, { [ROUTE]: "export {};\n" });
+      return OK;
+    });
+    const steps = s.events("port-start").map((e) => e.step);
+    expect(steps.length).toBeGreaterThan(2);
+    expect(steps[0]).toBe("bench");
+    expect(steps.filter((x) => x === "bench")).toHaveLength(1);
+    expect(s.ends("bench")).toMatchObject([{ outcome: "ok", sha: expect.any(String) }]);
+    const ports = s.seen.filter((x) => !isBench(x));
+    expect(ports).toHaveLength(2);
+    for (const p of ports) expect(p.prompt).toContain(`bench_route: ${ROUTE}`);
+    expect(s.at(s.batch(), ROUTE)).toBe("export {};");
+    expect(s.status()).toMatchObject({ Hero: "done", Card: "done" });
+  });
+
+  it("false positive: a target that has it is left alone, and no agent is paid for it", async () => {
+    s.only("Hero");
+    await s.run(good);
+    expect(s.events("port-start").filter((e) => e.step === "bench")).toEqual([]);
+    expect(s.seen).toHaveLength(1);
+    expect(s.seen[0]?.prompt).toContain(`bench_route: ${ROUTE}`);
+  });
+
+  it("one that was not added leaves the ports as they were, and says so", async () => {
+    s.cleanup();
+    s = store({}, { bench: false });
+    s.only("Hero");
+    await s.run((o) => (isBench(o) ? OK : good(o)));
+    expect(s.ends("bench")).toMatchObject([
+      { outcome: "failed", reason: "the bench route was not committed" },
+    ]);
+    expect(s.status()).toMatchObject({ Hero: "done" });
+    expect(s.seen.filter((x) => !isBench(x))[0]?.prompt).not.toContain("bench_route:");
   });
 });
 

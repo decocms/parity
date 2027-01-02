@@ -151,9 +151,12 @@ faststore cms-sync    # a.k.a. `yarn cms-sync` — sync cms/ folder to Headless 
 
 ## The bench harness route
 
-Add `/__parity/bench` once, so `parity bench` can mount a single component in
-isolation and compare it without the page as a confounder. Contract, guard and a
-reference implementation for this target:
+`/__parity/bench` lets `parity bench` mount a single component in isolation and
+compare it without the page as a confounder. The hub adds it once, on the batch's
+branch, before the first port (porting's bench step), and tells each porter its
+file as `bench_route`: a porter uses it and never writes it, or parallel ports
+conflict there. A repository that already has it is left alone. Contract, guard
+and a reference implementation for this target:
 `skills/knowledge/parity/bench-harness.md`.
 
 ## References
