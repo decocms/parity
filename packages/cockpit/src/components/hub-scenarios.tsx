@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@ui/components/dialog.tsx";
-import { agoText } from "../lib/accounts.ts";
 import { type ScenarioCell, type ScenarioMatrix, type ScenarioRunRef, base, canShots, loadScenarios, scenarioShotUrl } from "../lib/hub.ts";
 import { asksAdminToken, hubFetch } from "../lib/session.ts";
 import { ORDER, type Verdict, VERDICT, pageParts, plainReason, testOneAsk, verdictOf } from "../lib/scenario-verdict.ts";
 import { QaChecklist } from "./hub-qa-checklist.tsx";
+import { Measured, measuredWhen } from "./measured.tsx";
 import { Empty, Section, Skeleton, StatusChip } from "./hub-parts.tsx";
 import { usePoll } from "./hub-time.tsx";
 
@@ -22,11 +22,6 @@ const FROM: Record<ScenarioRunRef["from"], string> = { reading: "testado no hub"
 
 /** The page frame every screen draws for itself (see hub-tasks). */
 const WRAP = "mx-auto w-full max-w-6xl p-3 sm:p-4";
-
-const when = (ts: string) => {
-  const d = new Date(ts);
-  return Number.isNaN(d.getTime()) ? ts : `${d.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })} (${agoText(ts)})`;
-};
 
 interface Ask {
   id: string;
@@ -142,7 +137,7 @@ export function ScenariosScreen({ admin = "", pages = [], setAdmin }: { admin?: 
                     {m.runs.map((r, i) => (
                       <option key={r.id} value={r.id}>
                         {i === 0 ? "a mais nova · " : ""}
-                        {when(r.timestamp)} · {FROM[r.from]}
+                        {measuredWhen(r.timestamp)} · {FROM[r.from]}
                         {r.unreadable ? " · ilegível" : ""}
                       </option>
                     ))}
@@ -151,17 +146,11 @@ export function ScenariosScreen({ admin = "", pages = [], setAdmin }: { admin?: 
               }
             >
               <div className="space-y-3">
-                <p className="text-xs text-muted-foreground" data-testid="scenario-run">
-                  Medido em {when(m.run.timestamp)} · {FROM[m.run.from]}
-                  {m.run.by ? ` por ${m.run.by}` : ""} ·{" "}
-                  {m.run.commit ? (
-                    <>
-                      site novo no commit <code>{m.run.commit.slice(0, 8)}</code>
-                    </>
-                  ) : (
-                    "commit do site novo não conhecido"
-                  )}
-                </p>
+                <Measured at={m.run.timestamp} commit={m.run.commit} testid="scenario-run">
+                  {" "}
+                  · {FROM[m.run.from]}
+                  {m.run.by ? ` por ${m.run.by}` : ""}
+                </Measured>
                 {m.run.unreadable ? (
                   <p className="text-sm text-tone-warn">Esta passada não pôde ser lida ({m.run.unreadable}). Nenhum cenário dela conta como igual.</p>
                 ) : m.skippedReason ? (

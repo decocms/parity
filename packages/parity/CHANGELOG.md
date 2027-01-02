@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   stopped, named, and makes a match inconclusive. It refuses the flows that exist to write, and `run` leaves the vitals
   out. `--keep-consent` never clicks the cookie banner. `--browser-path` uses that Chromium or gives `inconclusive`. The
   report's `captureOptions` lists the options and the requests stopped, by host and path; it is absent without them.
+* **A heatmap over the side-by-side comparison (#1244, after #857).** The *Heatmap* toggle lays the newest measured
+  diff of the page and device over the new site's pane, with a transparency slider; it follows the scroll and lets
+  clicks through. It always says which measurement it is (when, the run, the percentage, the commit when the hub
+  recorded it), says when the pane serves another commit, and says "Nada foi medido" rather than show an empty
+  overlay. Behind it, `GET /api/heatmap?page=&viewport=`, which reads the file only by its basename inside that run's
+  `screenshots/`. A reading taken with *Medir agora* now records the candidate's commit for every kind, not only
+  scenarios (see `docs/hub.md`).
 * **Record production again, from the hub.** When the recording in use is wrong (a cookie banner over the page) or the
   store changed, an admin clicks **Gravar a loja atual de novo**. Before the click it says what happens: a new recording
   is made beside the one in use, which is replaced only when the new one ends with at least the same pages; every page
