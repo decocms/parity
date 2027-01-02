@@ -138,6 +138,8 @@ export interface DispatchResult {
   turns?: number;
   /** Priced from tokens; null = not measured or no price. A floor when `costPartial`. */
   costUsd: number | null;
+  /** The tokens of `costUsd`, per model. */
+  models?: ModelTokens;
   costPartial?: boolean;
   /** What happened to unfinished work; absent when `done`, unless the agent said `ok: false`. */
   wip?: Wip;
@@ -568,6 +570,7 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
       ...out,
       ...spent(dir, input, heard, { id, agent, model, ms: Date.now() - startedAt, out }),
     };
+    if (own && "env" in own && out.costUsd) own.spent?.(out.costUsd, out.models);
   } catch (e) {
     // A bug in the closing steps must not turn into a dispatch nobody closed.
     out = { ...out, status: "failed", reason: `dispatch: ${(e as Error).message}` };
@@ -1068,7 +1071,7 @@ function spent(
   input: DispatchInput,
   heard: Heard,
   o: { id: string; agent: string; model?: string; ms: number; out: DispatchResult },
-): Pick<DispatchResult, "costUsd" | "costPartial"> {
+): Pick<DispatchResult, "costUsd" | "costPartial" | "models"> {
   if (!heard.sessionId && !heard.result) return { costUsd: null }; // no process ever answered
   const session = sessionTokens(heard.result, heard.tokens);
   const floor = session.floor;
@@ -1101,6 +1104,7 @@ function spent(
     const priced = priceLines([line]).lines[0];
     return {
       costUsd: priced?.costUsd ?? null,
+      models: line.models,
       ...(priced?.costPartial ? { costPartial: true } : {}),
     };
   } catch (e) {

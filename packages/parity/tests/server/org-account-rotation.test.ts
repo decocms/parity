@@ -82,6 +82,30 @@ describe("which of an organization's accounts works now", () => {
     await expect.poll(label).toBe("mine");
   });
 
+  it("keeps what 1% of each account's week was worth, from what its agents cost", async () => {
+    add("acme");
+    const read = async (d7: number) => {
+      used[SUB("acme")] = [0, d7];
+      t += 3 * 60_000;
+      await orgs().of(ORG).probe("acme");
+    };
+    const weeks = () => (orgs().of(ORG).view().body as unknown as AccountsView).accounts[0]?.weeks;
+    expect(weeks()).toEqual([]);
+    await read(0.1);
+    const c = got();
+    if (!("env" in c)) throw new Error("no account");
+    c.spent?.(12);
+    await read(0.14);
+    expect(weeks()).toHaveLength(1);
+    expect(weeks()?.[0]).toMatchObject({ from: 0.1, to: 0.14, usd: 12, waiting: 0 });
+    expect(rule("acme", { brlMonth: -1 }).status).toBe(400);
+    expect(rule("acme", { brlMonth: 90 }).status).toBe(200);
+    expect((orgs().of(ORG).view().body as unknown as AccountsView).accounts[0]?.brlMonth).toBe(90);
+    expect(orgs().of(ORG).removeAccount("acme").status).toBe(200);
+    add("acme"); // the same name may be another account
+    expect(weeks()).toEqual([]);
+  });
+
   it("stops a margin before the real limit, of the week and of the five hours, and waits for the first back", async () => {
     add("acme", "mine");
     const store = orgs().of(ORG);
