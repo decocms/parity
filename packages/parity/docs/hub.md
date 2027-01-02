@@ -1440,6 +1440,41 @@ per component.
 and the brief says not to run it), so the same components can be ported both ways. The hub reads it; no form offers
 it. QA, the gate and the deterministic step run either way.
 
+### Typed tools for who ports and who fixes (#1225, pilot)
+
+Off unless `"agentTools": true` is in `migration.json`; no form offers it. On, every second porter and fixer that has a
+preview of its own gets three tools in place of the command lines it would write, and the other half works by the shell:
+
+| Tool | Does | Takes |
+| --- | --- | --- |
+| `mcp__base__PROBE` | `parity probe --select` on production and on the task's preview | a page of the task, 1 to 5 elements, viewports |
+| `mcp__visual__HEATMAP` | `parity heatmap` of the component (or the page) against the recording | a page of the task, the component's root, viewports |
+| `mcp__base__DELIVER` | checks that all is committed and holds no secret's name, pushes the task's branch; for a fixer, opens its pull request or answers the open one | a title and a body (fixer), nothing (porter: the hub opens the batch's) |
+
+The first word of an answer is the command's own (`same`, `different`, `could not judge`, `error`); then what differs,
+the target in force (HEATMAP) and the file with everything, which is removed when the dispatch ends. `refused:` is
+something the tool does not do. The code is the CLI's: each measurement is a process of this same `parity`.
+
+**Which half** is the component's place in the plan plus its attempt (the page's, plus round and attempt, for a fixer):
+neighbours differ, and a second attempt is in the other group. `agent-start` carries it (`tools: "mcp" | "shell"`; absent
+= not in the pilot), and `parity tools` shows both side by side per role: dispatches, and per dispatch calls, refusals,
+minutes and cost. Under 10 finished dispatches in either group, or any figure nobody could read, it says "not enough
+data to compare", and it never names a winner.
+
+**These run outside the agent's shell**, in the hub's process or the worker's, so an agent gives no address, folder,
+flag or branch. Measurements run without the hub's credentials, started and writing in a folder made for that call. DELIVER
+never gives git the settings of a repository the agent can write: it reads the commits through a bare repository of its own,
+so a hook, filter, credential helper, ssh command or `insteadOf` planted there is never read, and it pushes the very
+commit it checked. It never forces, and refuses the migration's branch, `main`, `master`, a worktree on another branch, and
+a file with a secret's name in the worktree or in any commit.
+
+**What stays in the shell:** `parity preview up`, because it builds and runs the agent's code, and that must stay where the
+agent's sandbox is; and the commit, whose pre-commit hook is the target's own code.
+
+**On a joined computer** PROBE and HEATMAP work as here. DELIVER is off there: that task's `origin` is a folder whose hooks
+would run outside the sandbox, so the agent is told to push by the shell. Its tool calls stay on that computer, so they
+are left out of the means, which print how many dispatches each was read for.
+
 ### The picture at the end of each task
 
 When a `porter` or a `fixer` ends with a commit, the hub itself (not the agent) photographs the component on the new

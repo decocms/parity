@@ -347,6 +347,22 @@ describe("a page from zero", () => {
     expect(s.seen[0]?.prompt).toContain("Keep it deferred");
   });
 
+  it("gives every second port the typed tools once the switch is on, and says which on its event", async () => {
+    const target = { repo: "acme/store", branch: "trunk", platform: "tanstack-deco" };
+    for (const [agentTools, want] of [
+      [undefined, [undefined, undefined]],
+      // Each attempt of one component is in the other group.
+      [true, ["shell", "mcp"]],
+    ] as const) {
+      s.cleanup();
+      s = store({ target, agentTools });
+      s.only("Hero");
+      await s.run(() => OK);
+      const ports = s.events("agent-start").filter((e) => e.component === "Hero");
+      expect(ports.slice(0, 2).map((e) => e.tools)).toEqual(want);
+    }
+  });
+
   it("does not start without the owner's contract", async () => {
     s.put("migration.json", { phase: "porting" });
     expect(await s.run(good)).toMatchObject({ end: "failed", reason: /contract/ });

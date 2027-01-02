@@ -45,6 +45,7 @@ import { commerceBrief, vtexAccountOf } from "../migrate/vtex/public-commerce.ts
 import { type ParkInput, answerQuestion, parkQuestion, readQuestions } from "../questions.ts";
 import { openSteps } from "../steps/ledger.ts";
 import type { MigrationBundle } from "../types/migrate.ts";
+import { agentToolsFor } from "./agent-tools.ts";
 import { type Merger, ghMerger, hubMerge } from "./auto-merge.ts";
 import { recordComponentShots, saidComponent } from "./component-shot.ts";
 import { bindWorker } from "./container-worker.ts";
@@ -449,6 +450,11 @@ export async function runPorting(
       repo: await digestFor(dir, g, from, s.state.target?.platform ?? s.plan.target.name),
       bench: bench?.at ?? undefined,
     });
+    const at = s.plan.components.findIndex((c) => c.name === d.component);
+    const agentTools = agentToolsFor(dir, s.state, at + d.attempt, {
+      ...{ cand: preview?.url, prodUrl: s.state.source?.prodUrl ?? s.plan.url },
+      ...{ pages: pagesOf(s, [d.component]), selector: s.plan.components[at]?.selector },
+    });
     const about = { batch: b.id, step: "port", component: d.component, slot: d.slot };
     const limits = AGENT_LIMITS.porter as { maxTurns: number; maxBudgetUsd: number };
     start(about, async (id) => {
@@ -460,6 +466,7 @@ export async function runPorting(
             job: {
               ...{ agent: "porter", prompt, ...limits },
               task: { phase: "porting", component: d.component, attempt: d.attempt },
+              ...(agentTools ? { agentTools } : {}),
             },
           },
           refusals(s, d.component).map((r) => r.reason ?? ""),

@@ -1413,6 +1413,9 @@ command text, URL, path or output is printed; a file or page read again is a sho
   (`refused`, `failed`, `failed-before`, `capability-off`), else the agent's own word from the optional
   `toolsSkipped` of its `PARITY_RESULT` (`not-needed`, `did-not-know-how`, `too-slow`, `failed`, `output-unusable`,
   `wrong-tool`), else `not-said`. Never guessed. `not-needed` is a fine answer: usage is not a goal.
+- **Typed tools, pilot** (`pilot`, only when `agentTools` was on, see `hub.md`): per role, the dispatches with them and by
+  the shell, and per dispatch the calls, refusals, minutes and cost of each group. `over` says how many dispatches each
+  figure was read for, null is "not measured", and `enough: false` means there is no comparison yet.
 - **Never called**: every command of the CLI registry (read off the command tree itself) that no agent and no hub step
   ran, with how many dispatches, migrations and phases that is over. Under 50 dispatches or 2 migrations it reads
   `not-enough-runs`; a command told only in phases none of these migrations reached reads `phases-never-ran`. A

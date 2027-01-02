@@ -474,6 +474,8 @@ export type ToolsReport =
       /** Absent from a hub older than the split by what a call did. */
       work?: Array<{ purpose: string; calls: number; dispatches: number; byRole: Record<string, number>; samples?: ToolSample[] }>;
       output: { totalChars: number; bySource: Array<{ source: string; chars: number; calls?: number; share: number; samples?: ToolSample[] }> };
+      /** The pilot of the typed tools: figures per dispatch, null = not measured. Absent = no dispatch was in it. */
+      pilot?: Array<{ role: string; tools: "mcp" | "shell"; dispatches: number; calls: number | null; refused: number | null; minutes: number | null; costUsd: number | null; enough: boolean }>;
       skipped: Array<{ command: string; expected: number; used: number; notUsed: Record<string, number> }>;
       neverSeen: Array<{ command: string; verdict: "never-seen" | "not-enough-runs" | "phases-never-ran"; over: { dispatches: number; migrations: number; phases: number } }>;
       candidates: { joins: unknown[]; failing: unknown[]; scriptAfter: unknown[]; largeOutput: unknown[] };

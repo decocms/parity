@@ -98,6 +98,24 @@ describe("the picture at the end of a fix", () => {
     expect(s.shots[0]).toMatchObject({ said: { selector: ".acme-shelf" }, prodSelector: ".shelf" });
   });
 
+  it("is in the typed tools' pilot when the switch is on, by turns, and nobody else of the loop is", async () => {
+    // A target whose previews this hub serves: without one of its own the fixer has nothing to measure.
+    const target = { repo: "acme/store", branch: "trunk", platform: "tanstack-deco" };
+    for (const [agentTools, want] of [
+      [undefined, [undefined, undefined]],
+      [true, ["shell", "mcp"]],
+    ] as const) {
+      s?.cleanup();
+      s = site({ queue: [card("C-1")], target, agentTools });
+      s.github.find = async () => null;
+      await loop();
+      const groups = fixers().map((f) => (f as Record<string, unknown>).tools);
+      expect(groups.slice(0, 2)).toEqual(want);
+      const others = s.events("agent-start").filter((e) => !isFixer(e) && "tools" in e);
+      expect(others).toEqual([]);
+    }
+  });
+
   it("a fixer that committed nothing says so, and photographs nothing", async () => {
     s = site();
     s.scores.splice(0, 1, 71, 100);

@@ -27,6 +27,24 @@ Other agents work on this same store, now and after you. When you worked somethi
 - Give `signature` when there is an error or a check: it is how the hub recognizes the same problem.
 - Paths from the repository's root, never your worktree's. No credential, and no text copied from a page.
 
+<!-- part: tools -->
+## Your measuring tools
+
+These answer what the `parity probe --select` and `parity heatmap` command lines in your instructions answer, with the same code. Use them in place of those two; the hub fills in the addresses and the recording.
+- `mcp__base__PROBE`: elements of one page of your task, on production and on your preview.
+- `mcp__visual__HEATMAP`: your component (`component` = its root on your side) or the whole page, against the recording.
+- The first word is the result. `could not judge` and `error` are never a pass.
+- They read your preview as it is served now: commit and run `parity preview up` in your shell first. That command, and every other one in your instructions, stays in the shell.
+
+<!-- part: tools-deliver -->
+- `mcp__base__DELIVER`: pushes your commits to your branch, in place of `git push`. Commit in your shell first; it names what is missing. It never forces: for a branch whose pushed commits changed, say so in your reply.
+
+<!-- part: tools-deliver-pr -->
+- `mcp__base__DELIVER`: pushes your commits to your branch and opens the pull request, in place of `git push` and `gh pr create`. Commit in your shell first; it names what is missing. Called again, it updates the same pull request. It never forces.
+
+<!-- part: tools-no-deliver -->
+- There is no delivery tool in this task ({{why}}): push from your shell as your instructions say.
+
 <!-- part: known -->
 ## What other agents found out
 

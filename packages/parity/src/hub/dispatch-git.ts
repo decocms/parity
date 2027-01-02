@@ -231,7 +231,7 @@ export interface Wip {
   problem?: string;
 }
 
-const KEEP_OUT = [
+export const KEEP_OUT = [
   ".parity",
   "**/.env",
   "**/.env.*",
