@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A heatmap over the side-by-side comparison (#1244, after #857).** The *Heatmap* toggle lays the newest measured
+  diff of the page and device over the new site's pane, with a transparency slider; it follows the scroll and lets
+  clicks through. It always says which measurement it is (when, the run, the percentage, the commit when the hub
+  recorded it), says when the pane serves another commit, and says "Nada foi medido" rather than show an empty
+  overlay. Behind it, `GET /api/heatmap?page=&viewport=`, which reads the file only by its basename inside that run's
+  `screenshots/`. A reading taken with *Medir agora* now records the candidate's commit for every kind, not only
+  scenarios (see `docs/hub.md`).
 * **`parity deco field <file> <path>` reads or changes one field of a content block.** Agents wrote a script for it each
   time. A field the block does not have is refused with the fields it has, and only that value's bytes change: the file
   keeps its indentation, key order and escapes. Exit 2 writes nothing.
