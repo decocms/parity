@@ -72,6 +72,7 @@ import { MAX_REVIEWS, type PortingDecision, routePorting } from "./porting-route
 import { ghCall } from "./pr-state.ts";
 import { keyOfTask, localPreviewOff, reservePreview, stopPreview } from "./preview-run.ts";
 import { redactSecrets } from "./redact.ts";
+import { type RepoDigest, digestFor } from "./repo-digest.ts";
 import { assignSectionKeys, folded, portedBy } from "./section-keys.ts";
 import { captureOf, selfCheckBrief } from "./self-check.ts";
 import { lendKnowing } from "./shared-findings.ts";
@@ -424,6 +425,7 @@ export async function runPorting(
       ...{ ...d, branch, batch: b.branch },
       preview: preview && { url: preview.url, key },
       facts: await factsFor(dir, s, d.component),
+      repo: await digestFor(dir, g, from, s.state.target?.platform ?? s.plan.target.name),
     });
     const about = { batch: b.id, step: "port", component: d.component, slot: d.slot };
     const limits = AGENT_LIMITS.porter as { maxTurns: number; maxBudgetUsd: number };
@@ -1273,6 +1275,8 @@ export function porterPrompt(
     preview?: { url: string; key: string };
     /** The files made for it (`port-facts.ts`): absent = not made for this prompt. */
     facts?: PortFacts;
+    /** The target repository at the commit it starts from (`repo-digest.ts`): absent = not made for this prompt. */
+    repo?: { line: string; digest?: RepoDigest };
   },
 ): string {
   const { plan, state, sourceDir } = s;
@@ -1337,6 +1341,7 @@ export function porterPrompt(
     ...(references.length ? [`References: ${references.join(", ")}`] : []),
     ...Object.entries(facts).flatMap(([k, v]) => (v ? [`${k}: ${v}`] : [])),
     ...(d.facts ? factsLines(d.facts) : []),
+    ...(d.repo ? [d.repo.line] : []),
     ...(detail?.propsBlock ? ["", "Its props in the source:", detail.propsBlock] : []),
     ...(before.length
       ? ["", "What came back from the last attempts:", ...before.map((r) => `- ${r.reason}`)]

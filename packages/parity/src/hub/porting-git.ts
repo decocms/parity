@@ -98,6 +98,10 @@ export function portingGit(repoDir: string) {
     return r.ok ? r.out : null;
   };
 
+  /** Every file `sha` tracks, from the repository's root (`repo-digest.ts`). */
+  const files = async (sha: string) =>
+    (await must(["ls-tree", "-r", "-z", "--name-only", sha])).split("\0").filter(Boolean);
+
   /** The merge of `branch` into the batch, when the facts allow one. `file` = where the target keeps the component. */
   async function prepare(o: {
     batch: string;
@@ -262,5 +266,5 @@ export function portingGit(repoDir: string) {
   /** What the target's gates judge: two commits with one tree get one verdict, a merge made again after a kill too. */
   const tree = (sha: string) => must(["rev-parse", `${sha}^{tree}`]);
 
-  return { remote, push, remove, tip, size, show, prepare, contains, tree, rewrite };
+  return { remote, push, remove, tip, size, show, files, prepare, contains, tree, rewrite };
 }

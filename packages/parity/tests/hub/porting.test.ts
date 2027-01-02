@@ -269,6 +269,18 @@ describe("a page from zero", () => {
     expect(of("Shelf")).not.toMatch(/^capture:/m);
   });
 
+  it("hands a porter the target's digest, made once at the commit it starts from", async () => {
+    s.only("Hero");
+    await s.run(good);
+    const line = /^repo_digest: (\S+) \(the target repository at ([0-9a-f]{12})/m.exec(
+      s.seen[0]?.prompt ?? "",
+    );
+    expect(line?.[1]).toMatch(new RegExp(`/briefs/repo/${line?.[2]}[0-9a-f]{28}\\.md$`));
+    expect(readFileSync(line?.[1] as string, "utf8")).toContain(
+      "## How content blocks are registered",
+    );
+  });
+
   it("names the live site's playbook to a porter of a live-only run", async () => {
     s.cleanup();
     s = store({

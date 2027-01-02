@@ -911,6 +911,11 @@ describe("what an agent is told", () => {
       "fixer [nav] r1 #2",
       "park card nav",
     ]);
+    // The fixer reads the target's code, the triager does not: only the fixer is handed its digest.
+    const fixers = briefs("fixer");
+    expect(fixers).toHaveLength(2);
+    for (const b of fixers) expect(b).toMatch(/^repo_digest: /m);
+    expect(briefs("triager").join("\n")).not.toContain("repo_digest:");
     answerQuestion(s.dir, "q-router-1", "as-is", { by: "user" });
     const over = await loop();
     expect(over).toMatchObject({ end: "stop", why: "owner", decisions: [] });
