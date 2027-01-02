@@ -270,6 +270,7 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
           "x-parity-run": say(h.runId),
           "x-parity-run-at": say(h.at),
           ...(h.pctDiff === null ? {} : { "x-parity-pct-diff": say(h.pctDiff) }),
+          ...(h.verdict ? { "x-parity-verdict": say(h.verdict) } : {}),
           ...(h.commit ? { "x-parity-commit": say(h.commit) } : {}),
           ...(now ? { "x-parity-commit-now": say(now) } : {}),
         })

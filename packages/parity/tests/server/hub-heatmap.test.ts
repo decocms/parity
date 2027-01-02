@@ -38,6 +38,7 @@ describe("GET /api/heatmap", () => {
     pagePath,
     viewport,
     pctDiff,
+    verdict: "diffs",
     ...(name ? { heatmapPath: join(output, "x", "screenshots", name) } : {}),
   });
   const get = (qs: string) =>
@@ -83,6 +84,7 @@ describe("GET /api/heatmap", () => {
     expect(r.headers.get("x-parity-run")).toBe("run-new");
     expect(decodeURIComponent(r.headers.get("x-parity-run-at") ?? "")).toBe("2026-02-01T00:00:00Z");
     expect(r.headers.get("x-parity-pct-diff")).toBe("3.2");
+    expect(r.headers.get("x-parity-verdict")).toBe("diffs");
     // A `parity run` started outside the hub records no commit: none is said, none is borrowed.
     expect(r.headers.get("x-parity-commit")).toBeNull();
     const body = Buffer.from(await r.arrayBuffer());

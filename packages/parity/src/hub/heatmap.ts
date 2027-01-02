@@ -31,7 +31,10 @@ export type HeatmapLookup =
       runId: string;
       /** When the run measured it (the report's own timestamp). */
       at: string;
+      /** A fraction of the page (0.012 = 1.2%). Null when the report has none. */
       pctDiff: number | null;
+      /** The run's verdict for the page: `failed` = not compared, whatever `pctDiff` says (it is written as 0). */
+      verdict?: string;
       /** The candidate's commit, known only for a reading the hub asked for (its `measure-now-start`). */
       commit?: string;
     }
@@ -123,6 +126,7 @@ export function findHeatmap(
           runId: run.id,
           at: run.timestamp,
           pctDiff: typeof r.pctDiff === "number" ? r.pctDiff : null,
+          ...(typeof r.verdict === "string" ? { verdict: r.verdict } : {}),
           ...(commit ? { commit } : {}),
         };
       } catch {
