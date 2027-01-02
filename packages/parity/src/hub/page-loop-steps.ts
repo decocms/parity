@@ -284,6 +284,9 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
     ...(!triage && x.rows.some((r) => r.from === "owner")
       ? ["", skillPart("dispatch", "owner-request")]
       : []),
+    ...(!triage && x.rows.some((r) => r.from === "go-live-list")
+      ? ["", skillPart("dispatch", "go-live-task")]
+      : []),
     ...(d.agent === "qa" && d.facts.noChange ? ["", skillPart("dispatch", "not-there")] : []),
     ...(before.length ? ["", "What came back from the last attempt:", ...before] : []),
     "",

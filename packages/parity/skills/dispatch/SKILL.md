@@ -73,6 +73,14 @@ A card with `"from": "owner"` is a request of the migration's owner, not a measu
 - To judge it: look at that place on the candidate, in the viewport named (both when none is), and say what you saw there. A heatmap, a gate or a score that passes says nothing about the request. Refuse when what was asked is not there, and name what is missing.
 - You cannot tell what was asked, or could not see the place: that is `inconclusive`, never an approval.
 
+<!-- part: go-live-task -->
+## A task of the go-live list
+
+A card with `"from": "go-live-list"` is a task the hub put on the run from the go-live list, not a measured difference. Its `details`, in the findings file, say what to do, where, and what proves it.
+- To fix it: do what the details say, no more. A tag manager loads only on the store's real address, never on localhost, a preview or a deploy URL, so that no test reaches the store's analytics.
+- To judge it: check the proof the details name (the code, and the answer of the card's `verify` command). A heatmap, a gate or a score that passes says nothing about it.
+- You could not check the proof: that is `inconclusive`, never an approval.
+
 <!-- part: measured-page -->
 Page {{page}} is judged in three groups, each with its own target: `visual` (how it looks), `behaviour` (what works) and `seo`. Every group has to reach its own. Below target: {{below}}. Their average is {{score}}: it only shows progress. The score in `run` is the whole run's: both are right.
 

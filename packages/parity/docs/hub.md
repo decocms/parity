@@ -1102,6 +1102,14 @@ no page loop and takes none.
 - **Once**: each task's `task-status` is its record. A try killed between the card and that event finds the card on the
   queue. Two tries in a row that could not file ask a person (`run: owner-tasks`), and the tasks keep waiting.
 
+### The go-live list in a run the hub drives
+
+Before each decision the run loop brings the go-live list in line with what it knows of production (`inventory.json`):
+the QA checklist's `cutover` items with who does each, what proves it and whether it holds go-live, and the tag manager
+as a card of the run on the plan's home page. It is bookkeeping with no decision of its own. The go-live screen shows the
+list under *Lista de go-live*, apart from the scores, in `/api/readiness`'s `goLiveList`, and says that which items hold
+is a proposal. Rules and defaults: `docs/qa-checklist.md`, "The go-live list (hub)".
+
 ### Bringing the source's changes in mid-run (#907)
 
 What `/parity:reconcile` did in the plugin. Beside **Medir agora**, with the same gate (an admin: the role, or the
