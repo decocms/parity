@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   page with the tags blocked and counts in the behaviour group: a missing event, missing keys, or a page view pushed
   twice. An event in only one of production's two recorded loads is not held against the candidate. The porter's brief
   lists them. A recording made before this has none: the check says so and is skipped; record production again.
+* **The events a page pushes when a visitor acts on it are recorded, compared and told to who ports (#1265).** A page whose
+  buy button pushed nothing was at 100. While production is recorded with the tags blocked, each page, already loaded and
+  measured, is also acted on: a product clicked in a list; on a product page a variant chosen, the buy button pressed and
+  the cart opened (15 s a page at most, and no other document is loaded: neither the checkout nor the product page). The
+  measurement against that recording does the same on the candidate, only where production has an event, and the new check
+  `datalayer-on-action` counts in the behaviour group. An action that could not be made on the candidate is inconclusive
+  with the reason. The porter's brief names the action of each event. A recording made before this has none: record again.
 * **Captures without the tag manager, and with the consent already given: `--block-tags`, `--consent`.** On `run`,
   `heatmap` and `section`, off by default. The new site loads the tag manager only on the real address, so production
   was measured with ads and widgets the candidate does not have. `--block-tags` aborts the container script on both

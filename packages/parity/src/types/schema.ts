@@ -392,6 +392,19 @@ export const DataLayerEvent = z.object({
 });
 export type DataLayerEvent = z.infer<typeof DataLayerEvent>;
 
+export const DataLayerAction = z.enum(["product-click", "variant", "buy", "cart"]);
+export type DataLayerAction = z.infer<typeof DataLayerAction>;
+
+/** One action made on a page and what it pushed (`engine/datalayer-actions.ts`). */
+export const ActionEvents = z.object({
+  action: DataLayerAction,
+  /** False: it could not be made, and `reason` says why. Never the same as made with nothing pushed. */
+  done: z.boolean(),
+  reason: z.string().optional(),
+  dataLayer: z.array(DataLayerEvent),
+});
+export type ActionEvents = z.infer<typeof ActionEvents>;
+
 export const PageCapture = z.object({
   url: z.string(),
   finalUrl: z.string(),
@@ -576,6 +589,13 @@ export const PageCapture = z.object({
    * (`mergeGoldenContext`): an event in only one of the two loads is not held against the candidate.
    */
   dataLayerAgain: z.array(DataLayerEvent).optional(),
+  /**
+   * What the page pushes when a visitor acts on it, after the capture. Absent = not asked for (an older recording, a
+   * run with the tags on, a page whose recording has no such event).
+   */
+  dataLayerActions: z.array(ActionEvents).optional(),
+  /** Production's second load of `dataLayerActions`, as `dataLayerAgain` is of `dataLayer`. */
+  dataLayerActionsAgain: z.array(ActionEvents).optional(),
   /** See `CaptureTimings`. */
   timings: CaptureTimings.optional(),
 });

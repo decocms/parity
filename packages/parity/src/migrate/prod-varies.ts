@@ -22,6 +22,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ALL_CHECKS_BY_NAME, type Check, type CheckContext, runCheckTimed } from "../checks/index.ts";
+import { type SteadyAction, steadyActions } from "../checks/datalayer-on-action.ts";
 import { type OnLoadEvent, steadyEvents } from "../checks/datalayer-on-load.ts";
 import { captureKey, pairCaptures } from "../checks/lib/pairing.ts";
 import { CHECK_GROUP } from "../checks/modules.ts";
@@ -74,6 +75,8 @@ export interface PageVaries {
    * keys only. Absent = not recorded, or recorded with the tags on, when the container's pushes are among them.
    */
   events?: OnLoadEvent[];
+  /** The same for what a visitor does on the page; only the actions that push something. */
+  actions?: SteadyAction[];
 }
 
 export interface ProdVaries {
@@ -201,9 +204,17 @@ function withEvents(pages: PageVaries[], ctx: CheckContext): PageVaries[] {
   const pairs = new Map(pairCaptures(ctx.prodPages, ctx.candPages).pairs.map((p) => [p.key, p]));
   return pages.map((p) => {
     const pair = pairs.get(p.key);
-    return pair?.prod.dataLayer && pair.cand.dataLayer
-      ? { ...p, events: steadyEvents(pair.prod.dataLayer, pair.cand.dataLayer) }
-      : p;
+    if (!pair?.prod.dataLayer || !pair.cand.dataLayer) return p;
+    const actions = steadyActions({
+      ...pair.prod,
+      dataLayerAgain: pair.cand.dataLayer,
+      dataLayerActionsAgain: pair.cand.dataLayerActions,
+    }).filter((a) => a.events.length);
+    return {
+      ...p,
+      events: steadyEvents(pair.prod.dataLayer, pair.cand.dataLayer),
+      ...(actions.length ? { actions } : {}),
+    };
   });
 }
 

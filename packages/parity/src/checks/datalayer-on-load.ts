@@ -21,6 +21,7 @@ import { pairCaptures } from "./lib/pairing.ts";
  *
  * A page not recorded on a side, or that did not answer 2xx, is counted as not judged; with nothing judged the check is
  * `skipped`. Production pushing nothing, read on both sides, is `skipped` too, and the summary says which it was.
+ * What a page pushes when a visitor acts on it is `datalayer-on-action`'s.
  */
 const name = "datalayer-on-load";
 
@@ -30,7 +31,7 @@ export interface OnLoadEvent extends DataLayerEvent {
 }
 
 /** Many pushes of one event as one shape: `every` = what all of them have (production), else what any has. */
-function fold(events: DataLayerEvent[], every: boolean): DataLayerEvent {
+export function fold(events: DataLayerEvent[], every: boolean): DataLayerEvent {
   const lists = (of: string[][]) =>
     every
       ? (of[0] ?? []).filter((k) => of.every((l) => l.includes(k)))

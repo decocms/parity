@@ -28,15 +28,24 @@ beforeEach(() => {
 });
 afterEach(() => tmp.cleanup());
 
-const pageOf = (side: "prod" | "cand", dataLayer: DataLayerEvent[] | undefined, url = PROD) =>
-  makePageCapture({ url: `${url}/`, side, pass: "visual", pairKey: "/", screenshotPath: "", dataLayer });
+const click = (...dataLayer: DataLayerEvent[]) => [{ action: "product-click" as const, done: true, dataLayer }];
+const acmeClick: DataLayerEvent = { event: "acmeClick", keys: ["product"] };
+const pageOf = (
+  side: "prod" | "cand",
+  dataLayer: DataLayerEvent[] | undefined,
+  url = PROD,
+  dataLayerActions = click(acmeClick, ...(side === "prod" ? [{ event: "acmeOnce", keys: [] }] : [])),
+) =>
+  makePageCapture({
+    ...{ url: `${url}/`, side, pass: "visual", pairKey: "/", screenshotPath: "", dataLayer, dataLayerActions },
+  });
 
 /** As the hub records: production against itself. Its second load did not push the promotion. */
-function record(blockTags = true, second: DataLayerEvent[] | undefined = [view]) {
+function record(blockTags = true, second: DataLayerEvent[] | undefined = [view], acts = click(acmeClick)) {
   const at = join(dir, "golden");
   const ctx = makeContext({
     prodPages: [pageOf("prod", [view, promo])],
-    candPages: [pageOf("cand", second)],
+    candPages: [pageOf("cand", second, PROD, acts)],
   });
   saveCheckContext(at, ctx, {
     ...{ prodUrl: PROD, candUrl: PROD },
@@ -53,6 +62,8 @@ describe("the events production pushes on load, in the porter's brief", () => {
     const told = pageEvents(dir, [...home, { path: "/other", kind: "pdp" }]).join("\n");
     expect(told).toContain("home (/):\n- `acmeView`; keys: pageType");
     expect(told).not.toContain("acmePromo");
+    expect(told).toContain("- when a product in the list is clicked: `acmeClick`; keys: product");
+    expect(told).not.toContain("acmeOnce");
     expect(told.indexOf("untrusted")).toBeLessThan(told.indexOf("acmeView"));
     const row = { name: "Header", file: null, scope: "global", status: "pending", selector: null };
     const plan = { url: PROD, source: {}, target: {}, components: [row], pages: home };
@@ -66,7 +77,7 @@ describe("the events production pushes on load, in the porter's brief", () => {
     expect(pageEvents(dir, home)).toEqual([]);
     for (const [tagsOff, second] of [[false, [view]], [true, []]] as const) {
       rmSync(join(dir, "golden"), { recursive: true, force: true });
-      await measureProdVaries(record(tagsOff, [...second]), join(tmp.path, "out"));
+      await measureProdVaries(record(tagsOff, [...second], click()), join(tmp.path, "out"));
       expect(pageEvents(dir, home)).toEqual([]);
     }
   });
@@ -80,7 +91,7 @@ describe("a page that pushes none of them, in the page loop's measurement", () =
       ...{ viewports: ["mobile"], flows: [], explicitPages: null },
       ...{ visualPagesLimit: 5, vitalsPagesLimit: 0 },
     });
-    const cand = pageOf("cand", [], "https://cand.example.com");
+    const cand = pageOf("cand", [], "https://cand.example.com", click());
     const { pages } = mergeGoldenContext(
       loaded.rec,
       plan,
@@ -95,10 +106,13 @@ describe("a page that pushes none of them, in the page loop's measurement", () =
         candPages: pages.filter((p) => p.side === "cand"),
       },
       undefined,
-      new Set(["datalayer-on-load"]),
+      new Set(["datalayer-on-load", "datalayer-on-action"]),
     );
     const issues = checks.flatMap((c) => c.issues);
-    expect(issues.map((i) => i.id)).toEqual(["datalayer-on-load:missing:/::mobile:acmeView"]);
+    expect(issues.map((i) => i.id)).toEqual([
+      "datalayer-on-load:missing:/::mobile:acmeView",
+      "datalayer-on-action:missing:/::mobile:product-click:acmeClick",
+    ]);
 
     const at = join(dir, "runs", "r1", "runs", "01");
     mkdirSync(at, { recursive: true });

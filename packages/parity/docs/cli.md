@@ -2002,7 +2002,7 @@ and not always the same. On `run`, `heatmap` and `section`, off by default:
 
 **What is not measured with `--block-tags`.** `analytics-beacon-parity` and `third-party-scripts-parity` compare the
 requests of the tags: they are `skipped` with "not measured: tags were blocked", never a pass. `datalayer-on-load` is measured
-only with this flag (the events each page pushes when it loads). `datalayer-diff` still
+only with this flag (the events each page pushes when it loads), and so is `datalayer-on-action` (when a visitor acts on it). `datalayer-diff` still
 judges, because the store's own code pushes its events without the container; its summary says that the events the tags
 push were not measured. Vitals are those of a page without its tags. A container served from the store's own host is
 not recognised, and loads.

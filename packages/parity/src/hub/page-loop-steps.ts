@@ -1,6 +1,7 @@
 /** How a page loop carries out one step: the agent's ceiling and prompt, or the command and what its exit code means. */
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { WHEN } from "../checks/datalayer-on-action.ts";
 import { describeEvent } from "../checks/datalayer-on-load.ts";
 import { groupFindings } from "../diff/hotspot-findings.ts";
 import { notHeldToProd } from "../diff/pr-delta.ts";
@@ -349,8 +350,8 @@ export function productionVaries(
 }
 
 /**
- * What production pushes to `dataLayer` when these pages load, for who ports them: one page per kind, from what the
- * recording says of itself (`PageVaries.events`; the recording itself is too big to open for a brief). Nothing when it
+ * What production pushes to `dataLayer` when these pages load and when a visitor acts on them, for who ports them: one page per kind, from what the
+ * recording says of itself (`PageVaries.events` and `actions`; the recording itself is too big to open for a brief). Nothing when it
  * holds none. The names are the page's own text, so they go inside the untrusted frame.
  */
 export function pageEvents(dir: string, pages: Array<{ path: string; kind: string }>): string[] {
@@ -359,9 +360,15 @@ export function pageEvents(dir: string, pages: Array<{ path: string; kind: strin
     const on = variesOfPage(readProdVaries(goldenDir(dir, [path])), path);
     // The viewports push the same as a rule; an event only one of them has is told too.
     const events = new Map(on.flatMap((v) => (v.events ?? []).map((e) => [e.event, e])));
-    return events.size
-      ? [`${kind} (${path}):`, ...[...events.values()].map((e) => `- ${describeEvent(e)}`)]
-      : [];
+    const acts = new Map(
+      on.flatMap((v) =>
+        (v.actions ?? []).flatMap((a) =>
+          a.events.map((e) => [`${a.action} ${e.event}`, `- ${WHEN[a.action]}: ${describeEvent(e)}`]),
+        ),
+      ),
+    );
+    const told = [...[...events.values()].map((e) => `- ${describeEvent(e)}`), ...acts.values()];
+    return told.length ? [`${kind} (${path}):`, ...told] : [];
   });
   return lines.length
     ? [
@@ -373,7 +380,7 @@ export function pageEvents(dir: string, pages: Array<{ path: string; kind: strin
     : [];
 }
 const MAX_KINDS_TOLD = 4;
-const MAX_EVENTS_TOLD = 4000;
+const MAX_EVENTS_TOLD = 6000;
 
 /**
  * One line when the page's latest measurement shows a different product on each side (#1067): the agent ports and
