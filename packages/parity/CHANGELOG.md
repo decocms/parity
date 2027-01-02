@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+* **On Windows, a page's address can no longer carry an environment variable to Lighthouse.** There the command goes
+  through cmd.exe, which also expands `%NAME%`: a link of the site under test such as `?k=%GITHUB_TOKEN%` would have
+  sent that value to it. Such a URL is now refused. Percent-encoded addresses (`%C3%A3`) pass as before.
 * **LLM calls through the Claude Agent SDK no longer have tools.** They were meant to run with none, but
   the option used only skips the approval prompt, so the model could still read files of the machine while
   it analysed the text of a third-party page. Calls through the Anthropic API or OpenRouter were not affected.
