@@ -2,12 +2,12 @@
  * The recording of the current store, said for a person (`hub-recorded.tsx`, `parity/src/hub/recorded.ts`). Apart from
  * `strings.ts`: only the browser's app draws it, and the one-file App of a host has no bytes to spare.
  */
-import type { RecordedPageView, RecordedView } from "../../../parity/src/hub/recorded.ts";
+import type { RecordedPageView, RecordedView, StoreNoise } from "../../../parity/src/hub/recorded.ts";
 import { base } from "./hub.ts";
 import { pageWords, roleWords } from "./plan-board.ts";
 import { hubFetch } from "./session.ts";
 
-export type { RecordedPageView, RecordedView };
+export type { RecordedPageView, RecordedView, StoreNoise };
 export type Vp = "desktop" | "mobile";
 
 const get = async <T>(path: string): Promise<T | null> => {
@@ -59,6 +59,22 @@ export const REC = {
   showAll: (n: number) => `Ver as ${n} páginas`,
   showLess: "Mostrar menos",
   open: (path: string, kind?: string) => `Abrir ${pageWords(path, kind)}`,
+  /** The store against itself. Never "sem ruído" when nothing was compared. */
+  noise: (n: StoreNoise) =>
+    n.compared
+      ? `A loja comparada com ela mesma: ${n.steady} de ${n.compared} ${n.compared === 1 ? "foto igual" : "fotos iguais"}`
+      : "A loja ainda não foi comparada com ela mesma",
+  noiseHint:
+    "A gravação abre cada página duas vezes. O que muda entre uma e outra, ou já tem defeito na loja atual, não tira pontos do site novo. Se o site novo estiver pior, conta.",
+  noiseMoves: "Muda sozinho na loja",
+  noiseMove: (m: StoreNoise["moves"][number]) =>
+    `${m.viewport === "mobile" ? "celular" : "computador"}: ${m.unsteady ? "muda demais para separar, então toda diferença conta" : m.regions === 1 ? "1 parte da página" : `${m.regions} partes da página`}`,
+  noiseUnchecked: (n: number) =>
+    `${n === 1 ? "1 foto não pôde ser comparada" : `${n} fotos não puderam ser comparadas`}: nessas, toda diferença conta.`,
+  noiseFindings: "Já acontece na loja atual",
+  noisePages: (n: number) => `em ${n} páginas`,
+  noiseNotRead: "Erros e avisos que a loja já tem ainda não foram lidos nesta gravação: por enquanto, contam.",
+  noiseNone: "Nenhum erro ou aviso próprio da loja foi encontrado.",
   // The page, opened.
   shotTitle: (vp: Vp) =>
     `Como a página está hoje, no ${vp === "desktop" ? "computador" : "celular"}`,

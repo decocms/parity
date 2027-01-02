@@ -51,4 +51,10 @@ describe("the recording of the current store, said", () => {
     expect(REC.usedOn(12)).toBe("aparece em 12 páginas");
     expect(REC.usedOn(1)).toBe("só nesta página");
   });
+
+  it("never says the store equals itself when nothing was compared", () => {
+    const none = { compared: 0, steady: 0, moves: [], unchecked: [{ page: "/", viewport: "mobile" }] };
+    expect(REC.noise(none)).toContain("ainda não foi comparada");
+    expect(REC.noise({ ...none, compared: 4, steady: 3 })).toContain("3 de 4 fotos iguais");
+  });
 });

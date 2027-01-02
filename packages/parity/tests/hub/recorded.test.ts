@@ -231,4 +231,45 @@ describe("one page opened", () => {
       await h.close();
     }
   });
+
+  it("says what the store has against itself: each finding once, and never for a recording not measured", async () => {
+    rmSync(join(dir, "migrate"), { recursive: true, force: true });
+    const golden = join(dir, "golden");
+    mkdirSync(golden, { recursive: true });
+    writeFileSync(join(golden, "context.json"), "{}");
+    expect((await recordedView(dir)).noise).toBeUndefined();
+
+    const on = (page: string, viewport: string, state: string, regions = 0) => ({
+      ...{ key: `${page}::${viewport}`, page, viewport, state },
+      regions: Array.from({ length: regions }, () => ({ x: 0, y: 0, width: 1, height: 1 })),
+    });
+    const error = (page: string) => ({
+      ...{ check: "console-errors-baseline", id: "console:abc", page, severity: "low", kind: "both" },
+      ...{ summary: `in 2 pages (${page})`, details: "TypeError: x is undefined\n\nObserved on: …" },
+    });
+    const file = {
+      ...{ version: 1, recordedAt: "r", measuredAt: "m", seen: "", kept: "", maxShare: 0.33 },
+      pages: [
+        on("/", "mobile", "varies", 2),
+        on("/", "desktop", "steady"),
+        on("/c", "mobile", "unsteady", 1),
+        on("/c", "desktop", "unchecked"),
+      ],
+    };
+    const write = (v: object) => writeFileSync(join(golden, "prod-varies.json"), JSON.stringify(v));
+    write(file);
+    const before = (await recordedView(dir)).noise;
+    expect(before).toMatchObject({ compared: 3, steady: 1, unchecked: [{ page: "/c" }] });
+    expect(before?.moves.map((m) => [m.page, m.regions, m.unsteady])).toEqual([
+      ["/", 2, false],
+      ["/c", 1, true],
+    ]);
+    // Not read is not "none found".
+    expect(before).not.toHaveProperty("findings");
+
+    write({ ...file, findings: [error("/"), error("/c")] });
+    expect((await recordedView(dir)).noise?.findings).toEqual([
+      { what: "TypeError: x is undefined", pages: ["/", "/c"] },
+    ]);
+  });
 });
