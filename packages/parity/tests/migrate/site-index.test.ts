@@ -377,7 +377,7 @@ describe("progress inheritance", () => {
     expect([pct("/"), pct("/a"), pct("/b")]).toEqual([0, 0, 0]);
     const header = plan.components[0] as PlanComponent;
     header.status = "done";
-    header.verified = { at: "", verdict: "pass", against: "prod" } as never;
+    header.verified = { at: "", verdict: "pass", against: "prod", page: "/" } as never;
     expect(pct("/a")).toBe(100); // every page with the Header moves
     expect(pct("/b")).toBe(100);
     expect(pct("/")).toBe(50); // Hero still open

@@ -254,6 +254,10 @@ export interface LibComponent {
   pages: string[];
   verdict: string | null;
   verifiedAt: string | null;
+  /** `false`: the verdict is a QA's word on a pull request. Absent from a hub older than it, with the two below. */
+  measured?: boolean;
+  diffPct?: number | null;
+  verdictNote?: string | null;
   inUse: boolean;
   reach: number | null;
 }

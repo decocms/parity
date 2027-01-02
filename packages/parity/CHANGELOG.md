@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 * **The scores of each page on the hub's home.** A migration whose pages were not all measured together showed only "—".
   Its card now lists the measured pages with Visual, Funcionamento and SEO beside their targets, the pages in hand first,
-  and the overview draws the same instead of a line of text. A score of the previous recording says so.
+  and the overview draws the same instead of a line of text. A score of the previous recording says so. Páginas shows
+  them in the list and on the page, and says when a page was not ported yet.
 * **deco.chat works with a run the hub drives (#1256).** `retomar` starts the run as the overview's button does, with the
   same refusals, and says why when it does not. Free text says that nobody reads it there yet, and where to ask, instead
   of promising an answer that never came.
@@ -126,6 +127,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A component is "idêntico" or "difere" only when it was measured.** `plan verify` recorded the QA's verdict on a pull
+  request as the component's: a header was "difere" for findings about another page, and a footer that still differed
+  counted as identical. `plan verify` takes `--page`, the page the component was compared on; without it the verdict is
+  a judgement, out of the progress numbers and of the `components` go-live item. Componentes and Páginas show the
+  difference in % when there is one and the reason, and "Pronto" only for what was measured identical.
 * **A component with a fractional height gets a verdict from the recording.** Production's cut rounded the height
   where the live side takes every pixel the box touches: one pixel apart, which was always `inconclusive`.
 * **A porter's stylesheet facts follow the page's order**, not the order the downloads ended.

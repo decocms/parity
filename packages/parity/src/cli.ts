@@ -1172,6 +1172,10 @@ program
         "pass | fail | inconclusive. `inconclusive` means the comparison could not be made (wrong element count, different sizes, an unstable reference) — the row stays open rather than settling, because nothing was measured.",
       )
       .option("--note <text>", "What was seen")
+      .option(
+        "--page <path>",
+        "The page the component itself was compared on. Without it the verdict is kept as someone's judgement and never counts as a measurement (not identical, not differs)",
+      )
       .option("--at <iso>", "Timestamp (default: now)")
       .option(
         "--dir <path>",
@@ -1179,7 +1183,7 @@ program
         ".parity",
       )
       .action((name, verdict, opts) => {
-        process.exit(planVerifyCommand(opts.dir, name, verdict, { note: opts.note, at: opts.at }));
+        process.exit(planVerifyCommand(opts.dir, name, verdict, { note: opts.note, at: opts.at, page: opts.page }));
       }),
   )
   .addCommand(

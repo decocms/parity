@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { hubOverview } from "../../src/hub/data.js";
 import { planProgress } from "../../src/migrate/plan.js";
-import { measureComponents, planRows } from "../../src/migrate/progress.js";
+import { isMeasured, measureComponents, planRows, segmentOf } from "../../src/migrate/progress.js";
 import { cockpitApi } from "../../src/server/cockpit-api.js";
 import { migrationOverview } from "../../src/server/cockpit-actions.js";
 import { makeTmpDir } from "../helpers/tmp-dir.js";
@@ -87,6 +87,25 @@ describe("progress — one computation, honest denominator", () => {
     expect(lib.filter((c) => c.inUse).length).toBeGreaterThan(0);
     // What the cockpit folds client-side from this library is the server's measure, row for row.
     expect(measureComponents(lib.map((c) => ({ status: c.status, verdict: c.verdict, inUse: c.inUse })))).toEqual(want);
+  });
+
+  it("what a QA said of a pull request is neither identical nor different", () => {
+    for (const verdict of ["pass", "fail"]) {
+      const [said, read, audited] = planRows({
+        components: [
+          comp("Header", "done", { verified: verified(verdict) }),
+          comp("Footer", "done", { verified: verified(verdict, "/a") }),
+          comp("Hero", "done", { verified: { ...verified(verdict), parityVersion: "1.0.0" } }),
+        ],
+        pages: [],
+      } as never);
+      expect(segmentOf(said!)).toBe("unmeasured");
+      expect(segmentOf(read!)).toBe(verdict === "pass" ? "identical" : "differs");
+      expect(segmentOf(audited!)).toBe(segmentOf(read!));
+    }
+    expect(isMeasured(null)).toBe(false);
+    // A row of an older hub says nothing about it: read as it always was.
+    expect(segmentOf({ status: "done", verdict: "pass" })).toBe("identical");
   });
 
   it("a done page keeps its gate and reports its own, lower, component measure", () => {

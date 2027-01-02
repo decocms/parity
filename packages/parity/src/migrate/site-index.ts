@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { classifyPath } from "../engine/sitemap-discover.ts";
 import { DEFAULT_MILESTONE } from "./milestones.ts";
 import type { MigrationPlan, PlanComponent } from "./plan.ts";
-import { segmentOf } from "./progress.ts";
+import { isMeasured, segmentOf } from "./progress.ts";
 import { alive as pidAlive } from "../hub/dir-lock.ts";
 
 /**
@@ -165,7 +165,7 @@ function legacyCandidates(plan: MigrationPlan, index: SiteIndex): string[] {
     .filter((c) => {
       const row = index.components[c.name];
       if (!row || row.keyless || row.reach > 0) return false;
-      const s = segmentOf({ status: c.status, verdict: c.verified?.verdict ?? null });
+      const s = segmentOf({ status: c.status, verdict: c.verified?.verdict ?? null, measured: isMeasured(c.verified) });
       return (s === "notStarted" || s === "unmeasured") && !c.verified?.page;
     })
     .map((c) => c.name);
