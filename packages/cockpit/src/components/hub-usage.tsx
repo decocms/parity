@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import type { AccountsView, AgentsReport, UsageSummary } from "../lib/hub.ts";
 import { base, loadAccounts } from "../lib/hub.ts";
 import { hubFetch, signedIn } from "../lib/session.ts";
-import { type RoleCost, accountLines, orgAccountLines, usageLead } from "../lib/usage-words.ts";
+import { type RoleCost, accountLines, orgAccountLines, usageLead, weekWorth } from "../lib/usage-words.ts";
 import { agentName } from "./agent-avatar.tsx";
 import { CeilingNow } from "./hub-ceiling.tsx";
 import { UsageScreen } from "./hub-dashboard.tsx";
@@ -48,6 +48,10 @@ export function UsageHome({
     : accounts?.configured
       ? accountLines(accounts.accounts)
       : [];
+  const worth = weekWorth(
+    accounts?.accounts ?? [],
+    cost && !cost.noData ? (cost.total.model.estimatedUsd ?? 0) : 0,
+  );
   return (
     <div className="w-full space-y-4 p-3 sm:p-4 xl:p-6">
       <Section title="Uso de LLM desta migração">
@@ -107,6 +111,32 @@ export function UsageHome({
               </p>
             )}
           </div>
+          {worth.length > 0 && (
+            <div data-testid="week-worth">
+              <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Quanto isto é de uma semana de assinatura (estimativa)
+              </h4>
+              <ul className="space-y-2">
+                {worth.map((w) => (
+                  <li key={w.label}>
+                    {w.now}
+                    {w.before.length > 0 && (
+                      <ul className="mt-1 list-disc pl-5 text-xs text-muted-foreground">
+                        {w.before.map((b) => (
+                          <li key={b}>{b}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-1 text-xs text-muted-foreground">
+                O hub mede a cada agente que termina: o preço de tabela dele dividido pelos pontos que a Anthropic diz
+                que a semana subiu. Uso da conta fora do hub sobe os pontos sem entrar no dólar, então o valor real de
+                1% pode ser maior. Para ver em reais, diga a mensalidade da conta em Configurações.
+              </p>
+            </div>
+          )}
         </div>
       </Section>
       <CeilingNow admin={admin} />

@@ -147,6 +147,7 @@ function EditSheet({ a, plans, tiers, org, onClose, run }: { /** An organization
   const [type, setType] = useState(a.type);
   const [cap5h, setCap5h] = useState(String(a.cap5h));
   const [capWeek, setCapWeek] = useState(String(a.capWeek));
+  const [brl, setBrl] = useState(a.brlMonth ? String(a.brlMonth) : "");
   const [days, setDays] = useState<number[]>(a.window?.days ?? []);
   const [preset, setPreset] = useState(() => dayPreset(a.window?.days ?? []));
   const [from, setFrom] = useState(a.window?.from ?? "09:00");
@@ -168,7 +169,7 @@ function EditSheet({ a, plans, tiers, org, onClose, run }: { /** An organization
     const window = always ? null : buildWindow({ days, from, to, tz });
     if (typeof window === "string") return setErr(window);
     setErr("");
-    const ok = await run({ ...(org ? {} : { type }), ...(capped ? { cap5h: Number(cap5h), capWeek: Number(capWeek) } : {}), window, roles, models, ...(token.trim() ? { token: token.trim() } : {}) });
+    const ok = await run({ ...(org ? {} : { type }), ...(capped ? { cap5h: Number(cap5h), capWeek: Number(capWeek) } : {}), ...(capped ? { brlMonth: brl.trim() ? Number(brl.replace(",", ".")) : null } : {}), window, roles, models, ...(token.trim() ? { token: token.trim() } : {}) });
     setToken("");
     if (ok) onClose();
   };
@@ -191,6 +192,10 @@ function EditSheet({ a, plans, tiers, org, onClose, run }: { /** An organization
             </div>
             <p className="text-meta">{org ? "Ao chegar nesse uso, o hub passa para a próxima conta. Conta todo o uso dela medido pela Anthropic, inclusive o seu. Um agente já em andamento termina nela." : "Quanto da franquia estimada a conta pode gastar antes de sair da rotação."}</p>
           </div>}
+          {capped && <Field label="Mensalidade em R$ (opcional)">
+            <Input inputMode="decimal" value={brl} onChange={(e) => setBrl(e.target.value)} aria-label="Mensalidade em R$" placeholder="não informada" />
+            <span className="text-meta">Só para estimar em reais, em Uso de LLM, quanto cada migração gastou da assinatura.</span>
+          </Field>}
           <Field label="Quando pode ser usada">
             <Pick label="Quando pode ser usada" value={preset} onChange={choosePreset} options={[...DAY_PRESETS, { value: "custom", label: "Escolher os dias…" }]} />
             {preset === "custom" && (

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **What 1% of a subscription's week is worth, measured and kept week by week.** Each agent credits its list price to the
+  organization's account that ran it, and each reading of Anthropic says how far that account's week moved. "Uso de LLM"
+  shows the US$ per 1%, each earlier week beside it, how much of a week this migration used, and R$ when the account's
+  monthly price is filled in. Under 3 points measured it says so. Kept in `.week-values.json` of the account store.
 * **Components are measured when their page is.** Only the verification of a whole round compared them, so many rounds in
   nearly every ported component still read "sem medição". After each measurement of a page, the hub now runs
   `parity plan audit` on that page's components that were never measured or changed since, beside the next step, for
@@ -154,6 +158,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **The purchase journey reaches a category in a closed menu, and products of a store with no `<main>`.** With no visible
   category link, it reads the hidden ones of the header's menu (it only navigates to the address), those with
   sub-categories first. Product links ending in `/p` count anywhere outside header, nav and footer.
+* **Two readings of one store agree on the slide of every carousel.** A store compared with itself two hours later was
+  "different" because of its carousels. The pin to the first slide now reaches slick's React build, also while a strip
+  that never rests is moving, and a shelf with dots goes back by its own first dot. An autoplay no longer runs between
+  the pin and the photo. A recording made before this keeps the slides it had: record it again.
 * **The side by side no longer changes a site that decides by its path.** In the hub's panes `location.pathname` was the
   hub's prefix, so a header that is transparent on the home only turned white after hydration and looked like a
   difference of the migration. With a `*.` compare address (the default on this machine) each site now has a host of

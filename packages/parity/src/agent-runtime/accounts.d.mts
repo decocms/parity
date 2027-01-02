@@ -19,6 +19,8 @@ export interface AccountMeta {
   /** Share (1-99) of the 5h / weekly allowance this account may spend; absent = 100. */
   cap5h?: number;
   capWeek?: number;
+  /** What its owner pays for it a month, in R$: for the screen's estimate only, it decides nothing. */
+  brlMonth?: number;
 }
 export interface Allowance {
   fiveHour: number;

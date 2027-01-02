@@ -135,6 +135,7 @@ export function normalizeMeta(raw) {
       ...(isoOf(a.expiresAt) ? { expiresAt: a.expiresAt } : {}),
       ...(pctOf(a.cap5h) ? { cap5h: pctOf(a.cap5h) } : {}),
       ...(pctOf(a.capWeek) ? { capWeek: pctOf(a.capWeek) } : {}),
+      ...(Number.isFinite(a.brlMonth) && a.brlMonth > 0 ? { brlMonth: a.brlMonth } : {}),
     };
   }
   return { version: 1, marginPct, allowances, accounts };

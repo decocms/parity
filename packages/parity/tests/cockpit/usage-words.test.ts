@@ -5,6 +5,7 @@ import {
   accountLines,
   orgAccountLines,
   usageLead,
+  weekWorth,
 } from "../../../cockpit/src/lib/usage-words.ts";
 import type { CostPart } from "../../src/timeline/cost.ts";
 
@@ -167,5 +168,58 @@ describe("the subscription, as the hub reads it", () => {
     expect(orgAccountLines(org([]), NOW)[0]).toMatch(/ainda não tem credencial/);
     expect(orgAccountLines(org([acct({ source: "token" })]), NOW)[0]).toMatch(/serve agora/);
     expect(orgAccountLines(null, NOW)[0]).toMatch(/Não foi possível ler/);
+  });
+});
+
+describe("how much of a subscription's week a migration is", () => {
+  const week = (resetAt: string, points: number, usd: number) => ({
+    resetAt,
+    from: 0,
+    fromAt: resetAt,
+    to: points / 100,
+    toAt: resetAt,
+    usd,
+    waiting: 0,
+    tokens: {},
+  });
+  const acct = (weeks: unknown[], brlMonth: number | null = null) =>
+    ({ label: "conta-a", weeks, brlMonth }) as unknown as AccountView;
+
+  it("at the week's own rate, with R$ when the price is known, and each week beside the one before", () => {
+    const [w] = weekWorth(
+      [acct([week("2027-01-03T07:00:00Z", 10, 30), week("2027-01-10T07:00:00Z", 4, 6)], 130)],
+      75,
+    );
+    expect(w?.now).toBe(
+      "conta-a: 1% da semana vale US$ 1.50 (nesta semana, em 4 pontos). Nesse valor, esta migração usou cerca de 50% de uma semana dela, uns R$ 15,00 da mensalidade.",
+    );
+    expect(w?.before).toEqual([
+      "semana até 10/01: US$ 1.50 por 1%, 50% a menos que na anterior",
+      "semana até 03/01: US$ 3.00 por 1%",
+    ]);
+  });
+
+  it("says whether a change is the limit or the mix of cache and models", () => {
+    const mixed = (w: ReturnType<typeof week>, cacheRead: number, output: number) => ({
+      ...w,
+      tokens: { "model-a": { input: 0, output, cacheRead, cacheWrite: 0 } },
+    });
+    const first = mixed(week("2027-01-03T07:00:00Z", 10, 30), 27e6, 3e6);
+    const line = (second: unknown) => weekWorth([acct([first, second])], 75)[0]?.before[0];
+    expect(line(mixed(week("2027-01-10T07:00:00Z", 10, 15), 13.5e6, 1.5e6))).toBe(
+      "semana até 10/01: US$ 1.50 por 1%, 50% a menos que na anterior (90% dos tokens lidos do cache). A mistura de cache e modelos é parecida: o que mudou foi o limite",
+    );
+    expect(line(mixed(week("2027-01-10T07:00:00Z", 10, 15), 2e6, 3e6))).toContain("pode não ser o limite");
+  });
+
+  it("a week just started uses the last measured one and says so; none measured is said, not zero", () => {
+    const [w] = weekWorth(
+      [acct([week("2027-01-03T07:00:00Z", 10, 30), week("2027-01-10T07:00:00Z", 1, 1)])],
+      75,
+    );
+    expect(w?.now).toContain("na semana até 03/01, a última medida");
+    expect(w?.now).not.toContain("R$");
+    expect(weekWorth([acct([week("2027-01-03T07:00:00Z", 2, 9)])], 75)[0]?.now).toContain("ainda sem medida");
+    expect(weekWorth([acct([])], 75)).toEqual([]);
   });
 });
