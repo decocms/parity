@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The store's own noise, on the screen.** "Loja atual" says how many pictures were equal when each page was opened
+  twice, which parts change by themselves, which could not be compared, and the errors the store already has: what does
+  not cost the new site points, and why.
 * **A finding production has against itself no longer costs the new site points (#1264).** The recording holds two loads
   of production; now the checks other than the visual one are also run over them, offline, and what they find is kept
   in the recording's `prod-varies.json` (`findings`). A run against the recording sets the same finding on the same page

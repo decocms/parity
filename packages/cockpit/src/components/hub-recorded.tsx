@@ -10,6 +10,7 @@ import {
   BAND,
   REC,
   type RecordedPageView,
+  type StoreNoise,
   type Vp,
   loadRecorded,
   loadRecordedPage,
@@ -63,6 +64,52 @@ export const RecordedLink = () => (
     {REC.see}
   </button>
 );
+
+/** What the store has against itself, folded: a person opens it to see why a difference cost nothing. */
+function Noise({ n }: { n: StoreNoise }) {
+  const head = "mt-3 font-medium";
+  return (
+    <details className="mt-3 text-sm" data-testid="store-noise">
+      <summary className="cursor-pointer font-medium">{REC.noise(n)}</summary>
+      <p className="mt-1 text-muted-foreground">{REC.noiseHint}</p>
+      {n.unchecked.length > 0 && (
+        <p className="mt-1 text-tone-warn">{REC.noiseUnchecked(n.unchecked.length)}</p>
+      )}
+      {n.moves.length > 0 && (
+        <>
+          <p className={head}>{REC.noiseMoves}</p>
+          <ul className="mt-1 space-y-0.5">
+            {n.moves.map((m) => (
+              <li key={`${m.page} ${m.viewport}`} className="break-words">
+                {pageName(m.page)}{" "}
+                <span className="text-muted-foreground">{REC.noiseMove(m)}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {n.findings?.length ? (
+        <>
+          <p className={head}>{REC.noiseFindings}</p>
+          <ul className="mt-1 space-y-1">
+            {n.findings.map((f) => (
+              <li key={`${f.what} ${f.pages[0]}`} className="break-words">
+                {f.what}{" "}
+                <span className="text-xs text-muted-foreground">
+                  {f.pages.length === 1 ? pageName(f.pages[0]!) : REC.noisePages(f.pages.length)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p className="mt-1 text-muted-foreground">
+          {n.findings ? REC.noiseNone : REC.noiseNotRead}
+        </p>
+      )}
+    </details>
+  );
+}
 
 /** `step`: the recording's own row in the setup, when the setup is on screen. */
 export function RecordedNow({ step }: { step?: SetupStep }) {
@@ -153,6 +200,7 @@ export function RecordedNow({ step }: { step?: SetupStep }) {
           </p>
         </div>
       )}
+      {v.noise && <Noise n={v.noise} />}
       <Dialog open={open !== null} onOpenChange={(o) => !o && setOpen(null)}>
         <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-[min(96vw,1200px)]">
           {open !== null && (
