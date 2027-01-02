@@ -25,6 +25,8 @@ const PATH_BLOCKLIST = [
   "/quem-somos",
   "/loja-fisica",
   "/franquia",
+  "/cupom",
+  "/cupons",
 ];
 
 /**

@@ -333,6 +333,7 @@ export function makeSkipStep(
  */
 export const NOT_A_CATEGORY_SCOPE = "footer, [role='contentinfo']";
 
+const HIDDEN_MENU_LINKS = ["header a[href]", "nav a[href]"];
 const MOBILE_DRAWER_LINKS = ["[role='dialog'] a[href]", "aside a[href]", "nav a[href]"];
 
 export async function findCategoryUrl(
@@ -357,18 +358,41 @@ export async function findCategoryUrl(
   if (candidates.length === 0 && ctx.viewport !== "mobile" && (await openMenu(page))) {
     candidates = await collect([...selectors, ...MOBILE_DRAWER_LINKS]);
   }
-  if (candidates.length === 0) return null;
-  const picked = await pickCategoryLink(candidates.map((c) => ({ text: c.text, href: c.href })));
-  if (!picked) return null;
-  const original = candidates.find((c) => c.href === picked.href);
-  return original ? { url: original.href, selector: original.selector } : null;
+  const pick = async (from: typeof candidates) => {
+    if (from.length === 0) return null;
+    const picked = await pickCategoryLink(from.map((c) => ({ text: c.text, href: c.href })));
+    const original = picked && from.find((c) => c.href === picked.href);
+    return original ? { url: original.href, selector: original.selector } : null;
+  };
+  const seen = await pick(candidates);
+  if (seen) return seen;
+  // A closed menu no trigger of ours opens still holds the store's categories in the DOM. The journey only
+  // navigates to the address, never clicks the link, so a hidden one serves, and only when no visible one did.
+  const hidden = await collectCandidateLinks(page, HIDDEN_MENU_LINKS, 40, {
+    excludeWithin: NOT_A_CATEGORY_SCOPE,
+    hidden: true,
+  });
+  return pick(hidden.filter((c) => isCategoryShaped(c.href, page.url())));
+}
+
+/** A link of this site, other than its home and its products. */
+function isCategoryShaped(href: string, home: string): boolean {
+  const u = new URL(href);
+  return u.origin === new URL(home).origin && u.pathname !== "/" && productPathShape(href) !== "product";
 }
 
 export async function findProductUrl(
   page: Page,
   ctx: FlowContext,
 ): Promise<{ url: string; selector: string } | null> {
-  return await firstVisibleHref(page, selFor(ctx, "productCard"));
+  const card = await firstVisibleHref(page, selFor(ctx, "productCard"));
+  if (card) return card;
+  // A store with no <main> and no card markup of ours: the same `/p` convention anywhere but the menus, whose links
+  // are not this page's products.
+  const [link] = await collectCandidateLinks(page, ["a[href$='/p']", "a[href*='/p?']"], 1, {
+    excludeWithin: `header, nav, ${NOT_A_CATEGORY_SCOPE}`,
+  });
+  return link ? { url: link.href, selector: link.selector } : null;
 }
 
 /** How many visible matches per selector are read when ranking product links. */
@@ -484,9 +508,9 @@ export async function collectCandidateLinks(
   page: Page,
   selectors: string[],
   limit = 12,
-  opts: { excludeWithin?: string } = {},
+  opts: { excludeWithin?: string; /** Read hidden links too. */ hidden?: boolean } = {},
 ): Promise<{ text: string; href: string; selector: string }[]> {
-  const { excludeWithin } = opts;
+  const { excludeWithin, hidden } = opts;
   const out: { text: string; href: string; selector: string }[] = [];
   const seenHrefs = new Set<string>();
   for (const sel of selectors) {
@@ -496,7 +520,7 @@ export async function collectCandidateLinks(
       const count = await elements.count();
       for (let i = 0; i < count && out.length < limit; i++) {
         const el = elements.nth(i);
-        if (!(await el.isVisible({ timeout: 250 }).catch(() => false))) continue;
+        if (!hidden && !(await el.isVisible({ timeout: 250 }).catch(() => false))) continue;
         if (
           excludeWithin &&
           (await el.evaluate((e, s) => !!e.closest(s), excludeWithin).catch(() => false))
@@ -513,7 +537,9 @@ export async function collectCandidateLinks(
         }
         if (seenHrefs.has(abs)) continue;
         seenHrefs.add(abs);
-        const text = (await el.innerText().catch(() => "")).slice(0, 60).trim();
+        // `innerText` of a hidden element is empty in some engines; `textContent` is not.
+        const raw = hidden ? el.evaluate((e) => e.textContent ?? "") : el.innerText();
+        const text = (await raw.catch(() => "")).trim().slice(0, 60);
         out.push({ text, href: abs, selector: sel });
       }
     } catch {
