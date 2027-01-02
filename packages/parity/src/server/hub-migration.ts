@@ -39,7 +39,7 @@ import { agentsAtWork } from "../migrate/plan-redo.ts";
 import { liveProgress } from "../step-progress.ts";
 import { readTasks } from "../task/inbox.ts";
 import { wakeSession } from "../task/wake.ts";
-import { liveSay, liveStart, liveStop, liveView } from "../hub/component-live.ts";
+import { SITE, liveSay, liveStart, liveStop, liveView } from "../hub/component-live.ts";
 import { readPreviews } from "../hub/preview-run.ts";
 import { findHeatmap } from "../hub/heatmap.ts";
 import { candidateCommit } from "../hub/measure-now.ts";
@@ -559,14 +559,16 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
       }
       const who = by === "hub" ? "hub admin token" : by;
       if (path === "/api/live/stop") return sendJson(res, 200, { stopped: await liveStop(opts.dir) });
-      if (typeof body.component !== "string" || !body.component) return sendJson(res, 400, { error: "component is required" });
+      // `site`: the migration's branch whole, to see a page. Said by name, so a lost `component` is still a 400.
+      const site = path === "/api/live/start" && body.site === true;
+      if (!site && (typeof body.component !== "string" || !body.component)) return sendJson(res, 400, { error: "component is required" });
       if (path === "/api/live/start") {
-        const r = await liveStart(opts.dir, { component: body.component, by: who, wait: body.wait === true }, { repoDir: dirname(opts.dir) });
+        const r = await liveStart(opts.dir, { component: site ? SITE : String(body.component), by: who, wait: body.wait === true }, { repoDir: dirname(opts.dir) });
         return "error" in r ? sendJson(res, r.status, { error: r.error, code: r.code }) : sendJson(res, 202, r.live);
       }
       if (body.verdict !== "ok" && body.verdict !== "problem") return sendJson(res, 400, { error: "verdict is ok or problem" });
       const r = liveSay(opts.dir, {
-        ...{ component: body.component, verdict: body.verdict, by: who },
+        ...{ component: String(body.component), verdict: body.verdict, by: who },
         ...(typeof body.text === "string" ? { text: body.text.slice(0, 4_000) } : {}),
         ...(typeof body.width === "number" ? { width: body.width } : {}),
         ...(typeof body.sha === "string" ? { sha: body.sha } : {}),

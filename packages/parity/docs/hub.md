@@ -1430,7 +1430,8 @@ full-screen view of the new site running at the component's commit, interactive,
 (`src/hub/component-live.ts`, `cockpit/src/components/hub-live.tsx`):
 
 - widths Celular 390, Tablet 768, Computador 1440 and Livre (a number), each a frame of exactly that many CSS pixels
-  scaled to fit; "Só o novo", "Lado a lado" and "Sobrepor" (the new site over the current one, with an opacity bar);
+  scaled to fit; "Só o novo", "Lado a lado", "Sobrepor" (the new site over the current one, with an opacity bar) and "Heatmap" (one
+  subtracted from the other by the browser, live: red differs, black is equal; a carousel on another slide is red too);
   Recarregar, "Abrir em outra aba" and, for an admin, Desligar.
 - Which commit: the batch's branch when the component landed there, else its own port branch while it exists, else
   the migration's branch, at that branch's head on the remote.
@@ -1447,9 +1448,15 @@ It is one preview per migration (`previews.json` key `live`, kind `live`), built
 branch, the page loop's own preview at the same commit is used as is and never stopped from here. Starting it takes
 an install and a build: the screen shows the step (separating the commit, installing, building, starting the server),
 the time so far and how long the last one took, and the person may close it meanwhile. Two people on the same commit
-share it; another commit is refused with who is looking at what, until that person leaves. It stays up while a screen
+share it; another commit is refused with who is looking at what, until that person leaves. The same person asking
+again gets the newer commit. It stays up while a screen
 polls `GET /api/live?looking=1` and five minutes after the last one, then stops by itself; stopping the hub stops it
 too. The run loop's stop of left-over previews skips it, so it works while the run is paused.
+
+Lado a lado uses the same server for a whole page: when nothing serves the migration's branch, or only a task's preview
+is up, it says so and offers "Subir o site novo para ver" (`POST /api/live/start {"site": true}`). The picker names
+that preview "site da migração" and opens it before any task's; a page none of whose components was ported says that it
+does not exist on the new site yet.
 
 It asks `parity capacity` like the agents' previews. With no room it says so and starts nothing; "Abrir quando houver
 espaço" makes it wait and start when there is. It never takes an agent's place: an agent's preview that finds no
@@ -2686,7 +2693,7 @@ Two appends, one screenshot and (behind the admin token) a launch or a design up
 | owner task (page form, `TASK_ADD`) | `<dir>/inbox.jsonl` | `{"id":"t-<ulid>","ts","text","from":"owner","via":"web\|mcp"}` plus optional `component`, `page`, `selector`, `side`, `viewport`, `screenshot` (`hub-shots/<name>.png` only) |
 | screenshot for a task (`POST /api/shot`) | `<dir>/hub-shots/s-<id>.png` | a PNG, prod and cand side by side |
 | a component's picture, now (`POST /api/component-shot`, **admin token**) | `<dir>/hub-shots/c-<id>-*.jpg` + `component-shot-start` and `component-shot` events | body `{"component"}`: a component the plan has (404 otherwise), one at a time (409); see "The picture at the end of each task" |
-| open a component alive (`POST /api/live/start`, **admin token**) | `previews.json` (key `live`) + `component-live` events | body `{"component", "wait"?}`: 202 with the state, 404 for a component the plan lacks, 409 `busy` (someone looks at another commit) or `no-branch`; `POST /api/live/stop` stops it; see "Ver e testar" |
+| open a component alive (`POST /api/live/start`, **admin token**) | `previews.json` (key `live`) + `component-live` events | body `{"component", "wait"?}`, or `{"site": true}` for the migration's branch whole: 202 with the state, 404 for a component the plan lacks, 409 `busy` (someone looks at another commit) or `no-branch`; `POST /api/live/stop` stops it; see "Ver e testar" |
 | say what is wrong with it (`POST /api/live/say`, **admin token**) | `<dir>/inbox.jsonl` (a problem only) + a `component-live-said` event | body `{"component", "verdict": "ok"\|"problem", "text"?, "width"?, "sha"?, "page"?}`; a problem needs text and is the card's `kind: "comment"` line |
 | upload a Figma file (`POST /api/intake/design`, **admin token**) | `<drafts>/<slug>-<sha256:12>.fig` | the raw `.fig`, streamed, capped |
 | answer a parked question (`ANSWER_QUESTION`) | `<dir>/questions.jsonl` + a `question-answered` event | the line `/parity:decide` writes: `{"id","ts","status":"answered","answer","by":"user"}`, with the signed-in person as `by`; `revision` (from `QUESTIONS`) refuses the answer when the question changed, and an approval requires it. With sign-in, an approval is answered only by a signed-in admin, and the line carries the hub's `seal` (see Aprovações). The reply carries `goOn: true` when the answer means "go on" (`retry`, `done`, `merged`, `seen`, `advance`, `spa`, `reload`), the run ended on a person and no other blocking question is open: the web app then starts the run by the same route and checks as "Retomar", for someone who may |

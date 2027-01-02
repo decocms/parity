@@ -10,13 +10,13 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@ui/components/button.tsx";
-import { CardAdmin } from "./hub-card-shots.tsx";
+import { CardAdmin, HEAT_FILTER, HEAT_TINT } from "./hub-card-shots.tsx";
 import { shotUrl, siteLink } from "../lib/hub.ts";
 import { type Bench, L, type LiveRead, WIDTHS, hasBuilt, liveDoor, readLive } from "../lib/live-words.ts";
 import { panesApart, readOnly } from "../lib/session.ts";
 
 const POLL_MS = 3_000;
-type Mode = "cand" | "side" | "over";
+type Mode = "cand" | "side" | "over" | "heat";
 
 /** The one action on a built component. Nothing for one with no code yet: there is nothing to try. */
 export function LiveButton({ name, status, verdict, primary = false }: { name: string; status: string; verdict?: string | null; primary?: boolean }) {
@@ -40,6 +40,8 @@ const paneSrc = (url: string, w: number, scrollTo: string | null) =>
 function Frame({ src, w, label, sub, testid, style, quiet }: { src: string; w: number; label: string; sub: string; testid: string; style?: React.CSSProperties; quiet?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState({ scale: 1, h: 800 });
+  // A store takes seconds to draw: a white box with no word read as broken.
+  const [loaded, setLoaded] = useState<string | null>(null);
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -53,11 +55,12 @@ function Frame({ src, w, label, sub, testid, style, quiet }: { src: string; w: n
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" style={style}>
       {/* Kept when quiet (the top one of "Sobrepor"), so both frames start at the same height. */}
-      <p className={`truncate px-1 pb-1 text-xs ${quiet ? "invisible" : ""}`}><b>{label}</b> <span className="text-muted-foreground">· {sub}</span></p>
+      <p className={`truncate px-1 pb-1 text-xs ${quiet ? "invisible" : ""}`}><b>{label}</b> <span className="text-muted-foreground">· {sub}{loaded !== src && ` · ${L.loading}`}</span></p>
       <div ref={box} className="min-h-0 flex-1 overflow-hidden rounded-md border border-border bg-muted/40">
         <div className="mx-auto h-full overflow-hidden bg-white" style={{ width: w * fit.scale }}>
         <iframe
           src={src}
+          onLoad={() => setLoaded(src)}
           title={label}
           data-testid={testid}
           // Its own origin (the panes'), so `allow-same-origin` is that origin's, never the hub's; no top navigation.
@@ -205,6 +208,7 @@ export function LiveView({ name, onClose }: { name: string; onClose: () => void 
                 { id: "cand", label: L.modes.cand },
                 { id: "side", label: L.modes.side, off: !prod },
                 { id: "over", label: L.modes.over, off: prod !== "live" },
+                { id: "heat", label: L.modes.heat, off: prod !== "live" },
               ]}
             />
             {mode === "over" && (
@@ -235,7 +239,19 @@ export function LiveView({ name, onClose }: { name: string; onClose: () => void 
             <p className="m-3 rounded-md border border-dashed border-border p-4 text-sm" data-testid="live-apart">{L.apart}</p>
           ) : (
             <div className={`flex min-h-0 flex-1 gap-3 p-3 ${mode === "side" ? (narrow ? "flex-col" : "flex-row") : ""}`}>
-              {mode === "over" && candSrc && prodSrc ? (
+              {mode === "heat" && candSrc && prodSrc ? (
+                // The browser subtracts one site from the other, so it works on two origins no script may read.
+                <div className="relative flex min-h-0 min-w-0 flex-1" data-testid="live-heat">
+                  <p className="absolute inset-x-0 top-0 z-10 truncate px-1 text-xs"><b>{L.heatLabel}</b> <span className="text-muted-foreground">· {L.heatSub}</span></p>
+                  <div className="relative isolate flex min-h-0 min-w-0 flex-1">
+                    <div className="relative isolate flex min-h-0 min-w-0 flex-1" style={{ filter: HEAT_FILTER }}>
+                      <Frame src={prodSrc} w={w} label={L.prod} sub="" quiet testid="live-prod" />
+                      <Frame src={candSrc} w={w} label={L.cand} sub="" quiet testid="live-cand" style={{ position: "absolute", inset: 0, mixBlendMode: "difference" }} />
+                    </div>
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 top-5" style={HEAT_TINT} />
+                  </div>
+                </div>
+              ) : mode === "over" && candSrc && prodSrc ? (
                 <div className="relative flex min-h-0 min-w-0 flex-1">
                   <Frame src={prodSrc} w={w} label={L.overLabel} sub={L.overSub(opacity)} testid="live-prod" />
                   <Frame src={candSrc} w={w} label={L.cand} sub="" quiet testid="live-cand" style={{ position: "absolute", inset: 0, opacity: opacity / 100 }} />

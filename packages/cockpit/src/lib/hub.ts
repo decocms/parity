@@ -407,11 +407,13 @@ export interface Preview {
   up: boolean;
   worktree?: string;
   pr?: number;
+  /** It serves the migration's branch: every page that was ported. */
+  site?: boolean;
 }
 /** Re-scanned by the hub on every call; null in a host that has no such route. */
 export const loadPreviews = () => get<{ prodUrl: string | null; previews: Preview[] }>("/api/previews");
 /** The preview a person most likely means: main when it is up, else the newest PR preview. */
-export const defaultPreview = (list: Preview[]): Preview | undefined => list.find((p) => p.up && p.id === "main") ?? list.find((p) => p.up);
+export const defaultPreview = (list: Preview[]): Preview | undefined => list.find((p) => p.up && p.id === "main") ?? list.find((p) => p.up && p.site) ?? list.find((p) => p.up);
 /**
  * A site through the hub's scoped, authenticated proxy (works from a phone), in a pane or in a tab. Signed in, the
  * hub answers with the pane's address on the compared sites' own origin; with none, the site's own address is all there is.

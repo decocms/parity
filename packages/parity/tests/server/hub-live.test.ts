@@ -90,6 +90,10 @@ describe("hub: the doors of the live preview", () => {
       admin: ADMIN,
     });
     expect([started.status, (await started.json()).code]).toEqual([409, "no-branch"]);
+    // The whole site is asked for by name; a start that lost its component is not one.
+    const start = (body: unknown) => call("/api/live/start", { method: "POST", body, admin: ADMIN });
+    expect((await (await start({ site: true })).json()).code).toBe("no-branch");
+    expect((await start({})).status).toBe(400);
     expect(
       (await call("/api/live/start", { method: "POST", body: { component: "Nope" }, admin: ADMIN }))
         .status,

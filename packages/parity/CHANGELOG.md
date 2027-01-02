@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **See any page of the new site, and the heatmap wherever two sides are shown.** Lado a lado starts a disposable server
+  of the migration's branch when none is up ("Subir o site novo para ver"), opens the migration's site before a task's
+  preview, no longer keeps a stopped one selected, and says when the page was not ported yet. "Ver e testar" and the
+  photos on a card and at the end of a session have a Heatmap. Whoever opened "Ver e testar" is not refused by their own
+  earlier look when the branch moves.
 * **The scores of each page on the hub's home.** A migration whose pages were not all measured together showed only "—".
   Its card now lists the measured pages with Visual, Funcionamento and SEO beside their targets, the pages in hand first,
   and the overview draws the same instead of a line of text. A score of the previous recording says so. Páginas shows

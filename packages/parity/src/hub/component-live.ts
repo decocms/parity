@@ -36,6 +36,8 @@ import {
 } from "./preview-run.ts";
 import { componentBranch } from "./worker.ts";
 
+/** The whole new site, for a page: no component, the migration's branch (`component: ""`). */
+export const SITE = "";
 /** The one live preview of a migration. */
 export const LIVE_KEY = "live";
 /** "Some minutes after" the last screen that looked. */
@@ -119,7 +121,7 @@ export async function liveBranch(
   component: string,
   remote: (b: string) => Promise<string | null>,
 ): Promise<{ branch: string; sha: string } | null> {
-  const batch = batchOf(readEvents(dir));
+  const batch = component === SITE ? null : batchOf(readEvents(dir));
   const main = stateOf(dir)?.target?.branch;
   const tries = [
     batch?.landed.includes(component) ? batch.branch : null,
@@ -251,7 +253,7 @@ export async function liveStart(
   { ok: true; live: ReturnType<typeof liveView> } | { error: string; status: number; code?: string }
 > {
   const now = deps.now ?? Date.now;
-  if (!loadPlan(dir)?.components.some((c) => c.name === o.component))
+  if (o.component !== SITE && !loadPlan(dir)?.components.some((c) => c.name === o.component))
     return { error: `the plan has no component ${o.component}`, status: 404 };
   depsOf.set(dir, deps);
   await dropLeftover(dir, deps);
@@ -274,10 +276,11 @@ export async function liveStart(
     if (had.state === "waiting" && !o.wait) had.state = "no-room";
     return { ok: true, live: liveView(dir, o.component) };
   }
-  // Someone else is looking at another commit: theirs until they leave (IDLE_MS), said with who and what.
-  if (running && now() - had.lastSeen < IDLE_MS)
+  // Someone else is looking at another commit: theirs until they leave (IDLE_MS), said with who and what. The same
+  // person asking again wants the newer one: the branch moves every few minutes, and they were refused by themselves.
+  if (running && had.by !== o.by && now() - had.lastSeen < IDLE_MS)
     return {
-      error: `${had.by} is looking at ${had.component} (${had.branch}) now; this opens when they leave or stop it`,
+      error: `${had.by} is looking at ${had.component || "the site"} (${had.branch}) now; this opens when they leave or stop it`,
       status: 409,
       code: "busy",
     };
@@ -400,6 +403,7 @@ export async function mount(
   deps: Pick<LiveDeps, "probe">,
 ): Promise<Bench> {
   s.bench ??= new Map();
+  if (component === SITE) return { mode: "page", why: "no-block" };
   const had = s.bench.get(component);
   if (had) return had;
   const props = s.cwd ? blockProps(s.cwd, component) : null;
