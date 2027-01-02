@@ -1,5 +1,6 @@
 import { existsSync, writeFileSync } from "node:fs";
 import chalk from "chalk";
+import { recordedStacks } from "../llm/stacks.ts";
 import { buildLlmPrompt } from "../report/prompt-builder.ts";
 import { loadRun } from "../storage/fs.ts";
 import type { Issue, Run } from "../types/schema.ts";
@@ -23,6 +24,7 @@ export function promptCommand(runId: string, opts: PromptOptions): number {
   const md = buildLlmPrompt(run, {
     minSeverity: opts.minSeverity as Issue["severity"] | undefined,
     limit: opts.limit,
+    stacks: recordedStacks(),
   });
 
   if (opts.out) {

@@ -11,7 +11,7 @@ import {
   totalTouches,
 } from "../migrate/plan.ts";
 import { queueOf } from "../hub/queue-overlay.ts";
-import { planRows } from "../migrate/progress.ts";
+import { isMeasured, planRows } from "../migrate/progress.ts";
 import { discoverRuns, loadRunDir } from "../storage/fs.ts";
 
 /**
@@ -183,6 +183,10 @@ export function cockpitApi(
           liveType: c.liveType ?? null,
           verdict: c.verified?.verdict ?? null,
           verifiedAt: c.verified?.at ?? null,
+          // What the verdict is worth: read on the component, or said of a pull request; and why, in its own words.
+          measured: isMeasured(c.verified),
+          diffPct: c.verified?.diffPct ?? null,
+          verdictNote: c.verified?.note ?? null,
           inUse: inUse.get(c.name) ?? false,
           // Pages the whole-site crawl saw it on; null = the crawler has not reported.
           reach: c.reach ?? null,

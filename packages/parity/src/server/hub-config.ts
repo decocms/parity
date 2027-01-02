@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { LocalSource, RemoteSource } from "./hub-migration.ts";
@@ -11,8 +11,19 @@ import type { LocalSource, RemoteSource } from "./hub-migration.ts";
  *
  * A remote's `token` is a credential for ANOTHER hub; it lives in this file (mode 0600 is the
  * user's job) and is only ever sent to that hub by the server.
+ *
+ * `orgId` on an entry is its owner, for a hub where people sign in (docs/hub.md).
  */
 export const DEFAULT_CONFIG = join(homedir(), ".config", "parity", "hub.json");
+
+/** Whose migration `dir` is where people sign in (`orgId`, when an owner is recorded); null = no sign-in, as far as this machine says. */
+export function signedInOwner(dir: string, config = DEFAULT_CONFIG): { orgId?: string } | null {
+  const real = (p: string) => (existsSync(p) ? realpathSync(p) : p);
+  // An unreadable file throws: whose migration this is cannot be told, and the operator's account is not the guess.
+  const entry = (existsSync(config) ? loadHubConfig(config) : []).find((m) => "dir" in m && real(m.dir) === real(dir));
+  if (!entry?.orgId && !process.env.PARITY_HUB_SIGN_IN_ORG?.trim()) return null;
+  return { orgId: entry?.orgId };
+}
 
 export const slug = (s: string) =>
   s
@@ -34,8 +45,8 @@ export function loadHubConfig(file: string): Array<LocalSource | RemoteSource> {
     const str = (k: string) => (typeof o[k] === "string" && o[k] ? (o[k] as string) : undefined);
     const id = str("id");
     if (!id) throw new Error(`${file}: entry ${i} has no "id"`);
-    const archived = o.archived === true ? { archived: true } : {};
-    if (str("url")) return { id, name: str("name"), url: str("url") as string, token: str("token"), ...archived };
+    const common = { ...(o.archived === true ? { archived: true } : {}), ...(str("orgId") ? { orgId: str("orgId") } : {}) };
+    if (str("url")) return { id, name: str("name"), url: str("url") as string, token: str("token"), ...common };
     if (!str("dir")) throw new Error(`${file}: "${id}" needs a "dir" (local) or a "url" (remote hub)`);
     return {
       id,
@@ -44,7 +55,7 @@ export function loadHubConfig(file: string): Array<LocalSource | RemoteSource> {
       output: str("output"),
       prodUrl: str("prodUrl"),
       candUrl: str("candUrl"),
-      ...archived,
+      ...common,
     };
   });
 }
@@ -73,8 +84,10 @@ export function resolveSources(opts: { dirs: string[]; config?: string }): Array
   const out: Array<LocalSource | RemoteSource> = [];
   const file = opts.config ?? (opts.dirs.length === 0 && existsSync(DEFAULT_CONFIG) ? DEFAULT_CONFIG : undefined);
   if (file) out.push(...loadHubConfig(file));
-  // Nothing asked for: the current directory's `.parity`, as before.
-  out.push(...sourcesFromDirs(opts.dirs.length || out.length ? opts.dirs : [".parity"]));
+  // Nothing asked for: the current directory's `.parity` when there is one. A first hub has neither, and
+  // starts empty: its first migration comes from the form. An empty `--config` is that same answer.
+  const here = !opts.dirs.length && !out.length && !opts.config && existsSync(".parity") ? [".parity"] : opts.dirs;
+  out.push(...sourcesFromDirs(here));
   // Mixing sources must not leave a lone "default" among others.
   if (out.length > 1) return out.map((s) => (s.id === "default" ? { ...s, id: "main" } : s));
   return out;

@@ -4,9 +4,23 @@ Loaded by explicit path from `skills/migration-orchestrator/SKILL.md`.
 Not a registered skill — no always-on cost.
 
 ### repo-setup / template-bootstrap
+**In the hub, both are code.** `parity loop run` runs `repo-setup` as `runTargetRepo`
+(`packages/parity/src/hub/target-repo.ts`) and `template-bootstrap` as `runTemplateBootstrap`
+(`packages/parity/src/hub/template-bootstrap.ts`): the template and the starter theme of the
+target's adapter (`bootstrap` in `src/migrate/targets/index.ts`) land as the first commit of
+`target.branch`, never on the default branch (when the migration lands there, as a PR a person
+merges), and never over a branch that already has code, which is adopted as it is. Then
+`runConventions` (`packages/parity/src/hub/conventions.ts`) asks `scout` for `find-conventions`
+on that branch and records `conventions.rules` and `conventions.gates`; an empty answer fails.
+The steps below are what a plugin session does by hand: there, ask `scout` for
+`find-conventions` (`skills/migration-discovery/SKILL.md`) right after the copy.
+
 **Skip this whole phase in reconcile-only mode** (the target the user pointed at
 is already a scaffolded `faststore-v4`/`tanstack-deco` repo — see `reconcile`).
-Also skip when the source is `deco-fresh` (`deco-migrate` scaffolds instead).
+Also skip when the pair has a transpiler (today only `deco-fresh` → `tanstack-deco`;
+`transpilerFor` in `packages/parity/src/migrate/targets/index.ts`): `deco-migrate`
+scaffolds instead, and the conventions are read after it, in `migrate-script`.
+`deco-fresh` to any other target (FastStore) copies the template here as usual.
 Only scaffold when creating a brand-new target repo from a source/live capture.
 
 **Step 0 — does the target repo already exist?** Do this BEFORE copying any
@@ -59,8 +73,8 @@ gh api repos/<owner>/<repo>/actions/permissions --jq .enabled   # must print fal
 Verified `false` → write `target.actions: "disabled"` to state. The workflow files
 stay in the repo; they are inert until go-live (see `workflows`). If the call fails
 (no admin rights), `[ask:hard-stop]` park "disable Actions on `<repo>` (Settings →
-Actions → Disable); the org's minutes are shared" and **continue** — it does not
-block the migration, because the run must never depend on Actions. For
+Actions → Disable); the org's minutes are shared" and **push nothing** until it reads
+`false` or the owner says to keep it on. For
 `deco-fresh` sources the repo is created by `deco-migrate`; apply this step as soon
 as it exists, before its first push.
 
@@ -79,17 +93,18 @@ if it is still open.
   the target from the original repo in the `migrate-script` phase.)
 - **FastStore v4**: scaffold by **copying the code** from `deco-sites/storefront-faststore`
   (the deco FastStore template — ships ui atoms/organisms, sdk, hooks, i18n runtime,
-  section patterns, cms schemas, scripts, gates, so ports compose over real infra). Clone,
+  section patterns, cms schemas, scripts, gates, so ports compose over real infra). It may be
+  a private repository: the credential that clones it needs read access to it. Clone,
   copy the tree, re-init git, set the new remote. Then set the store via env
   (`VTEX_STORE_ID`, `VTEX_WORKSPACE`, `CONTENT_SOURCE_PROJECT`) — the source VTEX account is
   the `*.vtexassets.com` subdomain in `blocks.json`; locale/currency from the DOM. Replace
   the template's example brand theme + assets. Fall back to bare `vtex-sites/starter.store`
   only if the template is unavailable (ports come out monolithic). See
   `target-faststore-v4/SKILL.md`.
-- **FastStore Next**: scaffold by **copying the code** from
-  `deco-sites/faststore-next-template` (Next.js App Router on `@faststore/api`/
-  `sdk`/`ui`, no `@faststore/cli`/`core` — Deco CMS decofiles as the content
-  source). Clone, copy the tree, re-init git, set the new remote. Then set
+- **FastStore + decofile** (`faststore-deco-file`): scaffold by **copying the code** from
+  `deco-sites/faststore-next-template` (Next.js App Router + `@decocms/nextjs`, no
+  `@faststore/cli`/`core` — Deco CMS decofiles as the content source; commerce is
+  ported per migration). Clone, copy the tree, re-init git, set the new remote. Then set
   `discovery.config.js`'s `api.storeId` (public, client-bundled — not a
   secret) to the source VTEX account. See `skills/target-faststore-deco-file/SKILL.md`
   for the full bootstrap, including the ADR on when this target applies vs

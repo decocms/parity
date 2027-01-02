@@ -1,8 +1,10 @@
 import { classifyPath } from "../engine/sitemap-discover.ts";
 import { type LoginMode, classifyLoginMode } from "../engine/login/mode.ts";
+import { LOGIN_ADAPTERS, type LoginAdapter } from "../engine/platforms/index.ts";
 import { fetchSitemap, parseSitemap } from "../diff/sitemap.ts";
 import { detectPlatform } from "../learned/platform.ts";
-import { classifyLiveStack } from "../migrate/sources/classify.ts";
+import { classifyLiveStack, isDecoTanstack } from "../migrate/sources/classify.ts";
+import { type Access, type FastStoreRecommendation, recommendFastStoreTarget } from "./recommend.ts";
 
 /**
  * `parity intake detect` — research a live site from public signals, so the
@@ -53,11 +55,16 @@ export interface Detection {
   /** Per field (`platform`, `vtexAccount`, `login`, ...): the signals behind the verdict. */
   evidence: Record<string, string[]>;
   suggestedKind: DetectedKind;
-  /** Playbook path under skills/ — only for a frontend that has one. */
+  /** Playbook path under skills/, relative to `agentKitRoot()` — only for a frontend that has one. */
   suggestedSource?: string;
   /** Registered target id; absent when nothing can be suggested. */
   suggestedTarget?: string;
   alternativeTargets?: string[];
+  /**
+   * A VTEX IO store going to FastStore: which of the two FastStore targets, and why, from the access in the context
+   * (`recommendFastStoreTarget`). The person can always choose `other`.
+   */
+  faststore?: FastStoreRecommendation;
   note?: string;
 }
 
@@ -70,6 +77,13 @@ const SOURCE_PLAYBOOK: Partial<Record<DetectedPlatform, string>> = {
 };
 
 const first = (re: RegExp, text: string) => re.exec(text)?.[1]?.toLowerCase();
+
+/** The VTEX account a text names in its asset or backend hosts (`acme.vtexassets.com`); undefined = none. */
+export const vtexAccountIn = (text: string): string | undefined =>
+  first(/\/\/([a-z0-9-]+)\.vtexassets\.com/i, text) ??
+  first(/\/\/([a-z0-9-]+)\.vteximg\.com\.br/i, text) ??
+  first(/\/\/([a-z0-9-]+)\.vtexcommercestable\.com\.br/i, text) ??
+  first(/\/\/([a-z0-9-]+)\.myvtex\.com/i, text);
 const vtexHeaders = (h: Record<string, string>) =>
   Object.keys(h).filter((k) => k.startsWith("x-vtex")).concat(/vtex/i.test(`${h["powered-by"] ?? ""} ${h["x-powered-by"] ?? ""}`) ? ["powered-by: vtex"] : []);
 
@@ -81,6 +95,8 @@ const vtexHeaders = (h: Record<string, string>) =>
 export interface DetectContext {
   frameworkMajor?: number | null;
   target?: string;
+  /** What the person said they can open of the store: decides which FastStore target is recommended (`recommend.ts`). */
+  access?: { repo?: Access; config?: Access };
 }
 
 /** Pure: a deco TanStack site's route from its major and chosen target. */
@@ -101,7 +117,7 @@ export function detectFromPage(
   html: string,
   headers: Record<string, string> = {},
   ctx: DetectContext = {},
-): Pick<Detection, "platform" | "commerce" | "vtexAccount" | "decoSite" | "htmx" | "evidence" | "suggestedKind" | "suggestedSource" | "suggestedTarget" | "alternativeTargets" | "note" | "prodUrl"> {
+): Pick<Detection, "platform" | "commerce" | "vtexAccount" | "decoSite" | "htmx" | "evidence" | "suggestedKind" | "suggestedSource" | "suggestedTarget" | "alternativeTargets" | "faststore" | "note" | "prodUrl"> {
   const s = classifyLiveStack(html);
   const evidence: Record<string, string[]> = { platform: [...s.evidence] };
   const vh = vtexHeaders(headers);
@@ -118,7 +134,7 @@ export function detectFromPage(
     if (/\/api\/graphql/.test(html)) evidence.platform?.push("/api/graphql");
   } else if (s.frontend === "deco-fresh") platform = "deco-fresh";
   else if (s.frontend === "wake") platform = "wake";
-  else if (/\$_TSR/.test(html) && (s.commerce !== "unknown" || /deco/i.test(html + JSON.stringify(headers)))) {
+  else if (isDecoTanstack(html, s.commerce, headers)) {
     platform = "deco-tanstack";
     evidence.platform?.push("$_TSR");
   } else if (s.commerce === "shopify" || detectPlatform({ url, html, headers }) === "shopify") {
@@ -131,11 +147,7 @@ export function detectFromPage(
   }
   if (platform === "vtex-io" && ioMarkers.length) evidence.platform?.push(...ioMarkers);
 
-  const account =
-    first(/\/\/([a-z0-9-]+)\.vtexassets\.com/i, html) ??
-    first(/\/\/([a-z0-9-]+)\.vteximg\.com\.br/i, html) ??
-    first(/\/\/([a-z0-9-]+)\.vtexcommercestable\.com\.br/i, html) ??
-    first(/\/\/([a-z0-9-]+)\.myvtex\.com/i, html);
+  const account = vtexAccountIn(html);
   const vtexAccount = account ?? (headers["x-vtex-account"] || undefined);
   if (vtexAccount) evidence.vtexAccount = [account ? "asset/backend host in the HTML" : "x-vtex-account header"];
   const decoSite =
@@ -148,6 +160,7 @@ export function detectFromPage(
   let suggestedTarget: string | undefined;
   let alternativeTargets: string[] | undefined;
   let note: string | undefined;
+  let faststore: FastStoreRecommendation | undefined;
   if (platform === "deco-fresh") {
     suggestedKind = "framework";
     suggestedTarget = "tanstack-deco";
@@ -159,12 +172,20 @@ export function detectFromPage(
   } else if (platform !== "unknown") {
     suggestedKind = "storefront-replatform";
     suggestedTarget = "tanstack-deco";
-    if (platform === "vtex-io") alternativeTargets = ["faststore-v4"];
+    // Nothing on the page points at a target: say it is a default, or it reads as a finding.
+    note = "The suggested target is parity's default for a hosted storefront, not something read from the site.";
+    if (platform === "vtex-io") {
+      faststore = recommendFastStoreTarget(ctx.access ?? {});
+      alternativeTargets = [faststore.target, faststore.other.target];
+    }
   }
+  // `custom` is unknown and `deco` a framework: neither names a commerce backend.
+  const seen = detectPlatform({ url, html, headers });
+  const fallback = seen === "custom" || seen === "deco" ? "unknown" : seen;
   const out: ReturnType<typeof detectFromPage> = {
     prodUrl: url,
     platform,
-    commerce: s.commerce !== "unknown" ? s.commerce : detectPlatform({ url, html, headers }),
+    commerce: s.commerce !== "unknown" ? s.commerce : fallback,
     htmx: s.htmx,
     evidence,
     suggestedKind,
@@ -175,21 +196,26 @@ export function detectFromPage(
   if (playbook) out.suggestedSource = playbook;
   if (suggestedTarget) out.suggestedTarget = suggestedTarget;
   if (alternativeTargets) out.alternativeTargets = alternativeTargets;
+  if (faststore) out.faststore = faststore;
   if (note) out.note = note;
   return out;
 }
 
 /** Pure: a fetched /login page as the classifier's evidence. A form that mounts client-side stays `unknown`. */
 export function loginModeFromFetch(siteUrl: string, finalUrl: string, status: number, html: string, headers: Record<string, string>): LoginMode {
+  const any = (test: (a: LoginAdapter) => boolean) => LOGIN_ADAPTERS.some(test);
+  const frame = any((a) => a.frameHtml.test(html));
+  const lower = html.toLowerCase();
   return classifyLoginMode({
     finalUrl,
     siteHost: new URL(siteUrl).host,
-    hasForm: /<input[^>]+type=["']?(email|password)/i.test(html) || /<iframe[^>]+(vtexid|authentication)/i.test(html),
-    ioRuntime: /__RENDER_8_RUNTIME__|vtex\.render-runtime|\/_v\/segment|vtex-io/i.test(html),
-    vtexidUi: /<iframe[^>]+(vtexid|authentication)/i.test(html),
+    hasForm: /<input[^>]+type=["']?(email|password)/i.test(html) || frame,
+    // A fetched page is not run, so its runtime global can only be found as text.
+    ioRuntime: any((a) => lower.includes(a.runtimeGlobal.toLowerCase()) || a.runtimeHtml.test(html)),
+    vtexidUi: frame,
     entryMissing: status >= 400 || html.trim().length === 0,
-    platformAssets: /vtex\.(my-authentication|react-vtexid|login)@/i.test(html),
-    platformServed: vtexHeaders(headers).length > 0,
+    platformAssets: any((a) => a.asset.test(html)),
+    platformServed: any((a) => a.servedBy(headers)),
   });
 }
 

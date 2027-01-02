@@ -4,17 +4,12 @@ Loaded by explicit path from `skills/migration-orchestrator/SKILL.md`.
 Not a registered skill — no always-on cost.
 
 ### migrate-script (deco-fresh only)
-Via `runner` (run in SOURCE repo dir — deco-migrate transforms it in-place):
-```
-npx -p @decocms/blocks-cli deco-migrate --verbose 2>&1 | tail -100
-```
-Then run `bun run generate` to ensure all generated files (`.deco/sections.gen.ts`,
-`.deco/meta.gen.json`) are up-to-date before typecheck:
-```
-bun run generate 2>&1 | tail -20
-```
-Note: deco-fresh sites have no `package.json` — skip `bun run predev`. The
-Bootstrap phase of `deco-migrate` creates `package.json` and runs install.
+Run `deco-migrate` as `phases/transpile.md` says ("`deco-fresh` → `tanstack-deco`"):
+on the migration branch of the target, over `git archive` of `source.snapshot.sha`,
+then `bun run generate`. **Never in the source repository**: it rewrites the tree it
+runs in, and the snapshot and drift reads depend on that checkout. The hub's
+`migrate-script` does this (`transpile`), then the checklist below (`scaffold`).
+
 **Site name.** `deco-migrate` has named a site after the scaffold's working directory.
 Via `runner`, before `build-green`, read `<target.dir>/wrangler.jsonc` (top-level `name`
 and `vars.DECO_SITE_NAME`) and the `--site` flag in the `generate` script. All three must
@@ -22,7 +17,8 @@ equal the site slug (`target.site`, else the live host's slug). A mismatch: fix 
 values (builder) and say so; do not ship the folder name.
 
 **Post-`deco-migrate` checklist.** The scaffold has known gaps (tracked upstream in
-`decocms/blocks`). Via `runner`,
+`decocms/blocks`). The hub's `scaffold` step does items 1-3 (`src/hub/scaffold.ts`; the
+builder's part is `packages/parity/skills/dispatch/SKILL.md`, part `scaffold`). By hand, via `runner`,
 before `build-green`, check each and fix with `builder`. Every fix is **idempotent** (a
 second run changes nothing) and is **recorded**, never silent: one
 `parity event decision --data '{"surface":"scaffold","decision":"<id>","why":"<what changed>"}'`
@@ -31,7 +27,8 @@ per fix, and a line in the next status message.
 1. **`public/_headers`.** Workers static assets serve hashed `/assets/*` before the
    worker runs, so the worker's immutable-cache logic never applies to them. If the
    file is missing, create it with `/assets/*` → `Cache-Control: public, max-age=31536000, immutable`.
-   If it exists, leave it; only append the `/assets/*` rule when no rule covers that path.
+   If it exists, leave it; only append the `/assets/*` rule when no rule sets `Cache-Control` for that path
+   (a `/*` with only security headers does not).
    Decision id: `headers-immutable`.
 2. **Theme block.** The migrator skips block types it does not resolve, so a theme saved
    under the block name `Deco` (`.deco/blocks/Deco.json`) renders with the browser's
@@ -86,7 +83,7 @@ them:
      wrong in opposite directions.
 
 **Every `porter` is dispatched with a Task brief** (orchestrator skill, "Task brief"): its `Run:`
-line carries `cand_url` (own preview port), `pages`, `golden_dir` and a recorded gate baseline, and
+line carries `cand_url` (own preview port), `pages`, `golden_dir` (when a recording exists) and a recorded gate baseline, and
 its last line is "measure with `parity probe`, verify with `parity gate`; never write a browser script".
 
 When a porter signals done, record **where the component came from** as well as
@@ -152,6 +149,11 @@ the build is red: park it with the last error (`blocks`: everything after
 leaves nothing downstream to measure.
 
 ### nav-strategy
+**In the hub this is code**: `runNavStrategy` (`packages/parity/src/hub/nav-strategy.ts`) dispatches
+`spa-strategist`, checks its answer, records `navigation` on each page's row of `migration-plan.json` and files
+the links to convert (and a soft-404) as cards. With `autonomy.contract.navigation` at its default, `as-source`, the
+modes are production's, measured with `parity nav-modes`; the agent only names the links. The steps below are what a plugin session does by hand.
+
 Migrated sites arrive with plain `<a href>` everywhere → every navigation is a
 full reload, never an SPA transition. Spawn `spa-strategist` with `target_dir`,
 `platform`, and the discovered routes. It returns a per-route plan

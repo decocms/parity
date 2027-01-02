@@ -8,7 +8,7 @@ import { type Readiness, readiness, readinessExit } from "../hub/readiness.ts";
  * ready, 1 something fails, 2 nothing fails but an item could not be judged (never run): an
  * unknown is not a pass, so it never exits 0.
  */
-export function readinessCommand(opts: { dir: string; output?: string; minIdentical?: number; json?: boolean; milestone?: string }): number {
+export function readinessCommand(opts: { dir: string; output?: string; minIdentical?: number; json?: boolean; milestone?: string; cutover?: boolean }): number {
   const dir = resolve(opts.dir);
   let scope: { pages: string[]; flows: string[]; unresolvedPages: string[] } | undefined;
   if (opts.milestone) {
@@ -19,7 +19,7 @@ export function readinessCommand(opts: { dir: string; output?: string; minIdenti
     }
     scope = { pages: m.resolved, flows: m.flows, unresolvedPages: m.missing };
   }
-  const r = readiness(dir, { output: opts.output, minIdentical: opts.minIdentical, ...scope });
+  const r = readiness(dir, { output: opts.output, minIdentical: opts.minIdentical, cutover: opts.cutover, ...scope });
   if (opts.json) console.log(JSON.stringify(r));
   else printReadiness(r);
   return readinessExit(r);
@@ -36,6 +36,8 @@ export function printReadiness(r: Readiness): void {
   for (const i of r.items) console.log(`${mark[i.status]}  ${i.label} — ${i.detail}`);
   // Excluded items are not counted anywhere below: they are shown so "not judged" is never mistaken for "judged fine".
   for (const x of r.excluded ?? []) console.log(`${chalk.dim("excl")}  ${chalk.dim(`${x.label} — fora da conta: ${x.reason}`)}`);
+  if (r.cutover) console.log(`${chalk.dim("note")}  Itens da virada (${r.cutover.status}) — ${r.cutover.detail}; valem com --cutover`);
+  if (r.cutoverNote) console.log(`${chalk.dim("note")}  Itens da virada — ${r.cutoverNote}`);
   const n = r.items.filter((i) => i.status === "pass").length;
   console.log(r.ready ? chalk.green(`\nready (${n}/${r.items.length})`) : chalk.red(`\nnot ready (${n}/${r.items.length} pass)`));
 }

@@ -1,11 +1,13 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync } from "node:fs";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type Question, answerQuestion, readQuestions } from "../questions.ts";
 import { appendChatMessage } from "../task/inbox.ts";
 import type { WakeResult } from "../task/wake.ts";
 import { asksNewMigration, classify, nameMatch, statusBlock } from "./chat-talk.ts";
 import { readEvents, runState } from "./data.ts";
+import { wordsLine } from "./question-words.ts";
+import { messageReader } from "./session-ask.ts";
 
 /**
  * The parity bot in deco.chat: one thread per migration where the bot posts parked questions,
@@ -170,6 +172,14 @@ export interface ChatState {
   others: string[];
   /** The last refusal the room gave that waiting will not fix (a 4xx), for the settings page. No url, no token. */
   error?: { status: number; at: number };
+  /** The settings page's last "Testar": what the room answered. Cleared when the connection settings change. */
+  lastCheck?: { ok: boolean; status: number; at: number };
+  /** When the last correctly signed delivery from deco.chat arrived: the proof the inbound direction works. */
+  lastInboundAt?: number;
+  /** Counts the changes of the connection settings: what was in flight across one says nothing about the new values. */
+  epoch?: number;
+  /** The room everything above was said in, hashed: this file holds no address. Another one knows none of these threads and lines. */
+  room?: string;
 }
 
 const emptyChatState = (): ChatState => ({
@@ -309,11 +319,37 @@ export interface ChatWatched {
 const clip = (s: string, n: number) => s.replace(/\s+/g, " ").trim().slice(0, n);
 const MAX_POSTS_PER_HOUR = 12;
 
-/** What one question looks like in a post. Pure. */
+/**
+ * The most one question may take in a post. `composeOutgoing` splits BETWEEN questions, so a single
+ * one that alone exceeds `MAX_POST_BYTES` would still ship as one oversized part: a 413 that waiting
+ * never fixes (ten-minute backoff, forever). Character clips do not bound bytes (multibyte text, an
+ * unbounded id or option count), so the whole block is held to a byte budget.
+ */
+const MAX_QUESTION_BYTES = 3_000;
+const MAX_OPTIONS = 20;
+
+/** What one question looks like in a post. Pure; never more than `MAX_QUESTION_BYTES`. */
 function describe(q: Question, n: number | null): string {
-  const head = `${n === null ? "•" : `${n}.`} ${q.kind === "hard-stop" ? "[bloqueia] " : ""}${clip(q.question ?? q.id, 400)}${q.blocks ? ` (trava: ${clip(q.blocks, 120)})` : ""}`;
-  const opts = (q.options ?? []).map((o, i) => `${i + 1}) ${clip(o, 120)}`).join("  ");
-  return opts ? `${head}\n   opções: ${opts}` : head;
+  // The hub's words: what stopped and why, what to do, and each option by what it does (its value beside it, which
+  // is what a typed answer matches). The sentence as written stays when it is the content to decide on.
+  const { line, known, words } = wordsLine(q);
+  const said = known
+    ? `${line}${words.body ? `\n   ${clip(q.question ?? "", 400)}` : ""}\n   ${words.todo}`
+    : clip(line, 400);
+  const head = `${n === null ? "•" : `${n}.`} ${q.kind === "hard-stop" ? "[bloqueia] " : ""}${said}${!known && q.blocks ? ` (trava: ${clip(q.blocks, 120)})` : ""}`;
+  const all = words.answers;
+  const shown = all
+    .slice(0, MAX_OPTIONS)
+    .map(
+      (a, i) =>
+        `${i + 1}) ${a.label === a.value ? clip(a.value, 120) : `${a.label} (${clip(a.value, 120)})`}`,
+    );
+  if (all.length > MAX_OPTIONS) shown.push(`… +${all.length - MAX_OPTIONS} no hub`);
+  const text = shown.length ? `${head}\n   opções: ${shown.join("  ")}` : head;
+  let out = text;
+  while (Buffer.byteLength(out) > MAX_QUESTION_BYTES)
+    out = out.slice(0, Math.floor(out.length * 0.9));
+  return out === text ? text : `${out}…`;
 }
 
 /** How to answer, said once per post. */
@@ -480,6 +516,16 @@ export async function chatTick(d: TickDeps): Promise<void> {
   const state = readChatState(d.file);
   const watched = await d.watched();
   let dirty = false;
+  const room = createHash("sha256").update(`${d.cfg.url}/b/${d.cfg.room}`).digest("hex").slice(0, 16);
+  if (state.room !== room) {
+    // The owner moved the bot: the old threads are not there and nobody in the new room saw the open questions.
+    if (state.room) {
+      for (const m of watched) if (readChat(m.dir).thread) writeChatConfig(m.dir, { thread: null });
+      Object.assign(state, { messages: {}, posted: [], told: [], others: [] });
+    }
+    state.room = room;
+    dirty = true;
+  }
   const fail = (r: Reply, m: ChatWatched, what: string) => {
     wait(state, r, now, d.cfg.botId, m.id, what);
     dirty = true;
@@ -575,6 +621,14 @@ export async function chatTick(d: TickDeps): Promise<void> {
     const cur = readChatState(d.file);
     state.deliveries = cur.deliveries;
     state.others = [...new Set([...state.others, ...cur.others])];
+    state.lastCheck = cur.lastCheck;
+    state.lastInboundAt = cur.lastInboundAt;
+    // The settings changed under this tick: a refusal of the old values must not hold back the new ones.
+    if (cur.epoch !== state.epoch) {
+      state.epoch = cur.epoch;
+      state.error = cur.error;
+      state.waitUntil = cur.waitUntil;
+    }
     writeChatState(d.file, state);
   }
 }
@@ -692,6 +746,8 @@ export interface InboundDeps {
   migrations: () => { id: string; name: string; dir: string }[];
   /** Nudges the migration's idle session: the one resume the hub has (`wakeSession`). Tests inject it. */
   wake: (dir: string) => WakeResult;
+  /** Starts the run the hub itself drives: the button's own function, so its refusals are the same. */
+  start: (dir: string) => Promise<{ ok: true } | { ok: false; running?: true; error: string }>;
 }
 
 /** Remembers a line of ours that is not a question, so a reply to it is never read as an answer. */
@@ -820,7 +876,7 @@ async function talk(
   post: Post,
   inThread: { id: string; name: string; dir: string } | null,
   migs: { id: string; name: string; dir: string }[],
-): Promise<"ignored" | "hub-link" | "status" | "queued" | "resumed" | "denied"> {
+): Promise<"ignored" | "hub-link" | "status" | "queued" | "resumed" | "denied" | "refused"> {
   const hub = d.root();
   let target = inThread;
   if (!target) {
@@ -874,7 +930,10 @@ async function talk(
     return "status";
   }
 
-  const run = readEvents(target.dir).length ? runState(readEvents(target.dir)).status : "no-events";
+  const events = readEvents(target.dir);
+  const run = events.length ? runState(events).status : "no-events";
+  // The hub's code drives this one: there is no session to wake and none that reads a message (session-ask.ts).
+  const byHub = events.some((e) => e.type === "run-loop-start") && !messageReader(events, "orchestrator", target.dir);
   if (intent === "resume") {
     const handle = cleanHandle(msg.from?.handle);
     const allowed = [...new Set([...(cfg.allow ?? []), ...(cfg.mention ?? [])].map(cleanHandle))];
@@ -886,6 +945,18 @@ async function talk(
       ).catch(() => undefined);
       await finish();
       return "denied";
+    }
+    if (byHub) {
+      const r = await d.start(target.dir);
+      await say(
+        r.ok
+          ? `Retomando a migração (pedido de ${by}).`
+          : r.running
+            ? "A migração já está rodando; nada a retomar."
+            : `Não retomei: ${clip(r.error, 400)}${link ? ` Hub: ${link}` : ""}`,
+      ).catch(() => undefined);
+      await finish();
+      return r.ok || r.running ? "resumed" : "refused";
     }
     if (run === "running" || run === "waiting") {
       await say("A migração já está rodando; nada a retomar.").catch(() => undefined);
@@ -902,6 +973,14 @@ async function talk(
     ).catch(() => undefined);
     await finish();
     return "resumed";
+  }
+
+  if (byHub) {
+    await say(
+      `Quem conduz esta migração é o hub, e nenhum agente lê mensagens daqui ainda: não registrei o seu texto. Por aqui dá para pedir \`status\`, \`retomar\` e responder perguntas.${link ? ` Para perguntar ou pedir algo, use o hub: ${link}` : ""}`,
+    ).catch(() => undefined);
+    await finish();
+    return "refused";
   }
 
   // Anything else is for the agent: queued as data, answered later with `parity chat say`.
@@ -989,6 +1068,84 @@ export function firstDelivery(file: string, id: string): boolean {
   return true;
 }
 
+/**
+ * Remembers the outcome of a "Testar", so the page can say "conectado" without posting again. `epoch` is the
+ * one the test started in: a test of values that were changed meanwhile is dropped.
+ */
+export function recordChatCheck(
+  file: string,
+  c: { ok: boolean; status: number; at: number },
+  epoch: number | undefined,
+): void {
+  const s = readChatState(file);
+  if (s.epoch !== epoch) return;
+  s.lastCheck = c;
+  writeChatState(file, s);
+}
+
+/** A verified, in-window delivery arrived (whatever it says): inbound works. */
+export function recordInbound(file: string, at: number): void {
+  const s = readChatState(file);
+  s.lastInboundAt = at;
+  writeChatState(file, s);
+}
+
+/**
+ * A passed test, or a 4xx, says nothing about a different room, bot or token: forget both when the
+ * connection settings change, and lift the backoff the old values earned so the new ones are tried now.
+ */
+export function clearChatCheck(file: string): void {
+  const s = readChatState(file);
+  s.epoch = (s.epoch ?? 0) + 1;
+  s.lastCheck = undefined;
+  s.error = undefined;
+  s.waitUntil = 0;
+  writeChatState(file, s);
+}
+
+/**
+ * `https://<host>/b/<room>` (the link deco.chat shows for a room) → the two settings it holds: the
+ * origin the bot API lives on and the room id. Pure. https only: the bot token travels to this host.
+ */
+export function parseChatRoomLink(
+  link: string,
+): { ok: true; url: string; room: string } | { ok: false; error: string } {
+  let u: URL;
+  try {
+    u = new URL(link.trim());
+  } catch {
+    return {
+      ok: false,
+      error:
+        "isso não parece um link. Cole o endereço da sala, como https://chat.exemplo.com/b/<sala>",
+    };
+  }
+  if (u.protocol !== "https:")
+    return { ok: false, error: "o link da sala precisa começar com https://" };
+  const m = /^\/b\/([A-Za-z0-9_-]{1,120})\/?$/.exec(u.pathname);
+  if (!m)
+    return { ok: false, error: "não achei a sala nesse link: ele precisa terminar em /b/<sala>" };
+  return { ok: true, url: u.origin, room: m[1] as string };
+}
+
+/** What a refusal means to someone who never read the bot API. 0 = no answer at all. */
+export function explainChatStatus(status: number): string {
+  if (status === 0)
+    return "o deco.chat não respondeu: confira o endereço da sala ou se o deco.chat está no ar";
+  if (status === 401)
+    return "token errado: copie de novo o token que o deco.chat mostrou ao adicionar o bot";
+  if (status === 403)
+    return "o bot não tem permissão nesta sala: confira se ele foi adicionado a ela";
+  if (status === 404)
+    return "bot não instalado nesta sala (ou o id do bot está errado): confira o id e a sala";
+  if (status === 413) return "o deco.chat recusou a mensagem por ser grande demais";
+  if (status === 429)
+    return "o deco.chat pediu para esperar um pouco: tente de novo em alguns minutos";
+  if (status >= 500)
+    return `o deco.chat está com problema do lado dele (HTTP ${status}): tente de novo mais tarde`;
+  return `o deco.chat recusou o teste (HTTP ${status})`;
+}
+
 /** Polls like the webhook notifier: `cfg` is read every tick (the settings page changes it while the hub runs). */
 export function startChatSink(o: {
   cfg: () => ChatConfig | null;
@@ -1032,33 +1189,28 @@ export async function testChat(
   cfg: ChatConfig,
   doFetch?: ChatFetch,
   day = new Date().toISOString().slice(0, 10),
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
   const c = chatClient(cfg, doFetch);
+  const fail = (status: number) => ({
+    ok: false as const,
+    status,
+    error: explainChatStatus(status),
+  });
   const main = await c.post({
     text: `parity · teste do bot (${day})`,
     client_id: clientId(`test-main:${day}`),
   });
-  if (!main.ok)
-    return {
-      ok: false,
-      error: `a sala não aceitou a linha de teste (HTTP ${main.status || "sem resposta"})`,
-    };
+  if (!main.ok) return fail(main.status);
   const t = await c.thread({
     from_message_id: Number(main.body.id),
     title: `parity · teste (${day})`,
     client_id: clientId(`test-thread:${day}`),
   });
-  if (!t.ok || typeof t.body.thread !== "string")
-    return { ok: false, error: `não abriu a thread de teste (HTTP ${t.status || "sem resposta"})` };
+  if (!t.ok || typeof t.body.thread !== "string") return fail(t.status);
   const r = await c.post({
     text: "o parity bot chegou até aqui.",
     thread: t.body.thread,
     client_id: clientId(`test-line:${day}`),
   });
-  return r.ok
-    ? { ok: true }
-    : {
-        ok: false,
-        error: `a thread não aceitou a linha de teste (HTTP ${r.status || "sem resposta"})`,
-      };
+  return r.ok ? { ok: true } : fail(r.status);
 }

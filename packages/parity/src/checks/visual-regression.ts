@@ -26,6 +26,7 @@ import type { CheckContext } from "./index.ts";
 import { isUncaptured } from "./lib/captured.ts";
 import { pairCaptures } from "./lib/pairing.ts";
 import { unitCounts } from "./lib/counts.ts";
+import { STACK_CAUSES, provesDecoTanstack } from "./lib/stack-causes.ts";
 import { UNBOUNDED_NOTE, pairIsUnbounded } from "./lib/unbounded.ts";
 import { TOLERANCES } from "./tolerances.ts";
 
@@ -572,7 +573,7 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
         page: pair.key,
         check: "visual-regression-keyframes",
         summary: `${sectionSplit.reportable.length} section(s) missing in cand: ${sectionSplit.reportable.join(", ")}`,
-        details: `Sections present in prod's DOM (data-section) but absent in cand:\n${sectionSplit.reportable.map((s) => `- ${s}`).join("\n")}\n\nUsually missing from registerSections() in src/setup.ts, or the CMS is not resolving those keys in cand.`,
+        details: `Sections present in prod's DOM (data-section) but absent in cand:\n${sectionSplit.reportable.map((s) => `- ${s}`).join("\n")}${provesDecoTanstack(ctx.rc, [pair.cand]) ? `\n\n${STACK_CAUSES["visual:sections:"]}` : ""}`,
         evidence,
       });
     }
@@ -630,9 +631,11 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
     summary: `${results.length} page pair(s) compared (heatmap): ${pagesPassed} identical, ${pagesWithDiffs} differ, ${pagesFailed} inconclusive`,
     issues,
     // `failed` pages were not compared (#410), so they are inconclusive, not clean. The only path
-    // that sets `inconclusive` on a `visual:heatmap:` issue is an unscoped expected-divergence
+    // HERE that sets `inconclusive` on a `visual:heatmap:` issue is an unscoped expected-divergence
     // rule matching the finding (`matchExpectedDivergence` above): a recorded decision on a page
-    // the heatmap DID judge, so it keeps the page in `compared` and passed. "Could not judge"
+    // the heatmap DID judge, so it keeps the page in `compared` and passed. (After the check,
+    // `applyProdVariance` sets aside a finding inside production's own variation and recounts the
+    // page itself: that region was not judged, so it is not a pass.) "Could not judge"
     // (noise, mask coverage, size mismatch) is `visual:inconclusive:`, which is NOT listed here
     // and lands the page in `inconclusive` via its `failed` verdict.
     ...unitCounts({

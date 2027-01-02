@@ -8,6 +8,7 @@ import {
   setPage,
   startReindex,
 } from "./cockpit-actions.ts";
+import { decideApp } from "../migrate/app-decisions.ts";
 import { waiveCoverage } from "../migrate/coverage.ts";
 import { EVIDENCE_MAX_BYTES, ITEM_STATUSES, type ItemStatus, recordItem } from "../qa/checklist.ts";
 import type { CockpitContext } from "./cockpit-api.ts";
@@ -59,6 +60,7 @@ export async function cockpitWriteRoute(
       path === "/api/plan/component/selector" ||
       path === "/api/plan/page" ||
       path === "/api/coverage/waive" ||
+      path === "/api/inventory/app" ||
       path === "/api/reindex");
   if (planWrite || path === "/api/settings" || path.startsWith("/api/jobs/")) {
     await actions(req, res, path, ctx);
@@ -292,6 +294,19 @@ async function actions(
         200,
         waiveCoverage(ctx.planDir, String(body.path ?? ""), {
           why: String(body.reason ?? ""),
+          delegated: false,
+          by: "cockpit",
+        }),
+      );
+    }
+    // An app's decision (#1067), the owner's like a waiver: never `delegated` from here.
+    if (path === "/api/inventory/app") {
+      return json(
+        res,
+        200,
+        decideApp(ctx.planDir, String(body.app ?? ""), String(body.decision ?? ""), {
+          why: typeof body.reason === "string" ? body.reason : undefined,
+          how: typeof body.how === "string" ? body.how : undefined,
           delegated: false,
           by: "cockpit",
         }),

@@ -10,6 +10,7 @@ import {
   Square,
   SwitchHorizontal01,
   Tablet01,
+  Thermometer01,
   XClose,
 } from "@untitledui/icons";
 import { Badge } from "@ui/components/badge.tsx";
@@ -22,7 +23,10 @@ import {
   matchSignature,
   signatureOf,
 } from "../../../parity/src/engine/pair.ts";
-import { base } from "../lib/hub.ts";
+import { canShots, siteLink } from "../lib/hub.ts";
+import { HeatNote, useHeatmap } from "./compare-heatmap.tsx";
+import { paneMessage, paneTarget } from "../lib/pane.ts";
+import { S } from "../lib/strings.ts";
 import { intIn, oneOf } from "../lib/url-state.ts";
 import { useStoredState, useUrlState } from "../lib/use-url-state.ts";
 import type { Resolved } from "../lib/resolve.ts";
@@ -75,16 +79,15 @@ interface Pick {
   context: { prod?: ElementSnapshot; cand?: ElementSnapshot };
 }
 
-// Absolute URLs always go through the cockpit's `/proxy`. A direct embed is
+// Absolute URLs always go through the hub (`/proxy`, or `/api/pane` signed in). A direct embed is
 // cross-origin, and the browser refuses to let us script it — synced scroll,
 // annotate and focus all silently die on that pane. The proxy serves both sites
-// same-origin, and keeps links inside itself (see proxy-server's origin shim).
+// same-origin (signed in, from an origin of their own: lib/pane.ts), and keeps links inside itself (see proxy-server's origin shim).
 // `viewport=mobile` makes the proxy send a mobile UA: stacks that pick the
 // layout on the server (VTEX IO does) never re-render on a width change alone.
 function frameSrc(url: string, device: Device): string {
   if (!/^https?:\/\//.test(url)) return url;
-  const vp = device === "desktop" ? "" : "&viewport=mobile";
-  return `${base()}/proxy?url=${encodeURIComponent(url)}${vp}`;
+  return siteLink(url, device !== "desktop");
 }
 
 /** Host shown in each frame's chrome bar. */
@@ -142,6 +145,10 @@ interface PaneProps {
   /** Maps a clicked element to a plan component (cand clicks also try the prod counterpart). */
   resolve?: (el: Element) => Resolved | null;
   onEnter: (side: Side) => void;
+  /** The panes' own origin, when it is not the app's (signed in): then they are reached by message only. */
+  paneOrigin: string | null;
+  /** A measured heatmap laid over this frame (`src`, 0..1 opacity), or null. */
+  heat?: { src: string; opacity: number } | null;
 }
 
 /** Scroll a proxied (same-origin) frame to a component's selector and flash it. */
@@ -162,10 +169,12 @@ function focusIn(frame: HTMLIFrameElement | null, selector: string | null) {
   }
 }
 
-function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef, otherUrl, focus, onScroll, onPick, resolve, onEnter }: PaneProps) {
+function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef, otherUrl, focus, onScroll, onPick, resolve, onEnter, paneOrigin, heat }: PaneProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
   const [frameH, setFrameH] = useState(0); // logical iframe height (fills the pane)
+  // The heatmap is a picture of the whole page over a frame that scrolls inside itself: it follows the frame's scrollY.
+  const [scrollY, setScrollY] = useState(0);
   const { h, label } = DEVICES[device];
   const w = width ?? DEVICES[device].w;
 
@@ -216,9 +225,15 @@ function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef
       }
       // Through the ref: this listener outlives every re-render until the next
       // load, so a captured `onScroll` would keep the `synced` value of load time.
-      win?.addEventListener("scroll", () => onScrollRef.current(side, win.scrollY, win.scrollX), {
-        passive: true,
-      });
+      win?.addEventListener(
+        "scroll",
+        () => {
+          onScrollRef.current(side, win.scrollY, win.scrollX);
+          setScrollY(win.scrollY);
+        },
+        { passive: true },
+      );
+      setScrollY(0);
       focusIn(frame, focusRef.current);
     } catch {
       /* cross-origin embed — native render, no scripting */
@@ -227,8 +242,21 @@ function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef
 
   // Selecting a different component scrolls this frame to it.
   useEffect(() => {
-    focusIn(frameRef.current, focus);
-  }, [focus, frameRef]);
+    if (!paneOrigin) return focusIn(frameRef.current, focus);
+    const send = () => {
+      if (focus) frameRef.current?.contentWindow?.postMessage({ parity: "focus", selector: focus }, paneTarget(paneOrigin));
+    };
+    const on = (e: MessageEvent) => {
+      const m = paneMessage(e, frameRef.current?.contentWindow, paneOrigin);
+      if (m?.parity === "ready") send();
+      if (m?.parity === "scroll") {
+        onScrollRef.current(side, m.top, m.left);
+        setScrollY(m.top);
+      }
+    };
+    window.addEventListener("message", on);
+    return () => window.removeEventListener("message", on);
+  }, [focus, frameRef, paneOrigin, side]);
 
   // Toggle the crosshair + hover outline inside the frame, and map a click to a
   // viewport point so the note card can float exactly over it.
@@ -313,9 +341,10 @@ function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef
                 {sublabel}
               </Badge>
             )}
-            <span className="ml-auto text-xs uppercase tracking-wide text-muted-foreground">{side}</span>
+            {/* Above the frame, never in it: "prod" / "cand" left a person asking which site this was. */}
+            <span className="ml-auto shrink-0 text-xs text-muted-foreground">{side === "prod" ? "Site atual" : "Site novo"}</span>
           </div>
-          <div style={{ width: w * scale, height: (frameH || h) * scale }} className="overflow-hidden">
+          <div style={{ width: w * scale, height: (frameH || h) * scale }} className="relative overflow-hidden">
             <iframe
               ref={frameRef}
               src={frameSrc(url, device)}
@@ -332,6 +361,19 @@ function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef
                 background: "#fff",
               }}
             />
+            {heat && (
+              // The frame's width, so the capture (taken at the device width) lines up with the page; the offset is
+              // the frame's scroll. It never takes a click: the site and Annotate are under it.
+              <img
+                src={heat.src}
+                alt=""
+                aria-hidden="true"
+                data-testid="heatmap-overlay"
+                draggable={false}
+                className="pointer-events-none absolute left-0 max-w-none select-none"
+                style={{ width: w * scale, top: -scrollY * scale, opacity: heat.opacity, mixBlendMode: "multiply" }}
+              />
+            )}
           </div>
         </div>
       }
@@ -455,7 +497,15 @@ function ComparePanesImpl({
   pickSide = null,
   onPickElement,
   resolve,
+  paneOrigin = null,
+  page,
+  component = false,
 }: {
+  paneOrigin?: string | null;
+  /** The page both panes show: what the heatmap is looked up by, with the device. None = no heatmap (not a hub). */
+  page?: string;
+  /** The screen is about one component (opened from its card): the heatmap says it is the whole page's. */
+  component?: boolean;
   prodUrl: string;
   candUrl: string;
   candLabel?: string;
@@ -489,6 +539,11 @@ function ComparePanesImpl({
   const [syncPref, setSyncPref] = useStoredState("parity.syncedScroll", oneOf(["on", "off"] as const, "on"));
   const synced = syncPref === "on";
   const [annotate, setAnnotate] = useState(false);
+  // Off by default and not in the URL: it is a look at a past measurement, not part of what a link shows.
+  const [heatOn, setHeatOn] = useState(false);
+  const [heatOpacity, setHeatOpacity] = useState(0.6);
+  const heatable = Boolean(page) && canShots();
+  const heat = useHeatmap(heatOn && heatable, page, device, candUrl);
   const [expanded, setExpanded] = useState(false);
   const [pick, setPick] = useState<Pick | null>(null);
 
@@ -517,13 +572,14 @@ function ComparePanesImpl({
       if (driver.current == null) driver.current = from;
       if (from !== driver.current) return;
       const other = from === "prod" ? candRef.current : prodRef.current;
+      if (paneOrigin) return void other?.contentWindow?.postMessage({ parity: "scroll", top, left }, paneTarget(paneOrigin));
       try {
         other?.contentWindow?.scrollTo(left, top);
       } catch {
         /* cross-origin */
       }
     },
-    [synced, compare],
+    [synced, compare, paneOrigin],
   );
 
   const handlePick = useCallback(
@@ -779,7 +835,26 @@ function ComparePanesImpl({
               <Columns03 className="size-3.5" /> {synced ? "Synced scroll · on" : "Synced scroll · off"}
             </Button>
           )}
-          <Button variant={annotate ? "special" : "ghost"} size="xs" onClick={() => setAnnotate((a) => !a)}>
+          {heatable && (
+            <>
+              {heat?.state === "ok" && (
+                <input
+                  type="range"
+                  min={10}
+                  max={100}
+                  step={5}
+                  value={Math.round(heatOpacity * 100)}
+                  onChange={(e) => setHeatOpacity(Number(e.target.value) / 100)}
+                  aria-label={S.side.heat.opacity}
+                  className="h-1 w-20 accent-[#A595FF]"
+                />
+              )}
+              <Button variant={heatOn ? "special" : "ghost"} size="xs" aria-pressed={heatOn} title={S.side.heat.tip} onClick={() => setHeatOn((v) => !v)}>
+                <Thermometer01 className="size-3.5" /> {S.side.heat.button}
+              </Button>
+            </>
+          )}
+          <Button variant={annotate ? "special" : "ghost"} size="xs" disabled={Boolean(paneOrigin)} onClick={() => setAnnotate((a) => !a)}>
             <Cursor04 className="size-3.5" /> {annotate ? "Click an element…" : "Annotate"}
           </Button>
           <Button variant="ghost" size="icon-sm" title={expanded ? "Exit full screen (Esc)" : "Full screen"} onClick={() => setExpanded((e) => !e)}>
@@ -788,6 +863,10 @@ function ComparePanesImpl({
         </div>
       </div>
 
+      {paneOrigin && <p className="border-b border-border px-3 py-1.5 text-xs text-muted-foreground">{S.side.annotateOff}</p>}
+      {heat && (
+        <HeatNote heat={heat} device={DEVICES[device].label} width={width} deviceWidth={DEVICES[device].w} prodShown={!showCand} component={component} />
+      )}
       {/* Panes */}
       <div className="flex min-h-0 flex-1">
         {showProd && (
@@ -807,6 +886,7 @@ function ComparePanesImpl({
             onEnter={(s) => {
               driver.current = s;
             }}
+            paneOrigin={paneOrigin}
           />
         )}
         {hasProd && compare && <div className="w-px shrink-0 bg-border" />}
@@ -818,6 +898,7 @@ function ComparePanesImpl({
             width={width}
             annotate={annotate || pickSide === "cand"}
             sublabel={candLabel}
+            heat={heat?.state === "ok" && width === null ? { src: heat.src, opacity: heatOpacity } : null}
             frameRef={candRef}
             otherRef={prodRef}
             otherUrl={prodUrl}
@@ -828,6 +909,7 @@ function ComparePanesImpl({
             onEnter={(s) => {
               driver.current = s;
             }}
+            paneOrigin={paneOrigin}
           />
         )}
       </div>

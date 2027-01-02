@@ -735,3 +735,13 @@ describe("renderHtmlReport — dashboard counts agree", () => {
     expect(html).not.toContain("1 critical issue");
   });
 });
+
+describe("links that wait for a page", () => {
+  it("names the page and where the link is; absent when nothing waits", () => {
+    const waitingLinks = [{ id: "nav:broken:/sale", page: "/::mobile", waitsFor: "/sale" }];
+    expect(renderHtmlReport(makeRun({ waitingLinks }), "/tmp/out")).toContain(
+      "waiting for page /sale (linked from /)",
+    );
+    expect(renderHtmlReport(makeRun({}), "/tmp/out")).not.toContain("waiting for page");
+  });
+});

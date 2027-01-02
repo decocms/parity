@@ -21,6 +21,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type RoutesScope, scopeOrExit } from "../scope/routes.ts";
+import { type CapabilitiesOff, capabilitiesDir, capabilitiesOffOrExit, offMessage, offOwner, profileRefusals, turnedOn } from "../scope/capabilities.ts";
 import chalk from "chalk";
 import { z } from "zod";
 import { STUDIO_LOGIN_HINT, studioConfigFromEnv } from "../board/studio.ts";
@@ -38,23 +39,23 @@ import { politeFetch } from "../engine/noise.ts";
 import { regressionIssues, runRegressionSpecs } from "../engine/regression-specs.ts";
 import { selectorsFor } from "../engine/selectors.ts";
 import { loadParityRc } from "../ignore/parser.ts";
-import { type SiteProfile, detectSiteProfile } from "../learned/platform.ts";
+import { type SiteProfile, siteProfileWithEvidence } from "../learned/platform.ts";
 import {
   type SkippedFinding,
   type SkippedFlow,
+  offFlowSkip,
   splitFlowsByProfile,
   splitStoreFindings,
 } from "../board/store-findings.ts";
 import {
   type SiteKind,
   describeSiteKind,
-  detectionEvidence,
   filingSiteKind,
   flagSiteKind,
   resolveSiteKind,
 } from "../qa/site-kind.ts";
 import { getRunPaths, listRuns } from "../storage/fs.ts";
-import { type FlowName, Issue } from "../types/schema.ts";
+import { EvidenceRef, type FlowName, Issue } from "../types/schema.ts";
 import { e2eCommand } from "./e2e.ts";
 import { overlayIssues, probeOverlays } from "./overlay.ts";
 import { interruptedFlows } from "../qa/runs.ts";
@@ -136,15 +137,23 @@ export { type SkippedFlow, splitFlowsByProfile };
  * the adversarial flow drops its store probes on a content site (`STORE_PROBES`, listed here as
  * skipped), and the menu audit judges an empty listing as a store's only on a store. `store` used to
  * be "no flow was skipped", which an explicit `--flows` always satisfied: a content site swept with
- * `--flows` had its specialty lists filed as empty categories. Pure, exported for the test.
+ * `--flows` had its specialty lists filed as empty categories. The capability registry narrows on top
+ * (`caps.off`), and what it turned on by decision stays (`caps.turnedOn`): `purchase-journey` off
+ * drops the store halves of the probes on a store too. Pure, exported for the test.
  */
 export function planSweepFlows(
   explicit: string | undefined,
   site: SiteKind,
   defaults: () => string[],
+  caps: { off: CapabilitiesOff; turnedOn: ReadonlySet<string> } = { off: {}, turnedOn: new Set() },
 ): { flows: string; skipped: SkippedFlow[]; store: boolean } {
-  const store = site.kind !== "content";
-  const reason = `site profile is content (${site.source}: ${site.evidence}); no store to exercise`;
+  const content = site.kind === "content";
+  const cart = caps.off["purchase-journey"];
+  const store = !content && !cart;
+  const reason =
+    cart && !content
+      ? `capability purchase-journey is off (${cart.reason})`
+      : `site profile is content (${site.source}: ${site.evidence}); no store to exercise`;
   // The store halves of the post-report probes (`addProbeFindings`), listed like the flows: a check
   // that did not run must read as skipped, never as a clean menu or a clean drawer.
   const probeHalves: SkippedFlow[] = store
@@ -155,12 +164,17 @@ export function planSweepFlows(
       ];
   const given = explicit?.trim() ?? "";
   if (!given) {
-    const split = splitFlowsByProfile(defaults(), site.kind, `${site.source}: ${site.evidence}`);
-    return { flows: split.run.join(","), skipped: [...split.skipped, ...probeHalves], store };
+    const split = splitFlowsByProfile(defaults(), site.kind, `${site.source}: ${site.evidence}`, caps.turnedOn);
+    const offSkips = split.run.flatMap((flow) => {
+      const o = offOwner(caps.off, "flows", flow);
+      return o ? [offFlowSkip(flow, o)] : [];
+    });
+    const run = split.run.filter((f) => !offSkips.some((s) => s.flow === f));
+    return { flows: run.join(","), skipped: [...split.skipped, ...offSkips, ...probeHalves], store };
   }
   const skipped: SkippedFlow[] = [];
   const list = given.split(",").map((f) => f.trim());
-  if (!store && list.includes("adversarial"))
+  if (content && list.includes("adversarial"))
     for (const p of STORE_PROBES) skipped.push({ flow: `adversarial/${p}`, reason });
   return { flows: given, skipped: [...skipped, ...probeHalves], store };
 }
@@ -176,8 +190,8 @@ export async function sweepSiteProfile(url: string): Promise<{ kind: SiteProfile
     res.headers.forEach((v, k) => {
       headers[k] = v;
     });
-    const kind = detectSiteProfile({ url, html: await res.text(), headers });
-    return { kind, evidence: detectionEvidence(kind) };
+    const { profile: kind, evidence } = siteProfileWithEvidence({ url, html: await res.text(), headers });
+    return { kind, evidence };
   } catch {
     return null;
   }
@@ -187,11 +201,23 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
   const rc = loadParityRc();
   if (opts.loginEmail) process.env.PARITY_LOGIN_EMAIL = opts.loginEmail;
   if (opts.loginPassword) process.env.PARITY_LOGIN_PASSWORD = opts.loginPassword;
+  // One dir for the registry and the site kind: the registry's defaults come from the same record.
+  const dir = opts.dir ?? capabilitiesDir(opts.routes);
+  const off = capabilitiesOffOrExit(dir);
+  const refusedProfile = profileRefusals(off, opts.profile);
+  if (refusedProfile.length > 0) {
+    for (const m of refusedProfile) console.error(chalk.red(`  ✖ ${m}`));
+    return 2;
+  }
+  if (off["browser-sweep"]) {
+    console.error(chalk.red(`  ✖ ${offMessage("parity sweep", { capability: "browser-sweep", ...off["browser-sweep"] })}`));
+    return 2;
+  }
   // Store versus content, once (`resolveSiteKind`): the owner's answer first, detection only when
   // nobody answered. `e2e` receives the decision and does not re-read it.
   const resolved = await resolveSiteKind({
     flag: opts.profile,
-    dir: opts.dir,
+    dir,
     rcProfile: rc.profile,
     detect: () => sweepSiteProfile(opts.url),
   });
@@ -201,8 +227,11 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
   }
   const site = resolved.site;
   if (!opts.json) console.log(chalk.dim(`  site kind: ${describeSiteKind(site)}`));
-  const plan = planSweepFlows(opts.flows, site, () =>
-    selectSweepFlows(rc, process.env, { skipAdversarial: opts.skipAdversarial }),
+  const plan = planSweepFlows(
+    opts.flows,
+    site,
+    () => selectSweepFlows(rc, process.env, { skipAdversarial: opts.skipAdversarial }),
+    { off, turnedOn: turnedOn(dir).flows },
   );
   const flows = plan.flows;
   const skippedFlows = plan.skipped;
@@ -216,6 +245,7 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
     routes: opts.routes,
     url: opts.url,
     siteKind: site,
+    dir,
     flows,
     viewports: opts.viewports,
     cep: opts.cep ?? rc.cep,
@@ -251,7 +281,8 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
   if (skippedFlows.length) {
     const rep = readReport(done.reportJson);
     if (rep) {
-      rep.flowsSkipped = skippedFlows;
+      // `e2e` lists the flows it dropped from an explicit `--flows` for an off capability.
+      rep.flowsSkipped = [...(rep.flowsSkipped ?? []), ...skippedFlows];
       writeFileSync(done.reportJson, `${JSON.stringify(rep, null, 2)}\n`, "utf8");
     }
   }
@@ -302,7 +333,7 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
       repo: opts.repo,
       artifactsUrl: opts.artifactsUrl,
       json: opts.json,
-      dir: opts.dir,
+      dir,
     });
     if (fileCode !== 0) return fileCode;
   }
@@ -696,16 +727,23 @@ export function normalizeAgentIssue(raw: unknown): unknown {
       .map((step, n) => `${n + 1}. ${String(step).replace(/^\d+[.)]\s*/, "")}`)
       .join("\n");
   if (Array.isArray(i.evidence))
-    i.evidence = i.evidence.map((e) =>
-      typeof e === "string"
-        ? {
-            kind: /\.spec\.[tj]s$/.test(e) ? "spec" : /\.webm$/.test(e) ? "video" : "screenshot",
-            path: e,
-          }
-        : e,
-    );
+    i.evidence = i.evidence.map((e) => {
+      if (typeof e === "string") return { kind: kindOf(e), path: e };
+      // A word of its own for the kind ("log", "report"): the path says what it is, and the word is kept as the label.
+      if (typeof e?.path !== "string" || EvidenceRef.shape.kind.safeParse(e.kind).success) return e;
+      return { ...e, kind: kindOf(e.path), label: e.label ?? (e.kind && String(e.kind)) };
+    });
   return i;
 }
+
+const kindOf = (path: string): EvidenceRef["kind"] =>
+  /\.spec\.[tj]s$/.test(path)
+    ? "spec"
+    : /\.webm$/.test(path)
+      ? "video"
+      : /\.(json|jsonl|log|txt|md)$/.test(path)
+        ? "console"
+        : "screenshot";
 
 export const agentIssues = z.preprocess(
   (v) => (Array.isArray(v) ? v.map(normalizeAgentIssue) : v),
@@ -822,7 +860,12 @@ export async function sweepFileCommand(opts: SweepFileOptions): Promise<number> 
     console.error(chalk.red(`  ${kind.error}`));
     return 2;
   }
-  const { keep: issues, skipped: storeSkipped, note: kindNote } = splitStoreFindings(reviewed.issues, kind.site);
+  const { keep: issues, skipped: storeSkipped, note: kindNote } = splitStoreFindings(
+    reviewed.issues,
+    kind.site,
+    undefined,
+    turnedOn(opts.dir ?? ".parity"),
+  );
   const info: SweepRunInfo = {
     runId,
     url: report.url,

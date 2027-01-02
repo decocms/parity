@@ -181,9 +181,11 @@ export function foldLoop(i: LoopInput): LoopView {
   const gates = gateEntries(state);
 
   const rounds: LoopRound[] = [];
+  // Each time parsed once, not once per round: rounds × events parses were most of the overview (#872).
+  const times = events.map((e) => ms(e.ts));
   for (let r = 1; r <= total; r++) {
     const w = windowOf(r);
-    const inWin = w ? events.filter((e) => ms(e.ts) >= w[0] && ms(e.ts) < w[1]) : [];
+    const inWin = w ? events.filter((_, k) => (times[k] as number) >= w[0] && (times[k] as number) < w[1]) : [];
     const sum = i.summaries.find((s) => s.round === r);
     const huntFile = readJson<{ findings?: unknown[] }>(join(i.dir, "hunt", `round-${r}.json`));
     const sweepFile = readJson<{ issues?: unknown[] }>(join(i.dir, "qa", `sweep-r${r}.json`));

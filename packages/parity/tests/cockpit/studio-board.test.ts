@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HubEvent } from "../../../cockpit/src/lib/fold.ts";
 import type { LibComponent, OwnerTask } from "../../../cockpit/src/lib/hub.ts";
 import { applyFilters, badgeRepeatsStatus, buildCards, emptyFilters, groupByLane, laneOf, prBadge } from "../../../cockpit/src/lib/studio-board.ts";
+import { S } from "../../../cockpit/src/lib/strings.ts";
 import { LANE_TO_STUDIO } from "../../src/board/studio.ts";
 
 const lib = (name: string, status: string, over: Partial<LibComponent> = {}): LibComponent => ({
@@ -77,6 +78,15 @@ describe("Studio board adapter", () => {
     expect(buildCards(base).filter((c) => c.kind === "component")).toEqual([]);
     const withWork = buildCards({ ...base, verified: new Map([["Bravo", "fail" as const]]), hunter: [{ title: "charlie hero is cropped", severity: "high" }] });
     expect(withWork.filter((c) => c.kind === "component").map((c) => c.title).sort()).toEqual(["Bravo", "Charlie"]);
+  });
+
+  it("a card says how much it matters only where the record does: a component and an unrated finding say nothing", () => {
+    const cards = buildCards({ ...input(), hunter: [{ title: "a", severity: "critical" }, { title: "b" }, { title: "c", severity: "odd" }] });
+    expect(cards.filter((c) => c.kind === "hunter").map((c) => c.priority)).toEqual(["urgent", undefined, undefined]);
+    const components = cards.filter((c) => c.kind === "component");
+    expect(components.length).toBeGreaterThan(0); // floor
+    expect(components.every((c) => c.priority === undefined)).toBe(true);
+    expect([S.board.rated("hunter", S.board.priority.urgent), S.board.rated("task", S.board.priority.high)]).toEqual(["Gravidade crítica", "Prioridade alta"]);
   });
 
   it("a hunter card the queue marks closed sits in Done, so the lane is not empty once work closed", () => {

@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_E2E_FLOWS } from "../../src/commands/e2e.ts";
@@ -187,6 +187,28 @@ describe("parity qa run", () => {
       const plan = planQaRun(ctx.ctx, { output });
       expect(plan.notApplied.join(" ")).toMatch(/e2e.*no module selection/);
       expect(plan.notApplied.join(" ")).toContain("datalayer-diff");
+    });
+
+    it("a capability that is off is said in the plan, and the sweep it turns off is skipped with the reason", async () => {
+      write({ site: { kind: "commerce", evidence: "x" } });
+      const off = (id: string) =>
+        writeFileSync(join(dir, "capabilities.json"), JSON.stringify({ enabled: { [id]: false }, reasons: { [id]: "r" } }));
+      off("login");
+      const a = fake();
+      await go({}, a.runners);
+      expect(a.calls.map((c) => c.step)).toEqual(["run", "sweep"]);
+      expect(a.calls[0]!.opts.derived).toBe(true);
+      out.length = 0;
+      await go({ dryRun: true }, a.runners);
+      expect(JSON.parse(out[0]!).notApplied).toContain("flow login: capability login is off (r)");
+
+      off("browser-sweep");
+      rmSync(output, { recursive: true });
+      const b = fake();
+      await go({}, b.runners);
+      expect(b.calls.map((c) => c.step)).toEqual(["run"]);
+      expect(readSnapshot().qaRun.steps).toContainEqual({ name: "sweep", skipped: "capability browser-sweep is off (r)" });
+      expect(readSnapshot().qaRun.state).toBe("done");
     });
 
     it("every profile plans without throwing, and what each plan runs is a floor, not an empty list", () => {

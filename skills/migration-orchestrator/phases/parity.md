@@ -402,6 +402,10 @@ before the human cutover is done". The orchestrator never does the cutover itsel
    opt-in (label) or `main`-only, see `phases/porting.md`, "Post-`deco-migrate` checklist");
    production analytics ids; deploy/publish to the production CMS; and anything in
    `autonomy.hardStops`. List them all in the final report.
+   **Cutover items.** What can only be verified while the site switches over (a tag, a health probe
+   path, a canonical prefix) goes in the checklist, never in a new state key: `parity qa checklist
+   add <id> --section cutover --label "<what to verify>" --dir <target.dir>/.parity`. Record each
+   verdict with `parity qa checklist record`. They do not block readiness; they block `done`.
    **Milestone targets.** For every milestone with a `target`, the gate reads
    `parity milestones --dir <target.dir>/.parity --json`: its `done` must be `true`. Not
    judged from the headline score or from a page's number here. A milestone with `done: false`
@@ -410,9 +414,9 @@ before the human cutover is done". The orchestrator never does the cutover itsel
    no round remains), and a page with `score: null` is not measured yet, not passing. When every page reads at target
    but `attainment.together.runId` is `null` or `together.atTarget < together.total`, the next step is a
    `parity run` with all the milestone's pages, not a fix: a per-page number can be rounds old.
-5. **Phase.** `done` only when readiness passes, every milestone `target` is `done: true` AND the owner confirmed the cutover.
+5. **Phase.** `done` only when `parity readiness --cutover` exits 0, every milestone `target` is `done: true` AND the owner confirmed the cutover.
    Otherwise stay in `go-live` (the phase id) and say which: "ready, waiting for the owner" or
    "not ready: N items" (the failing ids).
 6. **Share lessons.** On entering `done`, via `runner`: `parity lesson promote --dir
    <target.dir>/.parity`. With no shared home configured it prints so and writes nothing; it is
-   not a question (`docs/lessons.md`).
+   not a question (`docs/lessons.md`). Never add `--include-learned`: a person reads those first.

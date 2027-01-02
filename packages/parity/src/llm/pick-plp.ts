@@ -1,5 +1,6 @@
 import { ACCOUNT_LINK } from "../engine/menu-links.ts";
 import { callTool } from "./client.ts";
+import { skill } from "./skill.ts";
 import { wrapUntrusted } from "./untrusted.ts";
 
 export interface CategoryLinkCandidate {
@@ -24,6 +25,8 @@ const PATH_BLOCKLIST = [
   "/quem-somos",
   "/loja-fisica",
   "/franquia",
+  "/cupom",
+  "/cupons",
 ];
 
 /**
@@ -80,8 +83,7 @@ function isBlocked(href: string): boolean {
 async function llmPick(candidates: CategoryLinkCandidate[]): Promise<CategoryLinkCandidate | null> {
   const input = await callTool<{ index?: number }>({
     feature: "plp-matching",
-    systemPrompt:
-      "Você escolhe links de categoria reais em sites de e-commerce. Categoria real = página que lista produtos à venda. Evite: institucional, atendimento, blog, vale-presente, lojas físicas. Prefira URLs com /c/, /category/, /collections/ ou claramente vinculadas a tipos de produto.",
+    systemPrompt: skill("plp-matching"),
     userText: `Candidatos:\n${wrapUntrusted("category-links", candidates.map((c, i) => `${i}. "${c.text}" → ${c.href}`).join("\n"))}`,
     maxTokens: 200,
     tool: {

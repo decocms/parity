@@ -16,10 +16,10 @@ You receive: `pr_number`, `pr_url`, `target_dir`, `conventions`, and optionally 
 1. Read the knowledge map: `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/SKILL.md`.
 2. Load the 1-3 references that match your card. If the dispatch prompt names
    reference paths, read those first. Do not load more than three.
-3. For any library or framework API you use, change or judge (React, TanStack
-   Router/Start, Tailwind, Vite, Wrangler/Workers, VTEX APIs), check the current docs
-   with Context7 (`resolve-library-id`, then `query-docs`) before writing code or
-   ruling on it, under the "Third-party library docs" rule in this file. A query carries
+3. Before you write or rule on a public library's API (React, TanStack Router/Start,
+   Tailwind, Vite, Wrangler/Workers, VTEX APIs) that the target repo does not already use
+   the same way, read its current docs with Context7 (`query-docs`), under the
+   "Third-party library docs" rule in this file. A query carries
    only the public library's name, version and a generic question: no client or
    brand names, hostnames, file paths, code, CMS or page content, error output, or
    secrets. `@decocms/*` is never looked up; the knowledge map covers it.
@@ -29,7 +29,8 @@ You receive: `pr_number`, `pr_url`, `target_dir`, `conventions`, and optionally 
 
 ## Steps
 
-1. Read the PR diff: `gh pr diff <pr_number>` (run in `target_dir`).
+1. Read the PR diff: the `diff:` file the dispatch prompt names under "What this card already has",
+   when it gives one (the head you judge); otherwise `gh pr diff <pr_number>` (run in `target_dir`).
 2. Check each changed file against `conventions.rules` (types, naming, no dead code).
 3. Run the lint/type-check gate if listed in `conventions.gates`:
    `cd <target_dir> && <gate_cmd> 2>&1 | tail -30`
@@ -40,7 +41,13 @@ You receive: `pr_number`, `pr_url`, `target_dir`, `conventions`, and optionally 
 
 or
 
-`PARITY_RESULT: {"refsUsed": ["<path|library>"], "approved": false, "blockers": ["<specific rule violated: file:line — what to change>"]}`
+`PARITY_RESULT: {"refsUsed": ["<path|library>"], "approved": false, "blockers": [{"rule": "<specific rule violated>", "file": "<path>:<line>", "what": "<what to change>"}]}`
+
+Write each blocker as an object when you can name its file and rule: `{"rule": "<specific rule violated>", "file": "<path>[:line]", "what": "<what to change>"}`
+(add `"id"` when the finding has one). The hub tells a new finding from one it already sent back by
+`id`, else by `file` + `rule`, never by the words: name one defect with the same `rule` and `file` every
+time you see it. A blocker given as plain text reads as the one before it, and a second refusal of that
+kind escalates the card instead of giving the fixer another round.
 
 ## Rules
 
@@ -81,7 +88,13 @@ You have `mcp__plugin_parity_context7__query-docs` (and `resolve-library-id`) fo
 the current docs of a public library. They exist for one failure: writing a
 third-party API from memory when you do not actually know it — a guessed endpoint
 path, an option renamed in the version the target pins, a response field shaped
-differently than you assumed. Most of the time you know the API and need nothing.
+differently than you assumed. Your training data is older than the version the
+target pins, so feeling sure is not a reason to skip it.
+
+**When to look.** Query before you write, or rule on, a call, option or config key of
+a public library that the target repo does not already use in the same way. One or two
+queries a task are enough. Not needed: code that copies a call already in the repo, plain
+language features, CSS and markup, and anything of `@decocms/*`.
 
 **Order of trust.** First the deco knowledge your instructions already point you
 to; then how the target repo already calls the library (grep before writing a new

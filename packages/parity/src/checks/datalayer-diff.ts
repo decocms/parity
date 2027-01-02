@@ -1,3 +1,4 @@
+import { PARTIAL_CHECKS } from "../scope/capabilities.ts";
 import type { CheckResult, DataLayerEvent, Issue, StepCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { unitCounts } from "./lib/counts.ts";
@@ -25,7 +26,7 @@ import { isCandOnLoopbackHost } from "./lib/staging.ts";
  * by a tag manager that a dev server usually does not load, so cand-absent on a loopback host is
  * downgraded. No dataLayer observed anywhere is `skipped`.
  */
-const ECOMMERCE_EVENTS = new Set([
+export const ECOMMERCE_EVENTS = new Set([
   "view_item_list",
   "view_item",
   "select_item",
@@ -41,30 +42,47 @@ const ECOMMERCE_EVENTS = new Set([
   "view_search_results",
 ]);
 
-const sev = (event: string): Issue["severity"] => (ECOMMERCE_EVENTS.has(event) ? "high" : "medium");
+export const sev = (event: string): Issue["severity"] => (ECOMMERCE_EVENTS.has(event) ? "high" : "medium");
 const name = "datalayer-diff";
 
 export function datalayerDiff(ctx: CheckContext): CheckResult {
   const start = Date.now();
+  // With the purchase journey off only its events are left out: page_view and friends matter anywhere.
+  const commerceOff = ctx.capabilitiesOff?.["purchase-journey"];
+  const eventsOf = (s: StepCapture): DataLayerEvent[] =>
+    (s.dataLayer ?? []).filter((e) => !commerceOff || !ECOMMERCE_EVENTS.has(e.event));
   const done = (
     r: Partial<CheckResult> & Pick<CheckResult, "status" | "summary">,
-  ): CheckResult => ({
-    name,
-    severity: "high",
-    durationMs: Date.now() - start,
-    issues: [],
-    ...r,
-  });
+  ): CheckResult => {
+    const summary = ctx.tagsBlocked
+      ? `${r.summary}; events pushed by the tags themselves were not measured (--block-tags)`
+      : r.summary;
+    return {
+      name,
+      severity: "high",
+      durationMs: Date.now() - start,
+      issues: [],
+      ...r,
+      // The container's own `gtm.*` events are in no recording (`engine/datalayer.ts` drops them), blocked or not.
+      ...(ctx.tagsBlocked ? { summary } : {}),
+      ...(commerceOff
+        ? {
+            summary: `${summary}; e-commerce events excluded: purchase-journey is off (${commerceOff.reason})`,
+            excluded: { capability: "purchase-journey", reason: commerceOff.reason, part: PARTIAL_CHECKS["purchase-journey"].part },
+          }
+        : {}),
+    };
+  };
   if (ctx.prodFlows.length === 0 || ctx.candFlows.length === 0) {
     return done({ status: "skipped", summary: "needs a prod and a cand flow capture to compare" });
   }
   const anyEvents = [...ctx.prodFlows, ...ctx.candFlows].some((f) =>
-    f.steps?.some((s) => (s.dataLayer?.length ?? 0) > 0),
+    f.steps?.some((s) => eventsOf(s).length > 0),
   );
   if (!anyEvents) {
     return done({
       status: "skipped",
-      summary: "nothing compared: no dataLayer push was observed on either side",
+      summary: `nothing compared: no ${commerceOff ? "other " : ""}dataLayer push was observed on either side`,
     });
   }
 
@@ -100,7 +118,7 @@ export function datalayerDiff(ctx: CheckContext): CheckResult {
       }
       const candPushedAny = candFlow.steps?.some((s) => (s.dataLayer?.length ?? 0) > 0) ?? false;
       for (const p of prodFlow.steps ?? []) {
-        const prodEvents = p.dataLayer ?? [];
+        const prodEvents = eventsOf(p);
         if (prodEvents.length === 0) continue;
         const c = candFlow.steps?.find((s) => s.name === p.name);
         const unit = `${viewport}/${flowName}/${p.name.replaceAll(":", "-")}`;
@@ -109,7 +127,7 @@ export function datalayerDiff(ctx: CheckContext): CheckResult {
           unjudged.push(unit);
           continue;
         }
-        const candEvents = c.dataLayer ?? [];
+        const candEvents = eventsOf(c);
         if (!candPushedAny) {
           // Cand has no dataLayer traffic at all: one cause (tag manager not wired), one finding
           // per flow, attached to the first step so the count does not multiply. Every OTHER
@@ -210,13 +228,8 @@ function compareStep(
     ...(evidence.length ? { evidence } : {}),
     suggestedFix: "Push the event from the same user action with the same payload keys as prod.",
   });
-  const by = (xs: DataLayerEvent[]) => {
-    const m = new Map<string, DataLayerEvent[]>();
-    for (const e of xs) m.set(e.event, [...(m.get(e.event) ?? []), e]);
-    return m;
-  };
-  const cm = by(cand);
-  for (const [event, pe] of by(prod)) {
+  const cm = byEvent(cand);
+  for (const [event, pe] of byEvent(prod)) {
     const ce = cm.get(event) ?? [];
     if (ce.length === 0) {
       out.push(
@@ -252,7 +265,13 @@ function compareStep(
   return out;
 }
 
-function shapeGaps(prod: DataLayerEvent, cand: DataLayerEvent): string[] {
+export function byEvent(xs: DataLayerEvent[]): Map<string, DataLayerEvent[]> {
+  const m = new Map<string, DataLayerEvent[]>();
+  for (const e of xs) m.set(e.event, [...(m.get(e.event) ?? []), e]);
+  return m;
+}
+
+export function shapeGaps(prod: DataLayerEvent, cand: DataLayerEvent): string[] {
   const gaps: string[] = [];
   const lacking = (a: string[], b: string[]) => a.filter((k) => !b.includes(k));
   const topKeys = lacking(prod.keys, cand.keys);

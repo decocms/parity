@@ -1,6 +1,6 @@
-import * as cheerio from "cheerio";
-import { cardCountDivergence } from "./expected-divergence.ts";
+import type * as cheerio from "cheerio";
 import { normalizeHref } from "./inventory.ts";
+import { loadHtml } from "./load-html.ts";
 
 /**
  * `parity inventory`: what a listing (PLP) or product (PDP) page is made of, read from its HTML,
@@ -451,7 +451,7 @@ export function readInventory(
   kind: "plp" | "pdp",
   ownHosts: string[] = [],
 ): PageInventory {
-  const $ = cheerio.load(html);
+  const $ = loadHtml(html);
   $("script, style, noscript, template").remove();
   return kind === "plp" ? readPlp($, ownHosts) : readPdp($);
 }
@@ -502,10 +502,11 @@ const NOT_FOUND =
   /(?:^|\W)404(?:\W|$)|not found|page (?:does ?n.t|not) exist|n[aã]o (?:foi )?encontrad[oa]|p[aá]gina inexistente|nada encontrado/i;
 export function unreadablePage(status: number, html: string): string | null {
   if (status < 200 || status >= 300) return `HTTP ${status}: not a page to inventory`;
-  const $ = cheerio.load(html);
+  const $ = loadHtml(html);
   $("script, style, noscript, template").remove();
   const heads = `${$("title").first().text()} ${$("h1").first().text()}`;
-  if (NOT_FOUND.test(clean(heads))) return `soft 404: title/h1 reads "${clean(heads).slice(0, 60)}"`;
+  if (NOT_FOUND.test(clean(heads)))
+    return `soft 404: title/h1 reads "${clean(heads).slice(0, 60)}"`;
   const noindex = /noindex/i.test($('meta[name="robots" i]').attr("content") ?? "");
   const body = clean($("body").text());
   if (noindex && body.length < 800 && NOT_FOUND.test(body))
@@ -699,4 +700,38 @@ export function describeInventory(inv: PageInventory): string {
   const n = inv.cards.length;
   const pct = (f: (c: CardRead) => boolean) => `${Math.round(share(inv.cards, f) * 100)}%`;
   return `cards:${n} (price ${pct((c) => c.price)}, installment ${pct((c) => c.installment)}, badge ${pct((c) => c.badge)}, swatches ${pct((c) => c.swatches)}) other-groups:${inv.otherGroups} h1:${+inv.h1} breadcrumb:${+inv.breadcrumb} banner-imgs:${inv.aboveGridImages} seo:${+inv.seoText} facets:[${inv.facets.map((f) => `${f.name}(${f.options})`).join(", ")}] sort:[${inv.sort.join("|")}] pagination:${inv.pagination.mode}`;
+}
+
+/**
+ * A card-count gap is a regression only when both sides were read to the end of the grid. A dev
+ * candidate on localhost renders its grid client-side, so a shallow scroll sees fewer cards than
+ * prod's SSR; and a side that is only partway down (depth scroll, load-more, infinite scroll) holds
+ * however many cards the scroll happened to trigger. Either way the gap measures the read, not the
+ * page, so it is `inconclusive`, never a finding and never "same".
+ *
+ * Tolerance: the larger of 2 cards or 10%. Two catalogs synced at different moments differ by a few
+ * sold-out or new products without anything being broken.
+ */
+export function cardCountDivergence(o: {
+  prod: number;
+  cand: number;
+  prodFull: boolean;
+  candFull: boolean;
+  candLocal: boolean;
+}): { verdict: "same" } | { verdict: "inconclusive" | "differs"; why: string } {
+  if (o.prod === o.cand) return { verdict: "same" };
+  if (o.candLocal && !o.candFull)
+    return {
+      verdict: "inconclusive",
+      why: "localhost candidate renders the grid client-side and was not scrolled to the end (--scroll full)",
+    };
+  if (!o.prodFull || !o.candFull)
+    return {
+      verdict: "inconclusive",
+      why: `${o.prodFull ? "cand" : "prod"} grid not read to the end (use --scroll full or a paginated page)`,
+    };
+  const tol = Math.max(2, Math.round(Math.max(o.prod, o.cand) * 0.1));
+  return Math.abs(o.prod - o.cand) <= tol
+    ? { verdict: "same" }
+    : { verdict: "differs", why: `beyond a tolerance of ${tol}, both grids read in full` };
 }

@@ -76,8 +76,10 @@ function call(name, args) {
     return name === "ROUNDS" && args && args.name ? text : JSON.parse(text);
   };
   if (APP) { var a2 = Object.assign({}, args || {}); if (MIG) a2.migration = MIG; return rpc("tools/call", { name: name, arguments: a2 }).then(done); }
-  return fetch(BASE + "/api/tool/" + name, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args || {}) })
-    .then(function (r) { if (r.status === 401) { location.reload(); } return r.json(); }).then(done);
+  var headers = { "content-type": "application/json" }, org = document.documentElement.dataset.org;
+  if (org) headers["x-parity-page-org"] = org; // 409: another tab moved the session to another organization
+  return fetch(BASE + "/api/tool/" + name, { method: "POST", headers: headers, body: JSON.stringify(args || {}) })
+    .then(function (r) { if (r.status === 401 || (org && r.status === 409)) { location.reload(); } return r.json(); }).then(done);
 }
 function fail(id, e) { put(id, h("div", "err", e.message)); }
 
@@ -98,7 +100,7 @@ function renderHead(o) {
   );
   var trail = h("div", "t", "scores: " + (o.scores.map(function (x) { return x.score; }).join(" → ") || "-"));
   var v = o.verdict ? h("div", "t", "last run verdict: " + o.verdict.status + " (" + o.verdict.score + ")") : null;
-  var cp = h("div", "t", (s.currentPage || "").slice(0, 160));
+  var cp = h("div", "t", ((s.currentPages || []).join(", ") || s.currentPage || "").slice(0, 160));
   var live = h("div", "t", "last event " + (rs.lastEventAt ? ago(rs.lastEventAt) : "never") + " · " + o.counts.openQuestions + " open question(s) · queue " + o.counts.queue);
   put("head", r1, r2, trail, v || h("span"), cp, live);
 }
@@ -152,13 +154,14 @@ function renderQuestions(qs) {
   put("questions", ...open.map(function (q) {
     var d = h("div", "item");
     d.append(h("div", "t", q.id + " · " + (q.kind || "") + " · " + (q.phase || "")), h("div", "", q.question));
+    if (q.untrusted_client_note) { var note = h("pre", "", q.untrusted_client_note); d.append(h("div", "t", "the client wrote:"), note); }
     if (q.applied) d.append(h("div", "t", "run applied: " + q.applied));
     var input = h("input"); input.placeholder = "answer or pick an option";
     var row = h("div", "row"); row.style.marginTop = "6px";
     (q.options || []).forEach(function (o) { var b = h("button", "alt", o.length > 40 ? o.slice(0, 40) + "…" : o); b.onclick = function () { input.value = o; }; row.appendChild(b); });
     var send = h("button", "", "Answer"), msg = h("span", "t");
     send.onclick = function () {
-      call("ANSWER_QUESTION", { id: q.id, answer: input.value }).then(function () { msg.textContent = "sent"; refresh(); }, function (e) { msg.textContent = e.message; msg.className = "err"; });
+      call("ANSWER_QUESTION", { id: q.id, answer: input.value, revision: q.revision }).then(function () { msg.textContent = "sent"; refresh(); }, function (e) { msg.textContent = e.message; msg.className = "err"; });
     };
     d.append(input, row, h("div", "row"), send, msg);
     return d;

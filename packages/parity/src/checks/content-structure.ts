@@ -1,4 +1,4 @@
-import * as cheerio from "cheerio";
+import { loadHtml } from "../diff/load-html.ts";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { TOLERANCES } from "./tolerances.ts";
@@ -38,7 +38,7 @@ interface Structure {
  * a class-blind count is exactly the blind spot this check exists to cover.
  */
 function readStructure(html: string): Structure {
-  const $ = cheerio.load(html);
+  const $ = loadHtml(html);
   $("script, style, nav, header, footer").remove();
   const root = $("main").length > 0 ? $("main") : $("body");
   const boldish = root

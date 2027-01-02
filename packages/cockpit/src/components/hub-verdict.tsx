@@ -1,119 +1,81 @@
-/**
- * The verdict strip: the three questions the owner opens the hub to ask, answered before anything
- * else on the page. "Está rodando?", "O que me bloqueia?", "Quando termina?". The tiles below it are
- * the detail behind these answers, not a second copy of them.
- */
 import { useState } from "react";
 import { Button } from "@ui/components/button.tsx";
-import type { HubOverview, MilestonesReport, Question } from "../lib/hub.ts";
+import type { HubOverview } from "../lib/hub.ts";
 import { S } from "../lib/strings.ts";
-import { buildVerdict } from "../lib/verdict.ts";
-import { BudgetDialog } from "./hub-golive.tsx";
 import { LoopPanel } from "./hub-loop.tsx";
-import { Section, StatusDot } from "./hub-parts.tsx";
+import { GroupScores, PageScoreList } from "./hub-page-scores.tsx";
+import { Section } from "./hub-parts.tsx";
 
-const hhmm = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "—");
-
-const Cell = ({ n, title, children, className = "" }: { n: string; title: string; children: React.ReactNode; className?: string }) => (
-  <div className={`min-w-0 p-4 sm:p-5 ${className}`} role="group" aria-label={title}>
-    <div className="font-mono text-xs uppercase tracking-widest text-muted-foreground">{n}</div>
-    {children}
-  </div>
-);
-const Head = ({ children }: { children: React.ReactNode }) => <div className="mt-1.5 text-2xl font-semibold leading-tight tracking-tight sm:text-3xl">{children}</div>;
-
-/** `ms`: the screen's one milestones poll (`useMilestones`), shared with the milestones panel; `undefined` while reading. */
-export function VerdictStrip({ hub, questions, ms, onRefresh }: { hub: HubOverview; questions: Question[]; ms: MilestonesReport | null | undefined; onRefresh: () => void }) {
-  const [dialog, setDialog] = useState(false);
-  const open = questions.filter((q) => q.status === "open").length;
-  const v = buildVerdict(hub, open, ms);
-  const { run } = v;
-  const total = run.total;
-  const used = hub.state?.budget?.used ?? run.round ?? 0;
-  const hasBudget = v.blockers.some((b) => b.kind === "budget");
-  const req = hub.budgetRequest;
-  const reqNote = req && (req.status === "applied" ? `pedido de ${req.fixRounds} rounds aplicado` : `pedido de ${req.fixRounds} rounds enviado, esperando o run aplicar`);
-  const ring = run.tone === "bad" || run.tone === "warn" ? "border-warning/50" : "border-border";
-  return (
-    <section aria-label={S.verdict.aria} className={`grid grid-cols-1 divide-y divide-border overflow-hidden rounded-xl border bg-card lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,1fr)] lg:divide-x lg:divide-y-0 ${ring}`}>
-      <Cell n={S.verdict.running} title={S.verdict.running}>
-        <Head>
-          <span className="flex items-center gap-2.5">
-            <StatusDot status={run.status} active={hub.agents.length > 0} size="size-3" />
-            {run.label}{run.since && run.status !== "running" ? ` ${S.verdict.since(run.since)}` : ""}
-          </span>
-        </Head>
-        <p className="mt-2 text-sm text-muted-foreground">
-          {run.status === "running" && run.since && run.sinceKind === "phase" ? `${S.verdict.inStep(run.since)} ` : ""}
-          {run.status === "running" && run.since && run.sinceKind === "event" ? S.verdict.lastEventAgo(run.since, hhmm(run.lastEventAt)) : S.verdict.lastEvent(hhmm(run.lastEventAt))}{" "}
-          {run.phase && <>{S.verdict.phaseRound} <b className="text-foreground">{run.phase}</b></>}
-          {typeof run.round === "number" && <>, <b className="text-foreground">{S.verdict.roundOf(run.round, total)}</b></>}.
-        </p>
-      </Cell>
-
-      <Cell n={S.verdict.blocks} title={S.verdict.blocks}>
-        <Head>{v.blockTitle}</Head>
-        <p className="mt-2 text-sm text-muted-foreground">{v.blockSub}</p>
-        {reqNote && <p className="mt-1 text-xs text-muted-foreground">{reqNote}</p>}
-        {(open > 0 || typeof total === "number") && (
-          <div className="mt-3 flex flex-wrap gap-2">
-            {open > 0 && <Button variant="brand" data-tap onClick={() => document.getElementById("waiting-on-you")?.scrollIntoView({ behavior: "smooth", block: "center" })}>{S.verdict.answer}</Button>}
-            {/* Always reachable: the owner decides to extend before the budget runs out, not after. Loud only once the budget is spent: the last round still running is not a reason to ask for more. */}
-            {typeof total === "number" && <Button variant={hasBudget && open === 0 ? "brand" : "outline"} data-tap onClick={() => setDialog(true)}>{S.verdict.raiseBudget}</Button>}
-          </div>
-        )}
-      </Cell>
-
-      <Cell n={S.verdict.eta} title={S.verdict.eta}>
-        <Head>{v.eta.text}</Head>
-        <p className="mt-2 text-sm text-muted-foreground">{v.eta.qualifier}{v.eta.batches ? <> {v.eta.batches}.</> : null}</p>
-        {v.score && (
-          <p className="mt-2 text-sm text-muted-foreground">
-            {S.verdict.score} <b className="font-mono text-foreground">{v.score.value}</b>
-            {v.score.delta !== null && <> ({S.verdict.scoreDelta(v.score.delta)})</>}
-            {v.score.runId && <span className="ml-1 font-mono text-xs">{S.verdict.scoreRun(v.score.runId, v.score.declared === true)}</span>}
-            {v.score.reported && <span className="block text-xs">{S.verdict.scoreReported(v.score.reported)}</span>}
-          </p>
-        )}
-      </Cell>
-      {dialog && typeof total === "number" && <BudgetDialog used={used} total={total} onClose={() => setDialog(false)} onDone={onRefresh} />}
-    </section>
-  );
-}
+const W = S.where;
+const muted = "text-muted-foreground";
 
 /**
- * "Onde o run está". Once setup is over the 400px loop drawing says little more than "round 10,
- * triage", so it shrinks to the setup tick and one bar of rounds; the full drawing is one click
- * away. During setup the full stepper is the answer and stays.
+ * "Onde a migração está": the big step, the groups of pages, what is done now and what comes next, in the words the
+ * server wrote (`hub/where.ts`). A bar counts ready pages and nothing else: it used to count fix rounds, which read as
+ * "3 of 10 done". The loop's full drawing is one click away. During setup the full stepper is the answer and stays.
  */
 export function WhereSection({ hub }: { hub: HubOverview }) {
   const [full, setFull] = useState(false);
-  const { loop, state: s } = hub;
-  const compact = Boolean(loop?.setup.done && loop.rounds.length);
-  const step = hub.round?.steps.find((x) => x.state === "current")?.label;
-  const total = loop ? Math.max(loop.budget ?? 0, loop.rounds.length) : 0;
+  const { loop, state: s, where: w } = hub;
+  const drawing = <LoopPanel loop={loop} phase={s?.phase} />;
+  if (!loop?.setup.done) return <Section title={S.section.where}>{drawing}</Section>;
+  const pages = s?.currentPages?.join(", ") || s?.currentPage;
+  // The pages in hand carry theirs below. A paused run has none in hand, and the screen read as "never measured".
+  const scores = w?.scores?.filter((x) => !w.now.some((p) => p.path === x.path)) ?? [];
   return (
-    <Section title={S.section.where} right={s?.phase ? S.phase(s.phase) : undefined}>
-      {!compact || !loop ? (
-        <LoopPanel loop={hub.loop} phase={s?.phase} />
-      ) : (
-        <>
-          <div className="flex gap-1" role="img" aria-label={`${S.where.setupDone}; ${S.where.round(s?.round ?? "—", step)}`}>
-            {Array.from({ length: total }, (_, i) => {
-              const r = loop.rounds[i];
-              const cls = r?.state === "done" ? "bg-success" : r?.state === "current" ? "bg-brand" : "bg-border";
-              return <span key={i} className={`h-2 flex-1 rounded-full ${cls}`} title={`Round ${i + 1}`} />;
+    <Section title={S.section.where}>
+      <div className="space-y-3 text-sm">
+        {w?.step != null && (
+          <ol className={`flex flex-wrap gap-x-2 gap-y-1 text-xs ${muted}`}>
+            {w.steps.map((x, i) => (
+              <li key={x} aria-current={i === w.step ? "step" : undefined} className={i === w.step ? "font-semibold text-foreground" : ""}>
+                {i > 0 && <span aria-hidden className={`mr-2 font-normal ${muted}`}>→</span>}
+                {x}
+                {i < w.step! && <span className="text-tone-ok"> ✓</span>}
+              </li>
+            ))}
+          </ol>
+        )}
+        {w?.groups.length ? (
+          <ul className="space-y-2">
+            {w.groups.map((g) => (
+              <li key={g.name}>
+                <div className="flex items-baseline gap-2">
+                  <span className="min-w-0 flex-1"><b className="font-medium">{g.name}</b> <span className={muted}>{g.state}</span></span>
+                  <span className={`shrink-0 text-xs tabular-nums ${muted}`}>{W.ready(g.ready, g.total, g.aside)}</span>
+                </div>
+                <div aria-hidden className="mt-1 flex h-1.5 overflow-hidden rounded-full bg-border">
+                  <div className="bg-success" style={{ width: `${g.total ? (g.ready / g.total) * 100 : 0}%` }} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className={muted}>{w ? W.noPlan : W.old}</p>
+        )}
+        {!!w?.now.length && (
+          <div className="space-y-2">
+            <b className="font-medium">{W.now}</b>
+            {w.now.map((p) => {
+              const scored = w.scores?.find((x) => x.path === p.path);
+              return (
+              <div key={p.path} className="min-w-0 border-l border-border pl-3">
+                <p className="break-words"><b className="font-medium">{p.name}</b> <span className={muted}>{p.path}</span></p>
+                <p className="break-words">{p.doing}</p>
+                {scored && <GroupScores row={scored} />}
+                <p className={`text-xs ${muted}`}>{(scored && p.rest) ?? p.facts}</p>
+              </div>
+              );
             })}
           </div>
-          <div className="mt-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>{S.where.setupDone} <span aria-hidden className="text-tone-ok">✓</span></span>
-            <span><b className="text-foreground">{S.where.round(s?.round ?? "—", step)}</b></span>
-            <span>{S.where.goLive}</span>
-          </div>
-          <Button variant="ghost" size="sm" data-tap className="mt-2 -ml-2" aria-expanded={full} onClick={() => setFull((f) => !f)}>{full ? S.where.hideDetails : S.where.details}</Button>
-          {full && <div className="mt-2 border-t border-border pt-3"><LoopPanel loop={hub.loop} phase={s?.phase} /></div>}
-        </>
-      )}
+        )}
+        {scores.length > 0 && <PageScoreList rows={scores} />}
+        {w?.idle && <p>{w.idle}</p>}
+        {!w && pages && <p><b className="font-medium">{W.now}</b>{pages}</p>}
+        {w?.next && <p><b className="font-medium">{W.next}</b>{w.next}</p>}
+      </div>
+      <Button variant="ghost" size="sm" data-tap className="mt-2 -ml-2" aria-expanded={full} onClick={() => setFull((f) => !f)}>{full ? W.hideDetails : W.details}</Button>
+      {full && <div className="mt-2 border-t border-border pt-3">{drawing}</div>}
     </Section>
   );
 }

@@ -54,10 +54,10 @@ command as `verify`).
 1. Read the knowledge map: `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/SKILL.md`.
 2. Load the 1-3 references that match your card. If the dispatch prompt names
    reference paths, read those first. Do not load more than three.
-3. For any library or framework API you use, change or judge (React, TanStack
-   Router/Start, Tailwind, Vite, Wrangler/Workers, VTEX APIs), check the current docs
-   with Context7 (`resolve-library-id`, then `query-docs`) before writing code or
-   ruling on it, under the "Third-party library docs" rule in this file. A query carries
+3. Before you write or rule on a public library's API (React, TanStack Router/Start,
+   Tailwind, Vite, Wrangler/Workers, VTEX APIs) that the target repo does not already use
+   the same way, read its current docs with Context7 (`query-docs`), under the
+   "Third-party library docs" rule in this file. A query carries
    only the public library's name, version and a generic question: no client or
    brand names, hostnames, file paths, code, CMS or page content, error output, or
    secrets. `@decocms/*` is never looked up; the knowledge map covers it.
@@ -110,6 +110,10 @@ Anything else — another page, a global you were not asked about — goes to
 `deferred`, exactly like an out-of-stage finding. The point of a per-page pass is
 that the page can be **closed**; a survey that wanders files work nobody can
 finish.
+
+**One exception: a link of `page` that answers 404 on the candidate, and not in production, to a
+path that is not in `plan_path`.** No page's loop will ever build that path, so the dead link is this
+page's finding: file it, with the path and the 404 in `details`.
 
 Set every issue's `page` to that page and its `check` to the component, so the
 card title reads `[QA] [<page>] <component>: <problem>`. The board dedups by
@@ -214,8 +218,9 @@ one call that makes a real gap invisible, and it is not yours to make.
       `Record<string, never>`, or only has `className`. Usually means the
       port re-skinned captured content as static JSX instead of wiring real
       fields. File `medium`, category `content`.
-    - **Schema drift**: run `bun run generate:deco` (or the target's
-      equivalent) and diff `.deco/meta.gen.json` against the committed
+    - **Schema drift**: run the target's generate script (`yarn generate`
+      on `faststore-deco-file`) and diff `.deco/schema.gen.json` (or
+      `.deco/meta.gen.json`) against the committed
       version. Any diff means a `Props` type changed without regenerating —
       `sectionShims.test.ts`-style key checks catch a renamed block key, NOT
       a changed prop shape. File `high`, category `build`.
@@ -409,6 +414,9 @@ Write your drafts to `issues_path` as `{ "issues": [Issue, …] }` — the share
 - **Proof.** `parity qa file` holds as `unproven` (not filed, printed with the reason) a finding
   that has neither an `evidence` file on disk nor a `verify` command, or that cites evidence not
   on disk. Attach the diff/screenshot path the source produced, or the command that reproduces it.
+- **A count with no names is a finding.** When a check says how many are missing or differ and not
+  which ("3 of 8 landmarks missing"), the instrument already proved it: file "find which ones and
+  restore them", with the check's id and its numbers in `details` and the count as `expected`.
 - `rootCause`: for a user-visible prod×cand divergence, its fingerprint in the hunter's
   vocabulary (`route|area|control|symptom|viewport`, `${CLAUDE_PLUGIN_ROOT}/agents/hunter.md`
   "Fingerprint"). The filer makes one card of every finding sharing it, across sources (your
@@ -452,7 +460,7 @@ Name the file you based it on.
 | `fixer` | `fixer` | the change (commit + PR) | agent, minutes | dispatched with the card |
 | `fallbacker` | `fallbacker` | a LoadingFallback sized to prod's measured rect | agent | dispatched with `{section}` |
 | `perf-optimizer` | `perf-optimizer` | a change aimed at a measured perf regression, or (pre-go-live round only) a named Lighthouse opportunity | agent | perf source specialist |
-| `cms-writer` | `cms-writer` | CMS data written through `parity cms` | agent | for copy/blocks that are data, not code |
+| `cms-writer` | `cms-writer` | CMS data written through `parity cms` | agent | for copy/blocks that are data in a CMS outside the repository; a target that keeps its content in repository files (decofiles) has none: use `fixer` |
 | `porter` | `porter` | a ported component (port phase) | agent | not used for fix cards |
 | `build` | none | the target builds and type-checks | seconds | `runner`: the target's build command |
 | `gate` | none | no regression on the pages touched, vs the candidate's own baseline | seconds | `runner`: `parity gate --only <pages>`; the fixer already runs it before every commit |
@@ -463,7 +471,7 @@ Name the file you based it on.
 | `security-test` | none | the touched surface survives the sweep's break-it probes | minutes | `runner`: `parity sweep --url <preview> --flows login,account-area,adversarial --max-pages 1 --viewports desktop` (see the gap below) |
 | `benchmark` | none | the metric the card named did not regress | minutes | `runner`: `parity bench` / vitals against prod |
 | `login-test` | none | a real login with the test account works, the session survives a reload, the account area opens | minutes | `runner`: `parity e2e --url <preview> --flows=login` (or sweep's `login,account-area`) with `PARITY_LOGIN_EMAIL/PASSWORD` |
-| `checkout-test` | none | the purchase reaches checkout and selects Pix, **never pays** | minutes | `runner`: `parity sweep --url <preview> --flows checkout --max-pages 1` (needs `checkout.enabled`; never `--allow-order`) |
+| `checkout-test` | none | the purchase reaches checkout and selects Pix, **never pays**; where the hub runs the route, the buy button adds to the cart as on the base, and the checkout is not walked | minutes | `runner`: `parity sweep --url <preview> --flows checkout --max-pages 1` (needs `checkout.enabled`; never `--allow-order`). The hub: `parity buy` on the PR's preview and the base candidate; what it cannot judge, a person does |
 | `merge` | none | the PR lands | seconds | the orchestrator, last step, only with the route's evidence |
 
 **Gap, said out loud:** `security-test` cannot be scoped to the touched surface. `parity sweep`
@@ -485,7 +493,7 @@ The orchestrator checks them and may only ADD a missing required step; it never 
 | login or session | the above, plus `security-test` and `login-test` |
 | checkout / payment | the sensitive row, plus `checkout-test` |
 | perf | `benchmark`, `reviewer` |
-| CMS data | `cms-writer` as the doer, plus a render check (`deterministic` or `qa`) |
+| CMS data outside the repository | `cms-writer` as the doer, plus a render check (`deterministic` or `qa`) |
 | visual only: CSS / className / tokens on one component | `deterministic` is enough: no `reviewer`, no `qa` |
 
 You may add steps beyond policy when the card has a specific risk, and **every extra step explains
@@ -516,7 +524,8 @@ Examples:
 Order by severity; within a severity, findings on `milestone_pages` (when passed) go first, then component findings go by the plan component's `reach` descending
 (read `reach` from `plan_path`; absent = unknown, sort after known). `reach: 1` is a single-page component. Components
 listed as legacy candidates by the site index are not findings. `deferred` must list what you saw but did not file (so nothing is silently
-dropped) — one short line each, no bodies.
+dropped) — one short line each, no bodies. One about another page starts with that page's path
+(`/sale: answers 404 on the candidate, linked from the header`): the hub reads the page from it.
 Do NOT report issues that need editing `.faststore/` to fix — those go to infra.
 Do NOT report `*.gen.ts` files as broken — they regenerate on build.
 
@@ -527,7 +536,13 @@ You have `mcp__plugin_parity_context7__query-docs` (and `resolve-library-id`) fo
 the current docs of a public library. They exist for one failure: writing a
 third-party API from memory when you do not actually know it — a guessed endpoint
 path, an option renamed in the version the target pins, a response field shaped
-differently than you assumed. Most of the time you know the API and need nothing.
+differently than you assumed. Your training data is older than the version the
+target pins, so feeling sure is not a reason to skip it.
+
+**When to look.** Query before you write, or rule on, a call, option or config key of
+a public library that the target repo does not already use in the same way. One or two
+queries a task are enough. Not needed: code that copies a call already in the repo, plain
+language features, CSS and markup, and anything of `@decocms/*`.
 
 **Order of trust.** First the deco knowledge your instructions already point you
 to; then how the target repo already calls the library (grep before writing a new

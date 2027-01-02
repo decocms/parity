@@ -72,7 +72,7 @@ export const STATE_KEYS: readonly LayoutItem[] = [
     noDuplicate: "round0/round3/… keys — per-round summaries are rounds/<n>.md only",
   }),
   key("stage", "orchestrator; seeded from the intake's scope.stage"),
-  key("currentPage", "orchestrator; ONE path, the page being closed"),
+  key("currentPage", "orchestrator, or `parity loop run`; ONE path, the page being closed"),
   key("source", "discovery (scout); source.snapshot is written once and never overwritten; reconciledTo advances"),
   key("target", "discovery / repo-setup / workflows"),
   key("platform", "discovery; the target name as typed (read by `parity run` for login-flow); also target.name"),
@@ -99,9 +99,10 @@ export const STATE_KEYS: readonly LayoutItem[] = [
   key("milestones", "orchestrator, from `parity milestones --json`", "parity milestones --json", {
     noDuplicate: "intake.json scope.milestones is the seed only; read the resolved list with the command",
   }),
-  key("activeMilestone", "orchestrator; changes emit `milestone-change`"),
+  key("activeMilestone", "orchestrator, or `parity loop run`; changes emit `milestone-change`"),
   key("perf", "parity phase, once"),
   key("budget", "orchestrator; `fixRounds` is raised on the owner's request", "parity budget --json"),
+  key("agentTools", "the owner; `true` gives every second porter and fixer the typed tools (src/hub/agent-tools.ts), to compare the two groups in `parity tools`. Absent = off"),
   key("gates", "orchestrator, per-PR gate outcomes (code also reads keys that start with `gates`)"),
   key("stack", "orchestrator, stack mode only"),
   key("queue", "orchestrator (triage/fix); PR links and PR-derived status are in queue-sync.json", "parity queue show", {
@@ -112,7 +113,7 @@ export const STATE_KEYS: readonly LayoutItem[] = [
   key("pagesClosed", "orchestrator; read by `plan reconcile` and the hub as evidence"),
   key("golden", "`parity golden replace`: a POINTER + metadata of the ONE current prod recording, .parity/golden/", STATE_GET("golden"), {
     noDuplicate: "a goldenXxx / golden-<x> key or dir — a new recording REPLACES the old one, the old files are not kept",
-    pointerOnly: ["path", "recordedAt", "prodUrl", "candUrl", "score"],
+    pointerOnly: ["path", "recordedAt", "prodUrl", "candUrl", "score", "pages", "ab", "replacedAt"],
   }),
   key("chat", "`parity hub` only (src/hub/chat-bot.ts `writeChatConfig`); {thread: {main, id}, mention: [handles], allow: [handles]}: the deco.chat thread of this migration, the people the bot mentions, and who may resume the run from the chat", STATE_GET("chat"), {
     pointerOnly: ["thread", "mention", "allow"],
@@ -141,6 +142,7 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   file("migration-plan.json", "`parity plan *`, `capture`, `design`; the only committed artifact", "parity plan status --json", {
     noDuplicate: "migration-plan.local.json, a `plan` key in migration.json — merge with `parity plan merge`",
   }),
+  internal("plan-redo-reading.json", "`parity plan redo` (src/migrate/plan-redo.ts): the declared sections its last preview read from the recording, kept for the apply and read again whenever the recording, the plan's pages, the capture or the route list changed"),
   file("intake.json", "`parity migrate new` / the intake wizard", "parity state get intake.json --json", {
     noDuplicate: "the `intake` key of migration.json, which is a pointer only",
   }),
@@ -153,7 +155,20 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   file("routes.json", "`parity routes set` (logs `routes-changed`)", "parity routes show --json", {
     noDuplicate: "migration.json scopePages / scope-style route lists",
   }),
+  file("capabilities.json", "`parity capabilities set|enable|disable` (logs `capabilities-changed`)", "parity capabilities --json", {
+    noDuplicate: "a capabilities key in migration.json",
+  }),
   file("events.jsonl", "`parity event`, the hooks", "parity state get events.jsonl --type <type> --since 6h --limit 50 --json", { neverReadWhole: true }),
+  internal("steps/", "the process that runs a dispatch over the Agent SDK (`openSteps`, src/steps/ledger.ts): <dispatchId>.jsonl, every step of one dispatch, redacted; read by the hub through `readSteps` / `readStep`, never committed", {
+    neverReadWhole: true,
+    noDuplicate: "events.jsonl — it keeps the milestones of the run, not the steps of an agent",
+  }),
+  internal("step-progress/", "the hub's setup steps and the `parity` commands they start (src/step-progress.ts): <step>.json, what a running step does now, overwritten in place and removed when it ends", {
+    noDuplicate: "events.jsonl — it has each step's start and end, never its progress",
+  }),
+  internal("measure-cache/", "`heatmap`, `html` (src/engine/measure-cache.ts): a measurement asked again, kept by the recording's identity, the preview's commit or a short-lived live read, and parity's build; bounded, rebuilt on a miss, safe to delete", {
+    noDuplicate: "golden/ — the cache only keeps what was derived from it, and a new recording never reads an old entry",
+  }),
   file("questions.jsonl", "`parity question add|answer`", "parity question list --json"),
   file("feedback.jsonl", "`parity feedback record`", "parity feedback list --json", { neverReadWhole: true }),
   file("feedback-filed.json", "`parity feedback file`", "parity feedback list --json"),
@@ -169,7 +184,11 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   internal("frozen", "the owner (a manual flag file `parity watch` honours)"),
   file("paused.json", "the on-limit hook", "parity loop state --json"),
   file("loop.json", "the autonomy-loop Stop hook — never edit", "parity loop state --json"),
+  internal("run-loop.lock", "`parity loop run --run` (src/hub/run-loop.ts): the run's lease, held while that process lives"),
+  internal("porting.lock", "the hub's porting loop (src/hub/porting.ts): its lease, held while that process lives"),
   internal("pane.json", "the autonomy-loop hook"),
+  internal("drift-now.lock", "the hub's reading of the source's changes asked by hand (src/hub/drift-now.ts): held while it reads"),
+  internal("golden-again.lock", "production recorded again as asked in the hub (src/hub/golden-again.ts): held while it records"),
   internal("context-restart.lock", "the context-restart hook"),
   internal("resume.log", "the resume spawner", { neverReadWhole: true }),
   internal("inbox.jsonl", "`parity task` / the hub inbox", { neverReadWhole: true }),
@@ -182,10 +201,12 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   internal("queue-sync.write.lock", "the queue hooks"),
   file("gate-baseline.json", "`parity gate --update-baseline`", "parity gate --json"),
   file("site-index.json", "`parity site index`", "parity site index status"),
+  file("inventory.json", "`parity inventory --prod` (the hub's `inventory` step): routes, templates, sections, apps", "parity inventory --progress --json"),
   internal("site-index.lock", "`parity site index`"),
   internal("report-brand.json", "`parity report` (cache)"),
   file("cms-sweep-plan.json", "unknown writer; read by `parity plan audit`", "parity plan audit --json"),
   file("source-project.json", "`parity plan audit`, `design`", "parity plan audit --json"),
+  file("content-open.json", "the hub's content step on a live-only run into decofiles (src/hub/content-decofiles.ts): what the live site showed that the run cannot know or did not place, each with the page and block it was seen at", "parity state get content-open.json --json"),
   file("page-index.json", "`parity plan audit`", "parity plan audit --json"),
   file("audit-run.json", "`parity plan audit`", "parity plan audit --json"),
   file("framework-upgrade-report.md", "framework-upgrade phase (agent prose report)", null, { internal: true }),
@@ -197,7 +218,13 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   internal("qa/", "triager, hunter, orchestrator hand-off artifacts (triage-*.json, pages-*.json, sweep-r*.json, evidence): read only the path a report hands back"),
   internal("hunt/", "hunter agent hand-off artifacts (known.json, coverage.json, round-*.json, evidence): read only the path a report hands back"),
   file("cards/", "`parity card`", "parity card ls", { neverReadWhole: true }),
+  internal("card-packs/", "the page loop (src/hub/card-pack.ts): <card>/, the diff, pages and measurements a card's next agent starts from; dropped when the card is done. Read only the path a brief hands you", {
+    neverReadWhole: true,
+    noDuplicate: "cards/ — it keeps a card's thread",
+  }),
   file("runs/", "`parity run --output .parity/runs`", "parity summary --json"),
+  internal("briefs/", "`briefer`: <section>.md, one brief per section; `porter`/`fixer` read only the path their dispatch hands them"),
+  internal("migrate/", "`parity capture --out <target>/.parity/migrate`: <host>/ capture output; bring its plan in with `parity plan merge`, then read it with `parity plan status --json`"),
   internal("spill/", "the output-spill hook", { neverReadWhole: true }),
   internal("jobs/", "runner (<name>.log/.pid) and the cockpit; background jobs — pid and log files live here, never loose in .parity/", { neverReadWhole: true }),
   internal("tasks/", "the cockpit task launcher", { neverReadWhole: true }),
@@ -205,6 +232,7 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   file("design/", "`parity design`", "parity design pages"),
   internal("catalog/", "`parity catalog`"),
   internal("hub-shots/", "`parity hub`"),
+  internal("readings/", "`parity hub` (Medir agora): runs an admin asked for by hand; a reading, never the round's, so no score reader looks here"),
   internal("blocks-ref/", "framework-upgrade phase (shallow clone)"),
   internal("attic/", "the owner moves leftovers here; the doctor ignores it"),
 ];
@@ -217,6 +245,9 @@ export const PATTERN_ENTRIES: readonly RegExp[] = [
 // ---------------------------------------------------------------------------------------------
 // Where a known-wrong copy belongs
 // ---------------------------------------------------------------------------------------------
+
+/** Named because `parity readiness --cutover` also looks for it: notes left here were never judged. */
+export const GO_LIVE_NOTES = { pattern: "^go-?live-?(notes?|checklist)$", home: "the `cutover` section of qa/checklist.json (`parity qa checklist add <id> --section cutover --label <what to verify>`, gated by `parity readiness --cutover`)" };
 
 /**
  * Hints for the names agents actually invented, matched case-insensitively against a top-level
@@ -233,6 +264,9 @@ export const MISPLACED: readonly { pattern: string; home: string }[] = [
   { pattern: "^migration-plan.+\\.json$", home: "migration-plan.json (merge with `parity plan merge`)" },
   { pattern: "\\.local\\.json$", home: "the file it shadows (the registered one is the only copy)" },
   { pattern: "\\.(pid|log)$", home: "jobs/<name>.pid / jobs/<name>.log" },
+  GO_LIVE_NOTES,
+  { pattern: "^routing-?conflicts?$", home: "a parked question (`parity question add`), then `state.decisions` once the owner answers (`parity state append decisions`)" },
+  { pattern: "^lock-?files?(-?rules?)?$", home: "`conventions.rules`, which porter and fixer receive verbatim" },
 ];
 
 export function misplacedHome(name: string): string | null {

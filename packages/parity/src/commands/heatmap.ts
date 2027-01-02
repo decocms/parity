@@ -1,24 +1,76 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import chalk from "chalk";
 import type { Browser, Page } from "playwright";
+import { PNG } from "pngjs";
+import { captureKey } from "../checks/lib/pairing.ts";
+import { TOLERANCES } from "../checks/tolerances.ts";
 import { diffBoxTrees } from "../diff/box-tree.ts";
+import { type VaryingPage, varyingRegionOf } from "../diff/expected-divergence.ts";
 import { type BBox, analyzeHeatmapRegions } from "../diff/heatmap-regions.ts";
-import { type HotspotFinding, attributeHotspots } from "../diff/hotspot-findings.ts";
-import { MAX_MASK_COVERAGE, applyMask, buildNoiseMask, readPngSize } from "../diff/noise-mask.ts";
-import { viewportDelta } from "../diff/pr-delta.ts";
+import {
+  type HotspotFinding,
+  SUBPIXEL_PX,
+  attributeHotspots,
+  groupFindings,
+} from "../diff/hotspot-findings.ts";
+import {
+  MAX_MASK_COVERAGE,
+  applyMask,
+  buildNoiseMask,
+  maskRects,
+  readPngSize,
+} from "../diff/noise-mask.ts";
+import { notHeldToProd, viewportDelta } from "../diff/pr-delta.ts";
 import { diffScreenshots } from "../diff/visual.ts";
-import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
 import { parseCookieFlags } from "../engine/ab-detect.ts";
+import {
+  type BoxTreeNotFound,
+  type BoxTreeResult,
+  NON_RENDERED,
+  readBoxTree,
+} from "../engine/box-tree.ts";
 import { type ContextOptions, launchBrowser, newContext } from "../engine/browser.ts";
+import {
+  type CaptureOptionSet,
+  type CaptureOptionsRecord,
+  BrowserPathError,
+  captureOptionsLines,
+  captureOptionsRecord,
+  captureRules,
+  stoppedReadReason,
+} from "../engine/capture-options.ts";
 import { settlePage } from "../engine/collect.ts";
 import { goldenNote, goldenPage, pathAndQuery, usableProbe } from "../engine/golden-read.ts";
+import { type Covered, type Placement, goldenSection } from "../engine/golden-section.ts";
 import { loadGolden } from "../engine/golden.ts";
+import {
+  CANDIDATE_TTL_MS,
+  type MeasureCache,
+  type Reused,
+  mayReadCandidate,
+  migrationDir,
+  openMeasureCache,
+  previewAt,
+  recordingId,
+  reusedLine,
+  samePreview,
+} from "../engine/measure-cache.ts";
 import { captureSectionScreenshot } from "../engine/section-capture.ts";
+import { readProdVaries, variesMap } from "../migrate/prod-varies.ts";
 import { postQaComment } from "../report/qa-comment.ts";
 import type { Viewport } from "../types/schema.ts";
 import { hashSelector, parseViewport } from "./section.ts";
-import { TOLERANCES } from "../checks/tolerances.ts";
+import {
+  type Answer,
+  SHORT_MAX,
+  answerOf,
+  bound,
+  clip,
+  fullLine,
+  headline,
+  writeFull,
+} from "./short-output.ts";
 
 /**
  * `parity heatmap` — is the candidate pixel-identical to prod, yes or no.
@@ -49,12 +101,16 @@ import { TOLERANCES } from "../checks/tolerances.ts";
  */
 
 export interface HeatmapOptions {
+  /** `--block-writes` / `--keep-consent` / `--browser-path` (#1242), on both sides. */
+  capture?: CaptureOptionSet;
   /** Optional with `golden`: defaults to the recording's prod at --cand's path. */
   prod?: string;
   /**
    * A `--record` recording: prod's full-page frame, its repeat (the noise floor) and box tree come
-   * from it, so only cand is loaded. Page mode, preset viewports, no prod login/cookies only: a
-   * viewport it cannot answer is read live from prod with a note, never compared against nothing.
+   * from it, so only cand is loaded. With `selector`, prod's side is cut from that frame by the
+   * element's box in the recorded page (`engine/golden-section.ts`). Preset viewports, no prod
+   * login/cookies only: a viewport it cannot answer is read live from prod with a note, never
+   * compared against nothing.
    */
   golden?: string;
   cand: string;
@@ -78,6 +134,8 @@ export interface HeatmapOptions {
    * introduces over it; the verdict against prod stays on each viewport as `absolute`.
    */
   base?: string;
+  /** Measure again even where `.parity/measure-cache/` holds this answer (the new answer replaces it). */
+  fresh?: boolean;
 }
 
 export type HeatmapVerdict = "identical" | "differs" | "inconclusive";
@@ -100,6 +158,11 @@ export interface HeatmapSide {
    */
   horizontalOverflow?: HorizontalOverflow | null;
   error?: string;
+  /**
+   * The page or the browser failed on this side: it did not load, or answered 5xx. Apart from `error`, which an
+   * element that cannot be photographed has too. It makes the answer `error`, and no verdict `identical`. Additive.
+   */
+  failed?: string;
 }
 
 export interface HorizontalOverflow {
@@ -129,6 +192,10 @@ export interface CaptureResult {
   /** Why the repeat capture did not happen. Absent when it did, or was not asked for. */
   repeatError?: string;
   boxTree?: BoxTreeResult | BoxTreeNotFound;
+  /** Section mode: where the element sits in the document, and the room to its neighbours. */
+  placement?: Placement;
+  /** Prod cut from a recording: what floated over the component there. Left out of the comparison. */
+  covered?: Covered[];
 }
 
 export interface HeatmapViewportResult {
@@ -137,6 +204,8 @@ export interface HeatmapViewportResult {
   height: number | null;
   verdict: HeatmapVerdict;
   reason?: string;
+  /** The viewport crashed before it could say on which side. Additive. */
+  failed?: string;
   prod: HeatmapSide;
   cand: HeatmapSide;
   size: { prod: [number, number] | null; cand: [number, number] | null; matched: boolean };
@@ -155,6 +224,8 @@ export interface HeatmapViewportResult {
    * verdict is only as good as what it looked at, so this rides next to it.
    */
   maskedCoverage: number | null;
+  /** Share of the frame something fixed covered in production's recording, by name: not compared. */
+  covered?: { coverage: number; names: string[] };
   boundingBox: BBox | null;
   hotspots: BBox[];
   /**
@@ -174,9 +245,34 @@ export interface HeatmapViewportResult {
     findings: HotspotFinding[];
     preExisting: number;
   };
+  /**
+   * Section mode: the component's box on the page against prod's. A crop of the element alone is the same picture
+   * wherever the element sits, so a component pushed sideways would compare clean without this. Additive.
+   */
+  placement?: PlacementDelta;
+  /**
+   * Under `--golden` with prod from the recording: production's own variation on this page (#908) and the findings
+   * set aside as lying wholly inside it (`varyingRegionOf`), moved out of `findings`. Absent when prod was read live:
+   * another load of production, whose pixels the recording's regions do not name. Additive.
+   */
+  prodVaries?: {
+    state: VaryingPage["state"];
+    reason?: string;
+    setAside: Array<HotspotFinding & { region: VaryingPage["regions"][number] }>;
+  };
+}
+
+export interface PlacementDelta {
+  prod: Placement;
+  cand: Placement;
+  /** One line each, phrased for whoever fixes it. `judged`: what made the verdict differ; `named`: left as not this component's. */
+  judged: string[];
+  named: string[];
 }
 
 export interface HeatmapReport {
+  /** The verdict in the words every command answers with, with a page or tool that failed told apart (`heatmapAnswer`). */
+  answer?: Answer;
   verdict: HeatmapVerdict;
   reason?: string;
   mode: "page" | "section";
@@ -187,7 +283,14 @@ export interface HeatmapReport {
   /** Under `--golden`: where each viewport's prod side came from. */
   prodFrom?: Record<string, "golden" | "live">;
   goldenRecordedAt?: string;
+  /** Only when one of them was given (#1242): the options in force and the requests they stopped. */
+  captureOptions?: CaptureOptionsRecord;
   viewports: HeatmapViewportResult[];
+  /**
+   * What was answered from `.parity/measure-cache/` instead of measured: production's cut of the component from the
+   * recording (`prod`), or the whole viewport, the candidate at the hub preview's commit included (`viewport`).
+   */
+  reused?: Array<Reused & { viewport: string; what: "prod" | "viewport" }>;
 }
 
 /** One entry of `--viewports`: a named preset, optionally resized. */
@@ -224,6 +327,77 @@ export const DEFAULT_VIEWPORTS = "mobile,desktop";
 
 /** Below this width a site is being served its mobile layout, so use the mobile UA. */
 const MOBILE_UA_MAX_WIDTH = 767;
+
+/** Turned down only for not having prod's size. */
+const notProdsSize = (r: HeatmapViewportResult) =>
+  r.verdict === "inconclusive" && !!r.size.prod && !!r.size.cand && !r.size.matched;
+
+/**
+ * Whether base and cand are pixel for pixel the same frame, when both were turned down only for not having prod's
+ * size: `size` is filled in past every other guard (page loaded, no overflow, prod stable). False = they differ, or
+ * nothing says so.
+ */
+export function samePicture(base: HeatmapViewportResult, cand: HeatmapViewportResult): boolean {
+  if (!notProdsSize(base) || !notProdsSize(cand)) return false;
+  return samePixels(base.cand.screenshot, cand.cand.screenshot);
+}
+
+/** The bytes, not pixelmatch: even at threshold 0 it forgives what it takes for smoothing, so an edge moved by half a pixel read as the same picture. */
+function samePixels(one: string | null, other: string | null): boolean {
+  if (!one || !other) return false;
+  try {
+    const a = PNG.sync.read(readFileSync(one));
+    const b = PNG.sync.read(readFileSync(other));
+    return (
+      a.width === b.width &&
+      a.height === b.height &&
+      a.width * a.height >= MIN_COMPARABLE_PIXELS &&
+      a.data.equals(b.data)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Cand judged with the base in prod's place, and the files it left. */
+export interface AgainstBase {
+  r: HeatmapViewportResult;
+  base: string[];
+  cand: string;
+  /** Both sides without the pixels that differ between the two captures of the base. */
+  masked: [string, string];
+}
+
+/**
+ * `samePicture`, for a page that is not twice the same picture. Chromium paints the same photo with a shade more or
+ * less from one load to the next, and a video never stops. No tolerance: a colour changed by as little would pass.
+ * More captures instead: one of the cand equal to one of the base, byte for byte, is no chance. Failing that, the two
+ * are compared without what the base itself could not repeat. What still differs may be the fix, and is not `same`.
+ */
+export async function sameAsBase(
+  base: HeatmapViewportResult,
+  cand: HeatmapViewportResult,
+  againstBase: () => Promise<AgainstBase>,
+): Promise<{
+  same: boolean;
+  noise?: Pick<HeatmapViewportResult, "noiseFloorPixels" | "maskedCoverage">;
+}> {
+  if (samePicture(base, cand)) return { same: true };
+  const [a, b] = [base.size.cand, cand.size.cand];
+  if (!notProdsSize(base) || !notProdsSize(cand) || a?.[0] !== b?.[0] || a?.[1] !== b?.[1])
+    return { same: false };
+  const more = await againstBase();
+  // As in `notProdsSize`: with no size, a side was stopped by a guard, and two error pages are equal too.
+  if (!more.r.size.prod || !more.r.size.cand) return { same: false };
+  const bases = [base.cand.screenshot, ...more.base];
+  const cands = [cand.cand.screenshot, more.cand];
+  if (cands.some((c) => bases.some((x) => samePixels(x, c)))) return { same: true };
+  // With nothing left out no masked copy was written: the files at those paths are an earlier run's.
+  if (more.r.verdict !== "identical" || !more.r.noiseFloorPixels || !samePixels(...more.masked))
+    return { same: false };
+  const { noiseFloorPixels, maskedCoverage } = more.r;
+  return { same: true, noise: { noiseFloorPixels, maskedCoverage } };
+}
 
 /**
  * Parse `--viewports`. Returns a string on failure rather than throwing, and
@@ -305,6 +479,16 @@ export function aggregateVerdict(results: readonly HeatmapViewportResult[]): {
         .join("; ")}`,
     };
   }
+  // The last line and the JSON's top level are what gets read: without this they say a plain match with prod.
+  const baseOnly = results.filter((r) => notHeldToProd(r) !== null);
+  if (baseOnly.length > 0) {
+    return {
+      verdict: "identical",
+      reason: `${baseOnly.length}/${results.length} viewports judged against the base only, not a match with prod: ${baseOnly
+        .map((r) => r.label)
+        .join(", ")}`,
+    };
+  }
   return { verdict: "identical" };
 }
 
@@ -333,32 +517,71 @@ export function exitCodeFor(verdict: HeatmapVerdict): number {
   return EXIT_INCONCLUSIVE;
 }
 
+/** Why this viewport is a page or a tool that failed. */
+function failureOf(v: HeatmapViewportResult): string | null {
+  if (v.failed) return v.failed;
+  for (const name of ["prod", "cand"] as const)
+    if (v[name].failed) return `${name}: ${v[name].failed}`;
+  return null;
+}
+
+/**
+ * Two equal error pages are one picture, and say nothing about the page. So a viewport with a failed side is never
+ * `identical`, for every caller that reads only the verdict or the exit. A difference it shows stands.
+ */
+const refuseFailed = (r: HeatmapViewportResult): HeatmapViewportResult => {
+  const failed = failureOf(r);
+  return failed && r.verdict === "identical"
+    ? { ...r, verdict: "inconclusive", reason: failed }
+    : r;
+};
+
+const ANSWER: Record<HeatmapVerdict, Answer> = {
+  identical: "same",
+  differs: "different",
+  inconclusive: "could not judge",
+};
+const viewportAnswer = (v: HeatmapViewportResult): Answer =>
+  failureOf(v) ? "error" : ANSWER[v.verdict];
+
+export function heatmapAnswer(r: Pick<HeatmapReport, "verdict" | "viewports">): Answer {
+  const answer = answerOf(r.viewports.map(viewportAnswer));
+  // The whole run can be inconclusive over clean viewports: a request it stopped may have been a read.
+  return answer === "same" ? ANSWER[r.verdict] : answer;
+}
+
 export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
+  /** Nothing was measured. With --json it stays on stderr, where it was: stdout is the report's or empty. */
+  const refuse = (why: string, exit = EXIT_INCONCLUSIVE): number => {
+    (opts.json ? console.error : console.log)(headline("error", "heatmap", exit, why));
+    return exit;
+  };
   const specs = parseViewports(opts.viewports);
   if (typeof specs === "string") {
-    console.error(chalk.red(specs));
-    return EXIT_INCONCLUSIVE;
+    return refuse(specs);
   }
   const waitMs = Number.parseInt(opts.wait, 10);
   if (!Number.isFinite(waitMs) || waitMs < 0) {
-    console.error(chalk.red(`--wait inválido: ${opts.wait}`));
-    return EXIT_INCONCLUSIVE;
+    return refuse(`--wait ${opts.wait} is not a number of milliseconds`);
   }
   let loaded: ReturnType<typeof loadGolden> | undefined;
   if (opts.golden) {
     loaded = loadGolden(opts.golden);
     if ("error" in loaded) {
-      console.error(chalk.red(loaded.error));
-      return EXIT_INCONCLUSIVE;
+      return refuse(loaded.error);
     }
   }
   const rec = loaded && "rec" in loaded ? loaded.rec : undefined;
   const page = isValidUrl(opts.cand) ? pathAndQuery(opts.prod ?? opts.cand) : "/";
   const prodUrl = opts.prod ?? (rec ? new URL(page, rec.meta.prodUrl).toString() : "");
   if (!isValidUrl(prodUrl) || !isValidUrl(opts.cand) || (opts.base && !isValidUrl(opts.base))) {
-    console.error(chalk.red("--prod ou --cand inválido (--prod is optional only with --golden)"));
-    return EXIT_INCONCLUSIVE;
+    return refuse("--prod, --cand or --base is not a URL (--prod is optional only with --golden)");
   }
+  const { capture, mismatch } = captureRules(opts.capture, rec?.meta.captureOptions, [
+    prodUrl,
+    opts.cand,
+    opts.base,
+  ]);
 
   const selector = opts.selector?.trim() || null;
   const candSelector = opts.candSelector?.trim() || selector;
@@ -367,22 +590,96 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
   mkdirSync(opts.outDir, { recursive: true });
   const prefix = `heatmap-${hashSelector(`${prodUrl}|${opts.cand}|${selector ?? "page"}`)}`;
   const prodFrom: Record<string, "golden" | "live"> = {};
+  // What did not change is answered from the migration's cache, keyed by the recording (see engine/measure-cache.ts).
+  const parityDir = rec ? migrationDir([opts.golden, process.cwd()]) : null;
+  const recording = opts.golden && parityDir ? recordingId(opts.golden) : null;
+  // Nor under options that stop requests or keep the banner: the cache's key does not name them, and a stopped write
+  // must be seen again to be reported. `--block-tags` and `--consent` only reach it as the recording's own, in the key.
+  const cache =
+    recording &&
+    parityDir &&
+    !(capture?.blockWrites || capture?.keepConsent || capture?.browserPath) &&
+    process.env.PARITY_MEASURE_CACHE !== "off"
+      ? openMeasureCache(parityDir)
+      : null;
+  const reused: NonNullable<HeatmapReport["reused"]> = [];
+  // Imported here, not at the top: the hub's preview module at load time closes an import cycle through the checks.
+  const previews = cache ? await import("../hub/preview-run.ts") : null;
+  const previewOf: PreviewOf = (url) =>
+    previews && parityDir
+      ? previewAt(previews.readPreviews(parityDir), url, (p) => previews.isOurs(p))
+      : null;
+  const said = (what: "prod" | "viewport", label: string, r: Reused, line: string) => {
+    reused.push({ ...r, viewport: label, what });
+    console.error(chalk.dim(`  ${label}: ${reusedLine(line, r)}`));
+  };
+  let read: Map<string, VaryingPage> | undefined;
+  const varies = () => {
+    read ??= variesMap(readProdVaries(opts.golden));
+    return read;
+  };
 
-  const browser = await launchBrowser({ headless: true });
+  let browser: Browser;
+  try {
+    browser = await launchBrowser({ headless: true, capture });
+  } catch (err) {
+    // Uncaught it was a stack and exit 1. The same code, as an answer.
+    if (!(err instanceof BrowserPathError)) return refuse((err as Error).message, 1);
+    // Nothing was compared: said as such, never a fallback to another browser.
+    const report: HeatmapReport = {
+      answer: "error",
+      verdict: "inconclusive",
+      reason: err.message,
+      mode,
+      prodUrl,
+      candUrl: opts.cand,
+      captureOptions: captureOptionsRecord(capture, null),
+      viewports: [],
+    };
+    console.log(opts.json ? JSON.stringify(report) : heatmapText(report));
+    return EXIT_INCONCLUSIVE;
+  }
+  // Prod from a recording made under other options is not the side this run would have captured.
+  const ruleGap = rec ? mismatch : null;
   const results: HeatmapViewportResult[] = [];
+  let captureRecord: CaptureOptionsRecord | undefined;
   try {
     for (const spec of specs) {
       // stderr, so --json stays one parseable line on stdout.
       let why: string | null = null;
       let prodGolden: CaptureResult | undefined;
+      let varying: { key: string; offset: { x: number; y: number } } | undefined;
       if (rec) {
-        if (selector) why = "--selector reads one element, which a recording does not hold";
+        if (ruleGap) why = ruleGap;
         else if (spec.size) why = `${spec.label} is not a recorded viewport`;
         else if (opts.prodStorageState || opts.prodCookies?.length)
           why = "prod is read as a logged-in / pinned visitor, which the recording was not";
         else {
-          prodGolden = usableProbe(goldenPage(rec, page, spec.viewport));
+          const g = goldenPage(rec, page, spec.viewport);
+          prodGolden = usableProbe(g);
           if (!prodGolden) why = `the recording has no complete frame of ${page} at ${spec.label}`;
+          else if (selector && g) {
+            // One element: cut from the recorded frame where the recorded page has it, or read live.
+            const at = artifactPaths(opts.outDir, prefix, spec.label);
+            const key = {
+              kind: "heatmap-golden-cut",
+              source: "the recording",
+              recording,
+              page,
+              viewport: spec.label,
+              selector,
+            };
+            const files = { "prod.png": at.prod, "prod-repeat.png": at.prodRepeat };
+            const hit = cache && !opts.fresh ? cache.get<GoldenCut>(key, { files }) : null;
+            if (hit) said("prod", spec.label, hit.reused, `prod's cut of ${selector}`);
+            const cut = hit ? placedAt(hit.value, at) : goldenSection(g, prodGolden, selector, at);
+            // Decoding the recorded page's frame twice was half of a component's heatmap (10 s of 20 on a long page).
+            if (!hit && !("why" in cut)) cache?.put(key, cut, files);
+            prodGolden = "why" in cut ? undefined : { ...cut.capture, placement: cut.placement };
+            if ("why" in cut) why = `\`${selector}\` cannot be placed in the recording: ${cut.why}`;
+          }
+          if (g && prodGolden)
+            varying = { key: captureKey(g.cap), offset: frameOffset(prodGolden) };
         }
         console.error(
           chalk.dim(
@@ -407,9 +704,32 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
         outDir: opts.outDir,
         prefix,
       };
+      const settle = (r: HeatmapViewportResult) =>
+        varying ? setAsideProdVaries(r, varies().get(varying.key), varying.offset) : r;
+      const whole =
+        cache && prodGolden && !opts.base && !opts.candStorageState
+          ? viewportKey(previewOf, opts.cand, {
+              recording,
+              page,
+              spec,
+              selector,
+              candSelector,
+              waitMs,
+            })
+          : null;
+      if (whole && !opts.fresh && mayReadCandidate()) {
+        const hit = reuseViewport(cache as MeasureCache, whole.key, opts.outDir);
+        if (hit) {
+          said("viewport", spec.label, hit.reused, "this viewport's verdict");
+          results.push(hit.value);
+          continue;
+        }
+      }
       const cand = await compareViewportSafely(browser, args);
       if (!opts.base) {
-        results.push(cand);
+        const r = settle(cand);
+        if (whole) keepViewport(cache as MeasureCache, whole, r, opts.outDir, previewOf, opts.cand);
+        results.push(r);
         continue;
       }
       // The base goes through the same pair of captures (same prod, same viewport), so what it
@@ -419,26 +739,59 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
         candUrl: opts.base,
         prefix: `${prefix}-base`,
       });
-      const d = viewportDelta(base, cand);
-      results.push({
-        ...cand,
-        verdict: d.verdict,
-        reason: d.reason,
-        findings: d.introduced,
-        absolute: {
-          verdict: cand.verdict,
-          reason: cand.reason,
-          findings: cand.findings,
-          preExisting: d.preExisting,
-        },
+      const baseUrl = opts.base;
+      const { same, noise } = await sameAsBase(base, cand, async () => {
+        const own = `${prefix}-vs-base`;
+        const r = await compareViewportSafely(browser, {
+          ...args,
+          prodGolden: undefined,
+          prodUrl: baseUrl,
+          selector: candSelector ?? selector,
+          prodStorageState: opts.candStorageState,
+          prodCookies: [],
+          prefix: own,
+        });
+        const at = artifactPaths(opts.outDir, own, spec.label);
+        return {
+          r,
+          base: [at.prod, at.prodRepeat],
+          cand: at.cand,
+          masked: [at.prodMasked, at.candMasked],
+        };
       });
+      // Both sides settled before the subtraction: a varying region's finding is neither the PR's nor the base's.
+      const settled = settle(cand);
+      const d = viewportDelta(settle(base), settled, same);
+      // After the subtraction too: a base with the same error page carries every finding of it.
+      results.push(
+        refuseFailed({
+          ...settled,
+          ...noise,
+          verdict: d.verdict,
+          reason: d.reason,
+          findings: d.introduced,
+          absolute: {
+            verdict: settled.verdict,
+            reason: settled.reason,
+            findings: settled.findings,
+            preExisting: d.preExisting,
+          },
+        }),
+      );
     }
   } finally {
+    captureRecord = captureOptionsRecord(capture, browser);
     await browser.close().catch(() => undefined);
   }
 
-  const { verdict, reason } = aggregateVerdict(results);
+  const aggregated = aggregateVerdict(results);
+  // A request stopped that may have been a read can leave both sides equally empty: not identical.
+  const stoppedRead = aggregated.verdict === "identical" ? stoppedReadReason(captureRecord) : null;
+  const { verdict, reason } = stoppedRead
+    ? { verdict: "inconclusive" as const, reason: stoppedRead }
+    : aggregated;
   const report: HeatmapReport = {
+    answer: heatmapAnswer({ verdict, viewports: results }),
     verdict,
     reason,
     mode,
@@ -446,7 +799,9 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
     candUrl: opts.cand,
     ...(rec ? { prodFrom, goldenRecordedAt: rec.meta.recordedAt } : {}),
     ...(opts.base ? { baseUrl: opts.base } : {}),
+    ...(captureRecord ? { captureOptions: captureRecord } : {}),
     viewports: results,
+    ...(reused.length ? { reused } : {}),
   };
 
   if (opts.pr) {
@@ -458,10 +813,62 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
     });
   }
 
-  if (opts.json) console.log(JSON.stringify(report));
-  else printReport(report);
+  console.log(opts.json ? JSON.stringify(report) : heatmapText(report));
 
   return exitCodeFor(verdict);
+}
+
+/**
+ * Where a finding's px start in the recorded full-page frame, which is where production's varying regions are named:
+ * the component's own box when prod is a crop of that frame (`goldenSection`: CSS px, cut at × dpr), else its origin.
+ */
+export function frameOffset(prod: Pick<CaptureResult, "side" | "placement">): {
+  x: number;
+  y: number;
+} {
+  const dpr = prod.side.devicePixelRatio || 1;
+  const at = prod.placement;
+  return at ? { x: at.x * dpr, y: at.y * dpr } : { x: 0, y: 0 };
+}
+
+/**
+ * Production's own variation on one viewport compared with the recording (#908), by the rule `run --golden` sets
+ * aside with (`varyingRegionOf`): a finding wholly inside a varying region leaves `findings` for `prodVaries.setAside`,
+ * so an author is not sent to correct a banner that rotates. Every other finding stays. A viewport that differed
+ * only by what was set aside is `inconclusive`, never `identical`: its pixels still differ, nothing showed they are
+ * the candidate's. A placement judged against prod, or a hotspot no finding explains, keeps it `differs`.
+ */
+export function setAsideProdVaries(
+  r: HeatmapViewportResult,
+  page: VaryingPage | undefined,
+  offset: { x: number; y: number },
+): HeatmapViewportResult {
+  const state = page?.state ?? "unchecked";
+  const reason = page ? page.reason : "the recording was not measured against itself";
+  const setAside: NonNullable<HeatmapViewportResult["prodVaries"]>["setAside"] = [];
+  const findings = r.findings.filter((f) => {
+    const region = varyingRegionOf(f, page, undefined, offset);
+    if (region) setAside.push({ ...f, region });
+    return !region;
+  });
+  const prodVaries = { state, ...(reason ? { reason } : {}), setAside };
+  if (!setAside.length) return { ...r, prodVaries };
+  const said = `${setAside.length} difference(s) lie wholly inside regions where production varies by itself, set aside`;
+  const onlyThose =
+    r.verdict === "differs" &&
+    !findings.length &&
+    !r.placement?.judged.length &&
+    setAside.length >= r.hotspots.length;
+  return {
+    ...r,
+    findings,
+    prodVaries,
+    ...(onlyThose
+      ? { verdict: "inconclusive" as const, reason: `${said}; nothing else differs` }
+      : r.verdict === "differs"
+        ? { reason: `${r.reason ?? "differs"}; ${said}` }
+        : {}),
+  };
 }
 
 export interface CompareArgs {
@@ -489,22 +896,24 @@ async function compareViewport(
 
   const [prod, cand] = await Promise.all([
     args.prodGolden
-      ? Promise.resolve({
+      ? Promise.resolve<CaptureResult>({
           side: args.prodGolden.side,
           repeatScreenshot: args.prodGolden.repeatScreenshot,
           repeatError: args.prodGolden.repeatError,
           boxTree: args.prodGolden.boxTree,
+          placement: args.prodGolden.placement,
+          covered: args.prodGolden.covered,
         })
       : captureSide(browser, {
-      spec,
-      url: args.prodUrl,
-      selector: args.selector,
-      storageState: args.prodStorageState,
-      cookies: args.prodCookies,
-      waitMs: args.waitMs,
-      outPath: paths.prod,
-      repeatPath: paths.prodRepeat,
-    }),
+          spec,
+          url: args.prodUrl,
+          selector: args.selector,
+          storageState: args.prodStorageState,
+          cookies: args.prodCookies,
+          waitMs: args.waitMs,
+          outPath: paths.prod,
+          repeatPath: paths.prodRepeat,
+        }),
     captureSide(browser, {
       spec,
       url: args.candUrl,
@@ -513,10 +922,12 @@ async function compareViewport(
       waitMs: args.waitMs,
       outPath: paths.cand,
       repeatPath: null,
+      // An element's own screenshot draws fixed elements at another height than a full-page frame does.
+      hideFixed: Boolean(args.prodGolden?.covered?.length),
     }),
   ]);
 
-  return judgePair({
+  const judged = judgePair({
     spec,
     paths,
     prod: prod.side,
@@ -525,7 +936,164 @@ async function compareViewport(
     prodRepeatError: prod.repeatError,
     prodBoxTree: prod.boxTree,
     candBoxTree: cand.boxTree,
+    covered: prod.covered,
   });
+  return prod.placement && cand.placement
+    ? withPlacement(judged, prod.placement, cand.placement)
+    : judged;
+}
+
+/**
+ * The component's box against prod's. Sideways (x) and width are the component's own: an offset there fails a
+ * verdict that the crops alone would pass. A move down (y) and the gaps to its neighbours come from what sits
+ * above it or beside it as often as from it, so they are named and left. A page of another width moves every
+ * centred element: then x is named, not judged.
+ */
+export function withPlacement(
+  r: HeatmapViewportResult,
+  prod: Placement,
+  cand: Placement,
+): HeatmapViewportResult {
+  const judged: string[] = [];
+  const named: string[] = [];
+  const px = (n: number) => `${Math.round(n * 10) / 10}px`;
+  const dx = cand.x - prod.x;
+  const dw = cand.width - prod.width;
+  const dy = cand.y - prod.y;
+  const sameWidthPage =
+    prod.pageWidth == null ||
+    cand.pageWidth == null ||
+    Math.abs(prod.pageWidth - cand.pageWidth) <= 1;
+  if (Math.abs(dx) > SUBPIXEL_PX) {
+    const line = `it starts ${px(Math.abs(dx))} ${dx > 0 ? "right" : "left"} of prod's (x ${px(prod.x)} → ${px(cand.x)})`;
+    if (sameWidthPage) judged.push(line);
+    else
+      named.push(
+        `${line}, on a page ${px(cand.pageWidth as number)} wide against ${px(prod.pageWidth as number)}`,
+      );
+  }
+  if (Math.abs(dw) > SUBPIXEL_PX)
+    judged.push(
+      `it is ${px(Math.abs(dw))} ${dw > 0 ? "wider" : "narrower"} than prod's (width ${px(prod.width)} → ${px(cand.width)})`,
+    );
+  if (Math.abs(dy) > SUBPIXEL_PX)
+    named.push(
+      `it sits ${px(Math.abs(dy))} ${dy > 0 ? "lower" : "higher"} on the page (y ${px(prod.y)} → ${px(cand.y)}): what is above it decides that, not this component`,
+    );
+  for (const [k, label] of [
+    ["gapAbove", "above"],
+    ["gapBelow", "below"],
+  ] as const) {
+    const [a, b] = [prod[k], cand[k]];
+    if (a != null && b != null && Math.abs(b - a) > SUBPIXEL_PX)
+      named.push(
+        `the room ${label} it is ${px(b)} against prod's ${px(a)}: its own margin or its neighbour's`,
+      );
+  }
+  const placement = { prod, cand, judged, named };
+  if (!judged.length || r.verdict === "inconclusive") return { ...r, placement };
+  return {
+    ...r,
+    placement,
+    verdict: "differs",
+    reason: r.verdict === "differs" ? r.reason : `placement: ${judged.join("; ")}`,
+  };
+}
+
+/** The commit a hub preview serves at a URL, or null (`previewAt`). */
+type PreviewOf = (url: string) => { sha: string; pid: number } | null;
+
+type GoldenCut = Exclude<ReturnType<typeof goldenSection>, { why: string }>;
+
+/** A stored cut, its two crops already copied to this run's paths (`MeasureCache.get`). */
+const placedAt = (cut: GoldenCut, at: ArtifactPaths): GoldenCut => ({
+  ...cut,
+  capture: {
+    ...cut.capture,
+    side: { ...cut.capture.side, screenshot: at.prod },
+    repeatScreenshot: at.prodRepeat,
+  },
+});
+
+/**
+ * The key of one viewport's whole answer, or null when the candidate has no commit to key by. Only a hub preview
+ * has one (it serves exactly one commit, `previewAt`); an agent's own server or any other URL is measured every time.
+ */
+function viewportKey(
+  previewOf: PreviewOf,
+  cand: string,
+  k: {
+    recording: string | null;
+    page: string;
+    spec: ViewportSpec;
+    selector: string | null;
+    candSelector: string | null;
+    waitMs: number;
+  },
+): { key: object; preview: { sha: string; pid: number } } | null {
+  const preview = previewOf(cand);
+  if (!preview) return null;
+  const { spec, ...rest } = k;
+  return {
+    preview,
+    key: {
+      kind: "heatmap-viewport",
+      source: `the candidate at commit ${preview.sha.slice(0, 7)}`,
+      ...rest,
+      commit: preview.sha,
+      candPath: pathAndQuery(cand),
+      viewport: spec.label,
+      size: spec.size,
+    },
+  };
+}
+
+/** The artifacts a result names under `outDir` (the prod frame of a recording is not one of them: it stays there). */
+function artifactsOf(r: HeatmapViewportResult, outDir: string): Record<string, string> {
+  const root = `${resolve(outDir)}/`;
+  const json = JSON.stringify(r);
+  const files: Record<string, string> = {};
+  for (const m of json.matchAll(/"([^"]+\.png)"/g)) {
+    const path = m[1] as string;
+    if (path.startsWith(root) && !path.slice(root.length).includes("/"))
+      files[path.slice(root.length)] = path;
+  }
+  return files;
+}
+
+/** Stores a clean, whole answer measured on a preview that served one commit throughout; anything else is not kept. */
+function keepViewport(
+  cache: MeasureCache,
+  at: { key: object; preview: { sha: string; pid: number } },
+  r: HeatmapViewportResult,
+  outDir: string,
+  previewOf: PreviewOf,
+  cand: string,
+): void {
+  if (r.verdict === "inconclusive" || r.prod.error || r.cand.error) return;
+  if (!samePreview(at.preview, previewOf(cand))) return;
+  cache.put(at.key, { outDir: resolve(outDir), result: r }, artifactsOf(r, outDir));
+}
+
+/** A kept answer, its files copied into this run's `outDir` and every path in it pointed there. */
+function reuseViewport(
+  cache: MeasureCache,
+  key: object,
+  outDir: string,
+): { value: HeatmapViewportResult; reused: Reused } | null {
+  type Kept = { outDir: string; result: HeatmapViewportResult };
+  const to = `${resolve(outDir)}/`;
+  const hit = cache.get<Kept>(key, {
+    maxAgeMs: CANDIDATE_TTL_MS,
+    files: (kept) =>
+      Object.fromEntries(
+        Object.keys(artifactsOf(kept.result, kept.outDir)).map((n) => [n, to + n]),
+      ),
+  });
+  if (!hit) return null;
+  const from = `${hit.value.outDir}/`;
+  const value = JSON.parse(JSON.stringify(hit.value.result).split(from).join(to));
+  return { value, reused: hit.reused };
 }
 
 /**
@@ -541,13 +1109,10 @@ export async function compareViewportSafely(
   args: CompareArgs,
 ): Promise<HeatmapViewportResult> {
   try {
-    return await compareViewport(browser, args);
+    return refuseFailed(await compareViewport(browser, args));
   } catch (err) {
-    return {
-      ...emptyResult(args.spec),
-      verdict: "inconclusive",
-      reason: `viewport failed to run: ${(err as Error).message}`,
-    };
+    const reason = `viewport failed to run: ${(err as Error).message}`;
+    return { ...emptyResult(args.spec), verdict: "inconclusive", reason, failed: reason };
   }
 }
 
@@ -619,6 +1184,7 @@ export interface JudgeArgs {
   prodRepeatError?: string;
   prodBoxTree?: BoxTreeResult | BoxTreeNotFound;
   candBoxTree?: BoxTreeResult | BoxTreeNotFound;
+  covered?: Covered[];
 }
 
 /**
@@ -689,6 +1255,7 @@ export function judgePair(args: JudgeArgs): HeatmapViewportResult {
   let noiseFloorPixels: number;
   let maskedCoverage: number;
   let comparePaths: { prod: string; cand: string };
+  let covered: HeatmapViewportResult["covered"];
   try {
     const mask = buildNoiseMask(prod.screenshot as string, args.prodRepeatScreenshot);
     if (!mask) {
@@ -744,7 +1311,15 @@ export function judgePair(args: JudgeArgs): HeatmapViewportResult {
       };
     }
 
-    if (mask.masked > 0) {
+    if (args.covered?.length) {
+      const added = maskRects(mask, args.covered);
+      covered = {
+        coverage: added / (mask.width * mask.height),
+        names: args.covered.map((c) => c.name),
+      };
+    }
+
+    if (mask.masked > 0 || covered) {
       // Strike the moving pixels out of BOTH sides and compare the copies. The
       // mask is derived from prod's own failure to reproduce itself, not chosen
       // by anyone — which is what keeps this from being the tolerance knob this
@@ -810,10 +1385,23 @@ export function judgePair(args: JudgeArgs): HeatmapViewportResult {
   // `minComponentPixels: 1` — the default 50px floor exists to keep
   // anti-aliasing specks out of an LLM's way. Here a speck is a failure, so a
   // hotspot list that hid it would disagree with the verdict beside it.
-  const analysis = analyzeHeatmapRegions(paths.diff, { minComponentPixels: 1 });
+  // Nothing differs: decoding the diff again to find no region cost 4 s on a long page, on the answer every fix loop
+  // is waiting for.
+  const analysis =
+    diff.diffPixels === 0
+      ? { boundingBox: null, hotspots: [] }
+      : analyzeHeatmapRegions(paths.diff, { minComponentPixels: 1 });
+
+  // What floated over production hides the component there. The rest is judged to zero as always, and a difference in
+  // it stands; a clean rest says "identical" only when little was hidden, by the same ceiling as prod's own motion.
+  const hidden = covered
+    ? `${(covered.coverage * 100).toFixed(1)}% of it is under what floated over production's page in the recording (${covered.names.join(", ")}) and was not compared`
+    : undefined;
+  const unseen = diff.diffPixels === 0 && (covered?.coverage ?? 0) > MAX_MASK_COVERAGE;
 
   return {
     ...base,
+    ...(covered ? { covered } : {}),
     size,
     noiseFloorPixels,
     maskedCoverage,
@@ -830,11 +1418,13 @@ export function judgePair(args: JudgeArgs): HeatmapViewportResult {
       args.candBoxTree,
     ),
     heatmapPath: paths.diff,
-    verdict: diff.diffPixels === 0 ? "identical" : "differs",
+    verdict: unseen ? "inconclusive" : diff.diffPixels === 0 ? "identical" : "differs",
     reason:
       diff.diffPixels === 0
-        ? undefined
-        : `${diff.diffPixels} differing pixels in ${analysis.hotspots.length} region(s)`,
+        ? unseen
+          ? `the rest is identical, but ${hidden}`
+          : hidden
+        : `${diff.diffPixels} differing pixels in ${analysis.hotspots.length} region(s)${hidden ? `; ${hidden}` : ""}`,
   };
 }
 
@@ -989,6 +1579,24 @@ interface CaptureArgs {
   outPath: string;
   /** When set, take a second screenshot here for the noise-floor read. */
   repeatPath: string | null;
+  /** Photograph the component with nothing fixed over it (`CaptureResult.covered`). */
+  hideFixed?: boolean;
+}
+
+/** Leaves what holds the component, or is it, in place. `opacity`, not `visibility`: a child can undo the latter. */
+export async function hideFixedOver(page: Page, selector: string): Promise<() => Promise<void>> {
+  await page.evaluate((sel) => {
+    const root = document.querySelector(sel);
+    for (const el of document.body.querySelectorAll("*"))
+      if (!el.contains(root) && getComputedStyle(el).position === "fixed")
+        el.setAttribute("data-parity-hidden", "");
+    const style = document.createElement("style");
+    style.id = "parity-hidden";
+    style.textContent = "[data-parity-hidden]{opacity:0!important;transition:none!important}";
+    document.head.append(style);
+  }, selector);
+  // The box tree is read after the picture, and must name the page's own styles.
+  return () => page.evaluate(() => document.getElementById("parity-hidden")?.remove());
 }
 
 async function captureSide(browser: Browser, args: CaptureArgs): Promise<CaptureResult> {
@@ -1024,7 +1632,9 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
   });
   const page = await ctx.newPage();
   try {
-    await page.goto(args.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    const res = await page.goto(args.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    const status = res?.status() ?? 0;
+    if (status >= 500) side.failed = `the page answered HTTP ${status}`;
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
     // The full-page scroll owns a 30s budget and is the most expensive step in
     // a capture. A section already inside the first viewport has loaded
@@ -1035,11 +1645,14 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
       waitMs: args.waitMs,
       dismissCookies: true,
       scroll: !(await isAlreadyOnScreen(page, args.selector)),
+      ...(args.selector ? { scrollUntilPast: args.selector } : {}),
     });
 
     if (!args.selector) {
       await page.screenshot({ path: args.outPath, fullPage: true, animations: "disabled" });
-      return await probeFullPage(page, args.outPath, args.repeatPath);
+      const whole = await probeFullPage(page, args.outPath, args.repeatPath);
+      if (side.failed) whole.side.failed = side.failed;
+      return whole;
     }
 
     side.devicePixelRatio = await page.evaluate(() => window.devicePixelRatio);
@@ -1050,7 +1663,10 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
     side.matches = await loc.count();
     if (side.matches !== 1) return { side, repeatScreenshot };
     side.rect = await loc.first().boundingBox({ timeout: 3_000 });
+    const placement = await readPlacement(page, args.selector);
+    const show = args.hideFixed ? await hideFixedOver(page, args.selector) : undefined;
     const err = await captureSectionScreenshot(page, args.selector, args.outPath);
+    await show?.();
     if (err) side.error = err;
     else side.screenshot = args.outPath;
 
@@ -1071,14 +1687,56 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
       if (err) repeatError = err;
       else repeatScreenshot = args.repeatPath;
     }
+    return { side, repeatScreenshot, repeatError, boxTree, ...(placement ? { placement } : {}) };
   } catch (err) {
     side.error = (err as Error).message;
+    side.failed = side.error;
     repeatError ??= (err as Error).message;
   } finally {
     await page.close().catch(() => undefined);
     await ctx.close().catch(() => undefined);
   }
   return { side, repeatScreenshot, repeatError, boxTree };
+}
+
+/**
+ * The element's box in document coordinates and the room to its element siblings, counted as `readBoxTree` counts
+ * them (the tags it skips are skipped here too), so a recorded prod and a live cand are measured alike.
+ */
+async function readPlacement(page: Page, selector: string): Promise<Placement | undefined> {
+  return page
+    .evaluate(
+      ({ sel, skip }) => {
+        const el = document.querySelector(sel);
+        if (!el) return undefined;
+        const doc = (e: Element) => {
+          const r = e.getBoundingClientRect();
+          return {
+            x: r.x + window.scrollX,
+            y: r.y + window.scrollY,
+            width: r.width,
+            height: r.height,
+          };
+        };
+        const sib = (e: Element, dir: "previousElementSibling" | "nextElementSibling") => {
+          let s = e[dir];
+          while (s && skip.includes(s.tagName.toLowerCase())) s = s[dir];
+          return s;
+        };
+        const r = doc(el);
+        const prev = sib(el, "previousElementSibling");
+        const next = sib(el, "nextElementSibling");
+        const round = (n: number) => Math.round(n * 100) / 100;
+        return {
+          ...{ x: round(r.x), y: round(r.y), width: round(r.width), height: round(r.height) },
+          gapAbove: prev ? round(r.y - (doc(prev).y + doc(prev).height)) : null,
+          gapBelow: next ? round(doc(next).y - (r.y + r.height)) : null,
+          pageWidth: document.documentElement.clientWidth,
+        };
+      },
+      { sel: selector, skip: NON_RENDERED },
+    )
+    .catch(() => undefined);
 }
 
 /**
@@ -1309,64 +1967,95 @@ function isValidUrl(s: string): boolean {
   }
 }
 
-const MARK: Record<HeatmapVerdict, string> = {
-  identical: chalk.green("✓"),
-  differs: chalk.red("✗"),
-  inconclusive: chalk.yellow("?"),
+const headOf = (r: HeatmapReport): string => {
+  const answer = r.answer ?? heatmapAnswer(r);
+  const failed = r.viewports.flatMap((v) => {
+    const why = failureOf(v);
+    return why ? [`${v.label} ${why}`] : [];
+  });
+  const why =
+    answer === "error" && failed.length
+      ? failed.join("; ")
+      : (r.reason ?? `0 pixels differ in ${r.viewports.length} viewport(s)`);
+  return headline(answer, `heatmap ${r.mode}`, exitCodeFor(r.verdict), why);
 };
 
-function printReport(report: HeatmapReport): void {
-  console.log("");
-  console.log(chalk.bold(`  parity heatmap — ${report.mode}`));
-  console.log(chalk.dim(`  prod: ${report.prodUrl}`));
-  console.log(chalk.dim(`  cand: ${report.candUrl}`));
-  if (report.baseUrl)
-    console.log(chalk.dim(`  base: ${report.baseUrl} (verdict = what cand introduces over base)`));
-  console.log("");
+/**
+ * The text report. The answer and what differs in every viewport come first; what only explains it (files, hosts,
+ * URLs) follows, per viewport, and is the first to go when the text is too long. `tail` is always kept: what was left
+ * out of the comparison, and the answer again, because a caller that cuts the text with `tail` must still read it.
+ */
+export function reportLines(report: HeatmapReport): { lines: string[]; tail: string[] } {
+  const head = headOf(report);
+  const lines = [head];
+  const notes: string[] = [];
+  const tail: string[] = [];
   for (const v of report.viewports) {
     const detail =
-      v.verdict === "identical" ? chalk.dim("0 pixels") : (v.reason ?? chalk.dim("no detail"));
-    console.log(`  ${MARK[v.verdict]} ${v.label.padEnd(12)} ${detail}`);
-    if (v.maskedCoverage != null && v.maskedCoverage > 0) {
-      console.log(
-        chalk.dim(
-          `      ${(v.maskedCoverage * 100).toFixed(1)}% of the frame excluded: prod does not reproduce those pixels`,
-        ),
+      failureOf(v) ??
+      notHeldToProd(v) ??
+      (v.verdict === "identical" ? "0 pixels" : (v.reason ?? "no detail"));
+    lines.push(`  ${v.label} ${viewportAnswer(v)}: ${detail.replace(/\s+/g, " ")}`);
+    const causes = groupFindings(v.findings);
+    for (const f of causes.slice(0, 5)) lines.push(`      [${f.type}] ${f.summary}`);
+    if (causes.length > 5) lines.push(`      … ${causes.length - 5} more finding(s)`);
+    for (const line of v.placement?.judged ?? []) lines.push(`      [placement] ${line}`);
+
+    const out: string[] = [];
+    if (v.maskedCoverage != null && v.maskedCoverage > 0)
+      out.push(
+        `${(v.maskedCoverage * 100).toFixed(1)}% of the frame excluded (prod does not reproduce those pixels)`,
       );
-    }
+    if (v.prodVaries?.setAside.length)
+      out.push(
+        `${v.prodVaries.setAside.length} finding(s) set aside where production varies by itself (prodVaries in the full result)`,
+      );
+    if (v.absolute?.preExisting)
+      out.push(`${v.absolute.preExisting} difference(s) from prod the base already has`);
+    for (const line of v.placement?.named ?? []) out.push(`[placement, not judged] ${line}`);
+    if (out.length) tail.push(clip(`  ${v.label} left out: ${out.join("; ")}`, TEXT_LINE));
+
+    const about: string[] = [];
     // Overflow that is not a cand finding (prod-only, or equal on both) still
-    // explains offset noise in the diff below it, so say it is there.
+    // explains offset noise in the diff above, so say it is there.
     if (!v.findings.some((f) => f.type === "horizontal-overflow")) {
-      for (const [name, s] of [
-        ["prod", v.prod],
-        ["cand", v.cand],
-      ] as const) {
-        const o = s.horizontalOverflow;
-        if (o) {
-          console.log(
-            chalk.yellow(
-              `      ${name} overflows sideways by ${o.px}px${o.widest ? ` (\`${o.widest.selector}\`)` : ""}`,
-            ),
+      for (const name of ["prod", "cand"] as const) {
+        const o = v[name].horizontalOverflow;
+        if (o)
+          about.push(
+            `      ${name} overflows sideways by ${o.px}px${o.widest ? ` (\`${o.widest.selector}\`)` : ""}`,
           );
-        }
       }
     }
-    for (const f of v.findings.slice(0, 5)) {
-      console.log(chalk.dim(`      [${f.type}] ${f.summary}`));
-    }
-    if (v.heatmapPath && v.verdict === "differs") {
-      console.log(chalk.dim(`      ${v.heatmapPath}`));
-    }
+    if (
+      v.prodVaries &&
+      !v.prodVaries.setAside.length &&
+      v.prodVaries.state !== "varies" &&
+      v.prodVaries.state !== "steady"
+    )
+      about.push(
+        `      production's own variation: ${v.prodVaries.state}${v.prodVaries.reason ? ` (${v.prodVaries.reason})` : ""}; nothing set aside`,
+      );
+    if (v.heatmapPath && v.verdict === "differs") about.push(`      ${v.heatmapPath}`);
     const hosts = imageHostDelta(v.prod.imageHosts, v.cand.imageHosts);
-    if (hosts.onlyProd.length > 0 || hosts.onlyCand.length > 0) {
-      console.log(chalk.yellow(`      image hosts diverge — ${formatHostDelta(hosts)}`));
-    }
+    if (hosts.onlyProd.length > 0 || hosts.onlyCand.length > 0)
+      about.push(`      image hosts diverge — ${formatHostDelta(hosts)}`);
+    if (about.length) notes.push(`  ${v.label}:`, ...about);
   }
-  console.log("");
-  console.log(
-    `  ${MARK[report.verdict]} ${chalk.bold(report.verdict)}${report.reason ? ` — ${report.reason}` : ""}`,
-  );
-  console.log("");
+  lines.push(...notes, `  prod: ${report.prodUrl}`, `  cand: ${report.candUrl}`);
+  if (report.baseUrl)
+    lines.push(`  base: ${report.baseUrl} (answer = what cand introduces over base)`);
+  for (const l of captureOptionsLines(report.captureOptions)) lines.push(`  ${l}`);
+  return { lines, tail: [...tail, clip(head, TEXT_LINE)] };
+}
+
+/** A finding names several properties with both values: cut at the usual length it would lose what to fix. */
+const TEXT_LINE = 400;
+
+function heatmapText(report: HeatmapReport): string {
+  const { lines, tail } = reportLines(report);
+  const full = fullLine(writeFull("heatmap", report), "--json");
+  return bound(lines, [...tail, full], SHORT_MAX, TEXT_LINE);
 }
 
 /**

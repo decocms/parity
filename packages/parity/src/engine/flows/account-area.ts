@@ -10,6 +10,7 @@
 
 import type { PageCapture, StepCapture } from "../../types/schema.ts";
 import { capturePage } from "../collect.ts";
+import { vtexSelectors } from "../platforms/vtex.ts";
 import { classifyPath } from "../sitemap-discover.ts";
 import type { FlowContext, FlowResult } from "./shared.ts";
 import { firstVisibleLocator, screenshotPath, selFor } from "./shared.ts";
@@ -38,7 +39,7 @@ const LOGOUT_SELECTORS = [
   "button:has-text('Logout')",
   "a:has-text('Log out')",
   "a[href*='logout' i]",
-  "a[href*='/api/vtexid/pub/logout' i]",
+  vtexSelectors.logout,
 ];
 
 function bouncedToLogin(finalUrl: string): boolean {
@@ -130,8 +131,7 @@ export async function flowAccountArea(ctx: FlowContext): Promise<FlowResult> {
           actual: `Redirect para ${cap.finalUrl}`,
           reproduction: repro,
           url,
-          suggestedFix:
-            "Conferir se o loader/middleware da rota lê o cookie de sessão (VtexIdclientAutCookie) no servidor e não só no cliente.",
+          suggestedFix: "Conferir se a rota lê o cookie de sessão no servidor e não só no cliente.",
         });
         continue;
       }
@@ -229,7 +229,7 @@ export async function flowAccountArea(ctx: FlowContext): Promise<FlowResult> {
           actual: `${probeUrl} ainda abre logado`,
           reproduction: ["Fazer login", "Clicar em 'Sair'", `Abrir ${probeUrl}`],
           suggestedFix:
-            "Limpar o cookie de sessão no servidor (logout do VTEX ID) e invalidar o cache de usuário do cliente.",
+            "Limpar o cookie de sessão no servidor e invalidar o cache de usuário do cliente.",
         });
       } else {
         await record("logout", t, { verdict: "ok", summary: "Logout encerrou a sessão" });

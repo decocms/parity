@@ -1,4 +1,5 @@
 import type { Browser, BrowserContext, CDPSession, Page } from "playwright";
+import { TAG_CONTAINER_GLOBS, isTagContainer } from "../checks/lib/tag-manager.ts";
 import type { DataLayerEvent, StepCapture } from "../types/schema.ts";
 import type { StepProgressEvent } from "./flows/shared.ts";
 
@@ -13,7 +14,8 @@ import type { StepProgressEvent } from "./flows/shared.ts";
  * never fakes an instrumented page. It hooks the array when the site assigns one. GTM replaces
  * `push` after it loads but keeps and calls the previous one, which is ours.
  *
- * Installed by `runFlow` on the FLOW context only. The analytics sink below is the opposite: it
+ * Installed by `runFlow` on its context, per step, and by `parity run` on the contexts of its page captures, per page
+ * (`trackPageDataLayer`). The analytics sink below is the opposite: it
  * guards EVERY context (`newContext`, the vitals warm-up, probes), because any page that loads
  * the site fires collectors, and none of them may reach the client's analytics.
  */
@@ -195,22 +197,31 @@ function childEndpoint(
   };
 }
 
-/** Pause nothing but the collectors, on `ep` and (recursively) on every iframe/worker below it. */
-async function sinkEndpoint(ep: Endpoint): Promise<void> {
+/** What a collector is answered instead of being sent (also by `--block-writes`, `write-guard.ts`). */
+export function collectorAnswer(headers: Record<string, string>) {
+  return {
+    responseCode: 204,
+    // The collectors are cross-origin and often sent with CORS: a bare 204 would turn
+    // into a console error the site never had.
+    responseHeaders: [
+      { name: "access-control-allow-origin", value: headers.Origin ?? "*" },
+      { name: "access-control-allow-credentials", value: "true" },
+    ],
+  };
+}
+
+/** Pause nothing but the collectors (and, with `blockTags`, the tag manager's container, which is aborted), on `ep` and (recursively) on every iframe/worker below it. */
+async function sinkEndpoint(ep: Endpoint, blockTags: boolean): Promise<void> {
   const routes = new Map<string, (m: any) => void>();
   ep.on("Fetch.requestPaused", (e) => {
     const done = ANALYTICS_SINK_URL.test(e.request.url)
       ? ep.send("Fetch.fulfillRequest", {
           requestId: e.requestId,
-          responseCode: 204,
-          // The collectors are cross-origin and often sent with CORS: a bare 204 would turn
-          // into a console error the site never had.
-          responseHeaders: [
-            { name: "access-control-allow-origin", value: e.request.headers.Origin ?? "*" },
-            { name: "access-control-allow-credentials", value: "true" },
-          ],
+          ...collectorAnswer(e.request.headers),
         })
-      : ep.send("Fetch.continueRequest", { requestId: e.requestId });
+      : blockTags && isTagContainer(e.request.url)
+        ? ep.send("Fetch.failRequest", { requestId: e.requestId, errorReason: "BlockedByClient" })
+        : ep.send("Fetch.continueRequest", { requestId: e.requestId });
     done.catch(() => undefined);
   });
   ep.on("Target.receivedMessageFromTarget", (e) =>
@@ -224,7 +235,7 @@ async function sinkEndpoint(ep: Endpoint): Promise<void> {
     void (async () => {
       const child = childEndpoint(ep, routes, e.sessionId);
       try {
-        await sinkEndpoint(child);
+        await sinkEndpoint(child, blockTags);
       } catch {
         // A target that went away mid-setup has nothing to sink.
       } finally {
@@ -235,7 +246,10 @@ async function sinkEndpoint(ep: Endpoint): Promise<void> {
     })();
   });
   await ep.send("Fetch.enable", {
-    patterns: SINK_PATTERNS.map((urlPattern) => ({ urlPattern, requestStage: "Request" as const })),
+    patterns: [...SINK_PATTERNS, ...(blockTags ? TAG_CONTAINER_GLOBS : [])].map((urlPattern) => ({
+      urlPattern,
+      requestStage: "Request" as const,
+    })),
   });
   // Cross-origin iframes (OOPIF) and workers (Partytown) are other targets: each is held until
   // its own Fetch is on, so even its first request is covered.
@@ -248,9 +262,9 @@ async function sinkEndpoint(ep: Endpoint): Promise<void> {
     .catch(() => {});
 }
 
-async function sinkPage(page: Page): Promise<void> {
+async function sinkPage(page: Page, blockTags: boolean): Promise<void> {
   try {
-    await sinkEndpoint(asEndpoint(await page.context().newCDPSession(page)));
+    await sinkEndpoint(asEndpoint(await page.context().newCDPSession(page)), blockTags);
   } catch {
     // Best-effort, like `disableHttpCache`: a page that closes mid-setup has nothing to sink.
   }
@@ -263,12 +277,12 @@ const sunk = new WeakMap<BrowserContext, Promise<void>>();
  * are guarded before the caller can navigate; a popup as soon as Playwright announces it (see the
  * ceiling on `sinkBrowser`). Idempotent; resolves once the pages that exist now are guarded.
  */
-export function sinkAnalyticsCollectors(ctx: BrowserContext): Promise<void> {
+export function sinkAnalyticsCollectors(ctx: BrowserContext, blockTags = false): Promise<void> {
   const known = sunk.get(ctx);
   if (known) return known;
   const guarded = new WeakMap<Page, Promise<void>>();
   const guard = (p: Page): Promise<void> => {
-    const g = guarded.get(p) ?? sinkPage(p);
+    const g = guarded.get(p) ?? sinkPage(p, blockTags);
     guarded.set(p, g);
     return g;
   };
@@ -296,17 +310,17 @@ export function sinkAnalyticsCollectors(ctx: BrowserContext): Promise<void> {
  * auto-attach is flat-only, and a second client holding `waitForDebuggerOnStart` is resumed over
  * by Playwright's own `runIfWaitingForDebugger`. Closing it needs our own CDP socket.
  */
-export async function sinkBrowser(browser: Browser): Promise<Browser> {
+export async function sinkBrowser(browser: Browser, blockTags = false): Promise<Browser> {
   const rawNewContext = browser.newContext.bind(browser);
   browser.newContext = (async (o?: Parameters<Browser["newContext"]>[0]) => {
     const ctx = await rawNewContext(o);
-    await sinkAnalyticsCollectors(ctx);
+    await sinkAnalyticsCollectors(ctx, blockTags);
     return ctx;
   }) as Browser["newContext"];
   const rawNewPage = browser.newPage.bind(browser);
   browser.newPage = (async (o?: Parameters<Browser["newPage"]>[0]) => {
     const page = await rawNewPage(o);
-    await sinkAnalyticsCollectors(page.context());
+    await sinkAnalyticsCollectors(page.context(), blockTags);
     return page;
   }) as Browser["newPage"];
   return browser;
@@ -317,9 +331,10 @@ export const stampNow = (): number => performance.timeOrigin + performance.now()
 
 type Recorded = DataLayerEvent & { t: number };
 const buffers = new WeakMap<BrowserContext, Recorded[]>();
+/** The same pushes by page: two tabs of one context are two page views. */
+const byPage = new WeakMap<Page, DataLayerEvent[]>();
 
-/**
- * Idempotent; called by `runFlow` for its own context.
+/** Idempotent: a context has one recorder.
  *
  * Each page's stamps are translated onto Node's clock by an offset taken from its latest `hello`
  * beacon (Node's reading minus the page's, so only the beacon's IPC latency is left in it). The
@@ -345,12 +360,46 @@ export async function installDataLayerRecorder(
       }
       // No beacon yet (cannot happen: `hello` is the recorder's first message): fall back to arrival.
       buf.push({ ...e, t: e.t + (offsets.get(source.page) ?? now() - e.t) });
+      const { t: _t, ...event } = e;
+      const pushed = byPage.get(source.page) ?? [];
+      pushed.push(event);
+      byPage.set(source.page, pushed);
     } catch {}
   });
   await ctx.addInitScript({ content: RECORDER });
 }
 
+/** What `page` has pushed until now, with no round-trip: for a reader that has to know it at one moment. */
+export const pushesOf = (page: Page): readonly DataLayerEvent[] => byPage.get(page) ?? [];
+
 const FLUSH_TIMEOUT_MS = 3_000;
+
+/**
+ * What `page` pushes from now until the returned function is called. Undefined = not recorded: the context has no
+ * recorder, or the page could not be asked whether all of it arrived. `[]` = recorded, and nothing was pushed (no
+ * `dataLayer` included). The two must not be confused: an empty list is what makes "production pushes nothing" true.
+ */
+export function trackPageDataLayer(page: Page): () => Promise<DataLayerEvent[] | undefined> {
+  if (!buffers.has(page.context())) return async () => undefined;
+  const from = byPage.get(page)?.length ?? 0;
+  return async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const scanned = await Promise.race([
+      page
+        .evaluate(() => {
+          const scan = (window as unknown as { __parityDlScan?: () => void }).__parityDlScan;
+          scan?.();
+          return scan !== undefined;
+        })
+        .catch(() => false),
+      new Promise<false>((r) => {
+        timer = setTimeout(() => r(false), FLUSH_TIMEOUT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    return scanned ? (byPage.get(page) ?? []).slice(from) : undefined;
+  };
+}
 
 /**
  * Pushes cross an async binding while step ends are signalled synchronously, so a slice cut at

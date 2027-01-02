@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readJson } from "./data.ts";
+import { isBoxFile } from "./dispatch-git.ts";
 import { mergedSeen, peekPr, prCtx } from "./pr-state.ts";
 import { prOf } from "./previews.ts";
 
@@ -53,7 +54,10 @@ export async function readWorktree(
   // `## feat/x...origin/feat/x [ahead 2]`, `## feat/x` (no upstream), `## HEAD (no branch)`, `## No commits yet on x`
   const branch = /^## (?:No commits yet on )?(.+?)(?:\.\.\.|\s|$)/.exec(head)?.[1];
   const ahead = Number.parseInt(count, 10) || 0;
-  const dirty = lines.filter((l) => !l.startsWith("## ")).length;
+  // Nobody's work: what the agent's sandbox leaves while it runs, and parity's own logs.
+  const mine = (l: string) =>
+    l !== "?? .parity/" && !(l.startsWith("?? ") && isBoxFile(path, l.slice(3)));
+  const dirty = lines.filter((l) => !l.startsWith("## ") && mine(l)).length;
   if (!ahead && !dirty) return null;
   return {
     worktree: name,
@@ -120,7 +124,9 @@ export async function unpublishedIn(dir: string): Promise<Unpublished[]> {
     .sort((a, b) => a.worktree.localeCompare(b.worktree));
 }
 
-const TTL_MS = 15_000;
+// Three git processes per worktree, and a run leaves dozens: every 15 s it took a seventh of the hub's time, for news
+// that changes when an agent ends.
+const TTL_MS = 60_000;
 const cache = new Map<
   string,
   { items: Unpublished[]; at: number; pending?: Promise<Unpublished[]> }

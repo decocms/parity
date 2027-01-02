@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, v1]
   pull_request:
 
 jobs:
@@ -52,8 +52,7 @@ jobs:
       - name: Plugin references resolve
         run: bun run check-refs
 
-      # A script and not a vitest file: a pull request runs only the tests its diff touches, and
-      # nothing imports LICENSE.
+      # A script and not a vitest file: `publish` runs it too, before the first package goes out.
       - name: Published packages carry the license
         run: bun run check-license
 
@@ -64,16 +63,11 @@ jobs:
         working-directory: packages/parity
         run: bunx playwright install --with-deps chromium chromium-headless-shell
 
-      # `--changed` resolves paths against the vitest root, which after the
-      # monorepo move is packages/parity. Running this from the repo root would
-      # find no test files at all.
-      - name: Test (changed only)
-        if: github.event_name == 'pull_request'
-        working-directory: packages/parity
-        run: bunx vitest run --changed origin/${{ github.base_ref }}
-
-      - name: Test (all)
-        if: github.event_name != 'pull_request'
+      # The whole suite, on a pull request too. `--changed` follows imports, and many tests read the tree from
+      # disk instead (allowlists, prompts, the choke point of the browser): it skipped them, and a green pull
+      # request turned the branch red. What it saved was not
+      # steady either: 23 to 336 s, against 223 s for everything.
+      - name: Test
         run: bun run test
 
       - name: Dead code (informational)
@@ -113,3 +107,38 @@ jobs:
           PARITY_CORPUS_DIR: ${{ github.workspace }}/.parity-corpus
         timeout-minutes: 10
         run: bunx vitest run tests/corpus/corpus.test.ts
+
+  # A script and not a vitest file, for the reason check-license gives: no diff "touches" the
+  # tarball. It packs @decocms/parity, installs it where no checkout is around, and loads what a
+  # dispatch reads (#907). Its own job, because it needs both packages built.
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      # Same stall as the install in `check`.
+      - name: Install dependencies
+        run: |
+          for attempt in 1 2 3; do
+            if timeout 300 bun install --frozen-lockfile; then exit 0; fi
+            echo "::warning::bun install stalled or failed (attempt $attempt/3) — retrying"
+            sleep 10
+          done
+          echo "::error::bun install failed 3 times"
+          exit 1
+
+      - name: Build
+        run: |
+          bun run --filter=./packages/catalog build
+          bun run --filter=./packages/parity build
+
+      - name: The package installs and loads alone
+        working-directory: packages/parity
+        run: bun run pack-smoke

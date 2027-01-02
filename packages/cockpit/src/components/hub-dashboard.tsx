@@ -1,25 +1,18 @@
 /**
- * The Overview on a desktop (>= 1024 px): a 12-column dashboard instead of the phone's single column
- * stretched. KPI tiles, then "where the run is" beside what waits on the owner, then the charts
- * beside the round summaries, then the activity table. The phone keeps `OverviewScreen`.
+ * System > Usage, and the charts and activity table the migration's "Detalhes" (hub-migration-home.tsx) and the MCP
+ * App draw. The desktop dashboard that lived here is the first screen now (#1075).
  */
 import { useMemo, useState } from "react";
 import { flag, pickFrom, text } from "../lib/url-state.ts";
 import { useUrlState } from "../lib/use-url-state.ts";
-import { GoLive } from "./hub-golive.tsx";
-import { CoverageSection, coverageSegments } from "./hub-coverage.tsx";
-import { MilestonesPanel, TimePanel, useMilestones } from "./hub-time.tsx";
 import { Badge } from "@ui/components/badge.tsx";
-import { SEGMENTS, libraryRows, measureComponents } from "../lib/progress.ts";
-import { type ComponentMeasure, type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, type UsageSummary, type AgentsReport, pendingTasks } from "../lib/hub.ts";
+import { SEGMENTS } from "../lib/progress.ts";
+import type { ComponentMeasure, HubEvent, HubOverview, UsageSummary, AgentsReport } from "../lib/hub.ts";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
-import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot, Tip, useFresh } from "./hub-parts.tsx";
-import { S } from "../lib/strings.ts";
+import { Empty, Section, SplitBar, Tip, useFresh } from "./hub-parts.tsx";
+import { S, eventWord } from "../lib/strings.ts";
+import { eventLine, shownLine } from "../lib/activity.ts";
 import { type Bucket, componentSeries } from "../lib/component-series.ts";
-import { scoreOf } from "../lib/verdict.ts";
-import { NowAgents, RoundCard, TONE } from "./hub-overview.tsx";
-import { VerdictStrip, WhereSection } from "./hub-verdict.tsx";
-import { WaitingList } from "./hub-waiting.tsx";
 
 // ── data ────────────────────────────────────────────────────────────────────────────────────────
 
@@ -30,7 +23,7 @@ interface RoundPoint {
 }
 
 /** One score per round. Round summaries when there are two or more, else the raw score events. */
-function roundScores(hub: HubOverview): RoundPoint[] {
+export function roundScores(hub: HubOverview): RoundPoint[] {
   const fromRounds = [...hub.summaries]
     .filter((s) => typeof s.score === "number")
     .sort((a, b) => a.round - b.round)
@@ -44,7 +37,7 @@ function roundScores(hub: HubOverview): RoundPoint[] {
 
 // ── tiles ───────────────────────────────────────────────────────────────────────────────────────
 
-function Tile({ label, tip, children, onClick, ring }: { label: string; tip?: string; children: React.ReactNode; onClick?: () => void; ring?: string }) {
+export function Tile({ label, tip, children, onClick, ring }: { label: string; tip?: string; children: React.ReactNode; onClick?: () => void; ring?: string }) {
   const cls = `flex h-full min-h-24 min-w-0 flex-col gap-1 rounded-xl border bg-card p-3 text-left ${ring ?? "border-border"}`;
   const body = (
     <>
@@ -58,143 +51,13 @@ function Tile({ label, tip, children, onClick, ring }: { label: string; tip?: st
     <div className={cls}>{body}</div>
   );
 }
-const Big = ({ children }: { children: React.ReactNode }) => <div className="text-2xl font-semibold leading-none tabular-nums">{children}</div>;
-const Sub = ({ children }: { children: React.ReactNode }) => <div className="min-w-0 break-words text-xs text-muted-foreground">{children}</div>;
-
-function MiniBar({ segs, total }: { segs: Array<{ n: number; cls: string; label: string }>; total: number }) {
-  return (
-    <div className="mt-auto flex h-2 w-full gap-0.5 overflow-hidden rounded-full bg-muted" role="img" aria-label={segs.map((s) => `${s.n} ${s.label}`).join(", ")}>
-      {segs.map((s) => (
-        <div key={s.label} className={`${s.cls} transition-[width] duration-300 ease-out`} style={{ width: `${total ? (s.n / total) * 100 : 0}%` }} title={`${s.n} ${s.label}`} />
-      ))}
-    </div>
-  );
-}
-
-function Sparkline({ pts }: { pts: number[] }) {
-  if (pts.length < 2) return <div className="mt-auto h-8" />;
-  const lo = Math.min(...pts);
-  const hi = Math.max(...pts);
-  const span = hi - lo || 1;
-  const d = pts.map((p, i) => `${(i / (pts.length - 1)) * 100},${30 - ((p - lo) / span) * 26}`).join(" ");
-  return (
-    <svg viewBox="0 0 100 32" preserveAspectRatio="none" className="mt-auto h-8 w-full overflow-visible" aria-label={`scores ${pts.join(", ")}`}>
-      <polyline points={d} fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinejoin="round" className="text-primary" />
-    </svg>
-  );
-}
-
-/** "nada comparado" (no inventory) is its own reading, never 0%; the score rides beside it so neither is read alone. */
-function CoverageTile({ hub }: { hub: HubOverview }) {
-  const cov = hub.coverage;
-  const p = cov?.pages;
-  const nothing = !cov || cov.inconclusive || !p?.total;
-  const blocking = p ? p.partial + p.unseen : 0;
-  return (
-    <Tile label={S.tile.coverage} tip={S.tip.coverage} onClick={() => document.getElementById("coverage-list")?.scrollIntoView({ behavior: "smooth", block: "start" })} ring={nothing || blocking ? "border-warning/50" : undefined}>
-      <Big>{nothing ? "—" : <><Num value={(p.covered / p.total) * 100} />%</>}</Big>
-      <Sub>nota <span className="font-mono text-foreground">{cov?.score ?? "—"}</span> sobre esta amostra</Sub>
-      <Sub>{nothing ? "nada comparado" : `${p.covered} cobertas · ${p.partial} parciais · ${p.unseen} nunca · ${p.waived ?? 0} dispensadas`}</Sub>
-      {!nothing && <MiniBar total={p.total} segs={coverageSegments(p)} />}
-    </Tile>
-  );
-}
-
-function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onComponents, usage, onUsage }: {
-  onComponents?: (notSeen?: boolean) => void;
-  usage: UsageSummary | null;
-  onUsage?: () => void;
-  hub: HubOverview;
-  scores: RoundPoint[];
-  measure: ComponentMeasure;
-  pagesBy: Record<string, number>;
-  pagesTotal: number;
-  nQuestions: number;
-}) {
-  const s = hub.state;
-  const b = s?.budget;
-  const { status } = hub.runState;
-  const t = TONE[status] ?? TONE.stopped!;
-  const step = hub.round?.steps.find((x) => x.state === "current")?.label ?? s?.phase;
-  // The big number is the score of record (#816); the sparkline stays the per-round history.
-  const rec = scoreOf(hub, scores.map((p) => p.score));
-  const pDone = (pagesBy.done ?? 0) + (pagesBy.skipped ?? 0);
-  const pRest = Math.max(0, pagesTotal - pDone - (pagesBy.code ?? 0));
-  const pend = pendingTasks(hub.counts.tasks);
-  const taskLine = Object.entries(hub.counts.tasks).filter(([k, v]) => v > 0 && k !== "done" && k !== "dropped").map(([k, v]) => `${v} ${k}`).join(" · ");
-  const names = [...new Set(hub.agents.map((a) => agentName(a.agent)))];
-  const findings = hub.counts.findings;
-  const nFindings = findings ? Object.values(findings).reduce((a, b) => a + b, 0) : null;
-  return (
-    <div className="col-span-12 grid grid-cols-4 gap-3 xl:grid-cols-6 2xl:grid-cols-11">
-      <Tile label={S.tile.runState} ring={t.ring}>
-        <div className="flex items-center gap-2">
-          <StatusDot status={status} active={hub.agents.length > 0} size="size-3" />
-          <span className="text-lg font-bold leading-none tracking-wide">{t.label}</span>
-        </div>
-        <Sub>{step ?? "—"}</Sub>
-        <Sub>{hub.stepSince ? <>{S.sub.inStep} <Elapsed since={hub.stepSince} /></> : <>{S.sub.lastEvent} <Elapsed since={hub.runState.lastEventAt} /></>}</Sub>
-      </Tile>
-      <Tile label={S.tile.score} tip={S.tip.score}>
-        <div className="flex items-baseline gap-2">
-          <Big>{rec === null ? "—" : <Num value={rec.value} />}</Big>
-          {rec?.delta != null && <span className={`font-mono text-xs ${rec.delta >= 0 ? "text-tone-ok" : "text-tone-bad"}`}>{rec.delta >= 0 ? "+" : ""}{rec.delta}</span>}
-        </div>
-        {rec?.runId && <Sub>{S.verdict.scoreRun(rec.runId, rec.declared === true)}</Sub>}
-        {rec?.reported && <Sub>{S.verdict.scoreReported(rec.reported)}</Sub>}
-        <Sparkline pts={scores.map((p) => p.score)} />
-      </Tile>
-      <Tile label={S.tile.round} tip={S.tip.round}>
-        <Big>{s?.round ?? "—"}</Big>
-        <Sub>{b?.fixRounds ? S.sub.budget(b.used ?? 0, b.fixRounds) : S.sub.noBudget}</Sub>
-        {b?.fixRounds ? <MiniBar total={b.fixRounds} segs={[{ n: Math.min(b.used ?? 0, b.fixRounds), cls: "bg-primary", label: "rounds used" }]} /> : null}
-      </Tile>
-      <Tile label={S.tile.components} tip={S.tip.components} onClick={() => onComponents?.()}>
-        <Big>{measure.pct === null ? "—" : <><Num value={measure.pct} />%</>}</Big>
-        <Sub>{measure.segments.identical} {S.sub.identical} · {measure.segments.unmeasured} {S.sub.unmeasured}{measure.doneUnmeasured ? ` (${measure.doneUnmeasured} done)` : ""} · {measure.segments.differs} {S.sub.differs} · de {measure.inUse} {S.sub.ofInUse}</Sub>
-        <MiniBar total={measure.inUse} segs={SEGMENTS.map((x) => ({ n: measure.segments[x.key], cls: x.cls, label: x.label }))} />
-        {measure.notSeen > 0 && (
-          <span role="link" tabIndex={0} className="text-xs text-tone-warn hover:underline" onClick={(e) => { e.stopPropagation(); onComponents?.(true); }} onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); onComponents?.(true); } }}>
-            {measure.notSeen} não vistos em nenhuma página — revisar
-          </span>
-        )}
-      </Tile>
-      <Tile label={S.tile.pages}>
-        <Big>{pagesTotal ? <><Num value={(pDone / pagesTotal) * 100} />%</> : "—"}</Big>
-        <Sub>{pagesTotal ? <>{pDone} {S.sub.done} · {pagesBy.code ?? 0} {S.sub.inCode} · {pRest} {S.sub.left}</> : S.usage.noData}</Sub>
-        <MiniBar total={pagesTotal} segs={[{ n: pDone, cls: "bg-success", label: "prontas" }, { n: pagesBy.code ?? 0, cls: "bg-chart-1", label: "em código" }, { n: pRest, cls: "bg-border", label: "faltam" }]} />
-      </Tile>
-      <CoverageTile hub={hub} />
-      <Tile label={S.tile.waiting} onClick={() => document.getElementById("waiting-on-you")?.scrollIntoView({ behavior: "smooth", block: "center" })} ring={nQuestions ? "border-warning/50" : undefined}>
-        <Big><Num value={nQuestions} /></Big>
-        <Sub>{nQuestions ? S.sub.openQuestions : S.sub.nothingNeedsYou}</Sub>
-      </Tile>
-      <Tile label={S.tile.ownerTasks}>
-        <Big><Num value={pend} /></Big>
-        <Sub>{taskLine || S.sub.noneOpen}</Sub>
-        <Sub><Tip tip={S.tip.queue}>{hub.counts.queue} {S.sub.queue}</Tip></Sub>
-      </Tile>
-      <Tile label={S.tile.findings} tip={S.tip.queue}>
-        <Big>{nFindings === null ? "—" : <Num value={nFindings} />}</Big>
-        <Sub>{findings ? Object.entries(findings).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`).join(" · ") || S.sub.noneOpen : S.usage.noData}{hub.counts.deferred ? ` · ${hub.counts.deferred} adiadas` : ""}</Sub>
-      </Tile>
-      <Tile label={S.tile.llm} tip={S.usage.scope} onClick={onUsage}>
-        <Big>{usage?.tokens == null ? "—" : fmtTokens(usage.tokens)}</Big>
-        <Sub>{usage?.calls ? <>{usage.costUsd == null ? S.usage.costUnmeasured : fmtUsd(usage.costUsd)} · {usage.calls} {S.usage.calls.toLowerCase()}</> : S.usage.noData}</Sub>
-      </Tile>
-      <Tile label={S.tile.agents}>
-        <Big><Num value={hub.agents.length} /></Big>
-        <Sub>{names.join(", ") || S.sub.noneRunning}</Sub>
-        {hub.lostAgents - (hub.lost ?? []).filter((a) => a.halt).length > 0 && <Sub>{hub.lostAgents - (hub.lost ?? []).filter((a) => a.halt).length} {S.sub.lost}</Sub>}
-      </Tile>
-    </div>
-  );
-}
+export const Big = ({ children }: { children: React.ReactNode }) => <div className="text-2xl font-semibold leading-none tabular-nums">{children}</div>;
+export const Sub = ({ children }: { children: React.ReactNode }) => <div className="min-w-0 break-words text-xs text-muted-foreground">{children}</div>;
 
 // ── charts (inline SVG; the cockpit has no chart lib) ───────────────────────────────────────────
 
-const fmtTokens = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n));
-const fmtUsd = (n: number) => `US$ ${n.toFixed(2)}`;
+export const fmtTokens = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n));
+export const fmtUsd = (n: number) => `US$ ${n.toFixed(2)}`;
 /** An agent bucket's cost: a floor (`≥`) when any run in it was not priced in full. */
 const fmtBucketUsd = (b: { costUsd: number | null; costPartial?: boolean; unpricedRuns?: number }) =>
   b.costUsd == null ? "—" : `${b.costPartial || (b.unpricedRuns ?? 0) > 0 ? "≥" : ""}${fmtUsd(b.costUsd)}`;
@@ -221,7 +84,8 @@ function TokenBars({ days }: { days: UsageSummary["days"] }) {
 }
 
 /** System > Usage: the CLI's LLM ledger, totals over the daily bars and the per-feature table. */
-export function UsageScreen({ usage, agents }: { usage: UsageSummary | null; agents?: AgentsReport | null }) {
+/** @param tools the "Ferramentas dos agentes" panel, handed in by the web app: imported here, it would be in the MCP App's graph. */
+export function UsageScreen({ usage, agents, tools }: { usage: UsageSummary | null; agents?: AgentsReport | null; tools?: React.ReactNode }) {
   const none = !usage?.calls;
   return (
     <div className="mx-auto w-full max-w-5xl space-y-4 p-4 lg:p-6">
@@ -259,6 +123,7 @@ export function UsageScreen({ usage, agents }: { usage: UsageSummary | null; age
         <TokenBars days={usage?.days ?? []} />
       </Section>
       {agents?.agents.length ? <AgentsTable agents={agents} /> : null}
+      {tools}
       {([[S.usage.byRound, usage?.byRound.map((r) => ({ key: r.round, label: S.usage.round(r.round), ...r })) ?? []]] as const).map(([title, rows]) =>
         rows.length ? (
           <Section key={title} title={title}>
@@ -351,7 +216,7 @@ const W = 800;
 const H = 220;
 const PAD = { l: 34, r: 16, t: 12, b: 24 };
 
-function ScoreChart({ pts }: { pts: RoundPoint[] }) {
+export function ScoreChart({ pts }: { pts: RoundPoint[] }) {
   const [hover, setHover] = useState<number | null>(null);
   if (pts.length < 2) return <Empty>{S.empty.scores}</Empty>;
   const lo = Math.max(0, Math.floor((Math.min(...pts.map((p) => p.score)) - 4) / 5) * 5);
@@ -368,7 +233,7 @@ function ScoreChart({ pts }: { pts: RoundPoint[] }) {
         viewBox={`0 0 ${W} ${H}`}
         className="h-auto w-full"
         role="img"
-        aria-label={`Score per round: ${pts.map((p) => `${p.label} ${p.score}`).join(", ")}`}
+        aria-label={`${S.section.scores}: ${pts.map((p) => `${p.label} ${p.score}`).join(", ")}`}
         onMouseMove={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
           const px = ((e.clientX - r.left) / r.width) * W;
@@ -407,12 +272,12 @@ function ScoreChart({ pts }: { pts: RoundPoint[] }) {
 }
 
 const SERIES: Array<{ key: Bucket; label: string; fill: string }> = [
-  { key: "done", label: "done", fill: "fill-success" },
-  { key: "accepted", label: "accepted", fill: "fill-warning" },
-  { key: "remaining", label: "remaining", fill: "fill-muted-foreground/30" },
+  { key: "done", label: S.compSeries.done!, fill: "fill-success" },
+  { key: "accepted", label: S.compSeries.accepted!, fill: "fill-warning" },
+  { key: "remaining", label: S.compSeries.remaining!, fill: "fill-muted-foreground/30" },
 ];
 
-function ComponentsChart({ series, total, measure }: { series: ReturnType<typeof componentSeries>; total: number; measure: ComponentMeasure }) {
+export function ComponentsChart({ series, total, measure }: { series: ReturnType<typeof componentSeries>; total: number; measure: ComponentMeasure }) {
   if (series.moves < 2 || !total) {
     // No history to draw: the shared measure is all we know.
     return <SplitBar total={measure.inUse} segments={SEGMENTS.map((x) => ({ label: x.label, n: measure.segments[x.key], cls: x.cls }))} />;
@@ -429,10 +294,10 @@ function ComponentsChart({ series, total, measure }: { series: ReturnType<typeof
     const lower = edge((p) => SERIES.slice(0, k).reduce((a, q) => a + p[q.key], 0)).reverse();
     return { ...s, d: `M${[...upper, ...lower].map((q) => q.map((n) => n.toFixed(1)).join(",")).join("L")}Z` };
   });
-  const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const day = (t: number) => new Date(t).toLocaleDateString("pt-BR", { month: "short", day: "numeric" });
   return (
     <div>
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={`Components over time: ${SERIES.map((s) => `${series.now[s.key]} ${s.label}`).join(", ")}`}>
+      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={`${S.section.compOverTime}: ${SERIES.map((s) => `${series.now[s.key]} ${s.label}`).join(", ")}`}>
         {[0, total / 2, total].map((t) => (
           <g key={t}>
             <line x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} className="stroke-border" strokeWidth="1" />
@@ -458,26 +323,14 @@ function ComponentsChart({ series, total, measure }: { series: ReturnType<typeof
 // ── activity ────────────────────────────────────────────────────────────────────────────────────
 
 /** Bookkeeping the table leaves out; "agent runs" brings the starts and stops back. */
+const F = S.feed;
 const NOISE = new Set(["work", "measure", "build", "test", "check", "setup", "agent-backgrounded", "run", "parity", "plan-mutation"]);
 const RUNS = new Set(["agent-start", "agent-stop"]);
 const str = (v: unknown, n = 160) => (typeof v === "string" ? v.slice(0, n) : v === undefined || v === null ? "" : String(v).slice(0, n));
 
-function what(e: HubEvent): string {
-  switch (e.type) {
-    case "decision": return str(e.text);
-    case "commit": return `${str(e.page) ? `${str(e.page)} · ` : ""}${str(e.message ?? e.sha ?? "committed", 100)}`;
-    case "phase-change": return `phase → ${str(e.phase)}${e.round ? ` (round ${str(e.round)})` : ""}`;
-    case "score": return `score ${str(e.score)} on ${str(e.page)}${e.trend ? ` · ${str(e.trend, 90)}` : ""}`;
-    case "status": return `${str(e.name)}: ${str(e.from)} → ${str(e.to)}`;
-    case "agent-start": return `started: ${str(e.task)}`;
-    case "agent-stop": return e.ok === false ? "stopped with an error" : "finished";
-    case "question-parked": return `question parked (${str(e.id)})`;
-    case "loop-stop": case "run-parked": case "paused": case "resumed": return str(e.detail ?? e.reason ?? e.type);
-    default: return ["text", "reason", "task", "name", "page"].map((k) => str(e[k], 90)).filter(Boolean).join(" · ") || e.type;
-  }
-}
+const what = eventLine;
 
-function ActivityTable({ events }: { events: HubEvent[] }) {
+export function ActivityTable({ events }: { events: HubEvent[] }) {
   // `feed.*`, not `act.*`: the Activity screen filters the same events with its own controls.
   const [typeRaw, setType] = useUrlState("feed.type", text);
   const [agentRaw, setAgent] = useUrlState("feed.agent", text);
@@ -500,7 +353,7 @@ function ActivityTable({ events }: { events: HubEvent[] }) {
   const today = new Date().toDateString();
   const when = (ts: string) => {
     const d = new Date(ts);
-    return d.toDateString() === today ? d.toLocaleTimeString([], { hour12: false }) : `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${d.toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit" })}`;
+    return d.toDateString() === today ? d.toLocaleTimeString("pt-BR", { hour12: false }) : `${d.toLocaleDateString("pt-BR", { month: "short", day: "numeric" })} ${d.toLocaleTimeString("pt-BR", { hour12: false, hour: "2-digit", minute: "2-digit" })}`;
   };
   const ctl = "h-8 rounded-lg border border-input bg-background px-2 text-xs";
   return (
@@ -508,16 +361,16 @@ function ActivityTable({ events }: { events: HubEvent[] }) {
       title={S.section.activity}
       right={
         <div className="flex flex-wrap items-center gap-2">
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search activity" className={`${ctl} w-40`} />
-          <select value={type} onChange={(e) => setType(e.target.value)} aria-label="Event type" className={ctl}>
-            <option value="">All events</option>
-            {types.map((t) => <option key={t} value={t}>{t}</option>)}
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={F.search} aria-label={F.searchAria} className={`${ctl} w-40`} />
+          <select value={type} onChange={(e) => setType(e.target.value)} aria-label={F.typeAria} className={ctl}>
+            <option value="">{F.allTypes}</option>
+            {types.map((t) => <option key={t} value={t}>{eventWord(t)}</option>)}
           </select>
-          <select value={agent} onChange={(e) => setAgent(e.target.value)} aria-label="Agent" className={ctl}>
-            <option value="">Any agent</option>
-            {agents.map((a) => <option key={a} value={a}>{a}</option>)}
+          <select value={agent} onChange={(e) => setAgent(e.target.value)} aria-label={F.agentAria} className={ctl}>
+            <option value="">{F.anyAgent}</option>
+            {agents.map((a) => <option key={a} value={a}>{agentName(a)}</option>)}
           </select>
-          <label className="flex items-center gap-1.5"><input type="checkbox" checked={runs} onChange={(e) => setRuns(e.target.checked)} /> agent runs</label>
+          <label className="flex items-center gap-1.5"><input type="checkbox" checked={runs} onChange={(e) => setRuns(e.target.checked)} /> {F.runs}</label>
         </div>
       }
     >
@@ -525,109 +378,32 @@ function ActivityTable({ events }: { events: HubEvent[] }) {
         <>
           <table className="w-full table-fixed text-sm">
             <thead className="text-left text-xs uppercase tracking-wide text-muted-foreground">
-              <tr><th className="w-32 pb-2 font-medium">Time</th><th className="w-44 pb-2 font-medium">Agent</th><th className="pb-2 font-medium">What</th></tr>
+              <tr><th className="w-20 pb-2 font-medium sm:w-32">{F.when}</th><th className="hidden w-44 pb-2 font-medium sm:table-cell">{F.agent}</th><th className="pb-2 font-medium">{F.what}</th></tr>
             </thead>
             <tbody>
               {shown.map((e, i) => (
                 <tr key={`${e.ts}-${e.type}-${rows.length - i}`} className={`border-t border-border ${fresh.has(`${e.ts}-${e.type}`) ? "anim-row" : ""}`}>
                   <td className="py-2 pr-3 font-mono text-xs text-muted-foreground">{when(e.ts)}</td>
-                  <td className="py-2 pr-3 text-xs">{(() => { const a = str(e.agent ?? e.by); return a ? <span className="flex items-center gap-2"><AgentAvatar agent={a} size="sm" /><span className="truncate">{agentName(a)}</span></span> : "—"; })()}</td>
+                  <td className="hidden py-2 pr-3 text-xs sm:table-cell">{(() => { const a = str(e.agent ?? e.by); return a ? <span className="flex items-center gap-2"><AgentAvatar agent={a} size="sm" /><span className="truncate">{agentName(a)}</span></span> : "—"; })()}</td>
                   <td className="py-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <Badge variant="outline" className="shrink-0 text-xs">{e.type}</Badge>
-                      <span className="min-w-0 truncate" title={what(e)}>{what(e)}</span>
+                    {/* A phone has no room for the agent's column: its name goes under the line. */}
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:flex-nowrap">
+                      <Badge variant="outline" className="shrink-0 text-xs" title={e.type}>{eventWord(e.type)}</Badge>
+                      {shownLine(e.type, what(e)) && <span className="min-w-0 break-words sm:truncate" title={what(e)}>{what(e)}</span>}
                     </div>
+                    {str(e.agent ?? e.by) && <span className="mt-0.5 block text-xs text-muted-foreground sm:hidden">{agentName(str(e.agent ?? e.by))}</span>}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
           {rows.length > shown.length && (
-            <button type="button" onClick={() => setLimit(limit + 50)} className="mt-3 rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent">Show more ({rows.length - shown.length} older)</button>
+            <button type="button" onClick={() => setLimit(limit + 50)} className="mt-3 rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent">{F.more(rows.length - shown.length)}</button>
           )}
         </>
       ) : (
         <Empty>{S.empty.noEvents}</Empty>
       )}
     </Section>
-  );
-}
-
-// ── screen ──────────────────────────────────────────────────────────────────────────────────────
-
-export function Dashboard({ hub, plan, library, events, questions, onRefresh, onComponents, onOpen, usage, onUsage }: {
-  usage: UsageSummary | null;
-  onUsage?: () => void;
-  onOpen?: (link: string) => void;
-  onComponents?: (notSeen?: boolean) => void;
-  hub: HubOverview | null;
-  plan: PlanOverview | null;
-  library: LibComponent[];
-  events: HubEvent[];
-  questions: Question[];
-  onRefresh: () => void;
-}) {
-  const comps = useMemo(() => libraryRows(library, events), [library, events]);
-  const measure = useMemo(() => measureComponents(comps), [comps]);
-  const series = useMemo(() => componentSeries(comps, events), [comps, events]);
-  const open = questions.filter((q) => q.status === "open");
-  const ms = useMilestones(hub);
-
-  if (!hub)
-    return (
-      <div className="grid w-full grid-cols-12 gap-6 p-6 xl:gap-8 xl:p-8" aria-busy aria-label={S.empty.reading}>
-        <div className="col-span-12 grid grid-cols-4 gap-3 xl:grid-cols-8">{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-32" />)}</div>
-        <div className="col-span-8"><Skeleton className="h-64" /></div>
-        <div className="col-span-4"><Skeleton className="h-64" /></div>
-      </div>
-    );
-
-  const scores = roundScores(hub);
-  const pagesBy = plan?.progress?.pages.byStatus ?? {};
-  const pagesTotal = plan?.progress?.pages.total ?? 0;
-  return (
-    // overflow-wrap is inherited: one long unbroken token (a path glob in a milestone, a round's
-    // text) overflowed its card and widened the scroll area, so the whole home scrolled sideways.
-    <div className="grid w-full grid-cols-12 items-start gap-6 p-6 [overflow-wrap:anywhere] xl:gap-8 xl:p-8">
-      <div className="col-span-12 min-w-0"><VerdictStrip hub={hub} questions={questions} ms={ms} onRefresh={onRefresh} /></div>
-
-      <div className="col-span-7 min-w-0"><GoLive hub={hub} onOpen={onOpen} /></div>
-      <div className="col-span-5 min-w-0 space-y-6">
-        <WaitingList questions={questions} onAnswered={onRefresh} />
-        <WhereSection hub={hub} />
-      </div>
-
-      <Kpis hub={hub} scores={scores} measure={measure} pagesBy={pagesBy} pagesTotal={pagesTotal} nQuestions={open.length} onComponents={onComponents} usage={usage} onUsage={onUsage} />
-      <div className="col-span-12 min-w-0"><CoverageSection hub={hub} onOpen={onOpen} /></div>
-      <div className="col-span-12 min-w-0">
-        <Section title={S.usage.daily} right={S.tile.llm}>
-          <TokenBars days={usage?.days ?? []} />
-        </Section>
-      </div>
-
-      <div className="col-span-12 min-w-0"><MilestonesPanel data={ms} /></div>
-      <div className="col-span-12 min-w-0"><TimePanel hub={hub} /></div>
-      <div className="col-span-12 min-w-0">
-        <Section title={S.section.now}>
-          <NowAgents agents={hub.agents} lost={hub.lostAgents} lostDetail={hub.lost} unpublished={hub.unpublished} />
-        </Section>
-      </div>
-
-      <div className="col-span-8 min-w-0 space-y-6 xl:space-y-8">
-        <Section title={S.section.scores}>
-          <ScoreChart pts={scores} />
-        </Section>
-        <Section title={S.section.compOverTime} right={S.total(comps.length)}>
-          <ComponentsChart series={series} total={comps.length} measure={measure} />
-        </Section>
-      </div>
-      <div className="col-span-4 min-w-0">
-        <Section title={S.section.rounds} right={`${hub.summaries.length}`}>
-          {hub.summaries.length ? <div className="max-h-[40rem] space-y-2 overflow-auto">{hub.summaries.map((r) => <RoundCard key={r.round} s={r} clamp="line-clamp-3" />)}</div> : <Empty>{S.empty.noRound}</Empty>}
-        </Section>
-      </div>
-
-      <div className="col-span-12 min-w-0"><ActivityTable events={events} /></div>
-    </div>
   );
 }

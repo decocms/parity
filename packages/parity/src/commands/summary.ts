@@ -35,6 +35,7 @@ export interface Summary {
   severity: { critical: number; high: number; medium: number; low: number };
   checks: { run: number; judged: number | null; failed: number; skipped: number };
   notJudgedInScope: string[];
+  modulesNotMeasured: string[];
   /** Issues per check, worst severity first. */
   byCheck: { check: string; count: number; worst: Issue["severity"] }[];
   top: SummaryTop[];
@@ -50,7 +51,7 @@ export interface Summary {
 }
 
 const RANK: Record<Issue["severity"], number> = { critical: 0, high: 1, medium: 2, low: 3 };
-const oneLine = (s: string, n = 140) => {
+export const oneLine = (s: string, n = 140) => {
   const t = s.replace(/\s+/g, " ").trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
@@ -79,6 +80,7 @@ export function buildSummary(run: Run, prev?: Run, limit = 10): Summary {
       skipped: v.checksSkipped,
     },
     notJudgedInScope: v.notJudgedInScope ?? [],
+    modulesNotMeasured: v.modulesNotMeasured ?? [],
     byCheck: [...byCheck]
       .map(([check, c]) => ({ check, ...c }))
       .sort((a, b) => RANK[a.worst] - RANK[b.worst] || b.count - a.count),
@@ -126,6 +128,8 @@ export function formatSummary(s: Summary): string {
     `severity: critical ${s.severity.critical} high ${s.severity.high} medium ${s.severity.medium} low ${s.severity.low}  |  checks: ${s.checks.run} run${j}, ${s.checks.failed} failed, ${s.checks.skipped} skipped`,
   );
   if (s.notJudgedInScope.length) L.push(`not judged: ${s.notJudgedInScope.join(", ")}`);
+  if (s.modulesNotMeasured.length)
+    L.push(`modules not measured (out of the score): ${s.modulesNotMeasured.join(", ")}`);
   if (s.byCheck.length)
     L.push(`by check: ${s.byCheck.map((c) => `${c.check} ${c.count} (${c.worst})`).join(", ")}`);
   if (s.top.length) {

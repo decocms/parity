@@ -36,7 +36,7 @@ describe("hub /proxy serves allow-listed origins under /p/<scheme>/<host>", () =
         "set-cookie": "sid=1; Domain=example.com; Path=/; Secure; SameSite=None",
       });
       res.end(
-        `<html><head><link rel="stylesheet" href="/assets/a.css"><script type="module" src="/assets/a.js"></script></head><body><img srcset="/i/a.png 1x, /i/b.png 2x"><a href="${origin}/abs">x</a><script>fetch("/live/invoke/x")</script></body></html>`,
+        `<html><head><title>Acme</title><link rel="stylesheet" href="/assets/a.css"><script type="module" src="/assets/a.js"></script></head><body><img srcset="/i/a.png 1x, /i/b.png 2x"><a href="${origin}/abs">x</a><script>fetch("/live/invoke/x")</script></body></html>`,
       );
     });
     await new Promise<void>((r) => site.listen(0, "127.0.0.1", () => r()));
@@ -67,6 +67,19 @@ describe("hub /proxy serves allow-listed origins under /p/<scheme>/<host>", () =
     const cookie = r.headers.getSetCookie()[0] ?? "";
     expect(cookie).toContain(`Path=${prefix()}/`);
     expect(cookie).not.toMatch(/Domain|Secure|SameSite=None/i);
+  });
+
+  // Through the hub both sites open at the same kind of address: a tab says which one it is. A pane of the side by
+  // side (an iframe) is served as the site serves it, title and all.
+  it("a page opened in a tab says it is the new site in its title; a pane in the side by side is left alone", async () => {
+    const open = (dest: string) =>
+      fetch(`${hub.url}/proxy?url=${encodeURIComponent(`${origin}/`)}`, { headers: { ...bearer, "sec-fetch-dest": dest } });
+    const tab = await (await open("document")).text();
+    expect(tab).toContain("<title>Site novo &#183; Acme</title>");
+    const pane = await (await open("iframe")).text();
+    expect(pane).toContain("<title>Acme</title>");
+    expect(pane).not.toContain("Site novo");
+    expect(pane).not.toContain("Site atual");
   });
 
   it("serves a root-relative asset through the prefix, fetched from the upstream, css/js rewritten", async () => {

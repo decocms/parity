@@ -121,7 +121,7 @@ export function recorded(step: string, g: Json): boolean {
   return PASSED.test(String(g.steps?.[step] ?? ""));
 }
 
-function findGate(state: Json | null, pr: string): Json | null {
+export function findGate(state: Json | null, pr: string): Json | null {
   for (const [k, v] of Object.entries(state ?? {})) {
     if (!/^gates/.test(k) || !v || typeof v !== "object") continue;
     if (v[pr] && typeof v[pr] === "object") return v[pr];
@@ -312,6 +312,11 @@ export function routeCheckCommand(opts: RouteCheckOptions): number {
   // No recorded route (framework-upgrade cards, older runs): judge the diff against the policy floor alone,
   // from what ran. With no gate record and no agent finished for the card there is nothing to compare.
   const floorOnly = !route?.length;
+  // `route` is what the triager planned. What the PR owes is that plus every step added since, and whoever runs
+  // the steps records it here (the page loop's router, or the orchestrator): asking the plan alone would call a
+  // step that was added and passed "not on route", for ever.
+  if (!floorOnly && Array.isArray(gate?.route))
+    route = [...(route ?? []), ...(gate.route as unknown[]).map((s) => (typeof s === "string" ? { step: s } : s) as RouteStep).filter((s) => s?.step)];
   if (floorOnly && !gate && !ran.size)
     return finish("inconclusive", [], "the card has no route and nothing is recorded for it (no state.gates, no agent-stop)");
 

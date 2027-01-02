@@ -31,7 +31,7 @@ export const GATE_TOLERANCES = {
     value: 0.1,
     unit: "ratio (0-1) of the baseline element count",
     basis: "assumed",
-    note: "The interactive element count (links, buttons, fields) falling by at least this share is a regression. Only a DROP counts: a page that gains elements (a new section, a hydrated shelf) is not broken.",
+    note: "The interactive element count (links, buttons, fields) falling by at least this share is a regression. Only a DROP counts: a page that gains elements (a new section, a hydrated shelf) is not broken. With a golden the same share is asked against prod's count too: a drop that ends near it is the candidate losing controls prod never had.",
   },
   interactiveDropMin: {
     value: 3,
@@ -55,7 +55,25 @@ export const GATE_TOLERANCES = {
     value: 0.5,
     unit: "ratio (0-1) of the baseline server HTML bytes",
     basis: "assumed",
-    note: "A server document smaller than this share of the baseline's is a regression (a loader that now throws and renders its empty branch). Looser than candHealth.bytesCollapseRatio on purpose: that one says a SERVER is sick, this one says the CODE changed what it serves, and a changed page can legitimately shrink by a third.",
+    note: "A server document smaller than this share of the baseline's is a regression (a loader that now throws and renders its empty branch). Looser than candHealth.bytesCollapseRatio on purpose: that one says a SERVER is sick, this one says the CODE changed what it serves, and a changed page can legitimately shrink by a third. With --golden the size decides only when the content of the two documents could not be compared: then a page that shrank toward production's size and kept at least this share of it is an improvement.",
+  },
+  contentMin: {
+    value: 3,
+    unit: "count",
+    basis: "assumed",
+    note: "Texts (4 characters or more) and link targets that production's server and the baseline both send for a section before it is judged. With one or two, a single changed word decides.",
+  },
+  contentLostShare: {
+    value: 0.2,
+    unit: "ratio (0-1) of a section's texts and links",
+    basis: "assumed",
+    note: "With --golden: a section production's server sends, of which the candidate lost more than this share since the baseline, is a regression, however small the document may get. Not zero: a stock label or one card of a shelf changes between two requests. On a real home page a fix that deferred two whole carousels, where production sends their heading and link, lost 2 of 3 and 4 of 4; every section it did not touch lost none.",
+  },
+  contentCoverage: {
+    value: 0.5,
+    unit: "ratio (0-1) of production's texts and links",
+    basis: "assumed",
+    note: "The baseline must hold at least this share of what production's server sends before 'no content lost' excuses a smaller document. Under it too little was compared to say so, and the size decides.",
   },
   weightRel: {
     value: 0.1,

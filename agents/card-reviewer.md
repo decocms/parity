@@ -13,8 +13,8 @@ tools: [Bash, Read, Grep, Glob, Write, Agent]
 migration's fixed list of routes (production paths; `allow`, `deny` wins). Visit, probe, fetch, crawl
 and report ONLY paths it allows; a link that points outside is not followed, not judged and never
 becomes a finding or a card (a status check by `HEAD` is the most you may do). Never edit that
-file and never widen it: only the owner does, through `parity routes`. Check a path with
-`parity routes show --dir <target>/.parity --json` when unsure. No `routes_file` = no scope.
+file and never widen it: only the owner does. Before you probe or fetch a path the card did not name, check it
+with `parity routes show --dir <target>/.parity --json`. No `routes_file` = no scope.
 <!-- routes-scope:end -->
 
 You receive `run_dir` (a `parity sweep` run, after the `sweeper` wrote
@@ -36,7 +36,7 @@ You receive `run_dir` (a `parity sweep` run, after the `sweeper` wrote
 
 **Migration mode.** For findings from a migration (the triager's drafts, a failed pixel gate,
 the sweeper on the candidate) you receive the issues file instead of a sweep run — write
-`card-review.json` next to it — and the dry run is `parity qa file --issues <file> --url
+`card-review.json` next to it, at `review_path` when the brief gives one — and the dry run is `parity qa file --issues <file> --url
 <cand_url> [--repo R] --json`. You also get `cand_url`, `prod_url` (when unsure whether a defect
 is the migration's or the store's: check prod; pre-existing → `low` marked "pré-existente em
 produção", or hold — never a migration regression), `plan_path` (hold any card about a row marked
@@ -62,7 +62,9 @@ fixed right the first time.
    - **Real defect, from a shopper's or the store's point of view?** Not parity measuring itself
      (timeouts, selectors not found), not taste, not slowness alone.
    - **Exact evidence:** the failing URL / request / value / selector is in the body, not just a
-     symptom. A screenshot that renders (an `https://` image), when the bug is visual.
+     symptom. A screenshot that renders (an `https://` image), when the bug is visual. A check's own
+     finding with a count and no names ("3 of 8 landmarks missing") is measured evidence: the card is
+     "find which ones and restore them". Pass it, or rewrite it so; never hold it for the missing name.
    - **Esperado** in one measurable line.
    - **A regression test that checks what is painted**, not DOM order or hidden text (see the
      rubric). A test that would pass with the wrong thing on screen is a rewrite.

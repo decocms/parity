@@ -1,4 +1,12 @@
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runAllChecks } from "../../src/checks/index.ts";
@@ -10,13 +18,14 @@ import {
   createReplayFetch,
   loadCheckContext,
   recordFetch,
+  recordedHtml,
   replayFetch,
   saveCheckContext,
   saveFetchLog,
 } from "../../src/storage/capture-store.ts";
 import { makeClickProbe, overlayPoint } from "../helpers/make-click-probe.ts";
-import { deferred, hero, probe as fvProbe, section } from "../helpers/make-first-viewport.ts";
 import { makeContext } from "../helpers/make-context.ts";
+import { deferred, probe as fvProbe, hero, section } from "../helpers/make-first-viewport.ts";
 import { makePageCapture, makePairedPages } from "../helpers/make-page-capture.ts";
 import { mockFetch } from "../helpers/mock-fetch.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -239,6 +248,33 @@ describe("save → load", () => {
     );
   });
 
+  it("stores byte-equal images once, under every name, and keeps each visualProbes key its own", () => {
+    const src = tmp();
+    const dir = join(tmp(), "rec");
+    const ctx = build(src);
+    // One image unlike the others: it keeps a file of its own.
+    const other = ctx.candPages.find((p) => p.url.endsWith("/b")) as (typeof ctx.candPages)[number];
+    writeFileSync(other.screenshotPath, Buffer.concat([PNG, Buffer.from("other")]));
+    saveCheckContext(dir, ctx, META);
+    saveFetchLog(dir, { formatVersion: 1, entries: [] });
+    const { ctx: back } = loadCheckContext(dir);
+    const shots = [...back.prodPages, ...back.candPages].map((p) => p.screenshotPath);
+    expect(shots).toHaveLength(4);
+    expect(new Set(shots).size).toBe(4);
+    const keys = [...(back.visualProbes?.keys() ?? [])];
+    expect(keys).toHaveLength(2);
+    expect(new Set(keys).size).toBe(2);
+    const inode = (p: string) => statSync(p).ino;
+    const unlike = back.candPages.find((p) => p.url.endsWith("/b"))?.screenshotPath as string;
+    const equal = shots.filter((p) => p !== unlike);
+    expect(equal).toHaveLength(3);
+    expect(new Set(equal.map(inode)).size).toBe(1);
+    expect(statSync(equal[0] as string).nlink).toBeGreaterThanOrEqual(3);
+    expect(inode(unlike)).not.toBe(inode(equal[0] as string));
+    expect(readFileSync(unlike).toString()).toMatch(/other$/);
+    for (const p of equal) expect(readFileSync(p)).toEqual(PNG);
+  });
+
   it("keeps checkNames present vs absent distinct", () => {
     const d1 = join(tmp(), "a");
     saveCheckContext(d1, makeContext(), { ...META, checkNames: ["meta-seo-parity"] });
@@ -294,10 +330,47 @@ describe("save → load", () => {
     expect(loadCheckContext(d2).ctx.visualProbes?.size).toBe(0);
   });
 
+  it("keeps the documents out of context.json, reads a version 1 recording, and refuses one whose document is gone", () => {
+    const src = tmp();
+    const dir = join(tmp(), "rec");
+    const ctx = build(src);
+    saveCheckContext(dir, ctx, META);
+    saveFetchLog(dir, { formatVersion: 1, entries: [] });
+    const file = join(dir, CONTEXT_FILE);
+    const raw = JSON.parse(readFileSync(file, "utf8"));
+    const html = ctx.prodPages[1]?.html as string;
+    expect(html.length).toBeGreaterThan(20);
+    expect(raw.prodPages).toHaveLength(2);
+    expect(raw.prodPages[1].html).toBeUndefined();
+    expect(recordedHtml(dir, raw, "prodPages.1", raw.prodPages[1], "html")).toBe(html);
+
+    // As version 1 wrote it: the same pages with their HTML inline.
+    const v1 = { ...raw, formatVersion: 1, packed: undefined };
+    for (const side of ["prodPages", "candPages"] as const)
+      v1[side] = raw[side].map((p: object, i: number) => ({ ...p, html: ctx[side][i]?.html }));
+    const old = join(tmp(), "old");
+    cpSync(dir, old, { recursive: true });
+    writeFileSync(join(old, CONTEXT_FILE), JSON.stringify(v1));
+    expect(loadCheckContext(old).ctx.prodPages[1]?.html).toBe(html);
+    expect(recordedHtml(old, v1, "prodPages.1", v1.prodPages[1], "html")).toBe(html);
+
+    // The box trees too: 168 of them as one JSON would be longer than a string may be.
+    expect(raw.visualProbes[0][1].boxTree).toBeUndefined();
+    const probe = [...(ctx.visualProbes?.values() ?? [])][0];
+    const back = [...(loadCheckContext(dir).ctx.visualProbes?.values() ?? [])][0];
+    expect(probe?.boxTree?.found).toBe(true);
+    expect(back?.boxTree).toEqual(probe?.boxTree);
+
+    rmSync(join(dir, raw.packed["prodPages.1.html"]));
+    expect(() => loadCheckContext(dir)).toThrow(
+      /incomplete recording: files\/.*html\.gz is missing/,
+    );
+  });
+
   it("rejects an unknown formatVersion and an incomplete recording", () => {
     const dir = tmp();
-    writeFileSync(join(dir, CONTEXT_FILE), JSON.stringify({ formatVersion: 2 }));
-    expect(() => loadCheckContext(dir)).toThrow(/formatVersion 2/);
+    writeFileSync(join(dir, CONTEXT_FILE), JSON.stringify({ formatVersion: 3 }));
+    expect(() => loadCheckContext(dir)).toThrow(/formatVersion 3/);
     const dir2 = join(tmp(), "rec");
     saveCheckContext(dir2, makeContext(), META);
     expect(() => loadCheckContext(dir2)).toThrow(/incomplete/);
@@ -423,6 +496,32 @@ describe("recordFetch / replayFetch", () => {
     expect(get.headers.get("content-type")).toBe("text/plain");
     expect(s3).toBe(s2);
     expect(live[6]).toContain("ECONNRESET");
+  });
+
+  it("a large answer is a file of its own, written once, and replays the same", async () => {
+    const page = `<html>é${"<p>x</p>".repeat(20_000)}</html>`;
+    const orig = globalThis.fetch;
+    globalThis.fetch = (async (u: string) =>
+      new Response(String(u).endsWith("/big") ? page : "small")) as typeof fetch;
+    const dir = join(tmp(), "rec");
+    try {
+      const { log } = await recordFetch(async () => {
+        for (const p of ["big", "big", "small"]) await (await fetch(`https://example.com/${p}`)).text();
+      });
+      saveCheckContext(dir, build(tmp()), META);
+      saveFetchLog(dir, log);
+    } finally {
+      globalThis.fetch = orig;
+    }
+    expect(readdirSync(join(dir, "fetch"))).toHaveLength(1);
+    const text = readFileSync(join(dir, "fetch.json"), "utf8");
+    expect(text).toContain('{"text":"small"}');
+    expect(text.length).toBeLessThan(5_000);
+    const replayed = createReplayFetch(loadCheckContext(dir).fetchLog);
+    for (const _ of [1, 2])
+      expect(await (await replayed("https://example.com/big")).text()).toBe(page);
+    rmSync(join(dir, "fetch"), { recursive: true });
+    expect(() => loadCheckContext(dir)).toThrow(/incomplete recording: fetch\/0001\.gz is missing/);
   });
 
   it("throws the named error for an unrecorded request, and restores fetch", async () => {

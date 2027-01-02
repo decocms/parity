@@ -1,5 +1,6 @@
-import type { NetworkEntry } from "../types/schema.ts";
 import { TOLERANCES } from "../checks/tolerances.ts";
+import { FIRST_PARTY_ASSET_HOSTS } from "../engine/platforms/index.ts";
+import type { NetworkEntry } from "../types/schema.ts";
 
 export type CacheDecision = "hit" | "miss" | "bypass" | "cacheable" | "unknown";
 
@@ -107,14 +108,7 @@ export function isThirdParty(url: string, baseHost: string | null): boolean {
     // These are all under the storefront's own infra, not third-party trackers,
     // so they must remain eligible for `cache-coverage` opportunities instead
     // of being silently skipped as cross-org.
-    if (
-      u.hostname.includes("vtexassets") ||
-      u.hostname.includes("decoassets") ||
-      u.hostname.includes("vteximg") ||
-      u.hostname.includes("decocache") ||
-      u.hostname.includes("decoims")
-    )
-      return false;
+    if (FIRST_PARTY_ASSET_HOSTS.some((h) => u.hostname.includes(h))) return false;
     return true;
   } catch {
     return false;

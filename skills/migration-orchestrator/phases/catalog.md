@@ -15,6 +15,10 @@ takes hours.
 
 ## What you do
 
+In the hub, the `catalog` phase is a step in code (`packages/parity/src/hub/catalog.ts`), run in sequence after
+`content`: the run waits for the load instead of running it beside porting. The steps below are the plugin's.
+
+
 Every write goes through `catalog-migrator`, and every other shell command through `runner`. The
 playbook and the user's decisions are in `skills/catalog-migration/SKILL.md`; pass that path in
 the dispatch rather than loading it here.

@@ -22,10 +22,10 @@ the language readiness prints (pt-BR), since that is where the owner reads them.
 | `score` | on | on | on | off: sem site de produção para parear: não há nota de paridade | on |
 | `cards` | on | on | on | on | on |
 | `login` | on | on | on | on | off: perfil cms-upgrade: só homepage, plp e pdp são comparadas |
-| `checkout` | on | on (só no host real: o preview não alcança o checkout) | human attestation (`parity qa attest`): fora do checkout-ui da VTEX o checkout automático é inconclusivo: só um atestado humano o resolve | on | off: perfil cms-upgrade: só homepage, plp e pdp são comparadas |
+| `checkout` | on | on (só no host real: o preview não alcança o checkout) | human attestation (`parity qa attest`): o checkout automático não cobre todo backend: onde fica inconclusivo, só um atestado humano o resolve | on | off: perfil cms-upgrade: só homepage, plp e pdp são comparadas |
 | `purchase-journey` | on | on | on | on | off: perfil cms-upgrade: só homepage, plp e pdp são comparadas |
 | `coverage` | on | on | on | off: sem site de produção: não há o que parear | on |
-| `qa-sweep` | on | on | on (checkout é inconclusivo fora do checkout-ui da VTEX) | on | off: perfil cms-upgrade: o sweep não faz parte do upgrade |
+| `qa-sweep` | on | on | on (o checkout automático não cobre todo backend e pode ficar inconclusivo) | on | off: perfil cms-upgrade: o sweep não faz parte do upgrade |
 | `perf` | on | on | on | on (critério absoluto: não há produção para comparar) | on |
 | `components` | if present: sem plano de migração (liga se o arquivo existir) | if present: sem plano de migração (liga se o arquivo existir) | if present: sem plano de migração (liga se o arquivo existir) | if present: sem plano de migração (liga se o arquivo existir) | if present: sem plano de migração (liga se o arquivo existir) |
 | `site-index` | if present: sem plano de migração (liga se o arquivo existir) | if present: sem plano de migração (liga se o arquivo existir) | if present: sem plano de migração (liga se o arquivo existir) | if present: sem plano de migração (liga se o arquivo existir) | if present: sem plano de migração (liga se o arquivo existir) |

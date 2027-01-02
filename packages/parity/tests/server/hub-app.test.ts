@@ -76,7 +76,10 @@ describe("parity hub serves the cockpit app", () => {
     expect(await index.text()).toContain("COCKPIT-APP");
     expect(index.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     expect(await (await fetch(`${url}/assets/app-abc.js`, { headers: bearer })).text()).toBe("console.log(1)");
-    expect(await (await fetch(`${url}/lite`, { headers: bearer })).text()).toContain("parity hub");
+    const lite = await (await fetch(`${url}/lite`, { headers: bearer })).text();
+    expect(lite).toContain("parity hub");
+    // Where a person answers without the app: a client's note is shown with its question.
+    expect(lite).toContain("q.untrusted_client_note");
   });
 
   it("does not serve files outside the app directory", async () => {

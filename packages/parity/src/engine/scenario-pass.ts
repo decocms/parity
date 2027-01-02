@@ -2,7 +2,7 @@ import type { Browser, BrowserContext, Page } from "playwright";
 import type { PageCapture, Side, Viewport } from "../types/schema.ts";
 import { type ContextOptions, newContext, scenarioFailure } from "./browser.ts";
 import { capturePage, installVitalsCollector } from "./collect.ts";
-import { type Scenario, decorateUrl } from "./scenarios.ts";
+import { SCENARIO_MAX_PAGES, type Scenario, decorateUrl } from "./scenarios.ts";
 
 /**
  * The scenario pass of `parity run --scenario`: every requested scenario × page × viewport ×
@@ -22,8 +22,7 @@ export interface ScenarioTask {
   side: Side;
 }
 
-/** Pages a scenario pass visits. Bounded: every page costs scenarios × viewports × 2 loads. */
-export const SCENARIO_MAX_PAGES = 5;
+export { SCENARIO_MAX_PAGES };
 
 export function planScenarioTasks(
   scenarios: readonly Scenario[],

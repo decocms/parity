@@ -7,6 +7,7 @@ import {
   type HeatmapViewportResult,
   imageHostDelta,
 } from "../commands/heatmap.ts";
+import { notHeldToProd } from "../diff/pr-delta.ts";
 
 const exec = promisify(execFile);
 
@@ -195,11 +196,14 @@ const HEADLINE: Record<HeatmapReport["verdict"], string> = {
  */
 export function buildQaComment(report: HeatmapReport, uploads: Map<string, string>): string {
   const failing = report.viewports.filter((v) => v.verdict !== "identical");
+  const byBase = report.viewports.filter(notHeldToProd).length;
   const lines: string[] = [
     QA_COMMENT_MARKER,
     `## Parity QA — ${HEADLINE[report.verdict]}`,
     "",
-    `Zero-tolerance pixel gate · ${report.mode} mode · ${report.viewports.length} viewports · ${failing.length} not clean.`,
+    `Zero-tolerance pixel gate · ${report.mode} mode · ${report.viewports.length} viewports · ${failing.length} not clean.${
+      byBase ? ` ${byBase} judged against the base branch only, not a match with prod.` : ""
+    }`,
     "",
   ];
   if (report.reason) lines.push(`> ${report.reason}`, "");
@@ -217,6 +221,8 @@ export function buildQaComment(report: HeatmapReport, uploads: Map<string, strin
 }
 
 function viewportBlock(v: HeatmapViewportResult, uploads: Map<string, string>): string[] {
+  const old = notHeldToProd(v);
+  if (old) return [`### ${v.label} — nothing introduced`, "", old, ""];
   if (v.verdict === "identical") return [`### ${v.label} — clean`, ""];
 
   const head =

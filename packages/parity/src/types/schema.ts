@@ -75,6 +75,26 @@ export const LhScores = z.object({
 });
 export type LhScores = z.infer<typeof LhScores>;
 
+/** A median over repeated readings and their spread (max − min): a difference inside the spread is noise. */
+export const MemoryStat = z.object({ median: z.number(), spread: z.number() });
+export type MemoryStat = z.infer<typeof MemoryStat>;
+const MemoryStats = z.object({ heap: MemoryStat, nodes: MemoryStat, listeners: MemoryStat });
+
+/**
+ * Browser memory of one page (`parity vitals --memory`, `engine/memory.ts`), #1069. `settled`: the JS heap in bytes
+ * after a forced garbage collection, DOM nodes and event listeners, once the page settled. `growth`: how much each
+ * rose after leaving and coming back `cycles` times in the same document (a likely leak). Each is null with fewer than
+ * two readings, and `reason` says why: one reading has no spread, so it can never tell a change from noise.
+ */
+export const MemoryReading = z.object({
+  readings: z.number(),
+  cycles: z.number(),
+  settled: MemoryStats.nullable(),
+  growth: MemoryStats.nullable(),
+  reason: z.string().optional(),
+});
+export type MemoryReading = z.infer<typeof MemoryReading>;
+
 /**
  * One Lighthouse accessibility-tree audit relevant to AI agents (button-name,
  * link-name, label, image-alt, aria-*). `score` is 1 (pass) / 0 (fail) / null
@@ -356,6 +376,35 @@ export const CaptureTimings = z.object({
 });
 export type CaptureTimings = z.infer<typeof CaptureTimings>;
 
+export const DataLayerEvent = z.object({
+  event: z.string(),
+  /** Top-level payload keys except `event`, sorted. */
+  keys: z.array(z.string()),
+  ecommerce: z
+    .object({
+      keys: z.array(z.string()),
+      itemCount: z.number(),
+      itemKeys: z.array(z.string()),
+      currency: z.boolean(),
+      value: z.boolean(),
+    })
+    .optional(),
+});
+export type DataLayerEvent = z.infer<typeof DataLayerEvent>;
+
+export const DataLayerAction = z.enum(["product-click", "variant", "buy", "cart"]);
+export type DataLayerAction = z.infer<typeof DataLayerAction>;
+
+/** One action made on a page and what it pushed (`engine/datalayer-actions.ts`). */
+export const ActionEvents = z.object({
+  action: DataLayerAction,
+  /** False: it could not be made, and `reason` says why. Never the same as made with nothing pushed. */
+  done: z.boolean(),
+  reason: z.string().optional(),
+  dataLayer: z.array(DataLayerEvent),
+});
+export type ActionEvents = z.infer<typeof ActionEvents>;
+
 export const PageCapture = z.object({
   url: z.string(),
   finalUrl: z.string(),
@@ -398,6 +447,8 @@ export const PageCapture = z.object({
   lhScores: LhScores.optional(),
   /** Agent-relevant accessibility-tree audits (for "Navegação agêntica"). Present only when captured via Lighthouse. #264. */
   agentA11y: z.array(AgentA11yAudit).optional(),
+  /** Browser memory, median and spread over repeated readings. Present only with `parity vitals --memory`. #1069. */
+  memory: MemoryReading.optional(),
   console: z.array(ConsoleEntry),
   network: z.array(NetworkEntry),
   screenshotPath: z.string(),
@@ -486,6 +537,14 @@ export const PageCapture = z.object({
    */
   fixedElements: FixedElementsProbe.optional(),
   /**
+   * The cookie banner, accepted after the probes above and before the screenshot (`CaptureOptions.dismissCookies`).
+   * `clicked: false` = none was found; absent = never looked for, as in every older recording. `fixedElements`: what
+   * was still fixed to the screen after the click, which is what the screenshot shows.
+   */
+  consent: z
+    .object({ clicked: z.boolean(), fixedElements: FixedElementsProbe.optional() })
+    .optional(),
+  /**
    * Resolved font faces at first-visit state. Absent on recordings made before it existed, when the
    * probe threw, or when the page never answered: `font-parity` reads absence as "cannot judge",
    * never as "same face".
@@ -498,6 +557,12 @@ export const PageCapture = z.object({
    * threw: `first-viewport-ssr` reads absence as "cannot judge", never as "server-rendered".
    */
   firstViewport: FirstViewportProbe.optional(),
+  /**
+   * The navigation response's own body: the HTML the server sent, before any script ran (`html` is the DOM after
+   * it). In memory and in recordings only, like `html`: `report.json` never carries it. Absent when the body was
+   * unreadable, too large or another document's: `server-html-parity` reads absence as "nothing compared".
+   */
+  serverHtml: z.string().optional(),
   /**
    * Layout facts only `parity gate` reads (`capturePage` with `lean: true`): the document's scroll
    * height after the standard autoscroll, and how many interactive elements the page holds
@@ -513,26 +578,28 @@ export const PageCapture = z.object({
     .optional(),
   /** See `ScrollGrowth`. Absent on recordings made before it existed and when the page was not scrolled. */
   scrollGrowth: ScrollGrowth.optional(),
+  /**
+   * `dataLayer` pushes from the navigation to the end of the capture (the autoscroll included), as SHAPES, in order.
+   * `[]` = recorded and nothing was pushed. Absent = not recorded (an older recording, a context without the recorder,
+   * a page that never answered): `datalayer-on-load` reads absence as "cannot judge", never as "no events".
+   */
+  dataLayer: z.array(DataLayerEvent).optional(),
+  /**
+   * Production's own second load of this page, when it came from a recording of production against itself
+   * (`mergeGoldenContext`): an event in only one of the two loads is not held against the candidate.
+   */
+  dataLayerAgain: z.array(DataLayerEvent).optional(),
+  /**
+   * What the page pushes when a visitor acts on it, after the capture. Absent = not asked for (an older recording, a
+   * run with the tags on, a page whose recording has no such event).
+   */
+  dataLayerActions: z.array(ActionEvents).optional(),
+  /** Production's second load of `dataLayerActions`, as `dataLayerAgain` is of `dataLayer`. */
+  dataLayerActionsAgain: z.array(ActionEvents).optional(),
   /** See `CaptureTimings`. */
   timings: CaptureTimings.optional(),
 });
 export type PageCapture = z.infer<typeof PageCapture>;
-
-export const DataLayerEvent = z.object({
-  event: z.string(),
-  /** Top-level payload keys except `event`, sorted. */
-  keys: z.array(z.string()),
-  ecommerce: z
-    .object({
-      keys: z.array(z.string()),
-      itemCount: z.number(),
-      itemKeys: z.array(z.string()),
-      currency: z.boolean(),
-      value: z.boolean(),
-    })
-    .optional(),
-});
-export type DataLayerEvent = z.infer<typeof DataLayerEvent>;
 
 export const StepCapture = z.object({
   step: z.number(),
@@ -728,6 +795,17 @@ export const Issue = z.object({
   severity: Severity,
   category: Category,
   page: z.string().optional(),
+  /**
+   * The page (`path::viewport`) that has the link, when `page` is the one it leads to. The finding is in the score
+   * of both: the destination is the one that is broken, and this one has a link to it.
+   */
+  linkedFrom: z.string().optional(),
+  /**
+   * A link that fails or opens empty: the path it leads to. While the migration plan has that page `pending` the
+   * finding is out of the score of the page that has the link (`migrate/page-score.ts`). Never set on a link that
+   * leads to the wrong place: that is a defect whatever the state of either page.
+   */
+  waitsFor: z.string().optional(),
   check: z.string(),
   summary: z.string(),
   details: z.string().optional(),
@@ -798,6 +876,12 @@ export const CheckResult = z.object({
   inconclusive: z.number().int().nonnegative().optional(),
   /** What one unit is: `page-pair` | `flow-step` | ... A free string so a newer unit still parses here. */
   unit: z.string().optional(),
+  /**
+   * Left out because the migration turned `capability` off (`.parity/capabilities.json`). The check
+   * did not run: `status` is `skipped`, and it counts in no verdict, score or total. With `part`, the
+   * check ran and only that part was left out, so the rest of the result counts as usual.
+   */
+  excluded: z.object({ capability: z.string(), reason: z.string(), part: z.string().optional() }).optional(),
 });
 export type CheckResult = z.infer<typeof CheckResult>;
 
@@ -971,6 +1055,11 @@ export const SeoSitemap = z.object({
   countPct: z.number(),
   onlyProdSample: z.array(z.string()),
   onlyCandSample: z.array(z.string()),
+  /**
+   * Addresses missing on cand that were not counted, by the plan page they wait for (`pending` when the run
+   * measured). The final review counts them (`hub/round-verify.ts`). Absent = none waited.
+   */
+  waiting: z.array(z.object({ page: z.string(), urls: z.number() })).optional(),
 });
 export type SeoSitemap = z.infer<typeof SeoSitemap>;
 
@@ -999,7 +1088,7 @@ export const Verdict = z.object({
   /**
    * Formula version that produced `score`. Absent/1 = legacy linear
    * formula (saturated at 0 on real runs); 2 = per-page normalization +
-   * exponential decay. Deltas are only shown between same-version runs.
+   * exponential decay; later ones: see `SCORE_VERSION`. Deltas are only shown between same-version runs.
    */
   scoreVersion: z.number().optional(),
   /** Page-pair count the score was normalized over (score v2). */
@@ -1028,6 +1117,12 @@ export const Verdict = z.object({
    */
   modulesRun: z.array(z.string()).optional(),
   /**
+   * Modules whose checks ran but measured nothing (all skipped, or nothing compared): no entry in
+   * `moduleVerdicts`, no weight in `score` (since score v4; before, each one entered as a 100).
+   * Listed here so the absence is said, never read as a pass. Absent when there is none.
+   */
+  modulesNotMeasured: z.array(z.string()).optional(),
+  /**
    * Modules an automatic decision (not the user, not `--skip`) dropped from
    * this run — e.g. `e2e` dropped because the site auto-detected as
    * `content` profile. Distinct from a module that ran and found nothing:
@@ -1047,9 +1142,9 @@ export type Verdict = z.infer<typeof Verdict>;
  * shape but scoped to one module's checks/issues; see
  * `computeModuleVerdicts` in src/engine/verdict.ts.
  *
- * Deliberately has no `inconclusive`, unlike `Verdict`: `computeModuleVerdicts` only emits an entry
- * for a module that has at least one check, so "measured nothing" cannot be reached here — a module
- * with no checks is absent from the list rather than present with an empty verdict.
+ * Deliberately has no `inconclusive`, unlike `Verdict`: a module that measured nothing is absent
+ * from the list and named in `verdict.modulesNotMeasured`. Widening this enum instead would make
+ * every older CLI throw on the whole report (`Run.parse`).
  */
 export const ModuleVerdict = z.object({
   module: z.string(),
@@ -1188,6 +1283,13 @@ export const SITE_KIND_SOURCES = [
   "detected",
   "default",
 ] as const;
+
+/** `--consent` (`ConsentEntry` in engine/capture-options.ts). */
+export const ConsentEntrySchema = z.object({
+  where: z.enum(["cookie", "storage"]),
+  name: z.string(),
+  value: z.string(),
+});
 
 /** The store-versus-content decision a run was measured under, with who decided it. Additive. */
 export const SiteKindRecord = z.object({
@@ -1395,6 +1497,32 @@ export const Run = z.object({
   /** Store versus content, and which source decided it (`resolveSiteKind`). Absent on older reports. */
   siteKind: SiteKindRecord.optional(),
   /**
+   * `--block-writes` / `--keep-consent` / `--browser-path` (#1242), `--block-tags` / `--consent`: the options in force and, with
+   * `--block-writes`, the requests stopped by host and path (never a query string or a body). ABSENT
+   * when none was given, so a run without them writes the report it always wrote.
+   */
+  captureOptions: z
+    .object({
+      blockWrites: z.boolean(),
+      keepConsent: z.boolean(),
+      browserPath: z.string().nullable(),
+      blockTags: z.boolean().optional(),
+      consent: ConsentEntrySchema.optional(),
+      stopped: z
+        .array(
+          z.object({
+            method: z.string(),
+            host: z.string(),
+            path: z.string(),
+            kind: z.enum(["write", "unknown"]),
+            why: z.string(),
+            count: z.number(),
+          }),
+        )
+        .optional(),
+    })
+    .optional(),
+  /**
    * Per-module score breakdown (M3 phase B — adaptive scoring), populated
    * whenever at least one check mapped to a module. Absent on legacy
    * report.json files. See `computeModuleVerdicts`/`computeCompositeVerdict`
@@ -1414,6 +1542,89 @@ export const Run = z.object({
         .optional(),
       stale: z.array(ExpectedDivergence),
     })
+    .optional(),
+  /**
+   * Sections the score does not cover because the owner left their app out (#1067): findings naming them
+   * are accepted (out of the headline, in `rawScore`). Said here so the number never reads as the whole page.
+   */
+  notCovered: z
+    .array(z.object({ section: z.string(), app: z.string(), why: z.string() }))
+    .optional(),
+  /**
+   * Pages whose two sides show different products (#1067): by what (`declared` = `--different-product`), which
+   * product each side shows, and the findings set aside as the product's values (`PRODUCT_VALUES`: inconclusive,
+   * outside the score). `comparable: false` = nothing comparable was left, the page is not judged. Absent = none.
+   */
+  products: z
+    .array(
+      z.object({
+        page: z.string(),
+        by: z.enum(["declared", "id", "name"]),
+        prod: z.string().optional(),
+        cand: z.string().optional(),
+        notCompared: z.array(z.object({ what: z.string(), id: z.string() })),
+        comparable: z.boolean(),
+      }),
+    )
+    .optional(),
+  /**
+   * Production's own variation (#908), on a `--golden` run: regions where the recording's two loads of production
+   * differed (`migrate/prod-varies.ts`), and the pixel findings set aside as lying wholly inside one (inconclusive,
+   * outside the score). `measured: false` = the recording was never measured, so every page is `unchecked`. Absent =
+   * the run read no golden: not checked either, never "does not vary".
+   */
+  prodVaries: z
+    .object({
+      measured: z.boolean(),
+      recordedAt: z.string().optional(),
+      measuredAt: z.string().optional(),
+      seen: z.string().optional(),
+      kept: z.string().optional(),
+      maxShare: z.number().optional(),
+      reason: z.string().optional(),
+      /** Page × viewport counts by state, and the regions of the `varies` ones. */
+      varying: z.number(),
+      regions: z.number(),
+      unsteady: z.number(),
+      unchecked: z.number(),
+      steady: z.number(),
+      setAside: z.number(),
+      pages: z.array(
+        z.object({
+          page: z.string(),
+          state: z.enum(["steady", "varies", "unsteady", "unchecked"]),
+          regions: z.number(),
+          setAside: z.array(z.string()),
+          reason: z.string().optional(),
+        }),
+      ),
+      /**
+       * The other checks (#1264): how many findings the recording has of production against itself, and the run's own
+       * that were set aside for being one of them. Absent = the recording was not measured for them.
+       */
+      findings: z
+        .object({
+          known: z.number(),
+          setAside: z.array(
+            z.object({
+              id: z.string(),
+              check: z.string(),
+              page: z.string().optional(),
+              kind: z.enum(["both", "differs"]),
+              summary: z.string(),
+              reason: z.string(),
+            }),
+          ),
+        })
+        .optional(),
+    })
+    .optional(),
+  /**
+   * Links to pages the plan had as `pending` when this run ended, by the page that has them. For showing only: a
+   * page's score reads the plan as it is NOW (`migrate/page-score.ts`), so this list never excuses anything.
+   */
+  waitingLinks: z
+    .array(z.object({ id: z.string(), page: z.string(), waitsFor: z.string() }))
     .optional(),
 });
 export type Run = z.infer<typeof Run>;

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { filterInScope, scopeOrExit } from "../scope/routes.ts";
 import chalk from "chalk";
@@ -6,14 +6,16 @@ import open from "open";
 import type { Page } from "playwright";
 import { pickPlpFromHomeHtml } from "../checks/plp-pagination.ts";
 import { parseSitemap } from "../diff/sitemap.ts";
+import { stepProgress } from "../step-progress.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
 import { settlePage } from "../engine/collect.ts";
 import { firstProductHref } from "../migrate/pdp-discovery.ts";
+import { readSectionRendering } from "../engine/section-rendering.ts";
 import { type PageKind, classifyPath } from "../engine/sitemap-discover.ts";
 import { detectComponents } from "../extract/detect-components.ts";
 import { extractComponent } from "../extract/extract-component.ts";
 import { componentDirName } from "../extract/naming.ts";
-import { type Platform, type SiteProfile, detectPlatform, recordedProfile } from "../learned/platform.ts";
+import { type Platform, type SiteProfile, detectPlatform, recordedProfile, siteProfileWithEvidence } from "../learned/platform.ts";
 import {
   type FetchBytesOrReason,
   browserFetchBytes,
@@ -37,7 +39,6 @@ import {
   decidePageKind,
   discoverRoutesFromLinks,
   fetchRobotsViaPage,
-  siteProfileWithEvidence,
 } from "../migrate/routes.ts";
 import {
   isGlobalRole,
@@ -88,10 +89,13 @@ import { mapVtexBlocksToFastStore } from "../migrate/vtex/faststore-map.ts";
 import {
   type VtexBlock,
   dedupeVtexBlocks,
+  readPageHead,
   readVtexBlockTree,
   readVtexStateImages,
 } from "../migrate/vtex/runtime.ts";
+import { rootOf } from "../migrate/vtex/decofile.ts";
 import { captureInteractions } from "../migrate/interactions.ts";
+import { declaredOnPage } from "../migrate/declared-live.ts";
 import type {
   ComponentViewportVariant,
   MigratedComponent,
@@ -319,6 +323,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
       let assetsResolved: SiteAssets | null = null;
       // Theme aggregates across all viewports; assets/platform captured once.
       for (const vp of viewports) {
+        stepProgress({ what: "theme", label: vp });
         const ctx = await newContext(browser, { viewport: vp, keepMotion: true, ...auth });
         const page = await ctx.newPage();
         try {
@@ -403,13 +408,18 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
     const sitemapPath = resolve(runDir, "sitemap.json");
     let resolvedPages: ResolvedPage[];
     let discovery: PlanDiscovery | undefined;
-    if (!opts.refresh && existsSync(sitemapPath)) {
-      const cached = readJson<{ pages: ResolvedPage[]; discovery?: PlanDiscovery }>(sitemapPath)!;
+    const cached =
+      !opts.refresh && existsSync(sitemapPath)
+        ? readJson<{ pages: ResolvedPage[]; discovery?: PlanDiscovery }>(sitemapPath)!
+        : null;
+    // A cut that lacks a page asked for by path answers another question: resolved again.
+    if (cached && holdsPages(cached.pages, opts.pages ? pageTokens.filter((t) => t.startsWith("/")) : [])) {
       resolvedPages = cached.pages;
       discovery = cached.discovery;
       console.log(chalk.dim(`  phase 2 sitemap: cached (${resolvedPages.length} page(s))`));
     } else {
       console.log(chalk.dim("  phase 2 sitemap: resolving pages…"));
+      stepProgress({ what: "sitemap" });
       // Discover through the BROWSER (bypasses bot 403s that would degrade a
       // bare node fetch to home-only).
       const ctx = await newContext(browser, { viewport: primaryViewport, ...auth });
@@ -426,7 +436,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
         const recorded = recordedProfile(resolve(".parity"));
         ({ profile, evidence: profileEvidence } = recorded
           ? { profile: recorded, evidence: `recorded in .parity/migration.json siteProfile (${recorded})` }
-          : siteProfileWithEvidence(opts.url, homeHtml));
+          : siteProfileWithEvidence({ url: opts.url, html: homeHtml }));
         ({ pages: resolvedPages, auto: autoPages } = await resolvePages(
           page,
           opts.url,
@@ -481,7 +491,8 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
           ),
         );
       }
-      resolvedPages = resolvedPages.slice(0, MAX_PAGES);
+      // The cap bounds the sampling, never the list the caller asked for: a page cut there was dropped in silence.
+      resolvedPages = resolvedPages.slice(0, Math.max(MAX_PAGES, opts.pages ? pageTokens.length : 0));
       discovery = {
         pages: sitemapUrls.length ? "sitemap" : linkDiscovery ? "links" : "explicit",
         siteProfile: profile,
@@ -537,8 +548,11 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
       vtexBlocks: VtexBlock[] | null;
       contentMap: Record<string, string>;
     };
-    if (!opts.refresh && existsSync(capturePath)) {
-      const cached = readJson<CaptureCache>(capturePath)!;
+    const captured =
+      !opts.refresh && existsSync(capturePath) ? readJson<CaptureCache>(capturePath)! : null;
+    // Lacking a page of the list, it was cut from another list or that page did not load: captured again.
+    if (captured && holdsPages(captured.pages, resolvedPages.map((p) => p.path))) {
+      const cached = captured;
       pages = cached.pages;
       components = cached.components;
       vtexBlocks = cached.vtexBlocks ?? null;
@@ -564,6 +578,12 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
           auth,
           extraViewports: opts.componentViewports ? viewports.slice(1) : [],
           downloadComponentAssets: opts.downloadComponentAssets ?? false,
+          partial: {
+            path: resolve(runDir, "capture.partial.json"),
+            // What the cut pages were cut with; a capture asked another way starts over.
+            key: JSON.stringify([resolvedPages.map((p) => p.url), viewports, opts.componentViewports ?? false, opts.downloadComponentAssets ?? false, opts.noLlm ?? false, [...(allowlist ?? [])]]),
+            resume: !opts.refresh,
+          },
         },
       ));
       writeFileSync(
@@ -571,6 +591,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
         `${JSON.stringify({ pages, components, vtexBlocks, contentMap } satisfies CaptureCache, null, 2)}\n`,
         "utf8",
       );
+      rmSync(resolve(runDir, "capture.partial.json"), { force: true });
     }
     // Persist the VTEX artifacts (block tree + content map) after capture.
     if (vtexBlocks) writeFileSync(blocksPath, `${JSON.stringify(vtexBlocks, null, 2)}\n`, "utf8");
@@ -724,6 +745,57 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
 /** Global cap on content images downloaded across all captured pages. */
 const CONTENT_IMAGE_BUDGET = 200;
 
+/**
+ * Pages open at once, the one being cut included. On a real store a page took 35 s, 30 of them waiting for it to
+ * load and settle, so three are enough to keep the cut busy.
+ * ponytail: a constant; size it by `parity capacity` if three tabs are ever too many for a machine.
+ */
+const PAGES_AHEAD = 3;
+
+interface PartialCapture {
+  key: string;
+  pages: MigratedPage[];
+  components: MigratedComponent[];
+  globalRoles: string[];
+  blocks: VtexBlock[];
+  contentMap: Record<string, string>;
+}
+
+/**
+ * The menus that sit inside a header, nav or footer already captured on an earlier page. They come in that one's
+ * HTML, and every page has them: cut per page they were a new row of the plan on each of 40 templates. Only menus:
+ * a "header" detected too wide may hold a page's own sections, and those are never dropped.
+ */
+export async function menusInChrome(
+  page: Page,
+  detected: Array<{ role: string; selector: string }>,
+  seen: Set<string>,
+): Promise<Set<string>> {
+  const chrome = detected.filter((c) => isGlobalRole(c.role) && seen.has(c.role)).map((c) => c.selector);
+  const menus = detected.filter((c) => !isGlobalRole(c.role) && /menu|nav/i.test(c.role)).map((c) => c.selector);
+  if (!chrome.length || !menus.length) return new Set();
+  const inside = await page
+    .evaluate(
+      ([outer, inner]) => {
+        const q = (s: string) => {
+          try {
+            return document.querySelector(s);
+          } catch {
+            return null;
+          }
+        };
+        const roots = (outer ?? []).map(q);
+        return (inner ?? []).filter((s) => {
+          const el = q(s);
+          return el !== null && roots.some((r) => r !== null && r !== el && r.contains(el));
+        });
+      },
+      [chrome, menus],
+    )
+    .catch(() => [] as string[]);
+  return new Set(inside);
+}
+
 async function capturePages(
   browser: Awaited<ReturnType<typeof launchBrowser>>,
   viewport: Viewport,
@@ -741,6 +813,8 @@ async function capturePages(
     extraViewports: Viewport[];
     /** Save each component's images next to it (`imageFiles`). */
     downloadComponentAssets: boolean;
+    /** The checkpoint after every page: a store of 40 templates takes most of an hour, and a cut lost all of it. */
+    partial: { path: string; key: string; resume: boolean };
   },
 ): Promise<{
   pages: MigratedPage[];
@@ -757,8 +831,21 @@ async function capturePages(
   const contentMap: Record<string, string> = {};
   const imageBudget = cfg.downloadComponentAssets ? newComponentImageBudget() : null;
   let imageMs = 0;
+  let lastFailure: string | undefined;
 
-  for (const target of resolvedPages) {
+  const before = cfg.partial.resume ? readJson<PartialCapture>(cfg.partial.path) : null;
+  if (before?.key === cfg.partial.key) {
+    pages.push(...before.pages);
+    components.push(...before.components);
+    for (const r of before.globalRoles) seenGlobalRoles.add(r);
+    for (const b of before.blocks) blocksByPath.set(b.treePath, b);
+    Object.assign(contentMap, before.contentMap);
+    console.log(chalk.dim(`  phase 3 components: resuming, ${pages.length} page(s) already captured`));
+  }
+  const held = new Set(pages.map((p) => p.path));
+
+  /** Open the page, wait for it and name its sections: nine tenths of a page's time, nearly all of it waiting. */
+  const prepare = async (target: ResolvedPage) => {
     const ctx = await newContext(browser, { viewport, keepMotion: true, ...cfg.auth });
     const page = await ctx.newPage();
     const fetchImage: FetchBytesOrReason = async (url) => {
@@ -775,15 +862,24 @@ async function capturePages(
         return { error: String((e as Error).message ?? e).split("\n")[0]! };
       }
     };
-    const pageComponents: MigratedComponent[] = [];
-    // Everything captured on THIS page, globals included (they are captured on
-    // the first page they appear on, so that is where their variants come from).
-    const capturedHere: { migrated: MigratedComponent; componentDir: string }[] = [];
+    const close = async () => {
+      await page.close().catch(() => undefined);
+      await ctx.close().catch(() => undefined);
+    };
     let deferral: DeferralReport | undefined;
     try {
       // Before the first byte, so sections the page's own loader swaps in early are labelled too.
       await trackDeferredFromStart(page);
-      await page.goto(target.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+      let response: Awaited<ReturnType<Page["goto"]>>;
+      try {
+        response = await page.goto(target.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+      } catch (e) {
+        // One page of the list that does not load must not cost the others; it is said, and is no row of the plan.
+        lastFailure = (e as Error).message.split("\n")[0];
+        console.warn(chalk.yellow(`  ⚠ ${target.path}: did not load, NOT captured (${lastFailure})`));
+        await close();
+        return null;
+      }
       await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
       // Deferred sections are resolved BEFORE anything is inventoried: an
       // inventory of the first paint lists placeholders and calls it a page.
@@ -805,7 +901,55 @@ async function capturePages(
         );
       }
 
-      let detected = await detectComponents(page, { llm: cfg.llm });
+      // A page whose platform declares its sections is made of them, each at its own element: the detector guesses
+      // components from the HTML and, on a real store, named one header menu nine ways while the product page's
+      // gallery and buy button got no row (`declared-plan.ts`). Sections with no element are kept on the page, not
+      // captured: there is nothing to cut.
+      const declared = await declaredOnPage(page, viewport);
+      const visual = declared?.sections.filter(
+        (s) => s.selector && !s.kind && (s.box === undefined ? !s.empty : !!s.box),
+      );
+      const detected = visual?.length
+        ? visual.map((s) => ({
+            role: s.slot ?? s.name,
+            selector: s.selector as string,
+            boundingBox: s.box ?? null,
+            liveType: s.id,
+            nameFrom: "manifest" as const,
+          }))
+        : await detectComponents(page, { llm: cfg.llm });
+      return { page, close, fetchImage, response, deferral, detected, declared: visual?.length ? declared : null };
+    } catch (e) {
+      await close();
+      throw e;
+    }
+  };
+
+  // The next pages are prepared while this one is cut. The cut itself stays one page at a time and in the list's
+  // order: a component's folder is its position, and a global is taken from the first page that has it.
+  const todo = resolvedPages.filter((p) => !held.has(p.path));
+  const ready: Array<Promise<{ of: Awaited<ReturnType<typeof prepare>> } | { error: unknown }>> = [];
+  for (const [i, target] of todo.entries()) {
+    while (ready.length < Math.min(i + PAGES_AHEAD, todo.length))
+      ready.push(
+        prepare(todo[ready.length]!).then(
+          (of) => ({ of }),
+          (error) => ({ error }),
+        ),
+      );
+    stepProgress({ what: "page", label: target.path, done: resolvedPages.indexOf(target) + 1, total: resolvedPages.length });
+    const got = await ready[i]!;
+    if ("error" in got) throw got.error;
+    if (!got.of) continue;
+    const { page, close, fetchImage, response, deferral, declared } = got.of;
+    let detected = got.of.detected;
+    const pageComponents: MigratedComponent[] = [];
+    // Everything captured on THIS page, globals included (they are captured on
+    // the first page they appear on, so that is where their variants come from).
+    const capturedHere: { migrated: MigratedComponent; componentDir: string }[] = [];
+    try {
+      const inChrome = await menusInChrome(page, detected, seenGlobalRoles);
+      detected = detected.filter((c) => !inChrome.has(c.selector));
       if (cfg.allowlist) detected = detected.filter((c) => matchesAllowlist(c.role, cfg.allowlist!));
 
       // Collapse structurally-identical repeated components (e.g. a row of
@@ -818,6 +962,9 @@ async function capturePages(
       const pageScreenshot = await page
         .screenshot({ fullPage: true, animations: "disabled", timeout: 15_000 })
         .catch(() => undefined);
+
+      // Before the per-component work: capturing interactions opens menus and moves carousels.
+      const rendering = await readSectionRendering(page, response, detected.map((d) => d.selector));
 
       for (const { index, repeated } of plan) {
         const component = detected[index]!;
@@ -841,6 +988,7 @@ async function capturePages(
           theme.tokens,
           repeated,
         );
+        migrated.rendering = rendering[index];
         if (imageBudget) {
           const t0 = Date.now();
           // `assets.images` flattens every srcset width; re-read per <img> so
@@ -873,7 +1021,7 @@ async function capturePages(
         capturedHere.push({ migrated, componentDir });
         if (!global) pageComponents.push(migrated);
       }
-      pages.push({
+      const captured: MigratedPage = {
         url: target.url,
         path: target.path,
         kind: target.kind,
@@ -881,11 +1029,17 @@ async function capturePages(
         ...(target.kindEvidence ? { kindEvidence: target.kindEvidence } : {}),
         ...(target.template ? { template: target.template } : {}),
         ...(deferral ? { deferral } : {}),
-      });
+        ...(declared ? { declared: [declared] } : {}),
+      };
+      pages.push(captured);
 
       // VTEX IO block tree + content for THIS page (merged across pages).
       const pageBlocks = cfg.vtexScrape ? await readVtexBlockTree(page) : null;
       if (pageBlocks) {
+        // The merged tree loses which page a block came from; its root says it (`migrate/vtex/decofile.ts`).
+        captured.vtexRoots = [...new Set(pageBlocks.map((b) => rootOf(b.treePath)))];
+        const head = await readPageHead(page);
+        if (head) captured.head = head;
         const refMap = collectImageRefs(pageBlocks, cfg.baseUrl);
         for (const b of rewriteBlockUrls(pageBlocks, refMap)) {
           if (!blocksByPath.has(b.treePath)) blocksByPath.set(b.treePath, b);
@@ -903,8 +1057,7 @@ async function capturePages(
         }
       }
     } finally {
-      await page.close().catch(() => undefined);
-      await ctx.close().catch(() => undefined);
+      await close();
     }
     if (cfg.extraViewports.length && capturedHere.length) {
       await captureViewportVariants(
@@ -916,7 +1069,19 @@ async function capturePages(
         cfg.auth,
       );
     }
+    const now: PartialCapture = {
+      key: cfg.partial.key,
+      pages,
+      components,
+      globalRoles: [...seenGlobalRoles],
+      blocks: [...blocksByPath.values()],
+      contentMap,
+    };
+    // Renamed into place: a cut in the middle of the write must leave the checkpoint before it.
+    writeFileSync(`${cfg.partial.path}.tmp`, JSON.stringify(now), "utf8");
+    renameSync(`${cfg.partial.path}.tmp`, cfg.partial.path);
   }
+  if (!pages.length) throw new Error(`no page could be loaded: ${lastFailure}`);
   if (imageBudget) {
     const unsaved = [...imageBudget.byUrl.values()].filter((f) => !f.path).length;
     const failed = unsaved - imageBudget.capped;
@@ -1143,6 +1308,12 @@ export async function resolvePages(
     }
   }
   return { pages: out, auto };
+}
+
+/** Whether a cached cut holds every page asked for. */
+function holdsPages(cut: Array<{ path: string }>, asked: string[]): boolean {
+  const have = new Set(cut.map((p) => p.path));
+  return asked.every((p) => have.has(p));
 }
 
 function pathOf(url: string): string {

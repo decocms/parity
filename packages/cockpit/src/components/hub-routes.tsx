@@ -4,12 +4,16 @@
  * - sem arquivo = "sem escopo" dito em voz alta; arquivo inválido = erro visível, nunca "sem escopo";
  * - a lista nunca fica vazia (o servidor também recusa): remover o último `allow` não é possível;
  * - o preview mostra, antes de salvar, quais páginas do plano e rotas já vistas ficam dentro e fora;
- * - salvar exige o token de admin (o mesmo que lança migrações); sem ele a lista é só leitura.
+ * - salvar exige o token de admin (o mesmo que lança migrações), enviado só ao salvar: a leitura não o tem,
+ *   então `canEdit` diz se este hub aceitaria um (só leitura num hub sem --admin-token ou visto por outro hub).
  */
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
-import { type RoutesPreview, type RoutesView, loadRoutes, previewRoutes, saveRoutes } from "../lib/hub.ts";
-import { Empty, Section, Skeleton, StatusChip } from "./hub-parts.tsx";
+import { type RoutesPreview, type RoutesView, inHost, loadRoutes, previewRoutes, saveRoutes } from "../lib/hub.ts";
+import { S } from "../lib/strings.ts";
+import { Empty, ReadFailed, Section, Skeleton, StatusChip } from "./hub-parts.tsx";
+import { HostReads } from "./hub-time.tsx";
+import { adminSeed, asksAdminToken, signedIn } from "../lib/session.ts";
 
 const OUT_SHOWN = 12;
 
@@ -46,14 +50,15 @@ function PreviewBlock({ label, p }: { label: string; p: { in: string[]; out: str
 }
 
 export function RoutesSection() {
-  const [v, setV] = useState<RoutesView | null>(null);
+  const [v, setV] = useState<RoutesView | null | undefined>(undefined);
   const [allow, setAllow] = useState<string[]>([]);
   const [deny, setDeny] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const [asDeny, setAsDeny] = useState(false);
-  const [admin, setAdmin] = useState("");
+  const [admin, setAdmin] = useState(() => adminSeed());
   const [preview, setPreview] = useState<RoutesPreview | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const host = useContext(HostReads);
 
   const reload = () =>
     void loadRoutes().then((r) => {
@@ -62,16 +67,20 @@ export function RoutesSection() {
       setDeny(r?.scope?.deny ?? []);
       setPreview(r?.preview ?? null);
     });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: load once
-  useEffect(reload, []);
+  // Once in the browser, where a reload would drop a draft; on the App's polling in a host, which has none.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `reload` is stable
+  useEffect(reload, [host]);
 
   const dirty = v?.scope ? JSON.stringify([allow, deny]) !== JSON.stringify([v.scope.allow, v.scope.deny]) : allow.length > 0;
   // A draft is previewed on every edit; an empty allow has nothing to preview (and cannot be saved).
+  // Nor where the list is read-only: through another hub the preview is not even forwarded (a 404 on screen).
   useEffect(() => {
+    if (inHost() || !v?.canEdit) return; // no draft there, and the read already brought the saved list's preview
     if (allow.length === 0) return setPreview(null);
     void previewRoutes(allow, deny).then((r) => ("error" in r ? setMsg(r.error) : setPreview(r.preview ?? null)));
-  }, [allow, deny]);
+  }, [allow, deny, v?.canEdit]);
 
+  if (v === null) return <Section title="Rotas do escopo"><ReadFailed /></Section>;
   if (!v) return <Section title="Rotas do escopo"><Skeleton className="h-16" /></Section>;
   const locked = !v.canEdit;
   const add = () => {
@@ -90,10 +99,10 @@ export function RoutesSection() {
   }
   return (
     <Section title="Rotas do escopo" id="routes-scope">
-      {v.state === "none" && allow.length === 0 && <Empty>Sem <code>routes.json</code>: nada está limitado, todo comando, check e agente olha o site inteiro. Adicione um caminho permitido para criar a lista.</Empty>}
+      {v.state === "none" && allow.length === 0 && <Empty>Sem <code>routes.json</code>: nada está limitado, todo comando, check e agente olha o site inteiro.{inHost() ? "" : " Adicione um caminho permitido para criar a lista."}</Empty>}
       {v.state === "invalid" && (
         <p role="alert" className="text-sm text-tone-bad">
-          <StatusChip tone="bad">arquivo inválido</StatusChip> {v.reason}. Enquanto isso, comandos e o navegador dos agentes recusam rodar (não é "sem escopo"). Salvar uma lista válida abaixo conserta.
+          <StatusChip tone="bad">arquivo inválido</StatusChip> {v.reason}. Enquanto isso, comandos e o navegador dos agentes recusam rodar (não é "sem escopo").{inHost() ? "" : " Salvar uma lista válida abaixo conserta."}
         </p>
       )}
       <div className="mt-3 space-y-3">
@@ -113,10 +122,10 @@ export function RoutesSection() {
           </div>
         )}
         {locked ? (
-          <p className="text-xs text-muted-foreground">Somente leitura: salvar exige o token de admin (o mesmo que lança migrações). Na linha de comando: <code>parity routes set|add|remove</code>.</p>
+          <p className="text-xs text-muted-foreground">{inHost() ? S.ownerOnly.routes : `Somente leitura: ${signedIn() ? "só administradores mudam a lista." : "a lista é alterada no hub da máquina da migração, aberto com --admin-token."} Na linha de comando:`} <code>parity routes set|add|remove</code>.</p>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            <input type="password" value={admin} onChange={(e) => setAdmin(e.target.value)} autoComplete="off" placeholder="Token de admin" aria-label="Token de admin" className="rounded-md border border-border bg-background px-2 py-1.5 text-sm" />
+            {asksAdminToken() && <input type="password" value={admin} onChange={(e) => setAdmin(e.target.value)} autoComplete="off" placeholder="Token de admin" aria-label="Token de admin" className="rounded-md border border-border bg-background px-2 py-1.5 text-sm" />}
             <Button variant="brand" size="sm" disabled={!dirty || allow.length === 0 || !admin} onClick={save}>Salvar lista</Button>
           </div>
         )}

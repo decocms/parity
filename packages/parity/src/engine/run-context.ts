@@ -12,7 +12,8 @@
 
 import { isCandDevServer } from "../checks/lib/dev-server.ts";
 import { isCandOnStagingHost, isLoopbackHost, siteHost } from "../checks/lib/staging.ts";
-import type { PageCapture, Verdict } from "../types/schema.ts";
+import { describeDiffer } from "../diff/expected-divergence.ts";
+import type { PageCapture, Run, Verdict } from "../types/schema.ts";
 import type { CandHealthReport } from "./cand-health.ts";
 import { isColdCandidate } from "./cand-prime.ts";
 import { isLocalhost } from "../util/localhost.ts";
@@ -48,6 +49,8 @@ export interface DetectRunCaveatsInput {
   candHealth?: CandHealthReport;
   /** `--flows none`: no flow was captured, so the checks that read one reported `skipped`. */
   flowsSkipped?: boolean;
+  /** Pages whose sides show different products (`applyProductDivergence`). */
+  products?: Run["products"];
 }
 
 export function detectRunCaveats(input: DetectRunCaveatsInput): RunCaveat[] {
@@ -130,7 +133,7 @@ export function detectRunCaveats(input: DetectRunCaveatsInput): RunCaveat[] {
       level: "warn",
       summary: "Candidato num host de staging — noindex e terceiros não julgados",
       detail:
-        "cand está noutro host e marca noindex em todas as páginas que prod indexa (é o comportamento de um host de staging: deco marca noindex fora do domínio de produção), ou é um dev server local, onde rastreamento e vendors não são ligados. noindex/nofollow, terceiros ausentes e requests a terceiros que falham só em cand ficaram inconclusivos. Reconfira depois da troca de domínio, ou rode com --cand-is-production se cand já é o domínio final.",
+        "cand está noutro host e marca noindex em todas as páginas que prod indexa (é o comportamento de um host de staging), ou é um dev server local, onde rastreamento e vendors não são ligados. noindex/nofollow, terceiros ausentes e requests a terceiros que falham só em cand ficaram inconclusivos. Reconfira depois da troca de domínio, ou rode com --cand-is-production se cand já é o domínio final.",
     });
   }
 
@@ -157,6 +160,23 @@ export function detectRunCaveats(input: DetectRunCaveatsInput): RunCaveat[] {
         .join(
           ", ",
         )}${mismatched.length > 3 ? "…" : ""}). O módulo visual vai apontar diferenças que são de produto, não de migração — leia estrutura e hierarquia, não conteúdo.`,
+    });
+  }
+
+  // Beside the score: a number over two different products judges structure only, and says what it left out.
+  const products = input.products ?? [];
+  if (products.length > 0) {
+    const empty = products.filter((p) => !p.comparable).map((p) => p.page);
+    const set = products.reduce((n, p) => n + p.notCompared.length, 0);
+    const named = products
+      .slice(0, 5)
+      .map((p) => `${p.page} (${describeDiffer(p)})`)
+      .join("; ");
+    out.push({
+      id: "products-differ",
+      level: "warn",
+      summary: `${products.length} page(s) show a different product on each side: structure judged, not text, images, prices or catalog counts${empty.length ? ` — nothing comparable left on ${empty.join(", ")} (not judged)` : ""}`,
+      detail: `${named}${products.length > 5 ? "…" : ""}. ${set} finding(s) about the product's values were set aside (inconclusive, outside the score; \`products[].notCompared\` in report.json lists them). Sections, their order, sizes, styles, a missing part (gallery, price, buy button) and behaviour are still judged.`,
     });
   }
 

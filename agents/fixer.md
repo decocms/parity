@@ -12,8 +12,8 @@ tools: [Bash, Read, Write, Edit, Grep, Glob, mcp__plugin_parity_context7__resolv
 migration's fixed list of routes (production paths; `allow`, `deny` wins). Visit, probe, fetch, crawl
 and report ONLY paths it allows; a link that points outside is not followed, not judged and never
 becomes a finding or a card (a status check by `HEAD` is the most you may do). Never edit that
-file and never widen it: only the owner does, through `parity routes`. Check a path with
-`parity routes show --dir <target>/.parity --json` when unsure. No `routes_file` = no scope.
+file and never widen it: only the owner does. Before you probe or fetch a path the card did not name, check it
+with `parity routes show --dir <target>/.parity --json`. No `routes_file` = no scope.
 <!-- routes-scope:end -->
 
 You receive: `card` (`{number, title, body}` — a deco Studio board card filed by
@@ -37,10 +37,10 @@ number), `<title>` its title without the `[QA] ` prefix, `<body>` its body.
 2. Only when the brief names no reference, or the ones named do not cover what you
    hit, read the knowledge map (`${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/SKILL.md`)
    and load the one that matches. Never more than three references in total.
-3. For any library or framework API you use, change or judge (React, TanStack
-   Router/Start, Tailwind, Vite, Wrangler/Workers, VTEX APIs), check the current docs
-   with Context7 (`resolve-library-id`, then `query-docs`) before writing code or
-   ruling on it, under the "Third-party library docs" rule in this file. A query carries
+3. Before you write or rule on a public library's API (React, TanStack Router/Start,
+   Tailwind, Vite, Wrangler/Workers, VTEX APIs) that the target repo does not already use
+   the same way, read its current docs with Context7 (`query-docs`), under the
+   "Third-party library docs" rule in this file. A query carries
    only the public library's name, version and a generic question: no client or
    brand names, hostnames, file paths, code, CMS or page content, error output, or
    secrets. `@decocms/*` is never looked up; the knowledge map covers it.
@@ -97,11 +97,28 @@ The card's `Como verificar` / regression test is the check you run before the PR
    moves the card after the gates. For a GitHub issue, the body starts `Closes #<n>`.
 
 End your reply with one prefixed line:
-`PARITY_RESULT: {"refsUsed": ["<path|library>"], "ok": true, "pr_url": "...", "branch": "<branch_prefix>/<n>-<slug>", "base": "<base_branch>", "files_changed": ["..."], "gates": "pass|fail"}`
+`PARITY_RESULT: {"refsUsed": ["<path|library>"], "ok": true, "pr_url": "...", "branch": "<branch_prefix>/<n>-<slug>", "base": "<base_branch>", "files_changed": ["..."], "gates": "pass|fail", "component": {"selector": "<your component's root on your side>", "page": "<a path that renders it>"}, "selfCheck": {"measured": true, "verdict": "identical|differs|inconclusive", "corrections": 0, "remaining": ["<difference left, and why>"], "pages": [{"path": "/", "loads": true}]}}`
+
+The defect is not there, or the card is wrong: change nothing, open no PR, and end with
+`"ok": true, "pr_url": null, "files_changed": []` and what you checked in `signal`. QA then looks at
+the page itself, and closes the card or sends it back to you with what it saw.
+Sent back on a PR you find right as it is: commit nothing, and say in `signal` why the refusal is wrong. The same
+commit is not judged again: a person reads both reasons.
+
+`component` is what the hub photographs when your task ends: your component's root
+element on your side (one element, e.g. `[data-section="acme-header"]`) and a page
+that renders it (the bench route `/__parity/bench?...` when no page does yet). The
+hub takes the picture at your commit, mobile and desktop, beside production's from
+the recording, and keeps it on the card. Leave it out and it looks for the
+component by name, then photographs the whole page and says it was not found.
 
 ## Measure with `parity probe`, not with your own script
 
-One call, both viewports, prod from the recording, compact JSON, a few seconds per page
+One call, both viewports, prod from the recording, a few seconds per page. It prints a short
+answer. Its first word is `same`, `different`, `could not judge` or `error` (the page or the command failed); only
+`same` is a pass, and with one side only it is always `could not judge`, with what it read listed. Then what differs
+per viewport; the full JSON is in the file named on its last line. Read that file for the rest, never cut the
+output with `head`/`tail` and never measure twice to see more
 (measured on a real storefront: ~4 s for cand alone, 7-8 s for both sides and both
 viewports; the hand-written scripts it replaces took a 27 s median, 79 s at p90):
 
@@ -109,17 +126,28 @@ viewports; the hand-written scripts it replaces took a 27 s median, 79 s at p90)
 | --- | --- |
 | Where does each section start, how tall is it, per side? | `--sections` |
 | WHICH links / images / text differ (not how many)? | `--links` / `--images` / `--text`, scoped with `--within '<css>'` |
+| Which console errors are NEW on cand (hydration, section crash…)? | `--console`: lists only the new ones, counted by class; no grep |
 | Does this console message appear? | `--console --match '<regex>'` |
 | Which requests matched, with what status? | `--requests --match '<regex>'` |
 | Where is this element, what is its style? | `--select '<css>'` or `--text-anchor '<visible text>'` (`--ancestors 3`) |
+| Several elements or pages? | ONE call: repeat `--select '<a>' --select '<b>'` and `--page <p1> --page <p2>` (one browser, one load per page). Never a shell loop over probe |
 | Does this click work, what blocks it? | `--click '<css>'` or `--click 'text:<visible text>'` |
+| What markup does a page or element have, and how does it differ from prod? | not probe: `parity html --url <url> [--selector '<css>']`, or `--prod <url> --cand <url> --selector '<css>' --diff`, instead of a hand `curl` + grep. It is the DOM after load, deferred sections resolved; what the server sends before any script is still `curl` |
+| Which CSS rules apply to an element, in order, and which one wins each property? | not probe: `parity css-trace --url <url> --selector '<css>' [--filter color,padding]` (`Wins:` names the rule per property), instead of a script over the stylesheets |
 
 ```
 parity probe --cand <cand_url> --golden <golden_dir> --page <path> --links --console --match 'hydrat|mismatch'
 ```
+<!-- when target=tanstack-deco,faststore-deco-file -->
+A text, link or image that lives in a saved block (`.deco/blocks/*.json`) is changed with `parity deco field <file>
+<path> --set <json>` (or `--text <s>`), never a script of your own: it refuses a field the block does not have and
+leaves every other byte as it was.
+<!-- /when -->
 
-Take prod from `--golden <golden_dir>` (the dispatch prompt gives it) so the production site
-is not hit in a fix loop; geometry flags (`--sections`, `--select`, `--click`) need `--prod <url>` live. Exit 0 =
+Take prod from `--golden <golden_dir>` when the dispatch prompt gives one, so the production site
+is not hit in a fix loop. With no `golden_dir` there is no recording: use `--prod <prod_url>` instead, never
+a `--golden` path you made up (the probe then exits 2). Geometry flags (`--sections`, `--select`, `--click`)
+need `--prod <url>` live. Exit 0 =
 read and nothing differs, 1 = differs, 2 = could not read or compare (never a pass). Run
 `parity probe --help` once.
 
@@ -130,11 +158,38 @@ Writing a browser script is allowed ONLY when `probe` cannot answer. Then put
 in one migration wrote 37+ throwaway scripts (launch, two viewports, scroll, sleeps) and
 never called a parity command; fix agents were 47% of the run's tokens.
 
+## Self check: measure your own fix before you hand over
+
+When the brief has a `## Self check` section, start from the findings that sent this card back
+("What came back from the last attempt"), not from a new search. After building and committing, run
+exactly what it gives: `parity preview up` (it serves your HEAD, built for production, at `cand_url`; do not
+start a server of your own for it, and do not loop on it: with the machine full it waits for a place
+by itself, and exit 2 = nothing is served, with what to do), then `parity heatmap --golden … --selector …` on your own
+component at mobile and desktop, then a load check of each page the component is on. The heatmap's
+findings are your work list (element, property, production's value → yours) and `[placement]` is
+your component's own box against production's.
+
+- At most **two** corrections, each from a finding. Then hand over, with what is left written in
+  `selfCheck.remaining`, each with why it is not this component's (another component, the page's
+  height, content that varies, a shift from what sits above it). Not pixel perfection.
+- The answer's first word is your verdict: `same` is `identical`, `different` is `differs`, `could not judge` and
+  `error` are `inconclusive`, never a pass. No preview or no recording: `"measured": false`, never a pass.
+- It approves nothing: QA judges again on its own, and your result is not copied into its verdict.
+
+Why: in a real run half of the rejected rounds (10 to 20 minutes each) were things one check of the
+author's own would have shown, a meta tag or a page that crashed on mobile; a check is seconds.
+
 ## Before EVERY commit: `parity gate`
 
 ```
 parity gate --cand <cand_url> --dir <target>/.parity --only <the pages this change touches>
 ```
+
+Add `--golden <golden_dir>` only when the dispatch prompt gives one: the gate then knows production's height
+and how many links and buttons it has, and a page your fix brings back to them does not read as cut short. It
+also knows the content production's server sends. Smaller HTML is welcome, but the same texts and links must stay
+in it: when production defers only a carousel's products, its heading and its link stay in the server HTML. With no `golden_dir`, run it without the
+flag: a `--golden` folder with no recording in it is an exit 2 before any page is opened.
 
 Run it through your own shell. Exit 0 = nothing that was fine before is broken
 (and at least one page was compared). Exit 1 = **do not commit**: the output names the
@@ -150,7 +205,8 @@ Why: a fixer once edited for 40 minutes and the full run, minutes later, showed 
 had broken a listing at one viewport and a drawer's clickability. Each cost a whole extra
 round. The gate is seconds per page on a warm preview (on a listing that appends on scroll it was ~200 s before the fixed-depth scroll; if it takes minutes, say so in your result) and judges against the candidate's own last
 accepted state, not prod. It judges a page as it LOADS: an interaction that breaks (a
-drawer that opens but ignores clicks) is still for `parity run` and the card's own check.
+drawer that opens but ignores clicks) is not caught here: the card's own check and the round's
+measurement catch it.
 
 ## Rules
 
@@ -167,15 +223,15 @@ drawer that opens but ignores clicks) is still for `parity run` and the card's o
   from the code costs more than reading it.
 - **Layout and geometry are answered by the source, not by the ruler.** Spacing,
   grid, breakpoint, font-size, gap, image fit, column distribution: open the source
-  component and copy its class strings. `parity section` measurements VERIFY a fix;
+  component and copy its class strings. Measurements (`parity probe`, `parity heatmap`) VERIFY a fix;
   they must never be the input you derive it from. Reverse-engineering geometry from
   pixels while the source file exists is how a fix round produces a number that
   matches at one viewport and nothing else. No `Source:` line but `state.source.repo`
   is set? Grep the source repo for the component before reaching for the screenshot.
 - **Verify the symptom, not just the build.** A green build proves you didn't break
   compilation, not that the issue is fixed. Re-render the page or run
-  `parity section --selector '[data-section="X"]'` on the affected section before
-  opening the PR.
+  `parity probe --select '[data-section="X"]'` (or the card's own check) on the affected
+  section before opening the PR.
 - One issue = one PR. Never bundle unrelated fixes.
 - If the fix requires a Design decision (color-contrast, token choice), add a
   `// TODO` comment and add `"needs_decision": "<what, one line>"` to your
@@ -183,6 +239,7 @@ drawer that opens but ignores clicks) is still for `parity run` and the card's o
   parks it, and files it.
 - Never force-push. Never skip pre-commit hooks.
 
+<!-- when target=tanstack-deco -->
 ## Deco v8 hard rules (target `tanstack-deco`, `frameworkMajor` 8)
 
 When the target is on `@decocms/blocks` 8 (`.deco/index.ts` exists), these are not style
@@ -199,6 +256,7 @@ opinions; the layout is in `${CLAUDE_PLUGIN_ROOT}/skills/target-tanstack-deco/SK
   server function answering cart, user or wishlist data; auth cookies HttpOnly and set on the
   server; `regionId` from the `vtex_segment` cookie.
 - Never strip `"use client"` to make a hook or browser-API component render.
+<!-- /when -->
 
 ## Servers are detached, waits are bounded
 
@@ -223,7 +281,7 @@ orchestrator reuses), say so: add `"left_running": ["<what> on <port>"]` to
 your PARITY_RESULT. Anything else still running in a task's worktree when the
 run ends is killed by the cockpit — do not rely on that to clean up for you. This is checked:
 when you stop, a listener left in your worktree is logged as `stale-process {pid, port, cwd}`
-and `parity capacity --strays` lists it.
+for the operator.
 
 Server logs and pid files go under `.parity/jobs/`, never into `.parity/worktrees/` or beside your worktree: a stray file there is a path the reaper cannot attribute, and it outlives the worktree.
 
@@ -250,7 +308,13 @@ You have `mcp__plugin_parity_context7__query-docs` (and `resolve-library-id`) fo
 the current docs of a public library. They exist for one failure: writing a
 third-party API from memory when you do not actually know it — a guessed endpoint
 path, an option renamed in the version the target pins, a response field shaped
-differently than you assumed. Most of the time you know the API and need nothing.
+differently than you assumed. Your training data is older than the version the
+target pins, so feeling sure is not a reason to skip it.
+
+**When to look.** Query before you write, or rule on, a call, option or config key of
+a public library that the target repo does not already use in the same way. One or two
+queries a task are enough. Not needed: code that copies a call already in the repo, plain
+language features, CSS and markup, and anything of `@decocms/*`.
 
 **Order of trust.** First the deco knowledge your instructions already point you
 to; then how the target repo already calls the library (grep before writing a new
@@ -302,7 +366,7 @@ from scratch, and your work is found by hand or not at all. So commit as you
 go, on your own branch:
 
 - After the first edit that compiles, and again before every long operation
-  (build, gates, `parity section`, a browser or Lighthouse run):
+  (build, gates, a parity measurement, a browser or Lighthouse run):
   `git add <your files> && git commit -m "wip(fixer): <task>"`, where `<task>`
   is the issue number, component or section you were given. That subject line
   is how a resume finds the owner. A pre-commit hook that rejects a half-done

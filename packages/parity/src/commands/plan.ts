@@ -58,6 +58,8 @@ import {
   proposeEvidenceMoves,
   proposePlanMoves,
 } from "../migrate/reconcile-plan.ts";
+import { thinPage } from "../migrate/plan-judge.ts";
+import { redoPlan } from "../migrate/plan-redo.ts";
 
 const STATUSES: ComponentStatus[] = [
   "pending",
@@ -414,7 +416,7 @@ export function planVerifyCommand(
   dir: string,
   name: string,
   verdict: string,
-  opts: { note?: string; at?: string },
+  opts: { note?: string; at?: string; page?: string },
 ): number {
   // `inconclusive` is not a milder `fail`. It says the instrument could not
   // read this, which is what a reader needs in order to go fix the instrument
@@ -434,6 +436,7 @@ export function planVerifyCommand(
     verdict,
     opts.at ?? new Date().toISOString(),
     opts.note,
+    opts.page ? { page: opts.page } : undefined,
   );
   if (!component) {
     console.error(chalk.red(`No component matching "${name}" in the plan`));
@@ -1034,5 +1037,44 @@ export function planReconcileCommand(
   console.log(
     `${moves.length} move(s) ${opts.apply ? "applied" : "proposed — re-run with --apply to write them"}`,
   );
+  return 0;
+}
+
+/**
+ * `parity plan redo`: the plan's rows rebuilt from the sections the store declares, read from the recording (or a
+ * capture that read them), merged into the plan on record. Dry-run unless `--apply`, like `plan reconcile`: what it
+ * would add, keep and take out is printed first, and it writes nothing while an agent holds a page.
+ */
+export function planRedoCommand(dir: string, opts: { apply?: boolean; json?: boolean }): number {
+  const r = redoPlan(dir, { write: Boolean(opts.apply), by: "cli" });
+  if (opts.json) {
+    console.log(JSON.stringify(r, null, 2));
+    return "unavailable" in r || (opts.apply && !r.written) ? 1 : 0;
+  }
+  if ("unavailable" in r) {
+    console.error(chalk.red(`plan redo: ${r.unavailable}`));
+    return 1;
+  }
+  const c = r.counts;
+  console.log(
+    `plan redo (from the ${r.from}): ${r.pages.read} page(s) read, ${c.sections} declared section(s), ${c.instances} on their pages`,
+  );
+  console.log(
+    `  rows ${c.rows.before} → ${c.rows.after}; rows per page (least/median/most) ${c.perPage.before.join("/")} → ${c.perPage.after.join("/")}`,
+  );
+  console.log(chalk.green(`  + ${r.added.length} added`) + (r.added.length ? `: ${r.added.slice(0, 20).join(", ")}${r.added.length > 20 ? " …" : ""}` : ""));
+  console.log(`  = ${r.kept.length} kept${r.kept.length ? `: ${r.kept.join(", ")}` : ""}`);
+  for (const f of r.folded) console.log(chalk.dim(`  ⤷ ${f.name} is part of ${f.into}`));
+  for (const n of r.reopened) console.log(chalk.yellow(`  ↺ ${n} is work again: what was folded into it was never written`));
+  for (const x of r.removed) console.log(chalk.yellow(`  - ${x.name} → vanished (${x.reason})`));
+  for (const u of r.pages.unread) console.log(chalk.yellow(`  ! ${u.path}: not read (${u.why}); its rows stay as they are`));
+  const thin = r.coverage.filter((p) => thinPage(p.after));
+  if (thin.length)
+    console.log(chalk.yellow(`  ! ${thin.length} page(s) still under the plan's minimum: ${thin.map((p) => p.path).join(", ")}`));
+  if (r.blocked) {
+    console.error(chalk.red(`  not written: ${r.blocked}. Redo it when no agent works.`));
+    return opts.apply ? 1 : 0;
+  }
+  console.log(r.written ? chalk.green("  written to migration-plan.json") : chalk.dim("  dry run: --apply writes it"));
   return 0;
 }

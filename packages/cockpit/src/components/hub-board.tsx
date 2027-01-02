@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { type ComponentProps, type ComponentType, useEffect, useMemo, useState } from "react";
 import { foldActive, foldStatuses } from "../lib/fold.ts";
+import type { Read } from "../lib/app-screens.ts";
 import { type CardDetail, type HubEvent, type HubOverview, type HunterQueueItem, type LibComponent, type OwnerTask, loadQueue } from "../lib/hub.ts";
 import { buildCards } from "../lib/studio-board.ts";
 import type { PlanOverview } from "../lib/hub.ts";
@@ -13,7 +14,12 @@ import { oneOf } from "../lib/url-state.ts";
 import { useUrlState } from "../lib/use-url-state.ts";
 
 /** One tab, two lenses on the same plan: components by status, or pages by how much of each is settled. */
-export function BoardScreen({ hub, plan, library, events, tasks, pages, urls, onOpenPage, onSide, onChanged }: {
+export function BoardScreen({ hub, plan, library, events, tasks, pages, urls, onOpenPage, onSide, onChanged, start, read, work: Work = StudioBoard }: {
+  /** The web hub's board, the whole plan (plan-board.tsx); the MCP bundle has no room for it and keeps `StudioBoard`. */
+  work?: ComponentType<ComponentProps<typeof StudioBoard>>;
+  /** The lens to open on, and what the plan's read answered (see PagesScreen). */
+  start?: "work" | "components";
+  read?: Read;
   hub?: HubOverview | null;
   plan: PlanOverview | null;
   urls: { prodUrl: string | null; candUrl: string | null };
@@ -26,7 +32,7 @@ export function BoardScreen({ hub, plan, library, events, tasks, pages, urls, on
   onOpenPage: (path: string) => void;
 }) {
   // The lens is `?lens=`: a tab click used to live only in state, so a reload fell back to "work".
-  const [lens, setLens] = useUrlState("lens", oneOf(["work", "components", "pages"] as const, "work"));
+  const [lens, setLens] = useUrlState("lens", oneOf(["work", "components", "pages"] as const, "work"), start);
   // The open card is in the URL (`#card=<name>`): a deep link, and the back button closes it.
   const fromHash = () => {
     const m = /^#card=(.+)$/.exec(location.hash);
@@ -40,7 +46,12 @@ export function BoardScreen({ hub, plan, library, events, tasks, pages, urls, on
   }, []);
   const openCard = (name: string | null) => {
     if (name) location.hash = `card=${encodeURIComponent(name)}`;
-    else history.pushState(null, "", location.pathname + location.search);
+    else
+      try {
+        history.pushState(null, "", location.pathname + location.search);
+      } catch {
+        location.hash = ""; // a host's `srcdoc` view refuses another address, and the drawer could not be closed
+      }
     setOpen(name);
   };
   // `null` until the first read answers: an empty board before that is "loading", not "nothing".
@@ -74,13 +85,13 @@ export function BoardScreen({ hub, plan, library, events, tasks, pages, urls, on
       {lens === "work" ? (
         <div className="flex md:min-h-0 md:flex-1">
           {/* The card opens as a drawer over the board (fixed), so the lanes keep their width. */}
-          <div className="flex min-w-0 flex-1 flex-col"><StudioBoard cards={cards} pages={pages} agents={agents} loading={queue === null || !hub} onOpen={(c) => openCard(c.ref)} /></div>
+          <div className="flex min-w-0 flex-1 flex-col"><Work cards={cards} pages={pages} agents={agents} loading={queue === null || !hub} onOpen={(c) => openCard(c.ref)} /></div>
           {open && <CardDetailPanel name={open} status={foldStatuses(library.map((c) => ({ name: c.name, status: c.status ?? "pending" })), events).get(open)?.status} prodUrl={urls.prodUrl} candUrl={urls.candUrl} onClose={() => openCard(null)} onSide={onSide} onChanged={onChanged} />}
         </div>
       ) : lens === "components" ? (
         <div className="md:min-h-0 md:flex-1 md:overflow-auto"><ComponentsScreen plan={plan} library={library} events={events} index={hub?.siteIndex ?? null} /></div>
       ) : (
-        <div className="md:min-h-0 md:flex-1 md:overflow-auto"><PagesScreen plan={plan} library={library} events={events} hub={hub} onOpen={onOpenPage} /></div>
+        <div className="md:min-h-0 md:flex-1 md:overflow-auto"><PagesScreen plan={plan} library={library} events={events} hub={hub} read={read} onOpen={onOpenPage} /></div>
       )}
     </div>
   );

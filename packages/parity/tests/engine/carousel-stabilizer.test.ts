@@ -325,6 +325,20 @@ describe("hand-rolled transform tracks", () => {
     expect(t.style.transition).toBe("none");
   });
 
+  it("an endless track rests at its first real slide, not at the copy before it", () => {
+    const slide = (offsetLeft: number, said: string | null) => ({ offsetLeft, getAttribute: () => said });
+    const children = [slide(0, null), slide(1410, "slide"), slide(2820, "slide"), slide(4230, null)];
+    const t = track({ children, transform: "matrix(1, 0, 0, 1, -2820, 0)" });
+    expect(run([t]).generic).toBe(1);
+    expect(t.style.transform).toBe("translateX(-1410px)");
+    // Already there, and a track with no copy before its first slide.
+    const there = track({ children, transform: "matrix(1, 0, 0, 1, -1410.4, 0)" });
+    expect(run([there]).generic).toBe(0);
+    const plain = track({ children: children.slice(1, 3) });
+    run([plain]);
+    expect(plain.style.transform).toBe("none");
+  });
+
   it("false positive: an off-screen drawer, an unclipped or a vertical move keep their transform", () => {
     const drawer = track({
       children: [1],
@@ -338,5 +352,87 @@ describe("hand-rolled transform tracks", () => {
     expect(drawer.style.transform).toBe("translateX(100%)");
     expect(unclipped.style.transform).toBe("translateX(-62px)");
     expect(vertical.style.transform).toBe("translateX(-62px)");
+  });
+});
+
+describe("an autoplay cannot move a carousel between the pin and the shot", () => {
+  // Recorded at 02:00 and read live at 04:00, one store's home was "different" from itself: a React slick carousel and
+  // a shelf, each on the slide its timer had reached.
+  function page(elements: Record<string, unknown[]> = {}) {
+    const slow: Array<() => void> = [];
+    const w: Record<string, unknown> = {
+      setInterval: (fn: () => void) => slow.push(fn),
+      setTimeout: (fn: () => void) => slow.push(fn),
+    };
+    const doc = { querySelectorAll: (sel: string) => elements[sel] ?? [] };
+    const style = (el: { css: unknown }) => el.css;
+    new Function("window", "document", "jQuery", "getComputedStyle", CAROUSEL_STABILIZER_INIT_SCRIPT)(w, doc, undefined, style);
+    return {
+      every: w.setInterval as (fn: () => void, ms: number) => void,
+      after: w.setTimeout as (fn: () => void, ms: number) => void,
+      pin: w.__parityStabilizeCarousels as () => Record<string, number>,
+      release: w.__parityReleaseAnimations as () => void,
+      tick: () => {
+        for (const f of slow.splice(0)) f();
+      },
+    };
+  }
+
+  it("holds slow timers from the pin to the release, and runs a held one-shot then", () => {
+    const p = page();
+    const ran: string[] = [];
+    p.every(() => ran.push("autoplay"), 3000);
+    p.pin();
+    p.after(() => ran.push("next slide"), 3000);
+    p.tick();
+    expect(ran).toEqual([]);
+    p.release();
+    expect(ran).toEqual(["next slide"]);
+    p.every(() => ran.push("autoplay"), 3000);
+    p.tick();
+    expect(ran).toEqual(["next slide", "autoplay"]);
+  });
+
+  it("false positive: a fast timer, and a one-shot started before the pin, still load what they load", () => {
+    const p = page();
+    const ran: string[] = [];
+    p.after(() => ran.push("lazy content"), 3000);
+    p.pin();
+    p.every(() => ran.push("poll"), 200);
+    p.after(() => ran.push("debounce"), 300);
+    // The scroll's own wait at the bottom of the page, before it goes back to the top.
+    p.after(() => ran.push("scroll"), 1500);
+    p.tick();
+    expect(ran).toEqual(["lazy content", "poll", "debounce", "scroll"]);
+  });
+
+  it("sends slick's React build to its first slide, through the component that holds it", () => {
+    const went: unknown[][] = [];
+    const slider = {
+      stateNode: {
+        state: { animating: true },
+        setState: (next: object) => went.push([next]),
+        slickGoTo: (...a: unknown[]) => went.push(a),
+      },
+    };
+    const el = { __reactInternalInstance$x1: { stateNode: {}, return: { stateNode: null, return: slider } } };
+    expect(page({ ".slick-slider": [el, {}] }).pin().slick).toBe(1);
+    // While a slide moves it drops the order: a strip that never rests stayed wherever it was.
+    expect(went).toEqual([[{ animating: false }], [0, true]]);
+  });
+
+  it("a moved track with dots goes back by its first dot; dots that are links are left alone", () => {
+    const shelf = (links: boolean) => {
+      const clicks: string[] = [];
+      const dot = { click: () => clicks.push("first"), querySelector: () => null };
+      const dots = { children: [dot, dot], querySelector: () => (links ? {} : null) };
+      const parent = { css: { overflowX: "hidden" }, clientWidth: 400, parentElement: { querySelector: () => dots } };
+      const style: Record<string, string> = {};
+      const track = { css: { transform: "matrix(1, 0, 0, 1, -62, 0)" }, children: [1, 2], scrollWidth: 900, parentElement: parent, style };
+      page({ '[style*="translate"]': [track] }).pin();
+      return { clicks, transform: style.transform };
+    };
+    expect(shelf(false)).toEqual({ clicks: ["first"], transform: undefined });
+    expect(shelf(true)).toEqual({ clicks: [], transform: "none" });
   });
 });

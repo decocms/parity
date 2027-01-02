@@ -31,6 +31,8 @@ interface Item {
 const designOnly = (i: Intake) => i.source?.design?.mode === "new-site";
 
 const isUpgrade = (i: Intake) => i.kind === "framework-upgrade";
+/** The site is already hosted where it runs: an optimization creates no site on the control plane. */
+const isOptimize = (i: Intake) => i.kind === "optimize";
 
 const ITEMS: Item[] = [
   { item: "kind", fields: ["kind"] },
@@ -62,7 +64,7 @@ const ITEMS: Item[] = [
     item: "hosting",
     fields: ["target.hosting"],
     notApplicable: (i) =>
-      isUpgrade(i) || (i.target?.id !== undefined && i.target.id !== "tanstack-deco"),
+      isUpgrade(i) || isOptimize(i) || (i.target?.id !== undefined && i.target.id !== "tanstack-deco"),
   },
   { item: "stage", fields: ["scope.stage"] },
   // Always shown with the purchase journey as the recommendation: see DEFAULT_MILESTONE.

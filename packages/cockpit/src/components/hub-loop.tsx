@@ -8,6 +8,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { type LoopCard, type LoopRound, type LoopView, fromLabel, routeNodes, sourceState, sourceStatusText } from "../lib/loop.ts";
 import { LOOP_STEPS, NOT_RECORDED, PHASES, SOURCES, SOURCE_ORDER, type SourceId } from "../lib/loop-copy.ts";
+import { S, phaseWord, stageWord } from "../lib/strings.ts";
 
 const W = 1220;
 const CX = 640;
@@ -51,7 +52,7 @@ function RoundTip({ r }: { r: LoopRound }) {
   const unknown = SOURCE_ORDER.every((s) => r.ran[s] === null);
   return (
     <>
-      <h4 className="mb-1 flex justify-between text-[13px] font-semibold">Round {r.round}<span className="font-normal text-muted-foreground">{r.score !== undefined ? `score ${r.score}` : "score não registrado"}</span></h4>
+      <h4 className="mb-1 flex justify-between text-[13px] font-semibold">Rodada {r.round}<span className="font-normal text-muted-foreground">{r.score !== undefined ? `score ${r.score}` : "score não registrado"}</span></h4>
       <Row k="PRs">{r.prs ?? NOT_RECORDED}</Row>
       <Row k="cards">{r.cards.length ? `${r.cards.length} (${r.cards.filter((c) => c.status === "done").length} fechados)` : NOT_RECORDED}</Row>
       <Row k="achados de">{found.join(", ") || (unknown ? NOT_RECORDED : "nenhum")}</Row>
@@ -71,18 +72,18 @@ function SourceTip({ s, v, r }: { s: SourceId; v: LoopView; r: LoopRound }) {
       <Row k="gera">{c.gives}</Row>
       <Row k="como"><code className="text-foreground/70">{c.how}</code></Row>
       <Row k="quando">{c.when}</Row>
-      <Row k={`round ${r.round}`}>{sourceStatusText(v, r, s)}</Row>
+      <Row k={`rodada ${r.round}`}>{sourceStatusText(v, r, s)}</Row>
     </>
   );
 }
 
 /** The correção popover: Studio-style cards with the card's real route. */
 export function CardsList({ cards, round }: { cards: LoopCard[]; round: number }) {
-  if (!cards.length) return <p className="text-muted-foreground">Cards deste round: {NOT_RECORDED}.</p>;
+  if (!cards.length) return <p className="text-muted-foreground">Cards desta rodada: {NOT_RECORDED}.</p>;
   const doing = cards.filter((c) => c.status === "in_progress" || c.status === "in_review").length;
   return (
     <>
-      <h4 className="mb-1 flex justify-between text-[13px] font-semibold">Cards do round {round}<span className="font-normal text-muted-foreground">{doing} em andamento · {cards.filter((c) => c.status === "done").length} merged</span></h4>
+      <h4 className="mb-1 flex justify-between text-[13px] font-semibold">Cards da rodada {round}<span className="font-normal text-muted-foreground">{doing} em andamento · {cards.filter((c) => c.status === "done").length} merged</span></h4>
       {cards.slice(0, 12).map((c) => {
         const nodes = routeNodes(c);
         const cur = nodes?.find((n) => n.state === "cur");
@@ -151,7 +152,7 @@ export function LoopPanel({ loop, phase }: { loop: LoopView | null; phase?: stri
   // Follow the run while nobody picked a round; a pick sticks.
   const sel = picked ?? live ?? loop?.rounds.filter((r) => r.state === "done").at(-1)?.round ?? 1;
   const round = loop?.rounds.find((r) => r.round === sel);
-  if (!loop || !loop.rounds.length && loop.setup.done) return <p className="py-6 text-center text-sm text-muted-foreground">O loop de rounds ainda não começou.</p>;
+  if (!loop || !loop.rounds.length && loop.setup.done) return <p className="py-6 text-center text-sm text-muted-foreground">O loop de rodadas ainda não começou.</p>;
 
   if (!loop.setup.done) return <SetupLine loop={loop} phase={phase} />;
   if (!round) return null;
@@ -177,7 +178,7 @@ function SetupLine({ loop, phase }: { loop: LoopView; phase?: string }) {
   const at = Math.max(0, ph.findIndex((p) => p.state === "current"));
   return (
     <div className="overflow-x-auto pb-1">
-      <p className="mb-2 text-sm font-semibold">Setup · passo {at + 1} de {ph.length}{phase ? <span className="ml-2 font-normal text-muted-foreground">{phase}</span> : null}</p>
+      <p className="mb-2 text-sm font-semibold">Setup · passo {at + 1} de {ph.length}{phase ? <span className="ml-2 font-normal text-muted-foreground">{phaseWord(phase)}</span> : null}</p>
       <ol className="flex min-w-max items-start">
         {ph.map((p, i) => (
           <li key={p.id} className="flex items-start">
@@ -185,12 +186,12 @@ function SetupLine({ loop, phase }: { loop: LoopView; phase?: string }) {
               <span className={`relative size-3.5 rounded-full border-2 ${p.state === "done" ? "border-(--loop-ok) bg-(--loop-ok)" : p.state === "current" ? "border-brand bg-brand" : "border-border bg-card"}`}>
                 {p.state === "current" && <span className="absolute -inset-1 animate-ping rounded-full border-2 border-brand" />}
               </span>
-              <span className={`text-xs ${p.state === "current" ? "font-semibold text-brand" : p.state === "done" ? "text-foreground" : "text-muted-foreground"}`}>{p.label}</span>
+              <span className={`text-xs ${p.state === "current" ? "font-semibold text-brand" : p.state === "done" ? "text-foreground" : "text-muted-foreground"}`}>{phaseWord(p.id)}</span>
             </div>
             {i < ph.length - 1 && <span className={`mt-1.5 h-0.5 w-6 ${p.state === "done" ? "bg-(--loop-ok)/60" : "bg-border"}`} />}
           </li>
         ))}
-        <li className="ml-2 mt-[-4px] flex flex-col items-center gap-1 text-xs text-muted-foreground"><span className="grid size-6 place-items-center rounded-full border border-dashed border-border">↻</span>loop de rounds</li>
+        <li className="ml-2 mt-[-4px] flex flex-col items-center gap-1 text-xs text-muted-foreground"><span className="grid size-6 place-items-center rounded-full border border-dashed border-border">↻</span>loop de rodadas</li>
       </ol>
     </div>
   );
@@ -219,12 +220,12 @@ function LoopSvg(p: {
   const curText = isCur ? `${LOOP_STEPS[loop.current?.step ?? 0] ?? "—"}${stepNow === 2 && loop.current?.source ? ` · ${SOURCES[loop.current.source].label}` : ""}` : round.score !== undefined ? `score ${round.score}` : "score não registrado";
   return (
     <div className="relative">
-      <svg viewBox={`0 0 ${W} 390`} className="h-[390px] w-full overflow-visible" role="img" aria-label={`Round ${sel} de ${total}`}>
+      <svg viewBox={`0 0 ${W} 390`} className="h-[390px] w-full overflow-visible" role="img" aria-label={`Rodada ${sel} de ${total}`}>
         <g className="cursor-pointer" onClick={() => p.setOpenSetup(!p.openSetup)} {...on(() => <><h4 className="mb-1 text-[13px] font-semibold">Setup <span className="font-normal text-muted-foreground">{loop.setup.phases.length} fases ✓</span></h4><p className="text-muted-foreground">{loop.setup.phases.map((x) => x.label).join(" → ")}</p><p className="mt-1.5 text-muted-foreground">clique para abrir</p></>)}>
           <rect x={sx - 48} y={CY - 15} width={96} height={30} rx={15} className="fill-(--loop-ok)/10 stroke-(--loop-ok)/40" />
           <text x={sx} y={CY + 4} textAnchor="middle" className="fill-(--loop-ok) text-[12px]">setup ✓</text>
         </g>
-        {p.openSetup && loop.setup.phases.map((x, i) => <text key={x.id} x={sx - 40} y={CY + 40 + i * 15} className="fill-muted-foreground text-xs">✓ {x.label}</text>)}
+        {p.openSetup && loop.setup.phases.map((x, i) => <text key={x.id} x={sx - 40} y={CY + 40 + i * 15} className="fill-muted-foreground text-xs">✓ {phaseWord(x.id)}</text>)}
         <line x1={sx + 48} y1={CY} x2={endX} y2={CY} className="stroke-border" strokeWidth={3} />
         <line x1={sx + 48} y1={CY} x2={loop.finished ? endX : Math.min(X(liveRound), sel === liveRound ? CX - R : X(liveRound))} y2={CY} className="stroke-(--loop-ok)/60" strokeWidth={3} />
         <path d={`M ${endX} ${CY} L ${endX} ${CY - 34} L ${endX + 22} ${CY - 27} L ${endX} ${CY - 20}`} fill={loop.finished ? "currentColor" : "none"} className={`${loop.finished ? "text-(--loop-ok)" : "text-muted-foreground"} stroke-current`} strokeWidth={1.5} />
@@ -279,9 +280,9 @@ function LoopSvg(p: {
         })}
         <circle cx={CX} cy={CY - R} r={13} className="fill-card" />
         <path d={`M ${CX - 5} ${CY - R - 8} L ${CX + 5} ${CY - R} L ${CX - 5} ${CY - R + 8}`} fill="none" strokeWidth={3.5} strokeLinecap="round" strokeLinejoin="round" className="stroke-(--loop-ok)/80" />
-        <text x={CX} y={CY - 16} textAnchor="middle" className="fill-foreground text-[32px] font-bold">round {sel}</text>
+        <text x={CX} y={CY - 16} textAnchor="middle" className="fill-foreground text-[32px] font-bold">rodada {sel}</text>
         <text x={CX} y={CY + 12} textAnchor="middle" className={`text-[15px] ${isCur ? "fill-brand" : "fill-muted-foreground"}`}>{curText}</text>
-        <text x={CX} y={CY + 34} textAnchor="middle" className="fill-muted-foreground text-[13px]">{isCur && loop.stage ? loop.stage : "estágio não registrado"} · de {total}</text>
+        <text x={CX} y={CY + 34} textAnchor="middle" className="fill-muted-foreground text-[13px]">{S.where.centre(isCur ? loop.stage : undefined, sel, total)}</text>
       </svg>
     </div>
   );
@@ -321,10 +322,10 @@ function RoundDetail({ loop, round, isCur, stepNow, wide, on }: { loop: LoopView
   return (
     <div className="grid gap-4 border-t border-border pt-4 md:grid-cols-[15rem_1fr] md:gap-6">
       <div>
-        <div className="flex items-center gap-2 text-lg font-bold">Round {round.round} <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${isCur ? "border-brand bg-brand text-brand-foreground" : "border-border font-normal text-muted-foreground"}`}>{isCur ? "agora" : round.state === "done" ? "concluído" : "adiante"}</span></div>
-        <div className="mt-1 text-xs text-muted-foreground">{round.score !== undefined ? `score ${round.score}` : "score não registrado"}{isCur && loop.stage ? ` · estágio ${loop.stage}` : ""}</div>
+        <div className="flex items-center gap-2 text-lg font-bold">Rodada {round.round} <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${isCur ? "border-brand bg-brand text-brand-foreground" : "border-border font-normal text-muted-foreground"}`}>{isCur ? "agora" : round.state === "done" ? "concluída" : "adiante"}</span></div>
+        <div className="mt-1 text-xs text-muted-foreground">{round.score !== undefined ? `score ${round.score}` : "score não registrado"}{isCur && loop.stage ? ` · estágio ${stageWord(loop.stage)}` : ""}</div>
         <div className="mt-0.5 text-xs text-muted-foreground">{round.closed !== undefined || round.prs !== undefined ? `${round.closed ?? "?"} cards fechados · ${round.prs ?? "?"} PRs` : cards.length ? `${doing} em andamento · ${cards.filter((c) => c.status === "done").length} merged` : `cards ${NOT_RECORDED}`}</div>
-        <div className="mt-2 text-xs text-muted-foreground">Os achados da verificação viram cards na triagem do round seguinte.</div>
+        <div className="mt-2 text-xs text-muted-foreground">Os achados da verificação viram cards na triagem da rodada seguinte.</div>
       </div>
       <div className="grid gap-1.5 md:grid-cols-[1fr_1.4fr_2fr]">
         <div className={tile(st(0))}>{title(st(0), "triagem")}<small className="text-xs text-muted-foreground">{min(round.minutes.triage)}</small></div>

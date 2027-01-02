@@ -113,12 +113,44 @@ appears, and `pages[].instances` gives the per-page count where a page holds mor
 than one (a type that appears once on each of nine pages is `pages: 9`, not nine
 things to port).
 
+### A store that declares its sections (VTEX IO)
+
+On a page whose platform declares its sections, the detector is not asked: the page's rows are its own sections
+(`StructureAdapter.declared`, `src/engine/platforms/vtex.ts`; the rules in `src/migrate/declared-plan.ts`). On VTEX
+IO the block tree comes from the page's `__RUNTIME__`, and each top-level section is matched to its element, the
+surest way first: the render runtime's `vtex-render__container-id-<instance>` wrapper around every block of the
+page's own list (in the list's order), the block's `blockClass` in its root's CSS handle, and for the header and
+footer slots, the siblings the template renders before and after that list. What a plan made this way keeps:
+
+- every declared section is listed on its page (`pages[].sections`, in page order) with what it is: `visual` (a
+  row), `hidden` (rendered, nothing seen at load: a switch turned off, a closed modal), `head` (a head tag, meta
+  tags), `tracking`, or `unmatched` (visual, no element found). None is dropped;
+- an `unmatched` section is a row with `selector: null` and `unmatched: true`, never a made-up selector;
+- **one row per port**: sections with the same implementation (`vendor.app/Component`) are one row, and for a
+  layout block with no look of its own (flex rows, visibility and condition layouts, sliders, tabs) also the same
+  structure of what it holds, content left out. Names never decide it: a FAQ under two ids on two pages is one row,
+  `pages: 2`, `liveType` the first id and `aliases` the others; three banners of one structure on the home are one
+  row with `instances`;
+- an element inside another row's element, or the same element, is that row (a menu inside the header);
+- the header and the footer are one global row each, their declared pieces (menu, minicart, search, login…) in
+  `parts`; a section's pieces a visitor names (gallery, name, price, variations, buy, description, reviews, shelf)
+  are its `parts` too, with a selector where the markup names them;
+- `pages[].coverage`: the visual sections a row whose element is theirs holds (`sections: {visual, inRows}`,
+  `missing`), and per viewport read with geometry the share of the page height the rows cover. A row whose element
+  holds several sections (a whole app taken for a banner) holds none of them.
+
+The capture reads the declared sections in its browser (the primary viewport) and cuts those elements instead of the
+detector's. A deco page, and a store whose platform declares no sections, go through the detector as before.
+`parity plan redo` rebuilds these rows later from the recording of production, at every recorded viewport, and
+writes each row's capture at each of them (`docs/cli.md`).
+
 ### Page kinds and the site profile
 
 `classifyPath` reads URL shape, and a single-segment slug fits a store
-department as well as an "about" or "blog" page. A storefront kind (`plp`,
+department as well as a content page (only the obvious ones, such as `/about` and
+`/blog`, are `other` by name). A storefront kind (`plp`,
 `pdp`) is only assigned when the site profile (the one `parity run` uses:
-`commerce` / `content`, from the commerce backend and platform signals in the
+`commerce` / `content`, from the commerce backend, platform and cart/buy signals in the
 home HTML) is `commerce`. On a `content` site those pages are `other`, and the
 decision is written to `pages[].kindEvidence` so a reader can see what was
 considered. On a content site `category-auto` and `pdp-auto` are skipped (there is
@@ -499,6 +531,14 @@ capture:
 - `liveType`, `nameFrom` (`manifest` \| `heuristic`), `deferred` (`rendered` \|
   `fetched`), `children`, `pages` — what the page declared the component to be
   and how it was obtained; see "What the page says about itself". All optional.
+- `rendering` — `{ mode, pages? }`: whether the section's content is in the HTML prod's server sends (`server`), arrives
+  later (`deferred`), or could not be told (`unknown`). Read by looking up the section's final text, link targets and
+  images in the raw navigation response: at least 80% found is `server`, at most 20% is `deferred`, and what lies
+  between, or fewer than two of them, is `unknown`. What the page has outside the section too (a link of the menu)
+  counts only when the response has it in the section's own place; when more is left out than looked up, the
+  section is `unknown`. `mixed` = not the same on every page, listed in `pages`. Absent =
+  captured before this existed. While the run contract keeps the source's rendering (`rendering: "as-source"`, the
+  default), the porter and the fixer get it with the rule to keep it, and the recorded `navigation` of every route.
 - `reference` — `{ url, selector, note }` when this component is **not** measured
   against prod. See "Deliberate divergence" below.
 - `verified` — `{ at, verdict, against, note? }`, the last recorded comparison. A
@@ -562,8 +602,11 @@ difference as intended, and it reclassifies rather than silences.)
 Record the outcome of a comparison with:
 
 ```bash
-parity plan verify <name> pass|fail|inconclusive [--note "<what was seen>"]
+parity plan verify <name> pass|fail|inconclusive --page <path> [--note "<what was seen>"]
 ```
+
+`--page` is the page the component itself was compared on. Without it the verdict is kept as someone's judgement and
+counts as no measurement: the row stays "ported, not measured" in the progress and in the `components` go-live item.
 
 `against` is derived from the row (`reference` when one is set, otherwise
 `prod`), so a caller cannot record a pass against the wrong thing.
@@ -766,10 +809,427 @@ learned-selectors.json
 | --- | --- | --- |
 | `migration-plan.json` | 8 KB | **yes** — decisions + progress |
 | `migration.json` (orchestrator state) | small | no — phase/round/budget, machine-local, conflicts on every run |
+| `steps/<dispatchId>.jsonl` | grows | no — what agents read and ran in the target; see below |
 | `manifest.json` | 7.1 MB | no — regenerable capture |
 | `capture.json` | 7.0 MB | no — regenerable capture |
 | `report.html` | 4.0 MB | no — regenerable, screenshots inlined |
 | `learned-selectors.json`, `.parity-cache/` | — | no — caches |
+
+### The step ledger (`.parity/steps/`)
+
+One file per dispatch run over the Claude Agent SDK, one JSON line per step: text, reasoning, tool
+start and end, permissions, API retries, rate limits, compaction, subagents, router decisions and the
+result with its cost. `events.jsonl` keeps the milestones of the run; this is what an agent did
+between two of them. The writer and the reader are `packages/parity/src/steps/ledger.ts`; no command
+or hub screen reads it yet.
+
+- **Identity.** Every step has `dispatchId`, a `seq` that only grows inside the dispatch (also after a
+  restart), `toolUseId` and `parentAgent` (null on the main thread).
+- **Secrets** are redacted before the write, and only then is a field cut to 64 K
+  characters (counted after redaction). `truncated` names each cut field with its original size in
+  bytes. Redaction prefers too much: a long hash or id in a command is replaced too.
+- **Gaps are reported.** A failed write is queued and retried in order. What is given up becomes a
+  `steps-lost {dispatchId, count}` line in the ledger and in `events.jsonl`; a corrupt or torn line and
+  a jump in `seq` are reported as gaps by the reader. A message type the SDK adds later is an `unknown`
+  step.
+- **Never committed.** The rule above covers it, and the directory carries its own `.gitignore`.
+
+### One dispatch from the hub (`src/hub/dispatch.ts`)
+
+`dispatch()` runs one agent of `agents/` on one task, in one worktree, over the Claude Agent SDK. No
+command or hub screen calls it yet, and it decides nothing about what comes next. The prompts and the
+knowledge they name (`skills/…`) are read from the repository root in a checkout and from
+`dist/agent-kit/` in an installed package (`src/agent-kit.ts`); the prompt tells the agent that root, so
+the plugin-relative paths in it resolve from the target's worktree.
+
+- **What the agent gets.** The prompt, model, effort and tools of its own file, a turn limit and a budget
+  (both required), an explicit environment (no `GITHUB_TOKEN` or other secret of the hub unless the
+  caller passes it), no user or project settings, and the hub's `MILESTONES`, `READINESS`, `ROUTES` and
+  `STATE_GET` as in-process tools.
+- **Which MCP servers.** Those its front matter names and `MCP_SERVERS` in `src/hub/agent-grants.ts` has: today
+  Context7, for library documentation. A server is one line there. The control plane and Playwright are not in it, so
+  `deployer` and `sweeper` have no use in a dispatch yet. The agent runs without a server that is not configured or did
+  not connect by its first turn, and `mcpDown` in its `agent-stop` says which and why (`pending` = no answer yet).
+- **What it may not do.** The table `LAYER` in `src/hub/dispatch-policy.ts` gives each action one owner.
+  A `PreToolUse` hook refuses, for the agent and its subagents: a push to anything but the task's own
+  branch, a merge, a write outside the worktree (its `$TMPDIR` and the agents' output directories under
+  `.parity/` are open), navigation outside `routes.json`, a command it cannot read. The hook reads the
+  text of a command: it does not see what a script does once it runs. Branch protection and a credential
+  with few rights are the wall; this is the guard in front of it. `git config` is read-only for the
+  agent, and `xargs` may not run a command that changes files (use `find … -exec … {} +`).
+  With an organization's credentials, a command that takes one out of its tool is refused too
+  ([hub.md](hub.md#git-cms-and-commerce-credentials-per-organization)).
+- **What it may do when you say so.** A CMS publish and a deploy are parked as a question
+  (`/parity:decide`, the hub). No answer is never a yes. `approve` covers one run of exactly that call,
+  with all its arguments, in that directory. The policy refuses the commands by which an agent would
+  answer itself, but the answer is a line in a file the agent's OS user can write: a script that writes it
+  is not seen. So without sign-in a recorded yes is a guard, not a proof that a person gave it. With
+  sign-in, a dispatch the hub runs takes only a yes the hub sealed for a signed-in admin, once, and
+  `parity loop page --run` takes none (see "Who can say yes" in [hub.md](hub.md)).
+- **How it ends.** `done` (only with a success result), `failed`, `limited` (budget, turns or the account's
+  limit, with the reset time), `parked`, `aborted` or `lost` (no result at all). What was not finished is
+  committed and pushed to the task's branch, without `.env*` and key files, and the session id is in
+  `agent-stop`, so a later dispatch can resume it. That git runs without hooks and without the hub's
+  secrets; the push gets the hub's `GH_TOKEN` only for an `https` remote, and not when the repository's
+  own settings name a credential helper, a proxy or a URL rewrite. After a `kill -9` the work is only on the disk.
+- **What it records.** `agent-start` / `agent-stop` / `review-verdict` in `events.jsonl`, every message in the
+  step ledger, one line in `llm-usage.jsonl`.
+
+### The worker (`src/hub/worker.ts`)
+
+A loop hands a task to a worker and does not know which machine that is. A task names an isolation key and a
+branch, never a path; git carries the work; the worker beats while it is on it, and stops when its signal
+aborts. The local worker keeps one git worktree per key under `.parity/worktrees/`:
+
+- **One at a time.** Tasks with the same key wait for each other, across processes too. A lock of a dead
+  process is taken over.
+- **Nothing is lost.** A writer starts from its branch on the remote, or from its own unfinished files when
+  they are still there. Before another branch takes the worktree, loose work is committed and pushed; when
+  that fails the task fails and the files stay. What a reading task changed (a build that rewrites generated
+  files) goes to a local ref, `refs/parity/left/<sha>`.
+- **Removed only when it is on a remote.** Otherwise it is kept and named with the reason.
+- **Resume.** A paused session is resumed only by the same agent on the same work, in the same worktree, on
+  the same machine. Anywhere else the task starts a new session from the pushed work.
+- **It writes only where it may push.** A writer on `main`, `master`, `target.branch` of `migration.json` or a
+  remote's default branch is refused before it starts.
+- **Commands** (an install, a build) are code an agent may have written. They get none of the hub's variables
+  and no SSH agent, and `HOME` is an empty directory of the task, so nothing is found through it: the hub's
+  machine token, the Claude login, `~/.npmrc`, `~/.ssh`. A private registry or a private git dependency
+  therefore does not install. The hub's own commands (`parity`, `gh`) do not go through the worker.
+- **What that does not stop.** The command runs as your OS user. It can still open your files by absolute path,
+  and read the hub's process, the clone's git settings and a password in a proxy URL. All commands of one
+  migration share one package cache, `.parity/worktrees/.cache/` (never your own): one that writes to it
+  changes what a later one installs. When a command ends, its process group is stopped, but a child that
+  called `setsid` is in another group and goes on. Another OS user or a sandbox is the wall for all of these.
+
+### One page's loop (`src/hub/page-loop.ts`)
+
+```bash
+parity loop page /            # what the router would do next; starts nothing
+parity loop page / --run      # do it: paid sessions, branches, PRs, cards
+```
+
+Experimental, and nothing starts it on its own. The loop holds the page's lease in the plan, reads the state,
+asks `route()`, carries the answer out, writes down what happened, and asks again after every start and every
+end. A second loop on the same page waits for the first.
+
+- **The record is the state.** Agents write their start and stop as before; a command writes `step-start` and
+  `step-stop {outcome}`. Outcomes are `ok`, `changes`, `inconclusive`, `failed`, `lost`; a command that could
+  not run, or that exits 0 or 1 without its result, is `failed`, and never `ok`. `route check` and `qa file`
+  count by the event they write, not by their exit code. The measurement counts by its new reading.
+- **What a person does.** The hub does not sign in, check out, run the break-it probes or the benchmark, and it
+  merges only where the contract lets it (`docs/hub.md`, "Who merges"). It parks a question that names the step,
+  with the reason a merge was refused, and the loop ends `waiting`. The answer is the step's outcome: `done` passes it,
+  `failed` sends it back, and any other text counts as no verdict. A gate or a QA whose PR has no deploy of its
+  current head after 15 minutes is asked for in the same way. A deploy whose status is `failure` or `error` is not
+  waited for: the step counts as refused, and the writer gets the deploy's log URL.
+- **What the triager is told.** The loop runs `parity summary` itself and puts the answer in the brief, with the
+  page's own issues and its score (the run's score is about every page). It is framed as data. A summary that
+  cannot be read is a failed step: no triager is sent without one.
+- **A page that did not change.** It is triaged again once when the last triage filed no card; after a second empty
+  one the loop asks a person, and the question names the measured issues that no open card names. When its cards
+  are all accepted or deferred, the loop stops and names them, with the issues they do not cover. A card covers an
+  issue when its finding quotes the issue's id.
+- **How it ends.** `stop` (the router's reason), `waiting` (a question is open), `paused` (the usage limit, a
+  shutdown, a lost lease), `stuck` (the same decision came again with nothing changed: it parks
+  `page <path>: loop`; the answer `retry` lets the next start go on, and any other keeps it stopped), `failed`. After any of them the next start reads the record and goes on. A pause does
+  not count as an attempt.
+- **Whose Claude account.** A migration with an `orgId` in `~/.config/parity/hub.json` runs on its organization's
+  key, from the hub's store, and stops before it claims the page when there is none. So does any migration while
+  `PARITY_HUB_SIGN_IN_ORG` is set. The command cannot see a hub started with the `--sign-in-org` flag or with
+  another `--config`. Otherwise it is the machine's pool or login, as for every other command.
+- **Whose GitHub, CMS and commerce accounts.** The same rule: with an organization, each agent gets that organization's
+  credentials for its own tools and no other, and the loop does not start without the GitHub one. See
+  [hub.md](hub.md#git-cms-and-commerce-credentials-per-organization). The next item is for a migration without one.
+- **Whose GitHub account.** With `GH_TOKEN` in the environment of `parity loop page`, its agents use that token
+  too, for `gh` and for `git push` to `https://github.com` remotes. Without it they use the account `gh` is
+  logged in to on the machine. The token goes to the agent's process and to no file, argument or URL of parity,
+  and the step ledger redacts it. Claude Code's own session file does not: an agent that prints it leaves it there.
+- **Limits.** Turns and dollars per agent are one table, `AGENT_LIMITS` in `page-loop-steps.ts`. They are
+  provisional until measured (#911).
+- **Not the sign-off.** Its measurement walks no flow. Run the full `parity run` before go-live.
+
+### Porting and the green build (`src/hub/porting.ts`)
+
+`runPortingIn(dir, options)` ports what the active milestone needs. Nothing starts it on its own, and the run
+loop does not call it yet. It holds `.parity/porting.lock` while its process lives, asks `routePorting()`
+(`src/hub/porting-router.ts`), carries the answer out and asks again.
+
+- **Scope.** The global components, then the ones on the active milestone's pages that `routes.json` allows, where
+  the plan says `pending`. A page with no component list, a name with no row, or no page at all is a question.
+- **Order.** Globals first, one by one: they set the patterns. A row that is only an opening (a minicart, a side
+  menu) sets none, so it is ported beside the rest. Then a component after the ones its source imports, up to
+  `budget.maxParallel` at once, and never two that bring the same shared file over.
+- **What a porter gets.** Its source file and every local file that one imports, its props, its entry of the
+  newest capture, the file to write in the target, the target's rules and gates, and what the last attempts came
+  back with.
+- **Facts made before the porter starts (`src/hub/port-facts.ts`).** What every porter used to rebuild with throwaway
+  scripts, made by code in `.parity/briefs/facts/<component>/` and named in the brief under "Read these first", one
+  line each, never pasted: `tree-mobile.txt` and `tree-desktop.txt` (its markup as an indented tree, svg and long
+  inline styles cut, VTEX IO's repeated class prefix aliased in a legend, a run of more than four siblings of one
+  markup shown by two and a count; one file when both viewports have the same markup), `links.json` (links and labels grouped by
+  list, under the list's heading), `images.json` (intrinsic size from the saved file's header, else the tag's
+  `width`/`height`), `styles.css` (production's rules whose subject names only the component's classes and that
+  match in it as it stands in the recorded page, each once, grouped by media query, the sheet's `<link media>`
+  included, with the viewports each applies to, plus the `@font-face` of the families they use; a rule for a state a
+  script sets is kept and marked, the rest are counted) and `code.txt`
+  (where the store's published JS names its form's `action`, input names and ids; on VTEX IO, the app's bundle by
+  URL). Markup comes from the recording for both viewports when it holds the page, else from the capture, and each
+  file says which; a viewport neither holds is a `not made:` line with the `parity html --viewport` command that reads
+  it live. Stylesheets and scripts are in neither: they are read live, once per migration, into
+  `briefs/facts/cache/` (a failure is tried again after 30 minutes), and without a recording their list comes from
+  production's served HTML. No model; capped at 150 stylesheets, 80 scripts, 4 MB a file and 45 s, and every cap and
+  unreadable file is said in the file it would have filled. The same inputs reuse the files, unless something was not read then.
+- **Ported is a fact.** Each component has a branch of its own. Code checks that its file is in the commits and
+  not empty, merges it into the batch's branch, runs `conventions.gates` there one by one (`<pm> run build` when
+  none is recorded), and only then moves the batch's branch and sets the row `done`. One lands at a time. A gate
+  that fails with the port and passed on the batch before it rejects the port. A gate that failed on the batch
+  already (a tree right after the transpiler) cannot judge it: the port lands, its `land` event names those gates
+  in `redBefore`, and the PR lists them. Wherever gates run, all of them run, in order: a gate can read what an
+  earlier one writes (a code generator, then the type check), and alone it would fail on the batch too and excuse
+  the port. Each gate's exit is recorded per git tree (`port-gates`, `full: true`; a record without it is from
+  before that rule and is not read), so the batch is asked only when a gate fails, once per tree, and a landing
+  killed after its check is not judged again. Every exit is printed again on the script's last line, so a
+  container that gives back only the tail of the output still has them all.
+- **Two ports on one registry (#1078).** On some targets every port of a section writes the same files: an import
+  and an entry in a list, and a file a generator writes from them. Two ports landed in parallel then always conflict,
+  and a conflict sends the port back to a new porter session (on its own branch, with its work, told to merge the
+  batch), which is paid for again. A target declares those files in `src/migrate/targets/index.ts` (`landing`), and
+  the landing settles them by code: in a registry where each side only added lines, both sides' lines are kept, the
+  same import or `"key":` entry once; a side that changed or removed a line there, the same key added with two
+  different lines, or a conflict in any other file stays a `conflict`. A generated file is never merged: when
+  something landed since the port began and the port touched a registry or that file, the check's task runs the
+  generator (`landing.generated.run`, with `conventions.packageManager`) on the merged tree before the gates, prints
+  the file back, and the landing commits that copy, so the batch's branch never holds a stale one. A generator that
+  fails, changes a tracked file it does not declare, writes nothing where the tree has the file, or whose copy did not
+  come back in the output refuses the landing with the reason. The landed commit keeps its `Parity-Port` trailer. A
+  target that declares nothing lands as before. Declared: `faststore-deco-file` (`.deco/index.ts`,
+  `src/sdk/deco/sections.ts`; `<pm> run generate` → `.deco/schema.gen.json`) and `tanstack-deco` (`.deco/index.ts`,
+  `src/views.ts`; `deco schema` → `.deco/schema.gen.json`). `faststore-v4` declares none: its components map and
+  whitelists are not lists a port only adds lines to.
+- **The build is green, or a person looks.** With nothing left to port, code runs `<pm> run build` on the batch's
+  branch, or on the target's when no batch holds work (after a merge), then every gate, in order, unless all of them
+  were already seen passing on that tree. Green is exit 0 on that very commit with files written, and every gate passing; a build that wrote
+  nothing gives no verdict, and a failing gate is red like the build. A red one goes to `builder` with its log, three
+  times at most, and a fix that drops a ported file is red too. Twice no verdict (an install that fails) is a
+  question, not the builder's work.
+- **One PR per batch.** With nothing left and the build and gates green, the batch (`parity/port-<n>-<id>`) becomes one PR to `target.branch`,
+  and a person merges it: the hub's own merge refuses a batch nothing reviewed or QA'd, and the question says so.
+  GitHub says that it is merged, not the answer.
+- **Questions.** A component with no known source (`retry`, `from-capture`, `skip`), or with two failed attempts
+  (`retry`, `skip`). The others go on; the PR waits for all of them.
+- **Limits.** Each dispatch has its own, and all of them together `budget.porting` `{usd, turns, dispatches}`
+  (80, 2400, 60 when absent; provisional; none when the contract has a total, `budget.maxUsd`), and `budget.tokens`. A dispatch nobody can price counts as its whole
+  ceiling. At a limit it asks; `retry` allows as much again.
+- **Killed.** The next start closes what was running as `lost`, which is no attempt, and goes on in the same
+  checkout.
+
+### A whole migration's loop (`src/hub/run-loop.ts`)
+
+```bash
+parity loop run               # what the run router would do next; starts nothing
+parity loop run --run         # do it, page after page
+```
+
+Experimental, and nothing starts it on its own. It holds the run's lease (`.parity/run-loop.lock`, for as long
+as its process lives), asks `runRoute()` (`src/hub/run-router.ts`), carries the answer out, writes it down and
+asks again. One answer at a time: run a page's loop, move the phase, park a question, wait, or stop.
+
+- **Pages.** In the loop phases (`triage`, `fix`, `parity`), one page at a time: the active milestone's pages,
+  then the other milestones', then the rest of the plan by kind (`home`, `plp`, `pdp`, the rest). A page is
+  closed when its loop stopped at its target, or the plan says `done` or `skipped`. A page whose loop ended on a
+  question waits for that answer while the next page runs. Two failed loops of one page in a row ask a person.
+  An empty plan, or one wholly outside the routes, is a question and never a finished run.
+- **A page at its target is written `done`.** When a page's loop stopped at its target and its newest
+  measurement on record shows it (the score its loop stops on, at or above the page's milestone or contract
+  target), the run loop sets that row `done` in `migration-plan.json` under the plan's lock, with `closed`
+  (score, target, the run that measured it, the page loop, the run loop): nothing else of the plan is written.
+  `currentPage` moves to the next open page; the milestone stays until it is verified. Then `page-closed`. A
+  loop that says target with no measurement to show it is a question, never a `done`.
+- **The round's verification.** When every page of the active milestone in scope is closed (before any page of
+  another milestone), and at the end of the pages, the run runs `verifyRound` (`src/hub/round-hunt.ts`) over
+  the active milestone, or the whole plan with none, and reads `nextAfterVerification` from its `verify-end`
+  and its round's `hunt-end`, once its `round-summary` is written too. `advance` moves `activeMilestone` to the
+  next milestone with a page open, in the owner's order, and `round` with it (`milestone-change {reason:
+  "verified"}`); with none, to `null` when pages outside the milestones are open (worked, then verified as the
+  site); with nothing open, the phase goes to `go-live`, or `stack-review` when `budget.stackPrs`. `round`
+  reopens each `done` page it sent back (by the closing run's reading when it fell, by the cards otherwise:
+  `closed.reopened.cards`), then writes `round-start {round, pages}` and `round`: those pages' loops from before
+  it are the last round's, so each runs again. `ask` parks `run: verification r<round>`, which only `advance`
+  (accept the round as it is) or `stop` answers. The verification is found by round number and milestone, and
+  `round` only moves forward, so an older round's never answers for a new one. A try killed halfway (no
+  summary), or one that measured nothing, is never a pass: it runs once more, and two in a row park
+  `run: verification`.
+- **A `done` page that falls is reopened.** When a run newer than the one in `closed` measures the page below
+  its target (a merge for another page moved a shared component), the row goes back to its status before
+  `done`, `closed.reopened` names that run, `page-reopened` is written, and the page's loop runs again on that
+  measurement. A `done` a person set has no `closed`: it is a decision, and is not reopened, by a measurement or
+  by the verification's cards; a measurement below target is said next to it in the verification's reason, and
+  it is not counted at target.
+- **Discovery.** It waits, and asks nobody, until the owner confirms the run contract in the hub ("Contrato da
+  execução"): discovery spends the budget the contract states. Then it runs `runDiscovery` (`src/hub/discovery.ts`)
+  and reads its `discovery-end`: `discovered` moves the phase to `reconcile`; `waiting` waits for the question it
+  parked, and runs discovery again once it is answered; a failure runs it once more, and two in a row park
+  `run: discovery`, which only `retry` goes on from. A discovery killed before its end left none, so it runs
+  again. Only this visit's ends count: setting the phase back to `discovery` starts it over.
+- **Plan and target repository.** `reconcile` and `repo-setup` are steps the same way: `reconcile` runs
+  `runPlan` once the inventory is there (`plan-end`, `planned` moves to `repo-setup`), and `repo-setup` runs `runTargetRepo`
+  (`target-repo-end`, `ready` moves to `template-bootstrap`, or to `framework-upgrade` when `state.kind` is
+  `framework-upgrade`). The same rules hold: the contract first, a parked question waited on by its id, two
+  failures in a row ask a person. Each step runs on the organization's credentials when people sign in; with no
+  GitHub credential the step fails with the reason. `client-notes` is a step too (docs/hub.md, "The
+  client-notes phase"), and a client's note stays a proposal only a person turns into a decision.
+- **Porting by slices (#1078).** A run enters `porting` for one slice at a time: the shared components and the first
+  page (the active milestone's, else home), then the pages of one kind (product, listing, search), then the rest;
+  a milestone's pages come before the site's. Each slice is a batch and a PR of its own; once it is merged and
+  builds, `content`, `catalog` and `nav-strategy` run again (what they did already is not repeated) and its pages
+  go through their loop, and only then does the next page send the run back to `porting`. The record is the
+  `phase-change` into `porting` with `slice: [paths]` (`src/hub/slices.ts`): there is no second plan. A run that
+  entered porting without it, or whose pair has a transpiler, keeps the old order: the milestone at once.
+- **Porting and the green build.** `porting` and `build-green` run `runPorting` (`src/hub/porting.ts`), after the
+  preflight, and read its `porting-end` (only this visit's): `stop/ported` moves `porting` to `build-green`; in
+  `build-green` the same loop builds the target at its head, and `ported` there parks `run: phase build-green` for
+  a person to name the fork, `content` or `framework-upgrade` (never guessed). `waiting` waits on the questions it
+  left open (`questions` on its end) and its own (`porting: ...`), and runs it again once one is answered after it
+  ended. `paused/usage-limit` waits until its `resetAt`, or the probe, as a page loop does. `failed`, `stuck` and
+  any other `paused` count as failures: two in a row park `run: porting`, which only `retry` goes on from. A
+  shutdown (`paused/stopped`) or a kill goes on from the record. `stop/owner` stops the run until porting's own
+  question is answered again.
+- **Template bootstrap.** `template-bootstrap` runs `runTemplateBootstrap` (`src/hub/template-bootstrap.ts`,
+  `template-end`). In a worktree of its own it copies the target's template (`bootstrap.template` in
+  `src/migrate/targets/index.ts`, its current default branch) and the starter theme the capture wrote (to
+  `bootstrap.themeAt`), commits, and fast-forwards `target.branch` with a plain push; then it records
+  `conventions.packageManager` from the template's lockfile. It never writes the default branch: when
+  `target.branch` is the default branch it pushes `parity/template-bootstrap`, opens a PR into it and waits for a
+  person to merge it. Some templates are private repositories: the GitHub credential the run uses (the
+  organization's, or the machine's login without sign-in) needs read access to the template's contents, checked
+  before the copy, and the failure names the repository to grant. A branch that already holds code (anything but a README, a licence, `.github`, git files)
+  is `adopted` as it is, and the end says what it found. A pair with a transpiler (`deco-fresh` →
+  `tanstack-deco`) is `skipped`: `deco-migrate` scaffolds it. Then the phase's second step, `runConventions` (`src/hub/conventions.ts`,
+  `conventions-end`): `scout` with `find-conventions` on a worktree of `target.branch`, its answer read with zod
+  (files read, `rules`, `gates`, `packageManager`), recorded only where nothing is. No file, no rule or no gate
+  is a failure. With both steps through, the phase moves to `workflows`.
+- **Workflows, the transpiler and the script.** `workflows` runs `runWorkflows` (`workflows-end`, `done`),
+  `transpile` runs the pick, `runTranspile` (`transpile-end`, `transpiled` or `none`), and `migrate-script` runs
+  the transpiler. Both work on the migration branch ([hub.md](hub.md#workflows-and-previews)). The order depends
+  on the pair (`transpilerFor` in `src/migrate/targets/index.ts`). A pair without a transpiler goes `workflows`
+  → `transpile` (which records `none`) → `porting`. A pair with one (`deco-fresh` → `tanstack-deco`) has no
+  target tree before the transpiler ran, so its `workflows` and `transpile` visits run no step, and
+  `migrate-script` runs the transpiler, then `scaffold` (`runScaffold`, `src/hub/scaffold.ts`, `scaffold-end`),
+  then `conventions` (skipped in `template-bootstrap` for that pair), then `workflows`, then moves to `build-green`.
+  `scaffold` is the "Post-`deco-migrate` checklist" of `phases/porting.md`: code writes `public/_headers`
+  (`/assets/*` immutable) and tells which other item is there at all; one `builder` dispatch renames a `Deco` theme
+  block to `Theme`, flattens the Google Fonts loader, and makes the costly scaffolded workflows opt-in when Actions
+  is on; the rename and the workflow edits are checked on disk. Every item ends as a `decision` event
+  (`surface: "scaffold"`, `done` or `not-needed`, with why); one nobody did fails the step by name. It runs once:
+  a done `scaffold` counts on every later visit, as a transpiler that went through does. A pair nobody recorded runs the pick, which fails with the reason
+  instead of going to porting. A transpiler that went through is never run again, even when the run comes back to
+  `migrate-script`. Each step that writes asks the preflight first, which refuses a GitHub credential that says it
+  has no `workflow` scope (the template copy and the transpiler's output carry workflow files).
+- **Navigation strategy.** `nav-strategy` runs `runNavStrategy` (`src/hub/nav-strategy.ts`, `nav-strategy-end`):
+  by default (`autonomy.contract.navigation: "as-source"`) each route keeps what production does. `parity nav-modes`
+  measures it (`qa/nav-strategy/measured.json`), what the owner recorded wins, and a route nothing could tell is
+  asked in one parked question (`spa`, `reload`, or `/a=spa, /b=reload`), never guessed. One word covers the routes
+  that question lists (`routes`); the ones left, or too many to list, are asked next, and every answer is kept. The plan step already takes
+  this measurement and records it, so the first porters have it: a route with a reading is not clicked again here,
+  and a failed measurement does not fail the plan (`plan-end` carries `navigation {recorded, left, reason?}`).
+  `spa-strategist` is then
+  asked only for links: a plain `<a>` to a `spa` route, and a client-side link to a `reload` route. With `"decide"`,
+  or with no production URL (the end's `reason` says so),
+  `spa-strategist`, on a worktree of `target.branch`, decides `spa` or `reload` for every plan page in scope. A
+  missing, repeated, unknown or out-of-scope route is a failure and records nothing. The decision is `navigation
+  {mode, reason}` on the page's row of `migration-plan.json`; a row that has one keeps it, and a re-capture carries
+  it. The files whose links have to change become one card per page that shows them, and a catch-all
+  that answers 200 becomes one too (`qa/nav-strategy/findings.json`, `parity qa file`), so the candidate URL has to
+  be recorded. The page loops fix them. A later visit (the plan grew) keeps the findings of the cards still open in
+  that file; a file one of them holds stays on that card, with the new routes added. The end lists the routes whose
+  links were looked at (`checked`): a route added later gets that look too, also when its mode is already recorded,
+  and an end from before the list was kept costs one more look when the source's navigation is kept (`as-source`)
+  and a production URL is recorded; otherwise that end counts as a look, and a route added since is looked at only
+  when its mode is not recorded. A choice the agent leaves to
+  the owner is parked, each one once and five at most, and the agent gets every answer; the same question again is
+  a failure. A plan with one
+  route is `skipped`. Then the phase moves to `triage`.
+- **Go-live.** `go-live` runs three steps in order, each read from its own end. First `runGoLiveSources`
+  (`src/hub/go-live-sources.ts`: drift, the benchmark, the QA sweep, the automated scenarios; `golive-sources-start` / `-end` / `-error`
+  under `g<round>`), read by `nextAfterGoLiveSources`: `advance` goes on; `round` reopens the `done` pages its cards
+  are on and opens the next round on them, as a verification's does, and the phase goes back to `fix` (the round
+  is verified again before go-live); `ask` waits on a question a source parked itself (the drift's files no
+  component is built from: `ported` or `deferred` moves `reconciledTo`) and reads the sources again once it is
+  answered, and otherwise parks `run: go-live r<round>`: `retry` reads them again, `advance` accepts the round as
+  it is (readiness still judges every item), `stop`. A try that ended nothing (killed, or a source that could
+  not judge) runs once more; two in a row park that question. Then the run's one `runPerfOptimization`
+  (`perf-opt-end`; a try that could not end it is `inconclusive`, two in a row park `run: perf-optimization`);
+  any final status goes on, `unmeasured` included. Then `runGoLive` (`golive-end`): `done` moves to `done`;
+  with a migration that lands on the default branch it opens no PR; `waiting` waits on the hand-over's questions (deploy, Actions, DNS) and runs the gate again once one is
+  answered; with all of them answered and the cutover items still not passing it parks `run: go-live cutover`
+  (record them with `parity qa checklist record`, then `retry`); a hand-over answered anything but `done` stops
+  the run; `not-ready`, `inconclusive` and `failed` run once more, then park `run: go-live`. A candidate on
+  `localhost` parks `run: go-live candidate` before any of it: nothing times a dev server.
+- **Preflight.** Before a page loop (or a step) writes to the target, the loop asks `targetPreflight`: a run that
+  would write to an unprotected default branch, or that cannot tell, parks `run: preflight` and waits; it is
+  asked again at the next write, and never passes on a refusal.
+- **The pages of a live-only run into decofiles.** When the target keeps its content as decofiles
+  (`faststore-deco-file`) and there is no source repository, the `content` step writes the pages. With the section keys
+  decided before porting (`sectionKeys`, a live VTEX IO store) it writes them from the capture
+  ([hub.md](hub.md)). Without them the components are in the target under their own names, and it composes each page
+  from what the porters saved, in the plan's order: `.deco/blocks/<Section>-<page slug>.json`, else
+  `<Section>.json`, else the section alone when `.deco/index.ts` registers it. The header, the footer and what only
+  opens on a click are on no page's list. A page file that exists keeps all it has, and only the missing sections go
+  in; one still as the template brought it is replaced. Every product of the plan is one file (`/:slug/p`). A porter
+  saves its block (`content_block` in its brief) and never writes a `pages-*.json`. A component not ported, or
+  registered nowhere, is an item of `content-open.json`; each slice composes again, a closed page too while it has
+  such an item. A second run commits nothing, and no page composed is `unsourced`, with why.
+- **Phases with no code yet.** `framework-upgrade`, `catalog` and `stack-review` are
+  parked as a hard-stop naming the phase and its file under `skills/migration-orchestrator/phases/`. The person does the
+  work and answers with the next phase (where the phase machine forks, both are offered); the loop then writes
+  `phase` and a `phase-change`. An answer from before the run entered the phase does not count.
+- **The record is the state.** The page loops' `page-loop-start` / `page-loop-end`, the questions and the
+  phase are all it reads, so a killed loop goes on where its record stops. The same decision on an unchanged
+  record is not carried out again: the loop parks `run: loop` and ends `stuck`.
+- **The usage limit.** A page loop that ends on the account's limit does not end the run: it waits, holding the
+  lease, until the reset time the refusal gave (the pool's earliest free account included, else an open
+  usage-limit halt's), or with none, 30 minutes after that loop ended, when the next page loop is the probe. It
+  writes `run-loop-wait {for: "limit", until}` once per wait, for the screens. Killed while waiting, the next
+  start finds the same time in the same record. Twelve page loops in a row on the limit park `run: limit`, and
+  only `retry` goes on. A page loop that lost its page's lease counts as a failed one (two in a row ask a
+  person); one stopped by a shutdown stops this loop too, and is run again by the next start.
+- **From the hub.** With sign-in, an admin starts and pauses it on the migration's overview, in the hub's process
+  ([hub.md](hub.md#starting-the-run-in-the-hub-965-e)). It does not run beside a plugin session that conducts the
+  same migration, nor the other way round.
+- **What it does not do yet.** Merge (a person, as in the page loop).
+
+#### Taking over a run the plugin started
+
+The plugin and the run loop share `migration.json`, `migration-plan.json`, `events.jsonl` and
+`questions.jsonl`, so `parity loop run --run` (or the hub's start) goes on from a `.parity/` the plugin wrote,
+without a converter: it reads the plugin's records where they are, and rewrites none of them.
+
+- **The contract holds.** One the plugin confirmed (`autonomy.mode: "autonomous"`, `autonomy.confirmedAt`) is
+  not asked again. The settings younger than it read as their documented defaults: `scope.navigation` and
+  `scope.rendering` keep the source's (`as-source`); the budgets are what the plugin wrote.
+- **Work on record is not done again.** The phase goes on where `phase` says: a run confirmed at the end of
+  discovery starts with the plan, not with scout. Porting skips every `done` component and ports `pending` and
+  `partial` ones (half-wired is not finished). The fix loop works the plugin's queue in place: no new triage, a
+  PR's recorded gates are not asked again, `done` and `deferred` cards stay, a page the plugin closed is not run
+  again, and `golden/` is the recording the gates use. The plugin's one perf optimization
+  is not run a second time, once its cards are in the queue or the summary of its round (`perf.optimizeRound`) is on
+  record, or the round before it says both `performance` sources (perf regression and the optimization) found nothing; taken over before that, the hub runs its own. Before go-live the sources are measured again: the plugin's
+  readings are not taken as the hub's pass.
+- **End the plugin's session first.** The loop ends `paused`, before it routes anything, while a plugin session
+  lives in the tmux pane `pane.json` names; the plugin's main thread, in turn, dispatches nothing while the loop's
+  lease is live. A pane back at its shell is no session: end Claude and run the command in the same terminal. Three
+  cases are not detected, and there both would work on the same pages: a session still in its first turn, one outside
+  tmux, and agents the plugin had already dispatched when the loop started.
+- **What cannot be taken over is one question.**
+  - A contract the plugin confirmed as `supervised` cannot be confirmed again in the hub: the run parks
+    `run: contract`, naming the one command that hands it over
+    (`parity state merge autonomy --json '{"mode":"autonomous"}' --dir <.parity>`), then `retry`.
+  - Questions still open from before the first run loop (validated or typed by hand) are listed once in
+    `run: questions before the hub`, and the run goes on: no step reads their answers, so a person does or
+    records what each asks, and answers it so it leaves the list.
+  - A phase the run does not know parks `run: phase <name>`; the verification sources an older plugin saved
+    as phases (`parity`, `performance`, `benchmark`, `qa-sweep`, `source-drift`) fold into the fix loop.
 
 ### Re-capturing does not revert decisions
 

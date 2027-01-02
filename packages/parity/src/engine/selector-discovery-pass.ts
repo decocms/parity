@@ -1,5 +1,6 @@
 import ora from "ora";
 import type { Browser } from "playwright";
+import { productPathShape } from "../checks/lib/product-evidence.ts";
 import { discoverPlpFromHome } from "../checks/plp-pagination.ts";
 import type { Platform } from "../learned/platform.ts";
 import { type LearnedSelectors, SelectorKey, promoteFromLlm } from "../learned/repo.ts";
@@ -11,6 +12,7 @@ import {
 } from "../llm/discover-selectors.ts";
 import type { ParityRc, Viewport } from "../types/schema.ts";
 import { launchBrowser, newContext, userAgentFor } from "./browser.ts";
+import type { CaptureOptionSet } from "./capture-options.ts";
 import { validateSelectors } from "./validate-selectors.ts";
 
 /**
@@ -41,28 +43,14 @@ export async function fetchHomeHtml(
   }
 }
 
-/**
- * Find the first product-detail href in an already-fetched PLP HTML.
- *
- * Same two regex heuristics as `plp-pagination.ts`'s (unexported)
- * `fetchPlpProducts` — but that function ALSO does its own `fetch()` of
- * the PLP, which we don't want here (we already have the HTML in hand from
- * the discovery pre-fetch, and re-fetching would double the request for no
- * benefit). Duplicating ~10 lines of regex locally is cheaper and cleaner
- * than exporting a fetch-coupled helper across an unrelated module boundary
- * just to reuse it.
- */
+/** Find the first product-detail href in an already-fetched PLP HTML. */
 export function firstProductHrefFromPlpHtml(html: string, baseUrl: string): string | null {
-  const patterns = [/href="([^"]+\/p(?:\?[^"]*|\/[^"]+|))"/i, /href="([^"]+\/products\/[^"]+)"/i];
-  for (const re of patterns) {
-    const match = re.exec(html);
-    const href = match?.[1];
-    if (href) {
-      try {
-        return new URL(href, baseUrl).toString();
-      } catch {
-        /* try next pattern */
-      }
+  for (const m of html.matchAll(/href="([^"]+)"/gi)) {
+    if (productPathShape(m[1]!) !== "product") continue;
+    try {
+      return new URL(m[1]!, baseUrl).toString();
+    } catch {
+      /* try the next link */
     }
   }
   return null;
@@ -114,7 +102,13 @@ function pickSelectorSubset(
 
 async function runLiveSelectorValidation(
   discovered: DiscoveredSelectors,
-  ctx: { homeUrl: string; plpUrl?: string; pdpUrl?: string; viewport: Viewport },
+  ctx: {
+    homeUrl: string;
+    plpUrl?: string;
+    pdpUrl?: string;
+    viewport: Viewport;
+    capture?: CaptureOptionSet;
+  },
 ): Promise<{
   validated: Partial<Record<keyof DiscoveredSelectors, boolean>>;
   failed: (keyof DiscoveredSelectors)[];
@@ -123,7 +117,7 @@ async function runLiveSelectorValidation(
 } | null> {
   let browser: Browser | null = null;
   try {
-    browser = await launchBrowser({ headless: true });
+    browser = await launchBrowser({ headless: true, capture: ctx.capture });
     const context = await newContext(browser, { viewport: ctx.viewport });
     const page = await context.newPage();
 
@@ -192,6 +186,10 @@ export interface SelectorDiscoveryPassOptions {
   homeHtml?: string | null;
   /** Suppress the spinner (e.g. `--json` mode). */
   quiet?: boolean;
+  /** The run's migration folder (`--plan-dir`): its recorded stacks pick the prompt's parts. */
+  parityDir?: string;
+  /** `run`'s `--block-writes` / `--keep-consent` / `--browser-path`: the browser made here is the run's. */
+  capture?: CaptureOptionSet;
 }
 
 /**
@@ -266,7 +264,7 @@ export async function runSelectorDiscoveryPass(
     const discovered = await discoverSelectors(
       { home: url, plp: plpUrl, pdp: pdpUrl },
       { home: html, plp: plpHtml, pdp: pdpHtml },
-      { noCache: opts.refreshSelectors === true },
+      { noCache: opts.refreshSelectors === true, parityDir: opts.parityDir },
     );
     if (!discovered) {
       warn("LLM não retornou seletores; usando defaults");
@@ -294,6 +292,7 @@ export async function runSelectorDiscoveryPass(
       plpUrl,
       pdpUrl,
       viewport,
+      capture: opts.capture,
     });
 
     if (validation) {

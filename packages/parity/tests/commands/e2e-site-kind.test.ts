@@ -22,6 +22,11 @@ describe("e2e has a site kind", () => {
     expect(r.flows.length + r.skipped.length).toBe(DEFAULT_E2E_FLOWS.length);
   });
 
+  it("a flow capabilities.json turned on stays on a content site", () => {
+    const r = e2eFlowsForKind(DEFAULT_E2E_FLOWS, { sweep: false, turnedOn: new Set(["plp", "pdp"]) }, CONTENT);
+    expect(r.flows).toEqual(["homepage", "plp", "pdp", "spa-navigation"]);
+  });
+
   it("an explicit --flows runs as given, and a sweep's planned list is not re-trimmed", () => {
     expect(
       e2eFlowsForKind(

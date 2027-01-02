@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readiness } from "../../src/hub/readiness.ts";
+import { JUDGED } from "../helpers/page-groups.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 /**
@@ -38,7 +39,7 @@ describe("readiness: a migration is judged exactly as before", () => {
       flows: ["login"],
       viewports: ["desktop"],
       verdict: { status: "pass", score: 98 },
-      checks: [{ name: "web-vitals", status: "pass", issues: [] }],
+      checks: [...JUDGED, { name: "web-vitals", status: "pass", issues: [] }],
       flowCaptures: [STEPS("login", "verify-account-area"), STEPS("checkout", "select-payment"), STEPS("purchase-journey", "add-to-cart"), ...pageBoth("/")],
       ...over,
     });
@@ -57,7 +58,7 @@ describe("readiness: a migration is judged exactly as before", () => {
     report("2026-01-03T00:00:00Z", { flows: ["adversarial"], flowCaptures: [] });
     json(join(dir, "migration-plan.json"), {
       url: "https://prod.example",
-      components: [{ name: "Header", scope: "global", status: "done", verified: { verdict: "pass" } }, { name: "Old", status: "pending" }],
+      components: [{ name: "Header", scope: "global", status: "done", verified: { verdict: "pass", page: "/" } }, { name: "Old", status: "pending" }],
       pages: [{ path: "/", kind: "home", components: ["Header"] }, { path: "/about", kind: "other" }],
     });
     json(join(dir, "site-index.json"), { version: 1, prod: "https://prod.example", queue: ["/", "/about"], pages: { "/": { sections: [] } }, unreadable: {}, complete: true, legacyCandidates: ["Old"], components: {} });

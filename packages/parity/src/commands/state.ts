@@ -203,6 +203,12 @@ export function stateSetCommand(opts: StateSetOptions): number {
         } Registered keys: ${STATE_KEY_NAMES.join(", ")}.`,
       );
     }
+    // The run contract is the owner's, confirmed in the hub (#966 a): a dispatched agent runs with PARITY_AGENT
+    // set, and this is the one form of the write the dispatch policy cannot read (`--file`).
+    if (key === "autonomy" && process.env.PARITY_AGENT)
+      return fail(
+        `parity state: an agent (${process.env.PARITY_AGENT}) does not write the run contract (autonomy): the owner confirms it in the hub`,
+      );
     const prev = state[key];
     let next: unknown = v;
     if (opts.append) {
@@ -225,6 +231,17 @@ export function stateSetCommand(opts: StateSetOptions): number {
       else if (isObj(v) && Array.isArray(prev))
         return fail(`parity state merge ${key}: the current value is a list; use \`append\` or \`set\``);
     }
+    // The run's dollar ceiling is the owner's too (`hub/run-ceiling.ts`): an agent that raised it would be spending
+    // what nobody allowed. Checked on what would be written, so `set`, `merge` and a `--file` are the same write.
+    if (
+      key === "budget" &&
+      process.env.PARITY_AGENT &&
+      JSON.stringify(isObj(next) ? next.maxUsd : undefined) !==
+        JSON.stringify(isObj(prev) ? prev.maxUsd : undefined)
+    )
+      return fail(
+        `parity state: an agent (${process.env.PARITY_AGENT}) does not change the run's spending ceiling (budget.maxUsd): the owner answers its question or sets it`,
+      );
     if (reg?.pointerOnly && isObj(next)) {
       const had = isObj(prev) ? Object.keys(prev) : [];
       const extra = Object.keys(next).filter((s) => !reg.pointerOnly?.includes(s) && !had.includes(s));

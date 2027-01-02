@@ -1,4 +1,4 @@
-import * as cheerio from "cheerio";
+import { loadHtml } from "../diff/load-html.ts";
 import type { CheckResult, Issue, NetworkEntry, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 
@@ -56,7 +56,7 @@ export function fontParity(ctx: CheckContext): CheckResult {
           .slice(0, 5)
           .map((f) => f.url)
           .join("\n") || "—"
-      }\n\nDica: falta @font-face/@import para a família declarada. Verifique o app.css.`,
+      }`,
     });
   } else if (prodFonts.total > candFonts.total) {
     // Still a count, not a name match: a re-platform renames font files
@@ -205,7 +205,7 @@ function siteOf(host: string): string {
 /** Best-effort read of the declared font-family from inline CSS / `--font-*` vars. */
 function declaredFamilies(page: PageCapture): string | null {
   try {
-    const $ = cheerio.load(page.html ?? "");
+    const $ = loadHtml(page.html ?? "");
     const css = $("style").text();
     const m = css.match(/--font-[\w-]*:\s*([^;}]+)/) || css.match(/font-family:\s*([^;}]+)/);
     return m?.[1] ? m[1].trim().replace(/["']/g, "") : null;

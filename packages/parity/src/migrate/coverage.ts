@@ -1,10 +1,11 @@
-import { readFileSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 import { emitEvent } from "../events.ts";
 import { readEvents } from "../halts.ts";
 import { discoverRuns } from "../storage/fs.ts";
 import { type MigrationPlan, loadPlan } from "./plan.ts";
 import { type SiteIndex, loadSiteIndex } from "./site-index.ts";
+import { writeStateAtomic } from "./state-file.ts";
 
 /**
  * The coverage ledger (#770): what share of the migration surface a run ever compared. The score
@@ -101,6 +102,8 @@ export interface CoverageRun {
   flowCaptures?: { side?: string; viewport?: string; pages?: RawPage[] }[];
   /** Single-site reports: every page captured, the crawl's included (they are not in flowCaptures). */
   pages?: RawPage[];
+  /** A `--golden` run: the recording it read prod from (`measuredThisProd`). */
+  golden?: { dir?: string };
   /**
    * The measurement run's page-by-page pairing — where a `--pages` run records each plan page it
    * compared, per viewport. Plan pages measured this way never appear in `flowCaptures` (those are
@@ -147,6 +150,39 @@ export const hostOf = (u: string | undefined) => {
     return null;
   }
 };
+
+const real = (p: string) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+};
+
+/**
+ * Which runs measured this store's production: the one rule of page scores, coverage and the site score, so a page
+ * the run loop scored is never "unseen" in coverage nor missing from the score of record. A run against prod's host,
+ * or against no known one (nothing to tell a reference run from a real one). Or a `--golden` run whose recording is
+ * the one this migration installed as its reference (`state.golden`, `installGolden`): `report.prodUrl` is the
+ * recording's `meta.prodUrl`, and that host can differ from the plan's. Its directory and the host that pointer
+ * recorded; any other recording is judged by the plan's host like every run, so a run against another site never
+ * counts.
+ */
+export function measuredThisProd(dir: string, prodHost: string | null): (r: { prodUrl?: unknown; golden?: { dir?: unknown } }) => boolean {
+  let g: { path?: unknown; prodUrl?: unknown } | undefined;
+  try {
+    g = JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"))?.golden;
+  } catch {
+    /* no state: no recording of its own */
+  }
+  const host = typeof g?.prodUrl === "string" ? hostOf(g.prodUrl) : null;
+  const at = host && typeof g?.path === "string" ? real(resolve(dir, g.path)) : null;
+  return (r) => {
+    const runHost = typeof r.prodUrl === "string" ? hostOf(r.prodUrl) : null;
+    if (!prodHost || runHost === prodHost) return true;
+    return !!at && typeof r.golden?.dir === "string" && real(r.golden.dir) === at && runHost === host;
+  };
+}
 
 type Hit = { state: CoverageState; run: string; gap?: CoverageGap };
 
@@ -216,11 +252,13 @@ export function coverageOf(
   index: SiteIndex | null,
   runs: CoverageRun[],
   waivers: Map<string, CoverageWaiver> = new Map(),
+  /** `measuredThisProd`; without it, prod's host alone. */
+  onProd?: (r: CoverageRun) => boolean,
 ): Coverage {
   // runs/ is shared with other stores and single-site commands: only this store's prod counts.
   const prodHost = hostOf(plan?.url) ?? hostOf(index?.prod);
   const paired = runs.map(asPaired);
-  const mine = prodHost ? paired.filter((r) => hostOf(r.prodUrl) === prodHost) : paired;
+  const mine = paired.filter(onProd ?? ((r) => !prodHost || hostOf(r.prodUrl) === prodHost));
   const best = compared(mine);
   const lookup = (p: string) => best.get(normPath(p));
 
@@ -288,7 +326,10 @@ export function loadCoverage(
       /* a run still being written, or a torn report: not a capture */
     }
   }
-  const c = coverageOf(plan ?? loadPlan(dir), loadSiteIndex(dir), runs, coverageWaivers(dir));
+  const p = plan ?? loadPlan(dir);
+  const index = loadSiteIndex(dir);
+  const onProd = measuredThisProd(dir, hostOf(p?.url) ?? hostOf(index?.prod));
+  const c = coverageOf(p, index, runs, coverageWaivers(dir), onProd);
   // Every root searched, in search order, the empty ones included (see `Coverage.sources`).
   const found = new Map(c.sources.map((s) => [s.root, s.reports]));
   c.sources = [join(output, "runs"), join(dir, "runs")].map((root) => ({ root, reports: found.get(root) ?? 0 }));
@@ -376,7 +417,7 @@ export function waiveCoverage(
   emitEvent(dir, "decision", entry);
   if (state) {
     state.decisions = [...(Array.isArray(state.decisions) ? state.decisions : []), entry];
-    writeFileSync(join(dir, "migration.json"), `${JSON.stringify(state, null, 2)}\n`);
+    writeStateAtomic(dir, state);
   }
   return { page: row.path, why, delegated: opts.delegated, date, by: opts.by };
 }

@@ -10,26 +10,72 @@ import {
   saveCheckContext,
   saveFetchLog,
 } from "../storage/capture-store.ts";
+import { packFields } from "../storage/packed-html.ts";
 import { getPackageVersion } from "../util/version.ts";
 import type { CheckContext } from "../checks/index.ts";
 import { type CaptureResult, probeFullPage } from "./heatmap.ts";
 import { describeModuleCounts } from "../checks/lib/counts.ts";
 import { formatAcceptedSeverities, planDecisionRules } from "../diff/expected-divergence.ts";
+import {
+  prodVariesReport,
+  prodVariesSummary,
+  readProdVaries,
+  variesMap,
+} from "../migrate/prod-varies.ts";
+import {
+  type NotCovered,
+  appLeaveOutRules,
+  appsView,
+  notCoveredBy,
+  notCoveredLine,
+} from "../migrate/app-decisions.ts";
+import { loadInventory } from "../migrate/inventory.ts";
+import { waitingLinksOf, waitingPaths } from "../migrate/page-score.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import type { ExpectedDivergence } from "../types/schema.ts";
 import { computeScoreBand, formatScoreBand, scoreBandCaveat } from "../diff/score-band.ts";
 import { MODULES, type ModuleName, resolveSelection } from "../checks/modules.ts";
 import { allowsEverything, filterInScope, inScope, scopeOrExit } from "../scope/routes.ts";
+import {
+  type CapabilitiesOff,
+  capabilitiesOff as capabilitiesOffIn,
+  capabilitiesOffOrExit,
+  excludedLines,
+  isExcluded,
+  offMessage,
+  offOwner,
+  profileRefusals,
+  turnedOn,
+} from "../scope/capabilities.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { launchBrowser, newContext, stopTracing, userAgentFor } from "../engine/browser.ts";
 import { captureScenarioTask, planScenarioTasks, SCENARIO_MAX_PAGES } from "../engine/scenario-pass.ts";
 import { resolveScenarios } from "../engine/scenarios.ts";
 import { captureKey } from "../checks/lib/pairing.ts";
 import { capturePage, installVitalsCollector, newVitalsContext } from "../engine/collect.ts";
+import { installDataLayerRecorder } from "../engine/datalayer.ts";
+import { probeActions } from "../engine/datalayer-actions.ts";
 import { runFlow } from "../engine/flows.ts";
 import { promptForModuleSelection } from "../engine/interactive-module-prompt.ts";
 import { disableInteractive, isInteractiveMode } from "../engine/interactive-selector-prompt.ts";
 import { fetchHomeHtml, runSelectorDiscoveryPass } from "../engine/selector-discovery-pass.ts";
+import { steadyActions } from "../checks/datalayer-on-action.ts";
+import { isPdpPage } from "../checks/lib/product-evidence.ts";
+import {
+  BrowserPathError,
+  type CaptureOptionSet,
+  type CaptureOptionsRecord,
+  type ConsentEntry,
+  WRITING_FLOWS,
+  captureOptionsLines,
+  captureOptionsOf,
+  captureOptionsRecord,
+  describeCaptureOptions,
+  captureRules,
+  recordedRules,
+  stoppedReadReason,
+} from "../engine/capture-options.ts";
+import { type StoppedRequest, mergeStops, writeGuardOf } from "../engine/write-guard.ts";
 import { discoverPagesFromSitemap } from "../engine/sitemap-discover.ts";
 import { emitMeasure } from "../measure-event.ts";
 import { SCORE_VERSION, computeVerdict } from "../engine/verdict.ts";
@@ -39,9 +85,10 @@ import {
   type Platform,
   type SiteProfile,
   detectPlatform,
-  detectSiteProfile,
+  recordedProfile,
+  siteProfileWithEvidence,
 } from "../learned/platform.ts";
-import { describeSiteKind, detectionEvidence, resolveSiteKind } from "../qa/site-kind.ts";
+import { describeSiteKind, resolveSiteKind } from "../qa/site-kind.ts";
 import { promoteStepsFromFlow } from "../learned/promote.ts";
 import { type LearnedSelectors, loadLearned, saveLearned } from "../learned/repo.ts";
 import {
@@ -61,6 +108,7 @@ import {
 import { groupIssues, rankTopIssues } from "../report/group-issues.ts";
 import { renderHtmlReport } from "../report/render.ts";
 import { notComparedText } from "../report/visual-split.ts";
+import { keepsRendering } from "../hub/contract.ts";
 import { compareToBaseline, listBaselines, loadBaseline } from "../storage/baselines.ts";
 import {
   type RunPaths,
@@ -97,6 +145,7 @@ import type {
   Viewport,
   VisualDiffSummary,
 } from "../types/schema.ts";
+import { stepProgress } from "../step-progress.ts";
 import { attachSpinnerHeartbeat } from "../util/heartbeat.ts";
 import { type RunCaveat, detectRunCaveats } from "../engine/run-context.ts";
 import {
@@ -138,9 +187,22 @@ import {
 } from "../util/timing.ts";
 
 export interface RunOptions {
+  /** `--block-writes` / `--keep-consent` / `--browser-path` (#1242): see engine/capture-options.ts. */
+  blockWrites?: boolean;
+  keepConsent?: boolean;
+  blockTags?: boolean;
+  consent?: ConsentEntry;
+  browserPath?: string;
   prod: string;
   cand: string;
   flows: string;
+  /** `--flows`/`--flow` was typed; a typed default is indistinguishable from the value alone. */
+  flowsGiven?: boolean;
+  /**
+   * The profile, flows and modules were worked out by a caller (`qa run`, from qa.json), not typed.
+   * What the capability registry turned off is then dropped out loud, as a default is, never refused.
+   */
+  derived?: boolean;
   viewports: string;
   cep: string;
   /** `--scenario a,b` — environment scenarios (engine/scenarios.ts). Default: `.parityrc.json` `scenarios`. */
@@ -236,6 +298,8 @@ export interface RunOptions {
   acceptProdQuirks?: boolean;
   /** Cand is the final domain: staging leniency off (see `checks/lib/staging.ts`). */
   candIsProduction?: boolean;
+  /** `--different-product [paths]`: `true` = every page, a string = comma-separated paths. */
+  differentProduct?: boolean | string;
   /**
    * `--record <dir>`: save the exact input the checks ran on (captures with html, resolved rc,
    * visual probes, referenced files, and the fetches the checks made) for later replay.
@@ -411,6 +475,49 @@ export function resolveScopedFlows(args: {
       : Array.from(new Set(needed));
   const starved = needed.filter((f) => !flows.includes(f));
   return { flows, starved };
+}
+
+/**
+ * What the user named that the capability registry turned off, as messages; any one stops the run.
+ * A flag may only narrow. A flow or module turned off by a decision in capabilities.json is an error.
+ * One that is off only by default (`siteProfile: content`) is dropped out loud instead, because
+ * the standard recipes name `plp,pdp` on every site; it is an error only when nothing asked is left.
+ */
+export function offRequests(
+  off: CapabilitiesOff,
+  asked: { profile?: string; flows?: readonly string[]; only?: string },
+): string[] {
+  const out = profileRefusals(off, asked.profile);
+  for (const f of asked.flows ?? []) {
+    const o = offOwner(off, "flows", f);
+    if (o?.source === "file") out.push(offMessage(`flow ${f}`, o));
+  }
+  const entries = (asked.only ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const dead = entries.flatMap((entry) => {
+    const names = entry.startsWith("check:")
+      ? [entry.slice("check:".length).trim()]
+      : Object.hasOwn(MODULES, entry)
+        ? MODULES[entry as ModuleName].checks
+        : [];
+    const owners = names.flatMap((n) => offOwner(off, "checks", n) ?? []);
+    const first = owners[0];
+    return first && owners.length === names.length ? [{ entry, first }] : [];
+  });
+  for (const { entry, first } of dead)
+    if (first.source === "file" || dead.length === entries.length) out.push(offMessage(`--only ${entry}`, first));
+  return out;
+}
+
+/**
+ * The flows left once the ones owned by an off capability are gone; the SAME array when none is.
+ * Never nothing: baseline checks still need pages. The home stands in, and for the purchase journey,
+ * which visited them, also a listing and a product page (when `catalog` is on).
+ */
+export function withoutOffFlows(flows: FlowName[], off: CapabilitiesOff): FlowName[] {
+  const applies = (f: FlowName) => !offOwner(off, "flows", f);
+  if (flows.every(applies)) return flows;
+  const standIn: FlowName[] = flows.includes("purchase-journey") ? ["homepage", "plp", "pdp"] : ["homepage"];
+  return [...new Set([...standIn, ...flows])].filter(applies);
 }
 
 /**
@@ -603,12 +710,12 @@ const SCORE_BAND_RUNS = 4;
 function readRunChecks(reportPath: string): Array<{ name: string; status: CheckResult["status"] }> {
   try {
     const raw = JSON.parse(readFileSync(reportPath, "utf8")) as {
-      checks?: Array<{ name?: string; status?: string }>;
+      checks?: Array<{ name?: string; status?: string; excluded?: CheckResult["excluded"] }>;
     };
     return (raw.checks ?? [])
       .filter(
         (c): c is { name: string; status: CheckResult["status"] } =>
-          typeof c.name === "string" && typeof c.status === "string",
+          typeof c.name === "string" && typeof c.status === "string" && !isExcluded(c),
       )
       .map((c) => ({ name: c.name, status: c.status }));
   } catch {
@@ -655,6 +762,20 @@ async function runCommandInner(
   }
   const opts = applyPreset(rawOpts);
   if (goldenRec) opts.prod = goldenRec.meta.prodUrl;
+  // Both sides get the same options, and a golden is prod's side, captured once: its rules are taken from it.
+  const { capture, mismatch } = captureRules(
+    captureOptionsOf(opts),
+    goldenRec?.meta.captureOptions,
+    [opts.prod, opts.cand],
+  );
+  const ruleGap = goldenRec ? mismatch : null;
+  if (ruleGap) {
+    console.error(
+      chalk.red(`  --golden ${opts.golden}: ${ruleGap}. Record prod again with the same options.`),
+    );
+    return 2;
+  }
+  if (capture) console.log(chalk.dim(`  capture options: ${describeCaptureOptions(capture)}`));
   // Before any capture: finding out the directory is taken after a multi-minute run would
   // either lose the run or tempt overwriting someone's recording.
   if (opts.record) {
@@ -698,6 +819,28 @@ async function runCommandInner(
   // Read AFTER --llm flags are applied: --llm none disables the LLM even when
   // the env has a key. The visual pass no longer depends on it (heatmap engine).
   const llmStillAvailable = isLlmAvailable();
+  // --- Capabilities (`.parity/capabilities.json`, else the migration's recorded siteProfile) ---
+  // Before the prompt and the preset's own `--only`: only what the USER named can contradict it.
+  const parityDir = resolve(opts.planDir ?? ".parity");
+  let capabilitiesOff = capabilitiesOffOrExit(parityDir);
+  const flowsGiven = rawOpts.flowsGiven ?? (rawOpts.flows ?? "purchase-journey") !== "purchase-journey";
+  const refused = rawOpts.derived
+    ? []
+    : offRequests(capabilitiesOff, {
+        profile: rawOpts.profile,
+        flows: flowsGiven ? parseFlowsOption(rawOpts.flows).flows : [],
+        only: rawOpts.only,
+      });
+  if (refused.length > 0) {
+    for (const m of refused) console.error(chalk.red(`  ✖ ${m}`));
+    return 2;
+  }
+  const sayOff = (off: CapabilitiesOff) => {
+    for (const [id, o] of Object.entries(off))
+      console.log(chalk.yellow(`  capability off: ${id} (${o.reason}); its checks are excluded, not passed`));
+  };
+  sayOff(capabilitiesOff);
+
   // M3 module selection (docs/ROADMAP-1.0.md phase A): resolve --only/--skip
   // into a concrete module/check/flow set. When neither flag (nor --preset,
   // which may set --only itself) is given in a TTY, nudge the dev with an
@@ -741,11 +884,13 @@ async function runCommandInner(
     rcProfile: fileRc.profile,
     golden: goldenRec?.ctx.rc.profile,
     detect: async () => {
+      // Prod is not touched with a golden, not even for one recorded before it kept the profile.
+      if (goldenRec) return null;
       const pv = (opts.viewports.split(",")[0]?.trim() as Viewport) || "mobile";
       earlyProdHtml = await fetchHomeHtml(opts.prod, pv, pinFetchHeaders(pins.prod));
       if (!earlyProdHtml) return null;
-      const kind = detectSiteProfile({ url: opts.prod, html: earlyProdHtml });
-      return { kind, evidence: detectionEvidence(kind) };
+      const { profile: kind, evidence } = siteProfileWithEvidence({ url: opts.prod, html: earlyProdHtml });
+      return { kind, evidence };
     },
   });
   if (!resolvedKind.ok) {
@@ -756,14 +901,30 @@ async function runCommandInner(
   const profile: SiteProfile = siteKind.kind;
   console.log(chalk.dim(`  site kind: ${describeSiteKind(siteKind)}`));
   const isContentProfile = profile === "content";
+  // A migration that recorded `content` is narrowed by its capabilities, check by check. The block
+  // below drops the whole e2e module, and stays for a content site nobody recorded.
+  let contentByRegistry = isContentProfile && recordedProfile(parityDir) === "content";
+  // A store capability turned on in the file beats the kind, wherever the kind came from: the others go off, not the module.
+  if (isContentProfile && !contentByRegistry && turnedOn(parityDir).flows.size > 0) {
+    contentByRegistry = true;
+    const said = capabilitiesOff;
+    capabilitiesOff = capabilitiesOffIn(parityDir, true);
+    sayOff(Object.fromEntries(Object.entries(capabilitiesOff).filter(([id]) => !Object.hasOwn(said, id))));
+  }
   let moduleDropReason: string | undefined;
-  if (isContentProfile && !opts.only && !opts.skip) {
+  if (isContentProfile && !contentByRegistry && !opts.only && !opts.skip) {
     opts.only = "seo,visual,vitals,cache,console,html,network";
     moduleDropReason =
       "profile: content → e2e module dropped (commerce purchase-journey/cart make no sense on a content site); pass --profile commerce to force";
     console.log(chalk.yellow(`  INCONCLUSIVE: ${moduleDropReason}`));
   }
 
+  // The guard pauses every request for a round trip to this process, one side's far more than the
+  // other's: a vitals delta would measure the guard. The module is left out, and says so.
+  if (capture?.blockWrites) {
+    opts.skip = opts.skip ? `${opts.skip},vitals` : "vitals";
+    console.log(chalk.dim("  --block-writes: the vitals module is not measured (see docs/cli.md)"));
+  }
   const selection = resolveSelection({ only: opts.only, skip: opts.skip });
   if (selection.errors.length > 0) {
     console.error(chalk.red("  --only/--skip: invalid value(s):"));
@@ -817,7 +978,7 @@ async function runCommandInner(
 
   // Content profile: PLP/PDP don't exist — scope flows to the homepage (plus
   // any content route the user asked for explicitly), never plp/pdp (#255).
-  if (isContentProfile && !flowsSkipped) {
+  if (isContentProfile && !contentByRegistry && !flowsSkipped) {
     const before = flows.join(",");
     flows = flows.filter((f) => f !== "plp" && f !== "pdp");
     if (!flows.includes("homepage")) flows.unshift("homepage");
@@ -828,6 +989,12 @@ async function runCommandInner(
         ),
       );
     }
+  }
+
+  const applicable = withoutOffFlows(flows, capabilitiesOff);
+  if (applicable !== flows) {
+    console.log(chalk.dim(`  capabilities: flows ${applicable.join(",")} (was ${flows.join(",")})`));
+    flows = applicable;
   }
 
   // A route scope: flows find their own pages by clicking from the home (nav, categories, PDP
@@ -847,6 +1014,20 @@ async function runCommandInner(
         ),
       );
     }
+  }
+
+  // A flow that exists to write (a cart, a login, a checkout) cannot run with its writes stopped and
+  // still mean anything, nor run without the guard the caller asked for: it is refused, before any load.
+  const writing = capture?.blockWrites
+    ? flows.filter((f) => (WRITING_FLOWS as readonly string[]).includes(f))
+    : [];
+  if (writing.length) {
+    console.error(
+      chalk.red(
+        `  --block-writes: flow(s) ${writing.join(",")} exist to write and are refused. Pass --flows without them (e.g. --flows homepage,plp,pdp,search).`,
+      ),
+    );
+    return 2;
   }
 
   const pagesScopeWarning = pagesFlowsScopeWarning(opts, flows);
@@ -881,6 +1062,7 @@ async function runCommandInner(
         prod: userProd,
         viewports,
         checkNames: hasSelection ? selection.checkNames : undefined,
+        capabilitiesOff,
         flows,
         explicitPages: explicitForGolden,
         visualPagesLimit: resolveVisualPagesLimit(opts, explicitForGolden?.length ?? null),
@@ -938,6 +1120,16 @@ async function runCommandInner(
   } catch (err) {
     console.error(chalk.yellow(`  plan decisions not read: ${(err as Error).message}`));
   }
+  // Apps the owner left out (#1067): their own sections are accepted like an as-is row, and the run
+  // says which, beside the score. A score that drops a section unsaid reads as a covered page.
+  let notCovered: NotCovered[] = [];
+  try {
+    const apps = appsView(resolve(opts.planDir ?? ".parity"));
+    planRules = [...planRules, ...appLeaveOutRules(apps)];
+    notCovered = notCoveredBy(apps);
+  } catch (err) {
+    console.error(chalk.yellow(`  app decisions not read: ${(err as Error).message}`));
+  }
 
   if (isLlmAvailable()) {
     console.log(chalk.dim(`  llm: ${providerLabel()}`));
@@ -962,6 +1154,7 @@ async function runCommandInner(
     primaryViewport,
     pins,
     Boolean(goldenRec),
+    capture,
   );
   if (!preflight.ok) {
     console.error(chalk.red("\n  ✖ pre-flight falhou:"));
@@ -983,9 +1176,7 @@ async function runCommandInner(
   if (goldenRec) platform = goldenPlatform(goldenRec);
   if (prodHomeHtml) {
     platform = detectPlatform({ url: opts.prod, html: prodHomeHtml });
-    if (platform !== "custom") {
-      console.log(chalk.dim(`  Detected platform: ${platform}`));
-    }
+    console.log(chalk.dim(`  Detected platform: ${platform === "custom" ? "unknown" : platform}`));
   }
   const prodHost = hostOf(opts.prod);
   let promotedCount = 0;
@@ -1013,6 +1204,8 @@ async function runCommandInner(
       host: prodHost,
       refreshSelectors: opts.refreshSelectors === true,
       homeHtml: prodHomeHtml,
+      parityDir,
+      capture,
     });
   }
 
@@ -1046,6 +1239,8 @@ async function runCommandInner(
 
   const spinner = ora("Launching browser…").start();
   let browser: Browser | null = null;
+  /** `--block-writes` / `--keep-consent` / `--browser-path`: what the report says of them (#1242). */
+  let captureRecord: CaptureOptionsRecord | undefined;
   const allFlowCaptures: FlowCapture[] = [];
   const allPageCaptures: PageCapture[] = [];
 
@@ -1135,7 +1330,7 @@ async function runCommandInner(
         partialReason: `${reason} during ${currentPhase}`,
         timings: partialTimings,
       });
-      const where = writeRunReport(paths, partial, Boolean(opts.html || opts.open));
+      const where = writeRunReport(paths, partial, Boolean(opts.html || opts.open), parityDir);
       process.stderr.write(`  report parcial:\n${where.map((l) => `  ${l}\n`).join("")}`);
       // Print the timing summary to stderr too so the shutdown path
       // surfaces it (success path prints to stdout).
@@ -1266,7 +1461,7 @@ async function runCommandInner(
     // Reuse the discovery/live-validation browser when present, otherwise
     // launch a fresh one. Assigning to `browser` here means the SIGINT/timeout
     // `shutdown` handler and the outer `finally` both close it (issue #167).
-    browser = discoveryBrowser ?? (await launchBrowser({ headless: true }));
+    browser = discoveryBrowser ?? (await launchBrowser({ headless: true, capture }));
 
     if (opts.warmup) {
       const warmupSpinner = ora("Warmup: bustando cache em prod + cand…").start();
@@ -1344,6 +1539,8 @@ async function runCommandInner(
           const sideTag = side === "prod" ? chalk.cyan("prod") : chalk.magenta("cand");
           const prefix = `${chalk.dim(`[${viewport}/`)}${sideTag}${chalk.dim("]")}`;
           setSpinnerLabel(`${prefix} ${flow}: starting…`);
+          // No count: the sides and viewports run their flows at once, each at its own step.
+          stepProgress({ what: "flow", label: `${flow} (${viewport})` });
           const cap = await runFlow(flow, {
             baseUrl,
             accountHost: hostOf(opts.prod),
@@ -1355,6 +1552,7 @@ async function runCommandInner(
             runId,
             learned,
             platform,
+            parityDir,
             recoveryBudget: 3,
             acceptProdQuirks: opts.acceptProdQuirks,
             onStep: (event) => {
@@ -1541,6 +1739,7 @@ async function runCommandInner(
             }
           }
           let done = 0;
+          stepProgress({ what: "capture", done, total: tasks.length });
           await primeCand(extraPaths);
           const runTask = async (task: (typeof tasks)[number]) => {
             const baseUrl = task.side === "prod" ? opts.prod : opts.cand;
@@ -1573,6 +1772,7 @@ async function runCommandInner(
                 ...pinContext(task.side),
               });
               setVitalsWarm(c, vitalsWarm);
+              await installDataLayerRecorder(c).catch(() => undefined);
               return c;
             };
             try {
@@ -1628,6 +1828,8 @@ async function runCommandInner(
               done++;
               vitalsHb.bump();
               extraSpinner.text = `[vitals extras] ${done}/${tasks.length} (último: ${task.path})`;
+              // A page tried again (`retryColdCand`) counts past the total: its reader then leaves the count out.
+              stepProgress({ what: "capture", label: task.path, done, total: tasks.length });
             }
           };
           await runCapturePool(tasks, opts.cand, runTask);
@@ -1727,7 +1929,17 @@ async function runCommandInner(
         } else {
           visualSpinner.text = `Visual diff: capturando ${tasks.length} screenshot(s) (${visualPaths.length} páginas × ${viewports.length} viewport(s) × 2 sides)…`;
           let done = 0;
+          stepProgress({ what: "capture", done, total: tasks.length });
           await primeCand(visualPaths.map((p) => p.cand));
+          // A recording made before banners were accepted holds production's: the candidate keeps its own, or the
+          // banner itself would read as a difference on every page.
+          const dismissCookies =
+            !goldenRec || goldenRec.ctx.prodPages.some((p) => p.pass === "visual" && p.consent);
+          // With the container loaded its pushes are mixed in; with writes stopped nothing can be put in a cart.
+          const probesActions =
+            capture?.blockTags &&
+            !capture.blockWrites &&
+            (!hasSelection || selection.checkNames.has("datalayer-on-action"));
           const runTask = async (task: (typeof tasks)[number]) => {
             const baseUrl = task.side === "prod" ? opts.prod : opts.cand;
             const fullUrl = new URL(task.path, baseUrl).toString();
@@ -1753,6 +1965,7 @@ async function runCommandInner(
               // capture per page — so they must be as warm as the flow ones.
               setVitalsWarm(ctx, vitalsWarm);
               await installVitalsCollector(ctx);
+              await installDataLayerRecorder(ctx).catch(() => undefined);
               const page = await ctx.newPage();
               try {
                 const cap = await capturePage(page, {
@@ -1773,6 +1986,7 @@ async function runCommandInner(
                   timeoutMs: 90_000,
                   scrollToLoad: true,
                   pairKey: task.pairKey,
+                  dismissCookies,
                 });
                 cap.pass = "visual";
                 if (retrying.has(task)) cap.retried = true;
@@ -1781,16 +1995,42 @@ async function runCommandInner(
                   const probeStart = Date.now();
                   visualProbes.set(
                     screenshotPath,
-                    await probeFullPage(
+                    packFields(await probeFullPage(
                       page,
                       screenshotPath,
                       // Prod's second frame is the noise floor that licenses a
                       // zero-tolerance diff; cand needs none.
                       task.side === "prod" ? screenshotPath.replace(/\.png$/, "-repeat.png") : null,
-                    ),
+                    )),
                   );
                   // The box tree / heatmap read is part of this capture's cost, after capturePage.
                   if (cap.timings) cap.timings.stages.boxTree = Date.now() - probeStart;
+                }
+                // Last: it clicks. On production only while it is recorded, never in a fix loop, and on the candidate
+                // only where the recording has an event to compare.
+                const held = goldenRec?.ctx.prodPages.find(
+                  (p) => p.pass === "visual" && p.viewport === task.viewport && p.pairKey === task.pairKey,
+                );
+                const wanted = goldenRec
+                  ? !!held && steadyActions(held).some((a) => a.events.length > 0)
+                  : Boolean(opts.record);
+                if (wanted && probesActions && cap.status >= 200 && cap.status < 300) {
+                  const actionsStart = Date.now();
+                  cap.dataLayerActions = await probeActions(
+                    page,
+                    {
+                      ...{ baseUrl, side: task.side, viewport: task.viewport, rc, ctx, learned, platform },
+                      outDir: paths.screenshotsDir,
+                    },
+                    {
+                      product: held
+                        ? !held.dataLayerActions?.some((a) => a.action === "product-click")
+                        : isPdpPage(cap),
+                      buy: !capabilitiesOff["purchase-journey"],
+                      scope: routesScope,
+                    },
+                  ).catch(() => undefined);
+                  if (cap.timings) cap.timings.stages.actions = Date.now() - actionsStart;
                 }
               } finally {
                 await page.close().catch(() => undefined);
@@ -1802,6 +2042,7 @@ async function runCommandInner(
               done++;
               visualHb.bump();
               visualSpinner.text = `[visual] ${done}/${tasks.length} (último: ${task.path})`;
+              stepProgress({ what: "capture", label: task.path, done, total: tasks.length });
             }
           };
           await runCapturePool(tasks, opts.cand, runTask);
@@ -1935,8 +2176,16 @@ async function runCommandInner(
 
     currentPhase = "checks";
     setSpinnerLabel("Rodando checks…");
+    stepProgress({ what: "checks" });
     spinner.start();
     const checksHb = attachSpinnerHeartbeat(spinner, { baseText: "Rodando checks…" });
+    // Read now: a page can be built while the captures run. An unreadable plan excuses nothing.
+    let waitFor: Record<string, string> = {};
+    try {
+      waitFor = waitingPaths(loadPlan(parityDir), loadInventory(parityDir));
+    } catch {
+      /* said where the plan's decisions are read, above */
+    }
     const checkCtx: CheckContext = {
       prodPages: allPageCaptures.filter((p) => p.side === "prod"),
       candPages: allPageCaptures.filter((p) => p.side === "cand"),
@@ -1951,6 +2200,12 @@ async function runCommandInner(
       viewports,
       candIsProduction: opts.candIsProduction,
       scope: routesScope,
+      ...(keepsRendering(parityDir) ? { keepRendering: true } : {}),
+      ...differentProductOf(opts.differentProduct),
+      ...(planRules.length > 0 ? { decisions: planRules } : {}),
+      ...(Object.keys(waitFor).length > 0 ? { waitingPaths: waitFor } : {}),
+      ...(Object.keys(capabilitiesOff).length > 0 ? { capabilitiesOff } : {}),
+      ...(capture?.blockTags ? { tagsBlocked: true } : {}),
       ...(scenarios.length > 0 ? { scenarioPages, scenarioRequested: scenarios.map((s) => s.id) } : {}),
     };
     // Did the local candidate degrade during the passes? One sequential re-request of every primed
@@ -1986,6 +2241,8 @@ async function runCommandInner(
     // cost the run its result, so it degrades to a warning and the checks run unrecorded.
     let recordedOk = false;
     let goldenStale: string[] = [];
+    // Regions are in the golden screenshot's pixels: only a run that compares with that image reads them (#908).
+    const goldenVaries = goldenRec ? readProdVaries(resolve(opts.golden as string)) : null;
     if (opts.record) {
       try {
         saveCheckContext(opts.record, checkCtx, {
@@ -1994,6 +2251,9 @@ async function runCommandInner(
           parityVersion: getPackageVersion(),
           checkNames: hasSelection ? [...selection.checkNames] : undefined,
           platform,
+          // Its replay sets aside what this run sets aside.
+          ...(goldenRec ? { prodVaries: goldenVaries } : {}),
+          ...(recordedRules(capture) ? { captureOptions: recordedRules(capture) } : {}),
         });
         recordedOk = true;
       } catch (err) {
@@ -2048,17 +2308,35 @@ async function runCommandInner(
     }
 
     const {
+      products,
+      prodVaries,
+      prodFindings,
       allIssues,
       acceptance,
       remainingIssues,
       moduleVerdicts,
       verdict: scored,
-    } = scoreChecks(checks, ignore, checkCtx, planRules);
+    } = scoreChecks(
+      checks,
+      ignore,
+      {
+        ...checkCtx,
+        ...(goldenRec ? { prodVaries: variesMap(goldenVaries), prodFindings: goldenVaries?.findings } : {}),
+      },
+      planRules,
+    );
     // `topIssues` used to come from an LLM ranking call. It hit its 60s timeout on every
     // measured run, so what shipped was the fallback — a bare severity sort that listed one
     // finding ten times. The grouping the report already uses ranks by root cause in
     // milliseconds and keeps the real ids (baselines, `explain`) and evidence the LLM dropped.
     const topIssues = rankTopIssues(remainingIssues);
+    // Read now, not at the start: a page can be built while a long run measures. An unreadable plan excuses nothing.
+    let waitingLinks: NonNullable<Run["waitingLinks"]> = [];
+    try {
+      waitingLinks = waitingLinksOf(allIssues, loadPlan(resolve(opts.planDir ?? ".parity")));
+    } catch {
+      /* said where the plan's decisions are read, above */
+    }
     currentPhase = "report";
 
     // After acceptances, so it overrides them: a run that measured other pages
@@ -2072,7 +2350,10 @@ async function runCommandInner(
           allPageCaptures,
         )
       : undefined;
-    const verdict = verdictForPagePairs(scored, pagePairs);
+    captureRecord = captureOptionsRecord(capture, browser);
+    if (captureRecord?.stopped)
+      captureRecord.stopped = mergeStops(preflight.stopped, captureRecord.stopped);
+    const verdict = verdictForStoppedReads(verdictForPagePairs(scored, pagePairs), captureRecord);
     // Record a module an automatic profile decision dropped so a report
     // reader — human or agent — can tell "e2e was not run" apart from "e2e
     // found nothing" (#409, #417: inconclusive is a state, not an absence).
@@ -2111,7 +2392,7 @@ async function runCommandInner(
       SCORE_BAND_RUNS,
     );
     const scoreBand = computeScoreBand(
-      { verdict, checks },
+      { verdict, checks: checks.filter((c) => !isExcluded(c)) },
       bandRuns.map((r) => ({
         score: r.score,
         checks: readRunChecks(r.reportPath),
@@ -2212,7 +2493,12 @@ async function runCommandInner(
           : undefined,
       selectionReason: opts.why,
       siteKind,
+      ...(captureRecord ? { captureOptions: captureRecord } : {}),
       moduleVerdicts: moduleVerdicts.length > 0 ? moduleVerdicts : undefined,
+      ...(notCovered.length ? { notCovered } : {}),
+      ...(products.length ? { products } : {}),
+      ...(waitingLinks.length ? { waitingLinks } : {}),
+      ...(prodVaries ? { prodVaries: prodVariesReport(goldenVaries, prodVaries, prodFindings) } : {}),
       acceptedFindings:
         acceptance.accepted > 0 || acceptance.stale.length > 0
           ? {
@@ -2234,6 +2520,7 @@ async function runCommandInner(
           warmLoads: warmLoadsNow(),
           candHealth,
           flowsSkipped,
+          products,
         }),
       ),
       candHealth,
@@ -2248,7 +2535,7 @@ async function runCommandInner(
     };
 
     const reportStart = performance.now();
-    const reportWhere = writeRunReport(paths, run, Boolean(opts.html || opts.open));
+    const reportWhere = writeRunReport(paths, run, Boolean(opts.html || opts.open), parityDir);
     const reportDurationMs = performance.now() - reportStart;
     // Patch the JSON with the actual `report` phase duration so
     // consumers reading `report.json.timings` see all phases. The HTML (with
@@ -2269,6 +2556,10 @@ async function runCommandInner(
     });
 
     printSummary(run, reportWhere, { promotedCount, deprecatedCount, platform });
+    for (const l of captureOptionsLines(captureRecord)) console.log(chalk.dim(`  ${l}`));
+    const stoppedRead = stoppedReadReason(captureRecord);
+    if (stoppedRead && run.verdict.status === "inconclusive")
+      console.log(chalk.yellow(`  ${stoppedRead}`));
     if (run.golden) {
       const age = goldenAge(run.golden.recordedAt);
       const say = age.warn ? chalk.yellow : chalk.dim;
@@ -2408,7 +2699,7 @@ function buildPartialRun(args: {
   timings?: Run["timings"];
 }): Run {
   const allIssues = args.checks.flatMap((c) => c.issues);
-  const verdict = computeVerdict(args.checks, allIssues);
+  const verdict = computeVerdict(args.checks.filter((c) => !isExcluded(c)), allIssues);
   return {
     schemaVersion: "0.1",
     id: args.runId,
@@ -2584,6 +2875,18 @@ export function verdictForPagePairs(
   return { ...verdict, status: "inconclusive", score: 0, rawScore: undefined };
 }
 
+/**
+ * `--block-writes` stopped a request it cannot tell from a read: a `pass` would be a claim about a
+ * page that may have been measured without what that request loads, on both sides alike.
+ */
+export function verdictForStoppedReads(
+  verdict: Verdict,
+  rec: CaptureOptionsRecord | undefined,
+): Verdict {
+  if (verdict.status !== "pass" || !stoppedReadReason(rec)) return verdict;
+  return { ...verdict, status: "inconclusive", score: 0, rawScore: undefined };
+}
+
 /** Plain-text requested-vs-measured table for the terminal. */
 export function formatPagePairTable(rows: PagePairMeasurement[]): string {
   const shown = (u: string | null) => {
@@ -2657,6 +2960,8 @@ async function runWithConcurrency<T>(
 interface PreflightResult {
   ok: boolean;
   errors: string[];
+  /** With `--block-writes`: what the pre-flight's own browser stopped (it loads prod too). */
+  stopped?: StoppedRequest[];
 }
 
 /**
@@ -2670,6 +2975,7 @@ async function preflightCheck(
   pins: Record<Side, SidePin>,
   /** `--golden`: prod is not going to be loaded by this run, so it is not probed either. */
   skipProd = false,
+  capture?: CaptureOptionSet,
 ): Promise<PreflightResult> {
   const spinner = ora("Pre-flight: verificando URLs…").start();
   const errors: string[] = [];
@@ -2679,7 +2985,11 @@ async function preflightCheck(
   // Cloudflare Managed Challenge / Turnstile) pass the pre-flight the same
   // way the real measurement passes do — the headless browser resolves the
   // JS challenge; a plain fetch always gets blocked by it.
-  const browser = await launchBrowser({ headless: true }).catch(() => null);
+  const browser = await launchBrowser({ headless: true, capture }).catch((err) => {
+    // The browser the caller named is the only one: no fetch fallback stands in for it.
+    if (err instanceof BrowserPathError) errors.push(err.message);
+    return null;
+  });
 
   async function probeWithBrowser(label: Side, url: string): Promise<void> {
     // Pinned like the measurement: a fallback cookie can route to a build
@@ -2746,7 +3056,9 @@ async function preflightCheck(
     }
   }
 
-  await Promise.all([skipProd ? undefined : probe("prod", prodUrl), probe("cand", candUrl)]);
+  if (!errors.length)
+    await Promise.all([skipProd ? undefined : probe("prod", prodUrl), probe("cand", candUrl)]);
+  const stopped = writeGuardOf(browser)?.stopped();
   await browser?.close().catch(() => {});
 
   if (errors.length > 0) {
@@ -2754,7 +3066,7 @@ async function preflightCheck(
     return { ok: false, errors };
   }
   spinner.succeed("Pre-flight OK");
-  return { ok: true, errors: [] };
+  return { ok: true, errors: [], ...(stopped ? { stopped } : {}) };
 }
 
 /**
@@ -2912,6 +3224,10 @@ function printSummary(
       `     ${chalk.yellow("⚠")} in scope but nothing compared: ${verdict.notJudgedInScope.join(", ")}`,
     );
   }
+  if (run.notCovered?.length)
+    console.log(`     ${chalk.yellow("⚠")} ${notCoveredLine(run.notCovered)}`);
+  if (run.visualDiff) console.log(`     ${chalk.dim(prodVariesSummary(run.prodVaries))}`);
+  for (const line of excludedLines(run.checks)) console.log(`     ${chalk.dim(`excluded: ${line}`)}`);
   for (const e of run.acceptedFindings?.stale ?? []) {
     console.log(
       `     ${chalk.yellow("⚠")} stale acceptance (matched nothing — \`parity accept remove\`): ${[e.check, e.id, e.page, e.match].filter(Boolean).join(" · ")} — ${e.note}`,
@@ -2967,6 +3283,11 @@ function printSummary(
       );
     }
   }
+  if (verdict.modulesNotMeasured?.length) {
+    console.log(
+      `     ${chalk.dim(`modules not measured (out of the score): ${verdict.modulesNotMeasured.join(", ")}`)}`,
+    );
+  }
   if (run.visualDiff) {
     const vd = run.visualDiff;
     const parityIcon = vd.parityOk ? chalk.green("✔") : chalk.red("✖");
@@ -3012,12 +3333,31 @@ function printSummary(
  * 17 MB on a full run (96% of it the Network tab) for a page a human opens now and then, so it is
  * rendered on demand by `parity report`. Returns the lines telling the reader where to look.
  */
-export function writeRunReport(paths: RunPaths, run: Run, html: boolean): string[] {
+export function writeRunReport(
+  paths: RunPaths,
+  run: Run,
+  html: boolean,
+  parityDir?: string,
+): string[] {
   writeRunReportJson(paths.runDir, run);
   if (html) {
-    writeRunReportHtml(paths.runDir, renderHtmlReport(run, paths.runDir));
+    writeRunReportHtml(paths.runDir, renderHtmlReport(run, paths.runDir, parityDir));
     return [`→ ${paths.reportHtml}`];
   }
   // The run dir, not the bare id: it resolves whatever --output this run used.
   return [`→ ${paths.reportJson}`, `HTML report: parity report ${paths.runDir}`];
+}
+
+/** `--different-product` as the checks read it: absent says nothing, so the pages are read for it. */
+function differentProductOf(
+  flag: boolean | string | undefined,
+): Pick<CheckContext, "differentProduct"> {
+  if (flag === true) return { differentProduct: true };
+  if (typeof flag !== "string") return {};
+  const paths = flag
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => (URL.canParse(p) ? new URL(p).pathname : p));
+  return paths.length ? { differentProduct: paths } : {};
 }

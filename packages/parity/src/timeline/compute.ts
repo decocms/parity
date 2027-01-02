@@ -60,9 +60,20 @@ const median = (xs: number[]) => {
 };
 
 export function parseEvents(text: string): { events: MigrationEvent[]; skipped: number } {
+  const { events, skipped } = parseEventLines(text);
+  events.sort((a, b) => ms(a) - ms(b));
+  return { events, skipped };
+}
+
+/**
+ * `parseEvents` in file order, numbering from `seq0`: the hub's read cache (hub/data.ts) parses only
+ * the bytes appended since its last read and has to give those lines the numbers a whole read would.
+ * `lines` counts what took a number, so the next chunk starts where this one ended.
+ */
+export function parseEventLines(text: string, seq0 = 0): { events: MigrationEvent[]; skipped: number; lines: number } {
   const events: MigrationEvent[] = [];
   let skipped = 0;
-  let seq = 0;
+  let seq = seq0;
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     // `seq` is the line's position, counted before parsing so a torn line still takes its number:
@@ -77,8 +88,7 @@ export function parseEvents(text: string): { events: MigrationEvent[]; skipped: 
       skipped++;
     }
   }
-  events.sort((a, b) => ms(a) - ms(b));
-  return { events, skipped };
+  return { events, skipped, lines: seq - seq0 };
 }
 
 /** `--since`: an ISO timestamp, or a duration like 90m / 6h / 2d counted back from `now`. */

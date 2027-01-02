@@ -67,6 +67,45 @@ function inv(components: SourceComponent[], notes: string[] = []): SourceInvento
   return { components, notes };
 }
 
+describe("where a section's content comes from on prod", () => {
+  const on = (role: string, rendering?: MigratedComponent["rendering"]) => ({
+    ...{ ...live(role, "page"), rendering },
+  });
+  const planOf = (home: MigratedComponent[], pdp: MigratedComponent[]) =>
+    buildMigrationPlan({
+      bundle: bundleOf(
+        [...home, ...pdp],
+        [
+          { path: "/", kind: "home", components: home },
+          { path: "/p", kind: "pdp", components: pdp },
+        ],
+      ),
+      source: { kind: "live-only", label: "", dir: null },
+      inventory: { components: [], notes: [] } as unknown as SourceInventory,
+    });
+  const of = (p: MigrationPlan, name: string) => p.components.find((c) => c.name === name);
+
+  it("is one value when every page agrees, page by page when not, and absent when nobody read it", () => {
+    const p = planOf(
+      [on("hero", "server"), on("shelf", "server"), on("faq", "unknown"), on("old")],
+      [on("hero", "server"), on("shelf", "deferred")],
+    );
+    expect(of(p, "hero")?.rendering).toEqual({ mode: "server" });
+    expect(of(p, "faq")?.rendering).toEqual({ mode: "unknown" });
+    const pages = { "/": "server", "/p": "deferred" };
+    expect(of(p, "shelf")?.rendering).toEqual({ mode: "mixed", pages });
+    expect(of(p, "old")).not.toHaveProperty("rendering");
+  });
+
+  it("survives a re-capture that did not read it, and is replaced by one that did", () => {
+    const before = planOf([on("hero", "server")], []);
+    const again = (mode?: MigratedComponent["rendering"]) =>
+      of(mergePlanDecisions(planOf([on("hero", mode)], []), before).plan, "hero")?.rendering;
+    expect(again()).toEqual({ mode: "server" });
+    expect(again("deferred")).toEqual({ mode: "deferred" });
+  });
+});
+
 describe("buildMigrationPlan — origin reconciliation", () => {
   it("tags a component present in both code and live capture as `both`", () => {
     const plan = buildMigrationPlan({
@@ -1178,7 +1217,14 @@ describe("mergePlanDecisions — site-index rows", () => {
   it("keeps a pending site-index page on recapture, with its board card; drops a pending capture page", () => {
     const mk = (pages: unknown[]) => ({ components: [], pages }) as never as MigrationPlan;
     const prev = mk([
-      { path: "/cat-0", kind: "plp", status: "pending", from: "site-index", template: "plp#1", boardItemId: "b1" },
+      {
+        path: "/cat-0",
+        kind: "plp",
+        status: "pending",
+        from: "site-index",
+        template: "plp#1",
+        boardItemId: "b1",
+      },
       { path: "/gone", kind: "other", status: "pending" },
     ]);
     const r = mergePlanDecisions(mk([{ path: "/", kind: "home", status: "pending" }]), prev);

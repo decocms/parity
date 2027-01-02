@@ -6,7 +6,8 @@ const bucketOf = (status: string): Bucket =>
 
 /** Component split over time. Walks the `status` events backwards from today's statuses, so the last point is exactly now. */
 export function componentSeries(comps: Array<{ name: string; status: string }>, events: HubEvent[]) {
-  const cur = new Map(comps.map((c) => [c.name, c.status]));
+  // A row found to be no component of the store is no work done: it left the count, not the "remaining" pile.
+  const cur = new Map(comps.filter((c) => c.status !== "vanished").map((c) => [c.name, c.status]));
   const moves = events
     .filter((e) => e.type === "status" && e.kind === "component" && typeof e.name === "string")
     .sort((a, b) => a.ts.localeCompare(b.ts));

@@ -1,33 +1,33 @@
 import { loadCapacity } from "../lib/hub.ts";
-import { type ChipTone, fitChip, machineChips } from "../lib/machine.ts";
-import { StatusChip } from "./hub-parts.tsx";
+import { type ChipTone, headerMachine } from "../lib/machine.ts";
+import { AccountChip } from "./auth-gate.tsx";
 import { usePoll } from "./hub-time.tsx";
 
-/** The health of the machine the run is on, in every header: RAM, swap, CPU, disk and how many agents fit. */
+/** The machine the run is on, in every header. */
 const POLL_MS = 15_000;
-
-// An unreadable measure wears the warning colour: it is not "ok", and not as loud as a real alarm.
-const toneOf = (t: ChipTone) => (t === "unknown" ? "warn" : t);
 
 /**
  * `/api/capacity` is the machine of the screen's scope: unscoped (home, wizard, chat) it is the hub
- * host's; inside a migration it is that migration's (a remote one answers with its own). Nothing is
- * drawn without a reading, or from a hub that predates the chips, rather than a row of guessed "ok"s.
+ * host's; inside a migration it is that migration's (a remote one answers with its own). One chip for
+ * the three measures: four separate ones cut the header at 1280 px (#1075). Colour only where a measure alerts;
+ * a narrow window keeps those and drops the rest.
  */
 export function MachineChips() {
+  // The one piece every header already has, so who is signed in, and in which organization, is on every page too.
+  return <div className="flex min-w-0 items-center gap-2"><AccountChip /><Machine /></div>;
+}
+
+const TONE: Partial<Record<ChipTone, string>> = { warn: "text-tone-warn", bad: "text-tone-bad", unknown: "text-tone-warn" };
+
+function Machine() {
   const c = usePoll(loadCapacity, 0, POLL_MS);
-  const chips = machineChips(c);
-  if (!c || !chips) return null;
-  const fit = fitChip(c);
+  const measures = headerMachine(c);
+  if (!measures) return null;
   return (
-    <div className="hidden items-center gap-1.5 md:flex" data-testid="machine-chips" aria-label="saúde da máquina">
-      {chips.map((k) => (
-        <StatusChip key={k.id} tone={toneOf(k.tone)} title={`${k.label}: ${k.why}${k.action ? `. O que fazer: ${k.action}` : ""}`}>
-          <span className="text-muted-foreground">{k.label}</span>
-          <span className="tabular-nums" data-tone={k.tone}>{k.value}</span>
-        </StatusChip>
+    <span data-testid="machine-chips" className="inline-flex shrink-0 items-center gap-2.5 whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+      {measures.map((m) => (
+        <span key={m.id} title={m.title} className={TONE[m.tone] ? `font-medium ${TONE[m.tone]}` : "hidden xl:inline"}>{m.text}</span>
       ))}
-      <StatusChip tone={toneOf(fit.tone)} title={fit.title}>{fit.text}</StatusChip>
-    </div>
+    </span>
   );
 }

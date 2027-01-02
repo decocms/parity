@@ -2,8 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import chalk from "chalk";
-import { type SiteProfile, detectSiteProfile } from "../learned/platform.ts";
-import { classifyLiveStack } from "../migrate/sources/classify.ts";
+import { type SiteProfile, siteProfileWithEvidence } from "../learned/platform.ts";
 import {
   ATTEST_MIN_CHARS,
   QA_FILE,
@@ -78,13 +77,8 @@ async function detectOnPage(url: string): Promise<{ kind: SiteProfile; evidence:
     res.headers.forEach((v, k) => {
       headers[k] = v;
     });
-    const kind = detectSiteProfile({ url: res.url, html, headers });
-    const stack = classifyLiveStack(html);
-    const signals = [...stack.evidence].slice(0, 3).join(", ");
-    return {
-      kind,
-      evidence: `detected from ${new URL(res.url).host}${signals ? `: ${signals}` : ": no commerce signal on the home page"}`,
-    };
+    const { profile, evidence } = siteProfileWithEvidence({ url: res.url, html, headers });
+    return { kind: profile, evidence: `detected from ${new URL(res.url).host}: ${evidence}` };
   } catch {
     return null;
   }

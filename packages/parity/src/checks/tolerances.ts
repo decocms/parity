@@ -72,6 +72,18 @@ export const TOLERANCES = {
   },
 
   visual: {
+    prodVariesMaxShare: {
+      value: 0.33,
+      unit: "ratio (0-1) of the page's area",
+      basis: "assumed",
+      note: "Regions where production differs from itself (two loads in the golden recording) are set aside only while their areas add up to at most this share of the full-page screenshot. A rotating hero and a recommendation shelf stay well under it on a store page; past a third, so little of the page would still be compared that its score would mean nothing, so the page is called unsteady and nothing is set aside.",
+    },
+    prodVariesPadPx: {
+      value: 4,
+      unit: "screenshot px",
+      basis: "assumed",
+      note: "A finding counts as wholly inside a region of production's own variation when its box fits the region grown by this much on each side: two diffs of the same element rarely draw the same anti-aliased edge. Small against any region worth naming (one is at least a 3x3 block).",
+    },
     highRegionPixels: {
       value: 50_000,
       unit: "differing px",
@@ -247,6 +259,33 @@ export const TOLERANCES = {
       unit: "count",
       basis: "assumed",
       note: "Sections recorded per page, first-viewport ones first. Bounds the size of a recording; below-the-fold sections are only kept so the other side's counterpart can be found.",
+    },
+  },
+
+  serverHtml: {
+    absentShare: {
+      value: 0.2,
+      unit: "ratio (0-1)",
+      basis: "assumed",
+      note: "A section one server sends counts as not sent by the other when at most this share of its texts and links is in the other server's HTML. Not zero: a menu or the footer shares a link with any section. Not calibrated against real storefronts.",
+    },
+    presentShare: {
+      value: 0.8,
+      unit: "ratio (0-1)",
+      basis: "assumed",
+      note: "The same section must have at least this share of its texts and links in the other side's rendered page; below it the content is missing or different there, which says nothing about where it renders. Not calibrated against real storefronts.",
+    },
+    sentShare: {
+      value: 0.8,
+      unit: "ratio (0-1)",
+      basis: "assumed",
+      note: "A section counts as sent by the other server when at most the rest of it (a fifth of its texts and links) arrives there later; between this and absentShare nobody can say where it renders, and it is reported as not settled. The mirror of absentShare: the fifth that a shared link may add to a section that was not sent is what a stock label, a greeting or one card of a shelf may take from one that was. Prices are not in it (numbers are not compared), nor is content that differs between visits (only what arrives later counts). Not calibrated against real storefronts.",
+    },
+    minContent: {
+      value: 3,
+      unit: "count",
+      basis: "assumed",
+      note: "Distinct texts (4 characters or more) and link targets a section needs before it is judged. With one or two, a single shared word decides.",
     },
   },
 
@@ -693,6 +732,14 @@ export const TOLERANCES = {
       unit: "count of adjacent pairs",
       basis: "assumed",
       note: "Adjacent pairs out of order that a price sort may show before it is called not monotonic. One is allowed because the price read from a card is the first non-struck, non-instalment figure and a promotional or Pix price can sit outside the sort key.",
+    },
+  },
+  linkDestination: {
+    maxPerPage: {
+      value: 10,
+      unit: "count",
+      basis: "assumed",
+      note: "Content links of one page filed one by one when they lead somewhere else. Past it the page has one cause (another URL scheme), so the rest are one finding that lists them.",
     },
   },
   linkTarget: {

@@ -126,7 +126,7 @@ export async function auditCommand(opts: AuditCommandOptions): Promise<number> {
 
   // Run all 5 audit modules per page.
   const auditSpinner = opts.json ? null : ora("Rodando audit checks…").start();
-  const pageResults: PageAuditResult[] = captures.map(runAuditForPage);
+  const pageResults: PageAuditResult[] = captures.map((p) => runAuditForPage(p));
   const result = aggregateAudit(pageResults);
   if (auditSpinner) auditSpinner.succeed(`${result.totals.issues} issue(s) encontrada(s)`);
 

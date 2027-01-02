@@ -11,6 +11,27 @@ import { registrableDomain } from "./staging.ts";
 
 export const GTM_CONTAINER_URL = /googletagmanager\.com\/gtm\.js/;
 
+/** Hosts of a tag manager's container (Google, Tealium, Adobe). */
+export const TAG_MANAGER_HOST = /(?:^|\.)(?:googletagmanager\.com|tiqcdn\.com|adobedtm\.com)$/i;
+
+/**
+ * The container script itself, by its HOST: a store's own `/assets/gtm.js` is the store's code. On Google's host only
+ * `gtm.js` is one: `gtag/js` is a tag a page can carry by itself.
+ */
+export function isTagContainer(url: string): boolean {
+  if (!URL.canParse(url)) return false;
+  const { hostname, pathname } = new URL(url);
+  if (!TAG_MANAGER_HOST.test(hostname)) return false;
+  return /googletagmanager\.com$/i.test(hostname) ? pathname === "/gtm.js" : pathname.endsWith(".js");
+}
+
+/** CDP globs, a superset of `isTagContainer`: what is paused for it to decide (`--block-tags`). */
+export const TAG_CONTAINER_GLOBS = [
+  "*://*googletagmanager.com/gtm.js*",
+  "*://*tiqcdn.com/*",
+  "*://*adobedtm.com/*",
+];
+
 export function loadsTagManager(page: PageCapture): boolean {
   return page.network.some((e) => GTM_CONTAINER_URL.test(e.url));
 }
@@ -50,6 +71,9 @@ const VENDOR_DOMAINS = new Set([
   "pinterest.com",
 ]);
 
+/** An analytics / ads / replay vendor's domain: what a tag manager loads, or a page's own pixel. */
+export const isTagVendorDomain = (domain: string): boolean => VENDOR_DOMAINS.has(domain);
+
 /** Google serves ads tags from its search domains (`google.com.br/pagead/…`, `analytics.google.com/g/collect`) — and maps, recaptcha… */
 const GOOGLE_ADS_PATH = /^\/(pagead|ccm|rmkt|ads|g\/collect|j\/collect)(\/|$)/;
 
@@ -69,7 +93,7 @@ export function tagManagerVendorOrigins(prod: PageCapture): Set<string> {
       continue;
     }
     const domain = registrableDomain(u.hostname);
-    if (VENDOR_DOMAINS.has(domain)) out.add(domain);
+    if (isTagVendorDomain(domain)) out.add(domain);
     else if (/^google\./.test(domain)) {
       googlePaths.set(
         domain,

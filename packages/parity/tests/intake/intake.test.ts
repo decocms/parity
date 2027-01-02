@@ -325,7 +325,7 @@ describe("intake kind and code access", () => {
 
   it("JSON Schema still renders with the cross-field rule", () => {
     const js = intakeJsonSchema() as any;
-    expect(js.properties.kind.enum).toHaveLength(5);
+    expect(js.properties.kind.enum).toHaveLength(6);
     expect(js.properties.source.properties.codeAccess.enum).toEqual(["repo", "none"]);
   });
 
@@ -343,7 +343,9 @@ describe("detect: signals with evidence", () => {
   const url = "https://www.acme.com.br/";
   it("VTEX IO: kind, alternative target, account and evidence", () => {
     const d = detectFromPage(url, '<script>window.__RUNTIME__={}</script><script src="/render-runtime.js"></script><img src="https://acme.vtexassets.com/a.png">', { "x-vtex-cache": "1" });
-    expect(d).toMatchObject({ platform: "vtex-io", suggestedKind: "storefront-replatform", alternativeTargets: ["faststore-v4"], vtexAccount: "acme" });
+    // No access stated: the FastStore target that renders without the client's account comes first.
+    expect(d).toMatchObject({ platform: "vtex-io", suggestedKind: "storefront-replatform", alternativeTargets: ["faststore-deco-file", "faststore-v4"], vtexAccount: "acme" });
+    expect(d.faststore?.target).toBe("faststore-deco-file");
     expect(d.evidence.platform).toEqual(expect.arrayContaining(["__RUNTIME__ + render-runtime", "x-vtex-cache"]));
     expect(d.evidence.vtexAccount?.length).toBe(1);
   });
@@ -405,5 +407,27 @@ describe("detectUrl (whole probe, stubbed network)", () => {
     });
     const d = await detectUrl("https://www.acme.com.br/");
     expect(d).toMatchObject({ platform: "unknown", login: "unknown", checkout: "unknown", sitemap: { present: false } });
+  });
+});
+
+describe("kind optimize (#1069)", () => {
+  const opt = {
+    site: { prodUrl: "https://www.example.com" },
+    kind: "optimize",
+    source: { codeAccess: "repo", repo: "acme/store" },
+    target: { repo: "acme/store" },
+  };
+  it("is the site's own repository, as source and target", () => {
+    expect(parseIntake(opt).errors).toEqual([]);
+    expect(parseIntake({ ...opt, target: { repo: "acme/other" } }).errors).toEqual([
+      "target.repo: kind optimize needs source.repo, and target.repo the same repository",
+    ]);
+    expect(parseIntake({ ...opt, source: { codeAccess: "none" }, target: {} }).errors).toHaveLength(
+      1,
+    );
+  });
+  it("asks nothing about hosting: the site is hosted already", () => {
+    const g = intakeGaps(parseIntake(opt).intake as never);
+    expect(g.notApplicable).toContain("hosting");
   });
 });

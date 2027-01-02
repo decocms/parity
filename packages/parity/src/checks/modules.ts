@@ -1,4 +1,5 @@
-import type { FlowName } from "../types/schema.ts";
+import type { PageGroup } from "../migrate/milestones.ts";
+import type { Category, FlowName } from "../types/schema.ts";
 import { ALL_CHECKS_BY_NAME } from "./index.ts";
 
 /**
@@ -89,6 +90,7 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
       "footer-links-health",
       "nav-links-health",
       "link-target-content",
+      "link-destination",
       "favicon-parity",
       "plp-pagination",
       "http-status-parity",
@@ -134,7 +136,7 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
   html: {
     name: "html",
     description:
-      "HTML structure — structural diff, lazy sections, first-viewport content in the server response, image loading health, missing picture dimensions, editorial content structure, accessibility structure (headings, landmarks, dialogs)",
+      "HTML structure — structural diff, lazy sections, first-viewport content in the server response, the two servers' HTML, image loading health, missing picture dimensions, editorial content structure, accessibility structure (headings, landmarks, dialogs)",
     checks: [
       "html-structural-diff",
       "lazy-section-presence",
@@ -143,6 +145,7 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
       "font-parity",
       "ssr-no-js",
       "first-viewport-ssr",
+      "server-html-parity",
       "section-order-parity",
       "content-structure",
       "missing-cta",
@@ -152,8 +155,8 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
   },
   network: {
     name: "network",
-    description: "Network request summary delta (counts, sizes, failures) between prod and cand",
-    checks: ["network-summary-delta", "third-party-scripts-parity", "analytics-beacon-parity"],
+    description: "Network request summary delta (counts, sizes, failures) between prod and cand, tags and the events a page pushes on load and when a visitor acts on it",
+    checks: ["network-summary-delta", "third-party-scripts-parity", "analytics-beacon-parity", "datalayer-on-load", "datalayer-on-action"],
     flows: ["homepage", "plp", "pdp"],
   },
   scenarios: {
@@ -163,6 +166,103 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
     checks: ["scenario-page-health", "inapp-arrival", "slow-network-ux", "reduced-motion-respect", "returning-visit"],
     flows: [],
   },
+};
+
+/** `goLive`: cannot be judged on a local candidate, so it is in no page's score; the closing run and the go-live judge it. */
+export type CheckGroup = PageGroup | "goLive";
+
+/**
+ * The one map from a check to the group of a page's score it is in (`migrate/milestones.ts`), by WHAT IT JUDGES and not
+ * by its module: a module is a unit of selection, and `seo` holds the link checks. Beside `MODULES` and not a field of
+ * it for that reason. A check that files findings of two kinds goes where its defect is fixed; the whole check goes,
+ * so its counts and its findings never disagree about the group.
+ */
+export const CHECK_GROUP: Record<string, CheckGroup> = {
+  // CSS, sections and their order, texts, images, fonts, heights, animation
+  "html-structural-diff": "visual",
+  "visual-regression-keyframes": "visual",
+  "image-loading-health": "visual", // its missing `alt` is filed as seo: still the image's
+  "banner-aspect-ratio": "visual",
+  "picture-missing-dims": "visual",
+  "font-parity": "visual",
+  "fixed-style-parity": "visual",
+  "section-order-parity": "visual",
+  "lazy-section-presence": "visual",
+  "content-structure": "visual",
+  "pdp-gallery-related": "visual",
+  "a11y-structure": "visual", // headings and landmarks: the same skeleton, read by a screen reader
+  "reduced-motion-respect": "visual",
+  // Is the page's content in what the server sends: the same sections and texts, one step earlier
+  "ssr-no-js": "visual",
+  "first-viewport-ssr": "visual",
+  "server-html-parity": "visual",
+  // It works or it does not
+  "console-errors-baseline": "behaviour",
+  "click-blocker-parity": "behaviour",
+  "missing-cta": "behaviour",
+  "nav-links-health": "behaviour",
+  "footer-links-health": "behaviour",
+  "link-destination": "behaviour",
+  "link-target-content": "behaviour",
+  "plp-pagination": "behaviour",
+  "plp-sorting": "behaviour",
+  "plp-controls": "behaviour",
+  "search-presence": "behaviour",
+  "search-autocomplete": "behaviour",
+  "search-results": "behaviour",
+  "search-no-results": "behaviour",
+  "purchase-journey-flow": "behaviour",
+  "cart-reveal-mode-divergence": "behaviour",
+  "cart-interactions-flow": "behaviour",
+  "checkout-panels": "behaviour",
+  "login-flow": "behaviour",
+  "spa-navigation-flow": "behaviour",
+  "serverfn-error-body": "behaviour",
+  "sweep-flows": "behaviour",
+  "datalayer-on-load": "behaviour", // the site's own pushes: a local candidate makes them with no container
+  "datalayer-on-action": "behaviour",
+  "scenario-page-health": "behaviour",
+  "inapp-arrival": "behaviour",
+  "returning-visit": "behaviour",
+  // What a crawler reads
+  "meta-seo-parity": "seo",
+  "seo-deep-audit": "seo",
+  "http-status-parity": "seo",
+  "not-found-parity": "seo",
+  "redirects-parity": "seo",
+  "url-compat-sweep": "seo",
+  "favicon-parity": "seo",
+  "pdp-breadcrumbs": "seo", // BreadcrumbList, or the markup that stands for it
+  // Analytics, third parties, web vitals, cache, network volume
+  "web-vitals-mobile": "goLive",
+  "cookie-cep-modal-cls": "goLive", // it reads the CLS vital
+  "slow-network-ux": "goLive", // LCP and CLS on a slow link
+  "cache-coverage": "goLive",
+  "network-summary-delta": "goLive",
+  "serverfn-hover-flood": "goLive", // how many requests, not whether one works
+  "third-party-scripts-parity": "goLive",
+  "analytics-beacon-parity": "goLive",
+  "datalayer-diff": "goLive",
+};
+
+const CATEGORY_GROUP: Record<Category, CheckGroup> = {
+  visual: "visual",
+  a11y: "visual",
+  functional: "behaviour",
+  console: "behaviour",
+  seo: "seo",
+  performance: "goLive",
+  network: "goLive",
+};
+
+/**
+ * The group of a finding. One from a check this version does not have (an old report, a check since renamed) goes by
+ * its category, and with no known category it counts as behaviour: a finding dropped for its name would raise a score.
+ */
+export const groupOfFinding = (i: { check?: string; category?: string }): CheckGroup => {
+  const at = <T>(m: Record<string, T>, k: string | undefined) =>
+    k !== undefined && Object.hasOwn(m, k) ? m[k] : undefined;
+  return at(CHECK_GROUP, i.check) ?? at(CATEGORY_GROUP, i.category) ?? "behaviour";
 };
 
 /** Reverse lookup: which module a given check name belongs to. */

@@ -11,6 +11,7 @@ import {
 import { launchBrowser, newContext } from "../engine/browser.ts";
 import { capturePage, installVitalsCollector } from "../engine/collect.ts";
 import { loadParityIgnore, loadParityRc } from "../ignore/parser.ts";
+import { capabilitiesOffOrExit, offMessage, offOwner } from "../scope/capabilities.ts";
 import type { CheckResult, Issue, PageCapture, Side, Viewport } from "../types/schema.ts";
 
 export interface CheckCommandOptions {
@@ -50,6 +51,11 @@ export async function checkCommand(opts: CheckCommandOptions): Promise<number> {
     for (const name of Object.keys(ALL_CHECKS_BY_NAME).sort()) {
       console.error(chalk.dim(`  - ${name}`));
     }
+    return 2;
+  }
+  const off = offOwner(capabilitiesOffOrExit(".parity"), "checks", opts.name);
+  if (off) {
+    console.error(chalk.red(`  ✖ ${offMessage(opts.name, off)}`));
     return 2;
   }
   if (FLOW_DEPENDENT_CHECKS.has(opts.name)) {

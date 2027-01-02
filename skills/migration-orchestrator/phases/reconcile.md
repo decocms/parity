@@ -112,6 +112,9 @@ The board is not a one-way report. The client comments on a page's card — *"th
 product card should match the Brazil site, not Ecuador"* — and that has to enter
 the flow instead of dying on a card nobody reads back.
 
+In the hub, the `client-notes` phase is a step in code (`packages/parity/src/hub/client-notes.ts`): it reads the
+notes, parks one judgement question per new note, and posts nothing on the card. The steps below are the plugin's.
+
 Run at the START of each page cycle, via `runner`:
 `parity plan notes --dir <target.dir>/.parity --json`
 

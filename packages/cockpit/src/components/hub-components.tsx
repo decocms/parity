@@ -3,11 +3,11 @@ import { flag, oneOf, pickFrom, text } from "../lib/url-state.ts";
 import { useUrlState } from "../lib/use-url-state.ts";
 import { Badge } from "@ui/components/badge.tsx";
 import type { HubEvent, LibComponent, PlanOverview, SiteIndexSummary } from "../lib/hub.ts";
-import { SEGMENTS, headline, libraryRows, measureComponents } from "../lib/progress.ts";
+import { SEGMENTS, headline, libraryRows, measureComponents, shownStatus } from "../lib/progress.ts";
+import { ComponentVerdict } from "./hub-component-verdict.tsx";
 import { Empty, SplitBar, StatusChip } from "./hub-parts.tsx";
 import { statusTone, statusWord } from "../lib/strings.ts";
-
-const VERDICT: Record<string, string> = { pass: "text-tone-ok", fail: "text-tone-bad", inconclusive: "text-muted-foreground" };
+import { cardParts } from "./studio-card-detail.tsx";
 
 /** The whole plan inventory: what the Board no longer lists as work. Coverage on top, one row per component. */
 /** The crawler's own line: how far it got, whether it is alive, and why a count may still move. */
@@ -46,10 +46,10 @@ export function ComponentsScreen({ plan, library, events, index }: { plan: PlanO
   }, [library, events, plan]);
   const m = useMemo(() => measureComponents(libraryRows(library, events)), [library, events]);
   if (!rows.length) return <Empty>O plano ainda não tem componentes.</Empty>;
-  const statuses = [...new Set(rows.map((r) => r.status))].sort();
+  const statuses = [...new Set(rows.map(shownStatus))].sort();
   const status = pickFrom(statusRaw, statuses);
   const needle = q.trim().toLowerCase();
-  const shown = rows.filter((r) => (!status || r.status === status) && (!needle || r.name.toLowerCase().includes(needle)) && (seen === "" || (seen === "no") === r.notSeen));
+  const shown = rows.filter((r) => (!status || shownStatus(r) === status) && (!needle || r.name.toLowerCase().includes(needle)) && (seen === "" || (seen === "no") === r.notSeen));
   if (byReach) shown.sort((a, b) => (b.reach ?? -1) - (a.reach ?? -1));
   const ctl = "h-8 rounded-lg border border-input bg-background px-2 text-xs";
   return (
@@ -86,11 +86,11 @@ export function ComponentsScreen({ plan, library, events, index }: { plan: PlanO
           <tbody>
             {shown.map((r) => (
               <tr key={r.name} className="border-t border-border">
-                <td className="px-3 py-1.5 font-mono text-xs">{r.name}</td>
-                <td className="px-3 py-1.5"><StatusChip tone={statusTone(r.status)}>{statusWord(r.status)}</StatusChip></td>
+                <td className="px-3 py-1.5 font-mono text-xs">{r.name} {cardParts.Live && <cardParts.Live name={r.name} status={r.status} verdict={r.verdict} />}</td>
+                <td className="px-3 py-1.5"><StatusChip tone={statusTone(shownStatus(r))}>{statusWord(shownStatus(r))}</StatusChip></td>
                 <td className="px-3 py-1.5 text-xs tabular-nums">{r.reach === null ? "—" : r.reach}{r.reach === 1 && <Badge variant="outline" className="ml-1 text-xs">página única</Badge>}</td>
                 <td className="px-3 py-1.5 text-xs text-muted-foreground">{r.scope === "global" ? "global" : r.pages.slice(0, 2).join(", ") || "não visto"}{r.pages.length > 2 && r.scope !== "global" ? ` +${r.pages.length - 2}` : ""}</td>
-                <td className={`px-3 py-1.5 text-xs ${VERDICT[String(r.verdict)] ?? "text-muted-foreground"}`}>{r.verdict ? ({ pass: "idêntico", fail: "difere", inconclusive: "inconclusivo" } as Record<string, string>)[r.verdict] ?? r.verdict : "sem medição"}{r.measuredAt ? <span className="ml-1 text-muted-foreground">{r.measuredAt.slice(0, 10)}</span> : null}</td>
+                <td className="px-3 py-1.5 text-xs"><ComponentVerdict c={r} at={r.measuredAt} /></td>
               </tr>
             ))}
           </tbody>

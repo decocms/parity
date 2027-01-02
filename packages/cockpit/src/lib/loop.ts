@@ -45,14 +45,14 @@ export function sourceState(v: LoopView, r: LoopRound, s: SourceId): SourceState
   return ran === null ? "unknown" : ran ? "done" : "off";
 }
 
-/** The tooltip's "status neste round" line, honest about what the log does not say. */
+/** The tooltip's "status nesta rodada" line, honest about what the log does not say. */
 export function sourceStatusText(v: LoopView, r: LoopRound, s: SourceId): string {
   const st = sourceState(v, r, s);
   if (st === "current") return "rodando agora";
-  if (st === "unknown") return "não registrado (o log não cobre este round)";
-  if (st === "off") return "nenhum evento desta fonte neste round";
+  if (st === "unknown") return "não registrado (o log não cobre esta rodada)";
+  if (st === "off") return "nenhum evento desta fonte nesta rodada";
   const f = r.found[s];
-  return f === undefined ? "feito · achados não registrados" : f ? `feito · ${f} achado(s) → cards no round ${r.round + 1}` : "feito · nada novo";
+  return f === undefined ? "feito · achados não registrados" : f ? `feito · ${f} achado(s) → cards na rodada ${r.round + 1}` : "feito · nada novo";
 }
 
 export const srcLabel = (id: string) => SOURCES[id as SourceId]?.label ?? id;

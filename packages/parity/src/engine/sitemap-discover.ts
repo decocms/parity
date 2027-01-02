@@ -1,3 +1,4 @@
+import { productPathShape } from "../checks/lib/product-evidence.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { type RoutesScope, inScope } from "../scope/routes.ts";
 
@@ -14,6 +15,12 @@ export interface VisualPagesSample {
   pdps: string[];
   all: ClassifiedPage[];
 }
+
+// Whole slugs no store uses for a department. Exact on purpose: a substring list would take
+// `/trocadores` or `/blogueiras` out of the PLPs.
+// The cart and the checkout as well: `/checkout` alone has a department's shape, and is none.
+const CONTENT_SLUG =
+  /^\/(about|about-us|sobre|sobre-nos|quem-somos|institucional|contact|contact-us|contato|fale-conosco|faq|help|ajuda|blog|careers|trabalhe-conosco|privacy|privacy-policy|politica-de-privacidade|terms|terms-of-service|terms-of-use|termos-de-uso|cart|carrinho|sacola|checkout|orderplaced)$/i;
 
 /**
  * Classify a URL path as home / plp / pdp / other using cheap heuristics.
@@ -40,15 +47,9 @@ export function classifyPath(pathname: string): PageKind {
   // surface gets tested even on sites with thousands of PLPs.
   if (/^\/(search|busca|buscar|s)(?:\/|$|\?)/.test(p)) return "search";
 
-  // PDP heuristics — common product URL shapes
-  // VTEX: /algum-produto/p  or /algum-produto-12345/p
-  if (/\/p(?:\/|$)/.test(p)) return "pdp";
-  // VTEX: ends with -<digits> (SKU id baked into slug)
-  if (/-\d{4,}$/.test(p)) return "pdp";
-  // Shopify / Woo style
-  if (/^\/products?\//.test(p)) return "pdp";
-  // Generic /produto/ or /product/
-  if (/^\/produtos?\//.test(p) || /^\/products?\//.test(p)) return "pdp";
+  // Sampling and labelling: here a shape that MAY be a product counts as one. A check that files
+  // findings on it needs the page's evidence too (`isPdpPage`).
+  if (productPathShape(p)) return "pdp";
 
   // PLP heuristics — listing pages
   // Shopify / Woo: /collections/, /categoria/, /category/
@@ -56,6 +57,7 @@ export function classifyPath(pathname: string): PageKind {
   if (/^\/categorias?\//.test(p) || /^\/category\//.test(p)) return "plp";
   // VTEX departments / categories — single segment of slugs
   // (e.g. /vestidos, /moda-feminina) — defer to "other" unless segment heuristic matches
+  if (CONTENT_SLUG.test(p)) return "other";
   const segments = p.split("/").filter(Boolean);
   if (segments.length === 1 && /^[a-z][a-z0-9-]+$/.test(segments[0]!)) {
     // Likely a department/category page in VTEX-style sites

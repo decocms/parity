@@ -18,7 +18,7 @@ component a codemod could have rewritten is slower AND less faithful.
 | source → target | Path |
 |---|---|
 | `deco-fresh` → `tanstack-deco` | **`deco-migrate`.** Full transpiler + scaffold. Run it. |
-| `deco-fresh` → `faststore-v4` / `faststore-next` | **Partial.** No transpiler exists. See "the partial path" below. |
+| `deco-fresh` → `faststore-v4` / `faststore-deco-file` | **Partial.** No transpiler exists. See "the partial path" below. |
 | `vtex-io` → anything | **None, by design.** VTEX IO has no per-component React source: blocks are implemented by platform apps and the repo holds a declarative tree plus token configs. There is nothing to transpile. Skip to `porting`. |
 | `wake` → anything | **None, by design.** The source is Scriban templates that Wake renders; no Scriban → JSX transpiler exists, and a template's markup is half of the component (the other half is a vanilla script in `Assets/JS`). Skip to `porting`: each porter translates its row's `file`. |
 | `live-only` → anything | **None.** There is no source. Skip to `porting`. |
@@ -26,9 +26,30 @@ component a codemod could have rewritten is slower AND less faithful.
 Say which row applies, in one line, before doing anything. "No mechanical path"
 is a legitimate outcome and it is not the same as "we did not look".
 
+## Order
+
+A pair **without** a transpiler runs the phase machine as written: `workflows`,
+then this phase (which records that the pair has none), then `porting`.
+
+A pair **with** one cannot: `workflows` sets the worker's identity in
+`wrangler.jsonc`, and that file is the transpiler's output. So for
+`deco-fresh` → `tanstack-deco` the order is `workflows` (nothing to do yet) →
+`transpile` (the pick) → `migrate-script`: the transpiler, then `scaffold`
+(the "Post-`deco-migrate` checklist" of `phases/porting.md`, one `decision`
+per item), then `conventions` (the template step skipped it, since the branch
+had no code), then `workflows`, then `build-green`. The hub's run router follows this order
+(`src/hub/run-router.ts`, `BY_STEPS`). The transpiler runs once per migration:
+coming back to `migrate-script` never runs it again, nor the `scaffold` step
+once it went through.
+
 ## `deco-fresh` → `tanstack-deco`
 
-Via `runner`, in the SOURCE repo dir — `deco-migrate` transforms in place:
+`deco-migrate` transforms the tree it runs in, so never run it in the source
+repository: the source is the cut `source.snapshot` names. Run it on the
+migration branch of the target, over the source's tree at that commit
+(`git archive` of `source.snapshot.sha`, no history, no `.env*`), committed on
+its own first. The hub's step does exactly this (`src/hub/transpile.ts`). By
+hand, via `runner`, in that checkout:
 
 ```
 npx -p @decocms/blocks-cli deco-migrate --verbose 2>&1 | tail -100

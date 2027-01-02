@@ -1,14 +1,17 @@
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { ALL_CHECKS_BY_NAME } from "../checks/index.ts";
+import { captureKey } from "../checks/lib/pairing.ts";
 import type { CaptureResult } from "../commands/heatmap.ts";
 import { type Platform, detectPlatform } from "../learned/platform.ts";
+import { type CapabilitiesOff, offOwner } from "../scope/capabilities.ts";
 import {
   type LoadedRecording,
   UnrecordedFetchError,
   createReplayFetch,
   loadCheckContext,
 } from "../storage/capture-store.ts";
+import { copyPacked } from "../storage/packed-html.ts";
 import type { FlowCapture, PageCapture, Run, StepCapture, Viewport } from "../types/schema.ts";
 
 /**
@@ -78,6 +81,8 @@ export interface GoldenPlanInput {
   viewports: Viewport[];
   /** Checks this run will execute (`--only`/`--skip`); undefined = all of them. */
   checkNames?: ReadonlySet<string>;
+  /** Capabilities this run leaves out: their checks need nothing from the golden. */
+  capabilitiesOff?: CapabilitiesOff;
   flows: string[];
   /** `--pages` / `--pages-file`, already parsed; null when not given. */
   explicitPages: GoldenPagePair[] | null;
@@ -136,10 +141,16 @@ export function planGoldenRun(rec: LoadedRecording, input: GoldenPlanInput): Gol
   // fetch.json only holds the requests of the checks that ran at recording time, and a golden run
   // serves prod-origin requests ONLY from it: a wider selection would turn every uncovered check
   // into a "stale" one.
-  if (rec.meta.checkNames) {
-    const recorded = new Set(rec.meta.checkNames);
-    const wanted = input.checkNames ?? new Set(Object.keys(ALL_CHECKS_BY_NAME));
-    const uncovered = [...wanted].filter((n) => !recorded.has(n)).sort();
+  const recordedOff = rec.ctx.capabilitiesOff ?? {};
+  if (rec.meta.checkNames || Object.keys(recordedOff).length > 0) {
+    const all = Object.keys(ALL_CHECKS_BY_NAME);
+    const recorded = new Set(
+      (rec.meta.checkNames ?? all).filter((n) => !offOwner(recordedOff, "checks", n)),
+    );
+    const wanted = input.checkNames ?? new Set(all);
+    const uncovered = [...wanted]
+      .filter((n) => !recorded.has(n) && !offOwner(input.capabilitiesOff, "checks", n))
+      .sort();
     if (uncovered.length > 0) {
       errors.push(
         `the golden was recorded with a check selection that does not cover ${uncovered.length} check(s) this run executes (${uncovered.join(", ")}); narrow --only/--skip or record a new golden`,
@@ -254,6 +265,9 @@ export function makeRelocator(destDir: string): (path: string) => string {
       taken.add(candidate);
       out = join(destDir, candidate);
       copyFileSync(p, out);
+      // A copy keeps its source's mode, and a joined worker's recording is read-only (`golden-copy.ts`): the run's
+      // own file is its to change and delete.
+      chmodSync(out, statSync(out).mode | 0o200);
     }
     done.set(p, out);
     return out;
@@ -312,10 +326,20 @@ export function mergeGoldenContext(
     if (isVisualPage(p)) return plan.visualKeys.has(pairKeyOf(p));
     return !inDroppedFlow.has(pageId(p)) || inKeptFlow.has(pageId(p));
   };
-  const page = (p: PageCapture): PageCapture => ({
-    ...p,
-    screenshotPath: relocate(p.screenshotPath),
-  });
+  // Recorded against itself (`hub/golden-step.ts`), the "candidate" half is production's second load of each page.
+  const again = new Map(
+    originOf(rec.meta.prodUrl) === originOf(rec.meta.candUrl)
+      ? rec.ctx.candPages.map((c) => [`${c.pass} ${captureKey(c)}`, c])
+      : [],
+  );
+  const page = (p: PageCapture): PageCapture => {
+    const second = again.get(`${p.pass} ${captureKey(p)}`);
+    return copyPacked(p, {
+      screenshotPath: relocate(p.screenshotPath),
+      ...(second?.dataLayer ? { dataLayerAgain: second.dataLayer } : {}),
+      ...(second?.dataLayerActions ? { dataLayerActionsAgain: second.dataLayerActions } : {}),
+    });
+  };
   const step = (s: StepCapture): StepCapture => ({
     ...s,
     screenshotPath: relocate(s.screenshotPath),
@@ -343,11 +367,13 @@ export function mergeGoldenContext(
     const keptShots = new Set(keptPages.filter(isVisualPage).map((p) => p.screenshotPath));
     for (const [k, v] of rec.ctx.visualProbes ?? []) {
       if (!keptShots.has(k)) continue;
-      visualProbes.set(relocate(k), {
-        ...v,
-        side: { ...v.side, screenshot: v.side.screenshot ? relocate(v.side.screenshot) : null },
-        repeatScreenshot: v.repeatScreenshot ? relocate(v.repeatScreenshot) : null,
-      });
+      visualProbes.set(
+        relocate(k),
+        copyPacked(v, {
+          side: { ...v.side, screenshot: v.side.screenshot ? relocate(v.side.screenshot) : null },
+          repeatScreenshot: v.repeatScreenshot ? relocate(v.repeatScreenshot) : null,
+        }),
+      );
     }
     for (const [k, v] of live.visualProbes) visualProbes.set(k, v);
   }
@@ -380,11 +406,14 @@ export function installGoldenFetch(
   const stale = new Set<string>();
   const mine = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (originOf(raw) !== prodOrigin) return orig(input, init);
+    // `reload`: the caller asks for production as it is now, having found no answer in the recording, and only for
+    // what does not compare one day with another (`checks/link-destination.ts`: where an address redirects).
+    if (originOf(raw) !== prodOrigin || init?.cache === "reload") return orig(input, init);
     try {
       return await replay(input, init);
     } catch (err) {
-      if (err instanceof UnrecordedFetchError) {
+      // `force-cache`: the caller takes the recording's answer when there is one and can do without it.
+      if (err instanceof UnrecordedFetchError && init?.cache !== "force-cache") {
         stale.add(
           err.message
             .replace(/^replay: /, "")

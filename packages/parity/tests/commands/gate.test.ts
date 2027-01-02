@@ -1,12 +1,15 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   BASELINE_FILE,
   type GateBaseline,
+  type GateCell,
   type GateEntry,
   type GateObservation,
+  type GateReport,
   type ObserveContext,
+  gateBrief,
   gateCommand,
   gateErrors,
   gateKey,
@@ -16,14 +19,19 @@ import {
   updateRefusal,
   writeBaseline,
 } from "../../src/commands/gate.ts";
-import { content, deferred, probe, section } from "../helpers/make-first-viewport.ts";
+import { SHORT_MAX } from "../../src/commands/short-output.ts";
+import type { OpenCompareReport, OpenComparison } from "../../src/migrate/open-states-compare.ts";
+import { saveCheckContext, saveFetchLog } from "../../src/storage/capture-store.ts";
 import { contentPoint, overlayPoint } from "../helpers/make-click-probe.ts";
+import { makeContext } from "../helpers/make-context.ts";
+import { content, deferred, probe, section } from "../helpers/make-first-viewport.ts";
 import { makePageCapture } from "../helpers/make-page-capture.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const entry = (o: Partial<GateEntry> = {}): GateEntry => ({
   status: 200,
   htmlBytes: 100_000,
+  content: null,
   errors: [],
   pageHeight: 5000,
   interactive: 120,
@@ -88,6 +96,40 @@ describe("judgeGate: each regression kind blocks (exit 1)", () => {
 });
 
 describe("judgeGate: false positives stay quiet", () => {
+  it("an uncaught error the baseline has on another page is said, not blocked; any other new one still is", () => {
+    const thrown = (key: string, script: string | null = "/assets/cart.js") => ({
+      cls: "uncaught" as const,
+      key: `uncaught:${key}`,
+      text: "",
+      ...(script ? { script } : {}),
+    });
+    const at = (errors: GateEntry["errors"], pdp: GateEntry["errors"]) =>
+      judgeGate({
+        observations: [obs(entry({ errors }))],
+        baseline: {
+          formatVersion: 1,
+          entries: {
+            [gateKey("/", "mobile")]: entry(),
+            [gateKey("/p", "mobile")]: entry({ errors: pdp }),
+          },
+        },
+      });
+    const race = at([thrown("cart is not ready")], [thrown("cart is not ready")]);
+    expect(race).toMatchObject({ exit: 0, cells: [{ verdict: "unchanged" }] });
+    expect(race.cells[0]?.reason).toContain("the baseline has it on /p::mobile");
+    const both = at(
+      [thrown("cart is not ready"), thrown("x is undefined")],
+      [thrown("cart is not ready")],
+    );
+    expect(both.exit).toBe(1);
+    expect(both.cells[0]?.reason).toBe("new uncaught: x is undefined");
+    // A generic message from another script is another defect, and so is one whose script is not known.
+    const generic = "x is not a function";
+    expect(at([thrown(generic, "/assets/menu.js")], [thrown(generic)]).exit).toBe(1);
+    expect(at([thrown(generic, null)], [thrown(generic, null)]).exit).toBe(1);
+    // A section that crashes here is this page's defect, wherever else it already crashed.
+    expect(at([crash("Shelf")], [crash("Shelf")]).exit).toBe(1);
+  });
   it("height within tolerance (4%) and under the pixel floor", () => {
     expect(judge({ pageHeight: 5200 }).cells[0]?.verdict).toBe("unchanged");
     expect(judge({ pageHeight: 950 }, { pageHeight: 1000 }).cells[0]?.verdict).toBe("unchanged");
@@ -100,6 +142,200 @@ describe("judgeGate: false positives stay quiet", () => {
     expect(judge({ pageHeight: 5600 }, {}, g).exit).toBe(1);
     // Taller without prod to say which way is better: only "different from accepted".
     expect(judge({ pageHeight: 5600 }).cells[0]?.verdict).toBe("regressed");
+  });
+  it("losing controls prod never had is an improvement with --golden, down to prod's own count", () => {
+    const on = (interactive: number, prod?: number) =>
+      judgeGate({
+        observations: [obs(entry({ interactive }))],
+        baseline: baseline(entry({ interactive: 130 })),
+        ...(prod ? { goldenInteractive: { [gateKey("/", "mobile")]: prod } } : {}),
+      });
+    expect(on(106, 110).cells[0]).toMatchObject({ verdict: "improved" });
+    expect(on(106, 110).cells[0]?.reason).toMatch(/130 -> 106, toward prod's 110/);
+    // Under prod's count something prod has is gone too, however close to it the page came.
+    expect(on(95, 110)).toMatchObject({ exit: 1 });
+    expect(on(95, 110).cells[0]?.reason).toMatch(/130 -> 95, below prod's 110/);
+    expect(on(106, 180).exit).toBe(1);
+    expect(on(106).exit).toBe(1);
+    // Near prod on both sides: ten controls lost, and further from prod than before.
+    const past = judgeGate({
+      observations: [obs(entry({ interactive: 100 }))],
+      baseline: baseline(entry({ interactive: 115 })),
+      goldenInteractive: { [gateKey("/", "mobile")]: 110 },
+    });
+    expect(past).toMatchObject({ exit: 1 });
+    expect(past.cells[0]?.reason).toMatch(/115 -> 100, away from prod's 110/);
+  });
+  it("server HTML that shrinks to prod's size is an improvement with --golden, a collapse is not", () => {
+    const on = (now: number, prod?: number, was = 474_000) =>
+      judgeGate({
+        observations: [obs(entry({ htmlBytes: now }))],
+        baseline: baseline(entry({ htmlBytes: was })),
+        ...(prod ? { goldenHtml: { [gateKey("/", "mobile")]: prod } } : {}),
+      });
+    expect(on(180_000, 197_000).cells[0]).toMatchObject({ verdict: "improved" });
+    expect(on(180_000, 197_000).cells[0]?.reason).toMatch(/toward prod's 192 KB/);
+    // Nearer to prod than the baseline was, and still an empty page.
+    expect(on(20_000, 197_000)).toMatchObject({ exit: 1 });
+    expect(on(20_000, 197_000).cells[0]?.reason).toMatch(/463 KB -> 20 KB, prod has 192 KB/);
+    // At half of prod, but the baseline was already prod's size: that half was lost.
+    expect(on(52_000, 100_000, 106_000).exit).toBe(1);
+    expect(on(180_000).exit).toBe(1);
+  });
+  it("server HTML is judged by the content prod sends, when both sides were read", () => {
+    const header = ["Menu", "/new", "/sale", "/login"];
+    // Every document here is its header, and one section with the rest.
+    const doc = (all: string[]) => [
+      { name: "header", items: all.filter((x) => header.includes(x)) },
+      { name: "Carousel", items: all.filter((x) => !header.includes(x)) },
+    ];
+    // Prod sends a carousel's heading and link and defers its products.
+    const carousel = ["Gift guide", "/gift-guide", "See all"];
+    const products = Array.from({ length: 40 }, (_, i) => `/product-${i}`);
+    const on = (
+      now: string[] | null,
+      bytes = 180_000,
+      o: { prod?: string[][]; was?: string[] } = {},
+    ) =>
+      judgeGate({
+        observations: [obs(entry({ htmlBytes: bytes, content: now && doc(now) }))],
+        baseline: baseline(
+          entry({
+            htmlBytes: 474_000,
+            content: doc(o.was ?? [...header, ...carousel, ...products]),
+          }),
+        ),
+        goldenHtml: { [gateKey("/", "mobile")]: 197_000 },
+        goldenContent: { [gateKey("/", "mobile")]: o.prod ?? [header, carousel] },
+      });
+    // The products prod defers are no loss, and under half of prod's size is still better.
+    for (const bytes of [180_000, 60_000]) {
+      const same = on([...header, ...carousel], bytes);
+      expect(same).toMatchObject({ exit: 0 });
+      expect(same.cells[0]?.reason).toMatch(/with the content prod sends/);
+      expect(same.cells[0]?.judgedOn).toContain("server-content");
+    }
+    // The whole carousel deferred: prod's size, not prod's content. Same when hardly any byte went.
+    for (const bytes of [180_000, 470_000]) {
+      const cut = on(header, bytes);
+      expect(cut).toMatchObject({ exit: 1 });
+      expect(cut.cells[0]?.reason).toMatch(/3 texts and links prod's sends: "Gift guide"/);
+    }
+    // What the baseline never had is not this change's doing.
+    expect(on(header, 180_000, { was: [...header, ...products] }).exit).toBe(0);
+    // Too little in common to say nothing was lost: the size decides, and says what it did not see.
+    const thin = { prod: [header, products.map((p) => `${p}-other`)], was: header };
+    expect(on(header, 180_000, thin).cells[0]?.reason).toMatch(/content not compared/);
+    expect(on(header, 20_000, thin).exit).toBe(1);
+    expect(on(null).cells[0]?.judgedOn).not.toContain("server-content");
+    expect(on(null, 20_000).exit).toBe(1);
+    // Nothing collapsed, so no other rule would say that this one did not run.
+    const unread = on(null, 400_000);
+    expect(unread).toMatchObject({ exit: 0 });
+    expect(unread.cells[0]?.reason).toMatch(/not compared: it was not read on this run/);
+    expect(on(header, 470_000, thin).cells[0]?.reason).toMatch(/holds too little of prod's/);
+  });
+  it("lost content is looked for in its own section, whatever the rest of the page did", () => {
+    const menu = ["Menu", "/new", "/sale", "/gift-guide", "/login"];
+    const gifts = ["Gift guide", "/gift-guide", "See all"];
+    const shelf = (n: number) => Array.from({ length: 20 }, (_, i) => `/p-${n + i}`);
+    const doc = (o: { gifts?: string[] | null; n?: number; more?: string[] }) => [
+      { name: "header", items: menu },
+      ...(o.gifts === null ? [] : [{ name: "Gifts", items: o.gifts ?? gifts }]),
+      { name: "Shelf", items: ["Best sellers", ...shelf(o.n ?? 0)] },
+      { name: "", items: o.more ?? [] },
+    ];
+    const on = (was: Parameters<typeof doc>[0], now: Parameters<typeof doc>[0], prod = gifts) =>
+      judgeGate({
+        observations: [obs(entry({ content: doc(now) }))],
+        baseline: baseline(entry({ content: doc(was) })),
+        goldenContent: { [gateKey("/", "mobile")]: [menu, prod, ["Best sellers"]] },
+      });
+    // Two of three gone while the shelf rotates: twenty new links elsewhere replace nothing here.
+    const cut = on({}, { gifts: ["See all"], n: 100 });
+    expect(cut).toMatchObject({ exit: 1 });
+    expect(cut.cells[0]?.reason).toMatch(/2 texts and links prod's sends: "Gift guide"/);
+    // The whole section gone: its link is still in the menu, and was sent here too.
+    expect(on({}, { gifts: null, n: 100 }).cells[0]?.reason).toMatch(/3 texts and links/);
+    // Another campaign in the same place, all of it new.
+    const other = on({}, { gifts: ["Summer", "/summer", "View all"] });
+    expect(other).toMatchObject({ exit: 0 });
+    expect(other.cells[0]?.reason).toMatch(/not compared: Gifts holds other content now/);
+    // Moved out of its section, and still on the page.
+    expect(on({}, { gifts: [], more: gifts }).exit).toBe(0);
+    // Prod defers a section whose links its menu sends too: what left is not something prod sends there.
+    const tiles = ["/new", "/sale", "/login", "Tiles"];
+    expect(on({ gifts: tiles }, { gifts: [] }, []).exit).toBe(0);
+  });
+  it("repeated sections are paired by what they hold, not by the n-th of their name", () => {
+    const menu = ["Menu", "/login"];
+    const items = (p: string, n: number) => Array.from({ length: 20 }, (_, i) => `/${p}-${n + i}`);
+    const news = ["New in", "/new-in", "See all"];
+    const best = ["Best sellers", "/best-sellers", "See all"];
+    const shelf = (head: string[], p: string, n = 0) => ({
+      name: "ProductShelf",
+      items: [...head, ...items(p, n)],
+    });
+    const page = (...shelves: { name: string; items: string[] }[]) => [
+      { name: "header", items: menu },
+      ...shelves,
+      { name: "", items: [] },
+    ];
+    const was = page(shelf(news, "n"), shelf(best, "b"));
+    const on = (now: ReturnType<typeof page>) =>
+      judgeGate({
+        observations: [obs(entry({ content: now }))],
+        baseline: baseline(entry({ content: was })),
+        goldenContent: { [gateKey("/", "mobile")]: [menu, news, best] },
+      });
+    // The first shelf no longer server-rendered, the second's products rotated: one shelf fewer, and its heading lost.
+    const cut = on(page(shelf(best, "b", 100)));
+    expect(cut).toMatchObject({ exit: 1 });
+    expect(cut.cells[0]?.reason).toMatch(/"New in"/);
+    expect(cut.cells[0]?.reason).not.toMatch(/"Best sellers"/);
+    // Same when a section came above them in its place.
+    expect(on(page({ name: "Banner", items: ["Sale"] }, shelf(best, "b", 100))).exit).toBe(1);
+    // Nothing lost: both rotated, both swapped, or both.
+    for (const now of [
+      page(shelf(news, "n", 100), shelf(best, "b", 100)),
+      page(shelf(best, "b"), shelf(news, "n")),
+      page(shelf(best, "b", 100), shelf(news, "n", 100)),
+    ])
+      expect(on(now)).toMatchObject({ exit: 0 });
+  });
+  it("a shelf with other products, a stock label and another host are not lost content", () => {
+    const shelf = (n: number) => [
+      "Best sellers",
+      ...Array.from({ length: 8 }, (_, i) => `/p-${n + i}`),
+    ];
+    const on = (was: string[], now: string[]) =>
+      judgeGate({
+        observations: [obs(entry({ content: [{ name: "Shelf", items: now }] }))],
+        baseline: baseline(entry({ content: [{ name: "Shelf", items: was }] })),
+        goldenContent: { [gateKey("/", "mobile")]: [shelf(0)] },
+      });
+    expect(on(shelf(0), shelf(0)).cells[0]).toMatchObject({ verdict: "unchanged" });
+    expect(on(shelf(0), shelf(100)).exit).toBe(0);
+    expect(on(shelf(0), shelf(0).slice(0, 8)).exit).toBe(0);
+    // Gone and nothing in its place.
+    expect(on(shelf(0), ["Best sellers"]).exit).toBe(1);
+    const read = (host: string, price: string) =>
+      observe(
+        "/",
+        "mobile",
+        makePageCapture({
+          url: `https://${host}/`,
+          finalUrl: `https://${host}/`,
+          serverHtml: `<body><a href="https://${host}/p-1">Shoe</a><p>R$ ${price} today</p></body>`,
+        }),
+        { candUrl: `https://${host}` },
+      ).entry?.content;
+    expect(read("cand.example.com", "10,90")).toEqual([
+      { name: "a", items: ["/p-1", "Shoe"] },
+      { name: "p", items: ["R$ # today"] },
+      { name: "", items: [] },
+    ]);
+    expect(read("www.example.com", "7,50")).toEqual(read("cand.example.com", "10,90"));
   });
   it("an error the baseline already had is not new; its resolution is an improvement", () => {
     const had = { errors: [crash("Shelf")] };
@@ -228,6 +464,7 @@ describe("--update-baseline refusal and the baseline file", () => {
       expect("baseline" in r && r.baseline.entries["/::mobile"]).toEqual({
         status: 200,
         htmlBytes: null,
+        content: null,
         errors: [],
         pageHeight: 5000,
         interactive: null,
@@ -278,6 +515,47 @@ describe("gateErrors: the classifier's keys, third parties and noise", () => {
     ...(location ? { location } : {}),
   });
   const page = "https://shop.example.com/";
+  it("an uncaught error names its script, the same one after a rebuild moved its hash and line", () => {
+    const script = (at: string) =>
+      gateErrors([E("cart is not ready", `at f (https://shop.example.com${at})`)], page)[0]?.script;
+    expect(script("/assets/cart-Bx3kQ9_z.js:1:20")).toBe("/assets/cart.js");
+    expect(script("/assets/cart-9aZ-k2Lm.js?v=2:7:1")).toBe("/assets/cart.js");
+    expect(script("/assets/menu-Bx3kQ9_z.js:1:20")).toBe("/assets/menu.js");
+    // Next.js: 16 hexadecimal characters, after a dash or a dot.
+    for (const hash of ["1a2b3c4d5e6f7a8b", "8b7a6f5e4d3c2b1a"]) {
+      const chunk = "/_next/static/chunks/";
+      expect(script(`${chunk}webpack-${hash}.js:1:20`)).toBe(`${chunk}webpack.js`);
+      expect(script(`${chunk}cart.${hash}.js:1:20`)).toBe(`${chunk}cart.js`);
+    }
+    // A last word of eight letters is a name, not a hash.
+    expect(script("/assets/shop-products.js:1:1")).toBe("/assets/shop-products.js");
+    expect(script("/assets/shop-checkout.js:1:1")).toBe("/assets/shop-checkout.js");
+  });
+  it("one message thrown by two scripts is two errors, whichever comes first", () => {
+    const from = (f: string) =>
+      E("x is not a function", `at f (https://shop.example.com/assets/${f}.js:1:2)`);
+    const known = gateErrors([from("cart")], page);
+    expect(known).toHaveLength(1);
+    for (const order of [
+      ["cart", "menu"],
+      ["menu", "cart"],
+    ]) {
+      const errors = gateErrors(order.map(from), page);
+      expect(errors.map((e) => e.script).sort()).toEqual(["/assets/cart.js", "/assets/menu.js"]);
+      const r = judgeGate({
+        observations: [obs(entry({ errors }))],
+        baseline: {
+          formatVersion: 1,
+          entries: {
+            [gateKey("/", "mobile")]: entry(),
+            [gateKey("/p", "mobile")]: entry({ errors: known }),
+          },
+        },
+      });
+      expect(r.exit).toBe(1);
+      expect(r.cells[0]?.reason).toContain("new uncaught: x is not a function");
+    }
+  });
   it("a section crash is keyed by the section, so a moved line number is the same defect", () => {
     const a = gateErrors(
       [E('Section "site/sections/Shelf.tsx" crashed: boom at X (a.js:10:5)')],
@@ -396,6 +674,14 @@ describe("observe: capture -> entry", () => {
   });
 });
 
+// Every command call writes its full result under the OS temp dir: keep these in one dir the file removes.
+const fullOut = makeTmpDir();
+beforeAll(() => vi.stubEnv("TMPDIR", fullOut.path));
+afterAll(() => {
+  vi.unstubAllEnvs();
+  fullOut.cleanup();
+});
+
 describe("gateCommand: exit codes and JSON shape (browser injected)", () => {
   afterEach(() => vi.restoreAllMocks());
   const run = async (flags: Parameters<typeof gateCommand>[0], observations: GateObservation[]) => {
@@ -508,7 +794,7 @@ describe("gateCommand: exit codes and JSON shape (browser injected)", () => {
     expect((await run({ cand: "", pages: "/" }, [])).code).toBe(2);
   });
 
-  it("human output: one line per page x viewport, then the summary line", async () => {
+  it("human output: the verdict and summary first, then the moved cells per viewport", async () => {
     const d = makeTmpDir();
     try {
       await run({ dir: d.path, pages: "/", updateBaseline: true }, [obs(entry())]);
@@ -527,8 +813,116 @@ describe("gateCommand: exit codes and JSON shape (browser injected)", () => {
       );
       expect(code).toBe(1);
       const text = lines.join("\n");
-      expect(text).toMatch(/REGRESSED.*\/ \[mobile\].*page height 5000 -> 4000/);
-      expect(text).toMatch(/1 compared, 0 unchanged, 1 regressed/);
+      expect(text.split("\n")[0]).toMatch(
+        /^gate: exit 1, REGRESSED · 1 compared, 0 unchanged, 1 regressed/,
+      );
+      expect(text).toMatch(/mobile: 1 regressed\n {2}REGRESSED \/: page height 5000 -> 4000/);
+      expect(text).toMatch(/full result: .*gate-.*\.json \(or --json\)$/);
+    } finally {
+      d.cleanup();
+    }
+  });
+});
+
+describe("gateCommand: what opens on the gated pages (#908)", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const result = (verdict: OpenComparison["verdict"]): OpenComparison => ({
+    id: "menu-abrir-menu",
+    kind: "menu",
+    label: "Abrir menu",
+    viewport: "mobile",
+    page: "/",
+    verdict,
+    differences: verdict === "differs" ? ["3 link(s) of production missing"] : [],
+  });
+  const report = (verdict: OpenComparison["verdict"]): OpenCompareReport => ({
+    version: 1,
+    comparedAt: "t",
+    cand: "http://localhost:3000",
+    recordedAt: "t",
+    results: [result(verdict)],
+    counts: { same: 0, differs: 0, inconclusive: 0, [verdict]: 1 },
+  });
+
+  it("compares the openings of the gated pages' rows; only one that was the same at the baseline blocks", async () => {
+    const d = makeTmpDir();
+    try {
+      const golden = join(d.path, "golden");
+      const prodPages = (["mobile", "desktop"] as const).map((viewport) =>
+        makePageCapture({ url: "https://example.com/", pass: "visual", pairKey: "/", viewport }),
+      );
+      saveCheckContext(golden, makeContext({ prodPages, viewports: ["mobile", "desktop"] }), {
+        prodUrl: "https://example.com",
+        candUrl: "https://example.com",
+      });
+      saveFetchLog(golden, { formatVersion: 1, entries: [] });
+      writeFileSync(
+        join(d.path, "migration-plan.json"),
+        JSON.stringify({
+          url: "https://example.com/",
+          pages: [{ path: "/", kind: "home", status: "pending", components: ["side-drawer"] }],
+          components: [
+            { name: "side-drawer", opens: [{ id: "menu-abrir-menu", as: "panel" }] },
+            { name: "footer", opens: [{ id: "footer-faq", as: "part" }] },
+          ],
+        }),
+      );
+      vi.spyOn(console, "log").mockImplementation(() => undefined);
+      const asked: string[][] = [];
+      const gate = (verdict: OpenComparison["verdict"], more: Record<string, unknown> = {}) =>
+        gateCommand(
+          { cand: "http://localhost:3000", json: true, dir: d.path, golden, pages: "/", ...more },
+          {
+            capture: async () => ({
+              observations: [obs(entry())],
+              primeMs: 0,
+              captureMs: 0,
+              degraded: false,
+            }),
+            openStates: async (o) => {
+              asked.push(o.ids ?? []);
+              return report(verdict);
+            },
+          },
+        );
+      // Not ported yet at the baseline: it differs, it is said, it does not block.
+      expect(await gate("differs", { updateBaseline: true })).toBe(0);
+      expect(asked[0]).toEqual(["menu-abrir-menu"]); // only the gated page's rows
+      expect(await gate("differs")).toBe(0);
+      // Ported and accepted, then broken: a regression.
+      expect(await gate("same", { updateBaseline: true })).toBe(0);
+      expect(await gate("inconclusive")).toBe(1);
+      expect(await gate("differs")).toBe(1);
+      expect(await gate("same")).toBe(0);
+    } finally {
+      d.cleanup();
+    }
+  });
+
+  it("a gate with no opening on its pages opens nothing", async () => {
+    const d = makeTmpDir();
+    try {
+      const open = vi.fn();
+      vi.spyOn(console, "log").mockImplementation(() => undefined);
+      await gateCommand(
+        {
+          cand: "http://localhost:3000",
+          json: true,
+          dir: d.path,
+          pages: "/",
+          updateBaseline: true,
+        },
+        {
+          capture: async () => ({
+            observations: [obs(entry())],
+            primeMs: 0,
+            captureMs: 0,
+            degraded: false,
+          }),
+          openStates: open,
+        },
+      );
+      expect(open).not.toHaveBeenCalled();
     } finally {
       d.cleanup();
     }
@@ -994,7 +1388,12 @@ describe("judgeGate: page weight", () => {
     const net = (bytes: number | null, resourceType = "script") =>
       ({ url: "https://x.test/a.js", method: "GET", status: 200, resourceType, bytes }) as never;
     const mk = (network: never[]) =>
-      makePageCapture({ side: "cand", url: "https://x.test/", finalUrl: "https://x.test/", network });
+      makePageCapture({
+        side: "cand",
+        url: "https://x.test/",
+        finalUrl: "https://x.test/",
+        network,
+      });
     const ctx: ObserveContext = { candUrl: "https://x.test", primedOk: true };
     expect(
       observe("/", "mobile", mk([net(1000), net(2000), net(9, "image")]), ctx).entry,
@@ -1005,5 +1404,77 @@ describe("judgeGate: page weight", () => {
       observe("/", "mobile", mk([net(1)]), { ...ctx, candUrl: "http://localhost:3000" }).entry
         ?.weightDev,
     ).toBe(true);
+  });
+});
+
+describe("gateBrief: the short text", () => {
+  const cell = (
+    page: string,
+    viewport: "mobile" | "desktop",
+    verdict: GateCell["verdict"],
+    reason = "",
+  ) => ({
+    key: gateKey(page, viewport),
+    page,
+    viewport,
+    verdict,
+    reason,
+    reasons: reason ? [reason, "second reason"] : [],
+    baselined: verdict !== "new",
+    judgedOn: ["status"],
+  });
+  const at = { path: "/tmp/parity-out/gate-x.json" };
+  const timing = { primeMs: 1000, captureMs: 2000 };
+
+  it("a large gate stays under the bound, unchanged cells are a count, and the cut is said", () => {
+    const cells: GateCell[] = [];
+    for (const vp of ["mobile", "desktop"] as const)
+      for (let i = 0; i < 60; i++)
+        cells.push(
+          cell(
+            `/p${i}`,
+            vp,
+            i < 20 ? "regressed" : i < 25 ? "inconclusive" : "unchanged",
+            `page height 5000 -> ${4000 - i} px ${"x".repeat(150)}`,
+          ),
+        );
+    expect(cells.length).toBe(120);
+    const report: GateReport = {
+      cells,
+      counts: {
+        compared: 110,
+        unchanged: 70,
+        improved: 0,
+        regressed: 40,
+        new: 0,
+        inconclusive: 10,
+      },
+      summary: "110 compared, 70 unchanged, 40 regressed, 10 inconclusive",
+      exit: 1,
+    };
+    const out = gateBrief(report, at, timing);
+    expect(out.length).toBeLessThanOrEqual(SHORT_MAX);
+    const lines = out.split("\n");
+    expect(lines[0]).toMatch(/^gate: exit 1, REGRESSED/);
+    // What could not be judged comes right after the verdict, never below the regressions.
+    expect(lines[1]).toMatch(/^! inconclusive \/p2\d \[mobile\]/);
+    expect(out).toMatch(/… \d+ more inconclusive/);
+    expect(out).toMatch(/mobile: 20 regressed, 5 inconclusive, 35 unchanged/);
+    expect(out).not.toMatch(/unchanged \/p/);
+    expect(out).toMatch(/\+1 more reason/);
+    expect(lines.at(-1)).toBe("full result: /tmp/parity-out/gate-x.json (or --json)");
+  });
+
+  it("nothing compared reads as could-not-judge on the first line, never as a pass", () => {
+    const report: GateReport = {
+      cells: [cell("/", "mobile", "inconclusive", "candidate cold")],
+      counts: { compared: 0, unchanged: 0, improved: 0, regressed: 0, new: 0, inconclusive: 1 },
+      summary: "nothing compared: every page was inconclusive",
+      exit: 2,
+    };
+    const lines = gateBrief(report, { error: "EACCES" }, timing).split("\n");
+    expect(lines[0]).toMatch(/^gate: exit 2, could NOT judge, not a pass · nothing compared/);
+    expect(lines[1]).toBe("! inconclusive / [mobile]: candidate cold");
+    expect(lines.at(-1)).toMatch(/full result NOT written \(EACCES\): rerun with --json/);
   });
 });

@@ -28,7 +28,7 @@ export const ITEM_STATUSES = ["todo", "partial", "done", "fail", "blocked"] as c
 export type ItemStatus = (typeof ITEM_STATUSES)[number];
 const NEEDS_NOTE: ReadonlySet<ItemStatus> = new Set(["partial", "fail", "blocked"]);
 
-export const SECTIONS = ["pages", "features", "third-party", "forms", "seo", "performance", "security", "device", "custom"] as const;
+export const SECTIONS = ["pages", "features", "third-party", "forms", "seo", "performance", "security", "device", "cutover", "custom"] as const;
 export type Section = (typeof SECTIONS)[number];
 export const SECTION_LABEL: Record<Section, string> = {
   pages: "Páginas",
@@ -39,6 +39,7 @@ export const SECTION_LABEL: Record<Section, string> = {
   performance: "Performance",
   security: "Segurança",
   device: "No aparelho",
+  cutover: "Na virada",
   custom: "Outros",
 };
 
@@ -85,6 +86,20 @@ const Item = z.object({
    * it once the candidate under QA moves on, nor when none was recorded. Additive.
    */
   cand: z.string().optional(),
+  /**
+   * Written by the hub's go-live list (`go-live-list.ts`) from what it knows of production. Its label, detail,
+   * `holds`, `who`, `proof` and `known` are the hub's and follow that knowledge; the status, note, evidence and
+   * who recorded them stay a person's, never touched. Additive, as the four below.
+   */
+  origin: z.literal("go-live-list").optional(),
+  /** `false`: it only warns, and never holds the cutover gate. Absent = it holds, as every cutover item always did. */
+  holds: z.boolean().optional(),
+  /** Who does it. */
+  who: z.string().optional(),
+  /** What proves it done. */
+  proof: z.string().optional(),
+  /** `false`: production was not read, so whether the store has this at all could not be told. */
+  known: z.boolean().optional(),
 });
 export type ChecklistItem = z.infer<typeof Item>;
 
@@ -131,7 +146,7 @@ export const TEMPLATES: readonly Template[] = [
     attests: "checkout",
   },
   // Terceiros
-  { id: "third-party-tracking", section: "third-party", label: "Tracking e tags (dataLayer, GTM, analytics)", backedBy: ["datalayer-diff", "analytics-beacon-parity"] },
+  { id: "third-party-tracking", section: "third-party", label: "Tracking e tags (dataLayer, GTM, analytics)", backedBy: ["datalayer-diff", "datalayer-on-load", "datalayer-on-action", "analytics-beacon-parity"] },
   { id: "third-party-scripts", section: "third-party", label: "Scripts de terceiros (chat, reviews, recomendação, ads)", detail: "Cada fornecedor da prod carrega e funciona na candidata.", backedBy: ["third-party-scripts-parity"] },
   // Formulários
   { id: "forms-newsletter", section: "forms", label: "Newsletter", detail: "Envie o formulário e confirme onde o dado chega." },
@@ -171,7 +186,7 @@ export const TEMPLATES: readonly Template[] = [
     expected: "Abre o mesmo produto (sem ir para a home), a sacola funciona e o voltar retorna à conversa.",
   },
   {
-    id: "inapp-instagram", section: "device", scenario: "inapp-instagram", linkScenario: "inapp-instagram", label: "Link aberto no Instagram", device: "iPhone e Android", page: "pdp",
+    id: "inapp-instagram", section: "device", scenario: "inapp-instagram-app", linkScenario: "inapp-instagram", label: "Link aberto no Instagram", device: "iPhone e Android", page: "pdp",
     steps: ["Envie o link do item por DM no Instagram (ou use o link da bio).", "Toque no link: ele abre no navegador do próprio Instagram.", "Adicione à sacola e siga até o carrinho; tente o login, se a loja pedir.", COMPARE],
     expected: "Abre o produto certo dentro do Instagram; popups e login funcionam no navegador do app; os parâmetros de campanha (utm) não somem.",
   },
@@ -281,6 +296,59 @@ export function initChecklist(dir: string, opts: InitOptions = {}): { added: str
   if (opts.prodUrl) current.prodUrl = opts.prodUrl;
   writeChecklist(dir, current);
   return { added, kept: [...have], checklist: current };
+}
+
+/**
+ * Add one item a template cannot know about: a go-live note, a form this site has. Refuses an id
+ * already in use, so it can never replace a person's verdict.
+ */
+export function addItem(dir: string, input: Pick<ChecklistItem, "id" | "section" | "label" | "detail" | "path">): ChecklistItem {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(input.id)) throw new Error(`id "${input.id}": lowercase letters, digits and dashes only`);
+  if (!input.label.trim()) throw new Error("an item needs a label: what to verify");
+  const read = readChecklist(dir);
+  if (read.state === "invalid") throw new Error(`${read.reason} (fix or move it; it is never overwritten)`);
+  const checklist: Checklist = read.state === "ok" ? read.checklist : { version: 1, items: [] };
+  if (checklist.items.some((i) => i.id === input.id)) throw new Error(`"${input.id}" is already in the checklist`);
+  const item = Item.parse(input);
+  checklist.items.push(item);
+  writeChecklist(dir, checklist);
+  return item;
+}
+
+/** What the hub owns of an item it writes: everything but a person's record. */
+export type HubItem = Pick<ChecklistItem, "id" | "section" | "label" | "detail" | "holds" | "who" | "proof" | "known">;
+const HUB_FIELDS = ["label", "detail", "holds", "who", "proof", "known"] as const;
+
+/**
+ * Bring the items the hub writes (`origin`) in line with `wanted`: add the missing ones, refresh the hub's fields
+ * of the rest, and drop one it no longer wants only while nobody touched it (still `todo`, no note, no evidence, no
+ * one recorded). A person's verdict is never changed, and an item of the same id a person added is left alone.
+ * Writes only when something changed. An invalid checklist throws: it is never overwritten.
+ */
+export function syncHubItems(dir: string, origin: "go-live-list", wanted: HubItem[]): { added: string[]; refreshed: string[]; dropped: string[] } {
+  const read = readChecklist(dir);
+  if (read.state === "invalid") throw new Error(`${read.reason} (fix or move it; it is never overwritten)`);
+  const checklist: Checklist = read.state === "ok" ? read.checklist : { version: 1, items: [] };
+  const out = { added: [] as string[], refreshed: [] as string[], dropped: [] as string[] };
+  const want = new Map(wanted.map((w) => [w.id, w]));
+  checklist.items = checklist.items.filter((i) => {
+    if (i.origin !== origin || want.has(i.id)) return true;
+    const touched = i.status !== "todo" || i.note || i.evidence.length || i.by;
+    if (!touched) out.dropped.push(i.id);
+    return Boolean(touched);
+  });
+  for (const w of wanted) {
+    const had = checklist.items.find((i) => i.id === w.id);
+    if (!had) {
+      checklist.items.push(Item.parse({ ...w, origin }));
+      out.added.push(w.id);
+    } else if (had.origin === origin && HUB_FIELDS.some((k) => had[k] !== w[k])) {
+      for (const k of HUB_FIELDS) (had as Record<string, unknown>)[k] = w[k];
+      out.refreshed.push(w.id);
+    }
+  }
+  if (out.added.length || out.refreshed.length || out.dropped.length) writeChecklist(dir, checklist);
+  return out;
 }
 
 /** The link a person opens for an item, with the arrival params of its in-app scenario. */
@@ -435,7 +503,7 @@ export function checklistView(dir: string, opts: { cand?: string; output?: strin
 }
 
 export interface ChecklistReadinessItem {
-  id: "qa-checklist";
+  id: "qa-checklist" | "cutover";
   label: string;
   status: "pass" | "fail" | "unknown";
   detail: string;
@@ -443,14 +511,44 @@ export interface ChecklistReadinessItem {
   link?: string;
 }
 
-/** The go-live item, or null when no checklist was ever started (opt-in, see the header). */
+/**
+ * The go-live item, or null when no checklist was ever started (opt-in, see the header).
+ *
+ * `cutover` items are left out: they can only be verified while the site switches over, and the loop
+ * leaves for go-live on this reading, so counting them here would keep it from ever getting there.
+ * They have their own gate, `cutoverReadinessItem`.
+ */
 export function checklistReadinessItem(dir: string): ChecklistReadinessItem | null {
   const read = readChecklist(dir);
   const base = { id: "qa-checklist" as const, label: "Checklist de QA executada", evidence: checklistFile(dir), link: "qa-checklist" };
   if (read.state === "none") return null;
   if (read.state === "invalid") return { ...base, status: "unknown", detail: `checklist inválida: ${read.reason}` };
-  const items = read.checklist.items;
-  if (items.length === 0) return { ...base, status: "unknown", detail: "a checklist não tem itens" };
+  const items = read.checklist.items.filter((i) => i.section !== "cutover");
+  if (items.length === 0) {
+    if (read.checklist.items.length) return null; // only cutover notes: nobody started a QA checklist
+    return { ...base, status: "unknown", detail: "a checklist não tem itens" };
+  }
+  return judge(items, base);
+}
+
+/** What must hold at the cutover (`parity readiness --cutover`), or null when nothing was noted. */
+export function cutoverReadinessItem(dir: string): ChecklistReadinessItem | null {
+  const read = readChecklist(dir);
+  const base = { id: "cutover" as const, label: "Itens da virada verificados", evidence: checklistFile(dir), link: "qa-checklist" };
+  if (read.state === "none") return null;
+  if (read.state === "invalid") return { ...base, status: "unknown", detail: `checklist inválida: ${read.reason}` };
+  const items = read.checklist.items.filter((i) => i.section === "cutover");
+  if (!items.length) return null;
+  // An item that only warns (`holds: false`, the go-live list's defaults) is said, and never holds `done`. With
+  // nothing left that holds, the gate compared nothing: never a pass.
+  const holding = items.filter((i) => i.holds !== false);
+  const warns = items.filter((i) => i.holds === false && i.status !== "done").map((i) => i.label);
+  const said = warns.length ? `; só avisam, em aberto: ${warns.slice(0, 3).join(", ")}${warns.length > 3 ? "…" : ""}` : "";
+  const r = holding.length ? judge(holding, base) : { ...base, status: "unknown" as const, detail: "nenhum item da virada segura o go-live: nada que o segure foi conferido" };
+  return { ...r, detail: `${r.detail}${said}` };
+}
+
+function judge(items: ChecklistItem[], base: Pick<ChecklistReadinessItem, "id" | "label" | "evidence" | "link">): ChecklistReadinessItem {
   const by = (s: ItemStatus) => items.filter((i) => i.status === s);
   const fail = by("fail");
   if (fail.length) return { ...base, status: "fail", detail: `${fail.length} de ${items.length} item(ns) falharam: ${fail.map((i) => i.label).slice(0, 3).join(", ")}` };

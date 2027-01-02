@@ -4,6 +4,7 @@ import type { LearnedSelectors } from "../../learned/repo.ts";
 import { pickCategoryLink } from "../../llm/pick-plp.ts";
 import { suggestRecovery } from "../../llm/recover-step.ts";
 import { captureKey } from "../../checks/lib/pairing.ts";
+import { productPathShape } from "../../checks/lib/product-evidence.ts";
 import type {
   FlowName,
   PageCapture,
@@ -21,6 +22,7 @@ import {
   promptForSelector,
 } from "../interactive-selector-prompt.ts";
 import { openMenu } from "../menu-links.ts";
+import { vtexSelectors } from "../platforms/vtex.ts";
 import { selectorsFor } from "../selectors.ts";
 import type { SelectorKey } from "../selectors.ts";
 
@@ -104,6 +106,8 @@ export interface FlowContext {
   learned?: LearnedSelectors;
   /** Optional detected platform for the prod side */
   platform?: Platform;
+  /** The run's migration folder (`--plan-dir`): its recorded stacks reach step recovery. */
+  parityDir?: string;
   /** Max LLM-driven step recoveries per flow */
   recoveryBudget?: number;
   /** Optional progress callback (each step start/end) */
@@ -329,6 +333,7 @@ export function makeSkipStep(
  */
 export const NOT_A_CATEGORY_SCOPE = "footer, [role='contentinfo']";
 
+const HIDDEN_MENU_LINKS = ["header a[href]", "nav a[href]"];
 const MOBILE_DRAWER_LINKS = ["[role='dialog'] a[href]", "aside a[href]", "nav a[href]"];
 
 export async function findCategoryUrl(
@@ -353,31 +358,46 @@ export async function findCategoryUrl(
   if (candidates.length === 0 && ctx.viewport !== "mobile" && (await openMenu(page))) {
     candidates = await collect([...selectors, ...MOBILE_DRAWER_LINKS]);
   }
-  if (candidates.length === 0) return null;
-  const picked = await pickCategoryLink(candidates.map((c) => ({ text: c.text, href: c.href })));
-  if (!picked) return null;
-  const original = candidates.find((c) => c.href === picked.href);
-  return original ? { url: original.href, selector: original.selector } : null;
+  const pick = async (from: typeof candidates) => {
+    if (from.length === 0) return null;
+    const picked = await pickCategoryLink(from.map((c) => ({ text: c.text, href: c.href })));
+    const original = picked && from.find((c) => c.href === picked.href);
+    return original ? { url: original.href, selector: original.selector } : null;
+  };
+  const seen = await pick(candidates);
+  if (seen) return seen;
+  // A closed menu no trigger of ours opens still holds the store's categories in the DOM. The journey only
+  // navigates to the address, never clicks the link, so a hidden one serves, and only when no visible one did.
+  const hidden = await collectCandidateLinks(page, HIDDEN_MENU_LINKS, 40, {
+    excludeWithin: NOT_A_CATEGORY_SCOPE,
+    hidden: true,
+  });
+  const shaped = hidden.filter((c) => isCategoryShaped(c.href, page.url()));
+  // A menu opens with campaigns (/novidades, /ofertas) as often as with a category. The one whose own sub-categories
+  // are in the same menu is a category for sure, so those go first.
+  const path = (href: string) => new URL(href).pathname.replace(/\/+$/, "");
+  const parents = shaped.filter((c) => shaped.some((o) => path(o.href).startsWith(`${path(c.href)}/`)));
+  return pick(parents.length ? parents : shaped);
+}
+
+/** A link of this site, other than its home and its products. */
+function isCategoryShaped(href: string, home: string): boolean {
+  const u = new URL(href);
+  return u.origin === new URL(home).origin && u.pathname !== "/" && productPathShape(href) !== "product";
 }
 
 export async function findProductUrl(
   page: Page,
   ctx: FlowContext,
 ): Promise<{ url: string; selector: string } | null> {
-  return await firstVisibleHref(page, selFor(ctx, "productCard"));
-}
-
-/**
- * A path that reads as a product page: VTEX/deco `…/p`, `/products/…`
- * (Shopify), `/produto/…`. Not exhaustive on purpose — it only ranks
- * candidates, it never rejects one.
- */
-export function looksLikeProductPath(url: string): boolean {
-  try {
-    return /\/p\/?$|\/products?\/|\/produto\//i.test(new URL(url).pathname);
-  } catch {
-    return false;
-  }
+  const card = await firstVisibleHref(page, selFor(ctx, "productCard"));
+  if (card) return card;
+  // A store with no <main> and no card markup of ours: the same `/p` convention anywhere but the menus, whose links
+  // are not this page's products.
+  const [link] = await collectCandidateLinks(page, ["a[href$='/p']", "a[href*='/p?']"], 1, {
+    excludeWithin: `header, nav, ${NOT_A_CATEGORY_SCOPE}`,
+  });
+  return link ? { url: link.href, selector: link.selector } : null;
 }
 
 /** How many visible matches per selector are read when ranking product links. */
@@ -406,7 +426,7 @@ async function firstVisibleHref(
         } catch {
           continue;
         }
-        if (looksLikeProductPath(url)) return { url, selector: sel };
+        if (productPathShape(url) === "product") return { url, selector: sel };
         fallback ??= { url, selector: sel };
       }
     } catch {
@@ -493,9 +513,9 @@ export async function collectCandidateLinks(
   page: Page,
   selectors: string[],
   limit = 12,
-  opts: { excludeWithin?: string } = {},
+  opts: { excludeWithin?: string; /** Read hidden links too. */ hidden?: boolean } = {},
 ): Promise<{ text: string; href: string; selector: string }[]> {
-  const { excludeWithin } = opts;
+  const { excludeWithin, hidden } = opts;
   const out: { text: string; href: string; selector: string }[] = [];
   const seenHrefs = new Set<string>();
   for (const sel of selectors) {
@@ -505,7 +525,7 @@ export async function collectCandidateLinks(
       const count = await elements.count();
       for (let i = 0; i < count && out.length < limit; i++) {
         const el = elements.nth(i);
-        if (!(await el.isVisible({ timeout: 250 }).catch(() => false))) continue;
+        if (!hidden && !(await el.isVisible({ timeout: 250 }).catch(() => false))) continue;
         if (
           excludeWithin &&
           (await el.evaluate((e, s) => !!e.closest(s), excludeWithin).catch(() => false))
@@ -522,7 +542,9 @@ export async function collectCandidateLinks(
         }
         if (seenHrefs.has(abs)) continue;
         seenHrefs.add(abs);
-        const text = (await el.innerText().catch(() => "")).slice(0, 60).trim();
+        // `innerText` of a hidden element is empty in some engines; `textContent` is not.
+        const raw = hidden ? el.evaluate((e) => e.textContent ?? "") : el.innerText();
+        const text = (await raw.catch(() => "")).trim().slice(0, 60);
         out.push({ text, href: abs, selector: sel });
       }
     } catch {
@@ -766,7 +788,7 @@ async function resolveMissingSelector(
 
 export async function attemptRecovery(
   page: Page,
-  _ctx: FlowContext,
+  ctx: FlowContext,
   stepName: string,
   intendedAction: string,
   alreadyTried: string[],
@@ -782,6 +804,9 @@ export async function attemptRecovery(
     stepName,
     intendedAction,
     html,
+    url: page.url(),
+    platform: ctx.platform,
+    parityDir: ctx.parityDir,
     alreadyTried,
     diagnostics,
   });
@@ -861,6 +886,9 @@ export async function attemptStepAction(args: {
     stepName,
     intendedAction,
     html,
+    url: page.url(),
+    platform: ctx.platform,
+    parityDir: ctx.parityDir,
     alreadyTried: selectors,
   });
   if (!suggestion) {
@@ -952,7 +980,7 @@ export async function extractProductTitle(page: Page): Promise<string | null> {
     "[data-product-name]",
     "[data-fs-product-title]",
     "[itemprop='name']",
-    ".vtex-store-components-3-x-productNameContainer",
+    vtexSelectors.productTitle,
     "h1",
   ];
   for (const sel of visibleSelectors) {

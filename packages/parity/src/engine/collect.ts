@@ -15,15 +15,19 @@ import type {
   WebVitals,
   WebVitalsStats,
 } from "../types/schema.ts";
+import { isTagContainer } from "../checks/lib/tag-manager.ts";
 import { TOLERANCES } from "../checks/tolerances.ts";
+import { packFields } from "../storage/packed-html.ts";
 import { type ContextOptions, newContext } from "./browser.ts";
 import { stabilizeCarousels } from "./carousel-stabilizer.ts";
 import { INTERACTIVE_SELECTOR, readClickProbe } from "./click-probe.ts";
 import { readFixedElements } from "./fixed-elements-probe.ts";
 import { readFontFaces } from "./font-faces-probe.ts";
 import { acceptCookieBanner } from "./cookie-banner.ts";
+import { trackPageDataLayer } from "./datalayer.ts";
 import { errorBodyOf } from "./error-body.ts";
-import { readFirstViewportProbe } from "./first-viewport-probe.ts";
+import { sectionHeaderOf } from "./platforms/index.ts";
+import { rawResponse, readFirstViewportProbe } from "./first-viewport-probe.ts";
 import { summarizeScrollGrowth } from "./scroll-growth.ts";
 import { fingerprintVariant } from "./variant.ts";
 import { warmBeforeCapture } from "./vitals-warm.ts";
@@ -356,6 +360,10 @@ export function isKnownAsyncTrackingUrl(url: string): boolean {
   return KNOWN_ASYNC_TRACKING_URL_PATTERNS.some((pattern) => url.includes(pattern));
 }
 
+/** The container `--block-tags` aborted: our doing, never an error of the page. */
+const tagBlocked = (text: string, url?: string): boolean =>
+  text.includes("ERR_BLOCKED_BY_CLIENT") && !!url && isTagContainer(url);
+
 export interface CollectorState {
   console: ConsoleEntry[];
   network: NetworkEntry[];
@@ -393,6 +401,7 @@ export function attachCollectors(page: Page): CollectorState {
     ) {
       return;
     }
+    if (tagBlocked(msg.text(), msg.location()?.url)) return;
     state.console.push({
       type,
       text: msg.text(),
@@ -422,6 +431,7 @@ export function attachCollectors(page: Page): CollectorState {
     if (isCancellationError(errorText) || isKnownAsyncTrackingUrl(req.url())) {
       return;
     }
+    if (tagBlocked(errorText, req.url())) return;
     state.console.push({
       type: "error",
       text: `[request-failed] ${req.url()} — ${errorText}`,
@@ -519,7 +529,7 @@ async function responseToEntry(resp: Response): Promise<NetworkEntry> {
     endMs: timing.responseEnd > 0 ? timing.responseEnd : null,
     cacheControl: headers["cache-control"] ?? null,
     serverTiming: headers["server-timing"] ?? null,
-    decoSection: headers["x-deco-section"] ?? null,
+    decoSection: sectionHeaderOf(headers),
   };
 }
 
@@ -607,6 +617,8 @@ export interface SettlePageOptions {
   scrollBudgetMs?: number;
   /** Wait for skeletons to resolve. Defaults to whatever `scroll` is. */
   skeletons?: boolean;
+  /** Stop the scroll one viewport past this element (see `scrollFullPage`'s `untilPast`). */
+  scrollUntilPast?: string;
 }
 
 export interface SettlePageResult {
@@ -627,6 +639,7 @@ export async function settlePage(
     scroll = true,
     scrollBudgetMs = 30_000,
     skeletons = scroll,
+    scrollUntilPast,
   } = opts;
 
   const out: SettlePageResult = {};
@@ -651,7 +664,9 @@ export async function settlePage(
   // catch a frame where the candidate still shows its SSR placeholder.
   if (scroll) {
     await Promise.race([
-      scrollFullPage(page, scrollBudgetMs).catch(() => undefined),
+      scrollFullPage(page, scrollBudgetMs, false, undefined, scrollUntilPast).catch(
+        () => undefined,
+      ),
       new Promise<void>((r) => setTimeout(r, scrollBudgetMs + 2_000)),
     ]);
   }
@@ -913,6 +928,14 @@ export async function scrollFullPage(
    * 0 walks to the end of the page (still stopping at the growth cap). Ignored unless `quick`.
    */
   depthViewports?: number,
+  /**
+   * `heatmap` / `section` on one component: stop once the scroll has gone one viewport past this element. What
+   * loads below a component cannot move or repaint it, and walking the rest of a storefront's page was the whole
+   * cost of a component check: the 30 s budget, on a page whose component sat near the top (profiled: 30 of 34 s).
+   * Everything above it is still walked step by step, so a lazy section that pushes it down has landed. An element
+   * that is not found, or has no box, never stops the walk: it goes to the end as before.
+   */
+  untilPast?: string,
 ): Promise<ScrollFullPageResult> {
   const start = Date.now();
   const W = quick
@@ -944,6 +967,7 @@ export async function scrollFullPage(
     interactive: INTERACTIVE_SELECTOR,
     // 0 = no depth limit (the full capture walks to the end of the page).
     depth: quick ? (depthViewports ?? TOLERANCES.scrollGrowth.gateDepthViewports.value) : 0,
+    untilPast: untilPast ?? null,
   };
   // ⚠️ Everything inside `page.evaluate` runs in the BROWSER's JS context —
   // Playwright sends the function as a string. tsx/esbuild inject a `__name`
@@ -1095,6 +1119,20 @@ export async function scrollFullPage(
           stoppedBy = "depth";
           break;
         }
+        // One viewport past the component: its bottom edge is above the top of the viewport.
+        if (g.untilPast && y + viewport < height - 50) {
+          let past = null;
+          try {
+            past = document.querySelector(g.untilPast);
+          } catch {
+            past = null;
+          }
+          const rc = past ? past.getBoundingClientRect() : null;
+          if (rc && rc.height > 0 && rc.bottom < 0) {
+            stoppedBy = "depth";
+            break;
+          }
+        }
         if (y + viewport >= height - 50) {
           if (height === prevHeight) {
             stableTicks++;
@@ -1238,6 +1276,11 @@ export interface CaptureOptions {
    * wait. Adds `gateProbe` (page height after the scroll, interactive element count). Default false.
    */
   lean?: boolean;
+  /**
+   * Accept a cookie banner once the first-visit probes are read, so it is not in the screenshot (`PageCapture.consent`
+   * says what came of it). Only the visual pass asks: `parity heatmap`, which judges the same pixels, always did.
+   */
+  dismissCookies?: boolean;
   /** With `lean`: scroll depth in viewport heights (0 = to the end). Default: the gate's fixed depth. */
   scrollDepthViewports?: number;
 }
@@ -1296,6 +1339,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     }
   };
   const state = attachCollectors(page);
+  const readDataLayer = trackPageDataLayer(page);
   // What the skeleton wait before the screenshot may let go of: a placeholder nothing is loading
   // for. Document, script, fetch and XHR only; an image or a beacon still in flight does not
   // resolve a placeholder, and analytics pings are open on most storefronts all the time.
@@ -1336,42 +1380,47 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
   // of `overallBudgetMs`. If anything inside takes longer than that, the
   // race returns a partial PageCapture built from whatever the collectors
   // managed to gather, so the rest of the crawl can proceed.
-  const buildPartial = (): PageCapture => ({
-    url: opts.url,
-    finalUrl,
-    status: response?.status() ?? 0,
-    viewport: opts.viewport,
-    side: opts.side,
-    durationMs: Date.now() - start,
-    html,
-    // page.content() never returns "" for a document that answered (an empty one serializes to
-    // `<html><head></head><body></body></html>`), so "" with a status means the read failed, not
-    // that the page is empty. Say so, so HTML checks go inconclusive instead of filing the gap.
-    ...(!html && (response?.status() ?? 0) > 0 ? { htmlSnapshotFailed: true } : {}),
-    vitals: vitals ?? { lcp: null, cls: null, fcp: null, ttfb: null, inp: null },
-    vitalsStats,
-    vitalsFullPage: vitalsFullPage ?? undefined,
-    console: state.console,
-    network: state.network,
-    screenshotPath: opts.screenshotPath,
-    harPath: opts.harPath,
-    tracePath: opts.tracePath,
-    xRobotsTag,
-    ...(redirectChain ? { redirectChain } : {}),
-    pairKey: opts.pairKey,
-    ...(clickProbe ? { clickProbe } : {}),
-    ...(fixedElements ? { fixedElements } : {}),
-    ...(fontFaces ? { fontFaces } : {}),
-    ...(firstViewport ? { firstViewport } : {}),
-    ...(gateProbe ? { gateProbe } : {}),
-    ...(scrollGrowth ? { scrollGrowth } : {}),
-    timings: {
-      stages: { ...tm },
-      ...(scrollTimings ? { scroll: scrollTimings } : {}),
-      concurrentAtStart,
-    },
-    ...(response ? { variant: fingerprintVariant(html, response.headers(), cookieNames) } : {}),
-  });
+  const buildPartial = (): PageCapture =>
+    // A run keeps every capture to its end: the two documents are held compressed (`packed-html.ts`).
+    packFields({
+      url: opts.url,
+      finalUrl,
+      status: response?.status() ?? 0,
+      viewport: opts.viewport,
+      side: opts.side,
+      durationMs: Date.now() - start,
+      html,
+      // page.content() never returns "" for a document that answered (an empty one serializes to
+      // `<html><head></head><body></body></html>`), so "" with a status means the read failed, not
+      // that the page is empty. Say so, so HTML checks go inconclusive instead of filing the gap.
+      ...(!html && (response?.status() ?? 0) > 0 ? { htmlSnapshotFailed: true } : {}),
+      vitals: vitals ?? { lcp: null, cls: null, fcp: null, ttfb: null, inp: null },
+      vitalsStats,
+      vitalsFullPage: vitalsFullPage ?? undefined,
+      console: state.console,
+      network: state.network,
+      screenshotPath: opts.screenshotPath,
+      harPath: opts.harPath,
+      tracePath: opts.tracePath,
+      xRobotsTag,
+      ...(redirectChain ? { redirectChain } : {}),
+      pairKey: opts.pairKey,
+      ...(clickProbe ? { clickProbe } : {}),
+      ...(fixedElements ? { fixedElements } : {}),
+      ...(consent ? { consent } : {}),
+      ...(fontFaces ? { fontFaces } : {}),
+      ...(firstViewport ? { firstViewport } : {}),
+      ...(serverHtml ? { serverHtml } : {}),
+      ...(gateProbe ? { gateProbe } : {}),
+      ...(scrollGrowth ? { scrollGrowth } : {}),
+      ...(dataLayer ? { dataLayer } : {}),
+      timings: {
+        stages: { ...tm },
+        ...(scrollTimings ? { scroll: scrollTimings } : {}),
+        concurrentAtStart,
+      },
+      ...(response ? { variant: fingerprintVariant(html, response.headers(), cookieNames) } : {}),
+    });
 
   /** A/B cookie candidates the variant fingerprint reads; names only (see variant.ts). */
   let cookieNames: string[] = [];
@@ -1384,10 +1433,13 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
   let vitalsFullPage: WebVitals | null = null;
   let clickProbe: ClickProbe | undefined;
   let fixedElements: FixedElementsProbe | undefined;
+  let consent: PageCapture["consent"];
   let fontFaces: FontFacesProbe | undefined;
   let firstViewport: FirstViewportProbe | undefined;
+  let serverHtml: string | null = null;
   let gateProbe: PageCapture["gateProbe"];
   let scrollGrowth: ScrollGrowth | undefined;
+  let dataLayer: PageCapture["dataLayer"];
   let html = "";
 
   /**
@@ -1436,6 +1488,14 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
         ])
       : undefined;
 
+  /** See `CaptureOptions.dismissCookies`. What is fixed to the screen is read again: the frame no longer has the banner. */
+  const acceptConsent = async (): Promise<void> => {
+    if (!opts.dismissCookies || !response) return;
+    const clicked = await acceptCookieBanner(page).catch(() => false);
+    if (clicked) consent = { clicked, fixedElements: await readFixedElementsCapped() };
+    else consent ??= { clicked };
+  };
+
   /** One evaluate (waits up to 1.5s for fonts.ready inside), raced like the others. */
   const readFontFacesCapped = async (): Promise<FontFacesProbe | undefined> =>
     response
@@ -1457,6 +1517,17 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
           ),
         ])
       : undefined;
+
+  /** Same body as the first-viewport probe reads, kept as it came. */
+  const readServerHtmlCapped = async (): Promise<string | null> =>
+    response
+      ? await Promise.race([
+          rawResponse(page, response).catch(() => null),
+          new Promise<null>((resolve) =>
+            setTimeout(() => resolve(null), Math.min(4_000, remaining())),
+          ),
+        ])
+      : null;
 
   // Resolve immediately when the browser process dies or the page crashes so
   // the outer race returns a partial capture instead of hanging until the
@@ -1519,6 +1590,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
           fixedElements = await readFixedElementsCapped();
           fontFaces = await readFontFacesCapped();
           firstViewport = await readFirstViewportCapped();
+          serverHtml = await readServerHtmlCapped();
         });
       } else {
         dlog(
@@ -1566,7 +1638,9 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
           fixedElements = await readFixedElementsCapped();
           fontFaces = await readFontFacesCapped();
           firstViewport = await readFirstViewportCapped();
+          serverHtml = await readServerHtmlCapped();
         });
+        await stage("consent", acceptConsent);
 
         // Auto-scroll to trigger lazy-loaded content (images, sections, analytics)
         if (opts.scrollToLoad !== false && remaining() > 3_000) {
@@ -1684,6 +1758,8 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     }
 
     if (!opts.skipScreenshot) {
+      // Again: some banners only show after a scroll or a few seconds.
+      await stage("consent", acceptConsent);
       // Pin every detected carousel to slide 0 BEFORE the screenshot so
       // prod and cand capture the same frame (issue #22). Race against a
       // 3s cap — if the page's JS queue is wedged, we'd rather take a
@@ -1758,6 +1834,8 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
       `    capturePage: page.content() (cap=${Math.min(5_000, remaining())}ms)`,
     );
     html = await stage("html", () => snapshotHtml(page, Math.min(5_000, remaining())));
+    // Last, so what a section pushes when it scrolls into view is in, and the read moves nothing measured above.
+    if (response) dataLayer = await readDataLayer();
     // Fingerprinting is evidence, never a reason to lose the capture: any throw → no cookie signal.
     cookieNames = await Promise.resolve()
       .then(() => page.context().cookies(page.url()))

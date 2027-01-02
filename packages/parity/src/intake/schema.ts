@@ -22,10 +22,10 @@ const targetIds = listTargets().map((t) => t.id) as [string, ...string[]];
 const IntakeSchema = z.object({
   version: z.literal(INTAKE_VERSION).optional().describe("Schema version; absent reads as 1."),
   kind: z
-    .enum(["framework", "storefront-replatform", "commerce-backend-swap", "new-site", "framework-upgrade"])
+    .enum(["framework", "storefront-replatform", "commerce-backend-swap", "new-site", "framework-upgrade", "optimize"])
     .optional()
     .describe(
-      "Migration type. framework: deco Fresh to deco TanStack, with code. storefront-replatform: a hosted storefront (e.g. VTEX IO Store Framework) to FastStore or deco TanStack, often with no code access. commerce-backend-swap: keep the storefront, swap the commerce platform/app. new-site: no prior storefront code we own. framework-upgrade: a deco TanStack site moves to a newer @decocms/blocks major in place (v7 to v8); see source.framework.",
+      "Migration type. framework: deco Fresh to deco TanStack, with code. storefront-replatform: a hosted storefront (e.g. VTEX IO Store Framework) to FastStore or deco TanStack, often with no code access. commerce-backend-swap: keep the storefront, swap the commerce platform/app. new-site: no prior storefront code we own. framework-upgrade: a deco TanStack site moves to a newer @decocms/blocks major in place (v7 to v8); see source.framework. optimize: nothing is migrated; a site (or a starter template) already on a supported stack is made faster in its own repository (source.repo and target.repo are the same), on a branch of its own and pull requests.",
     ),
   site: z.object({
     prodUrl: z
@@ -91,6 +91,13 @@ const IntakeSchema = z.object({
         .string()
         .optional()
         .describe("Local checkout of the source (read-only). Written by the launcher."),
+      vtexAccount: z
+        .string()
+        .regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
+        .optional()
+        .describe(
+          "The store's VTEX account, as `parity intake detect` found it (vtexAccount). A FastStore target reads commerce from that account's public APIs: no secret is asked.",
+        ),
       codeAccess: z
         .enum(["repo", "none"])
         .optional()
@@ -106,6 +113,18 @@ const IntakeSchema = z.object({
         .string()
         .optional()
         .describe("Target repo (git URL or owner/name). Absent: repo-setup creates it."),
+      branch: z
+        .string()
+        .optional()
+        .describe(
+          "The branch of an existing target.repo the migration lands on (repo-setup cuts it from the default branch). Absent: parity/migration.",
+        ),
+      migrationOnly: z
+        .boolean()
+        .optional()
+        .describe(
+          "The existing target.repo exists only for this migration: the hub may merge into its default branch (autonomy.merge: hub). Absent: only a repository the hub creates is.",
+        ),
       dir: z.string().optional().describe("Local checkout of the target. Written by the launcher."),
       commerce: z
         .enum(["vtex", "nuvemshop"])
@@ -170,12 +189,37 @@ const IntakeSchema = z.object({
         .optional()
         .describe("merge = auto-merge reviewed fixes; stack = one combined preview."),
       fixMode: z.enum(["plugin", "board"]).optional().describe("Who fixes filed cards."),
+      navigation: z
+        .enum(["as-source", "decide"])
+        .optional()
+        .describe(
+          "as-source (parity's default): each route navigates as it does on production, full reload or client-side. decide: an agent chooses per route.",
+        ),
+      rendering: z
+        .enum(["as-source", "free"])
+        .optional()
+        .describe(
+          "as-source (parity's default): each section is server-rendered or deferred as on production. free: only the result on screen counts.",
+        ),
+      markup: z
+        .enum(["as-source", "free"])
+        .optional()
+        .describe(
+          "as-source: keep the HTML structure as close to production as the target allows (elements, nesting, order, headings, the ids and classes scripts or analytics read); an aim, never a reason for extra code. free: only the result on screen counts. Absent: no rule either way.",
+        ),
     })
     .optional(),
   budget: z
     .object({
       fixRounds: z.number().int().positive().optional(),
       maxParallel: z.number().int().positive().optional(),
+      maxUsd: z
+        .number()
+        .positive()
+        .optional()
+        .describe(
+          "The run's total dollar ceiling, at list price; absent = no ceiling. At it nothing new starts and the owner is asked for a new one.",
+        ),
       maxPrFiles: z.number().int().positive().nullable().optional(),
       maxPrLines: z.number().int().positive().nullable().optional(),
     })
@@ -196,6 +240,12 @@ const IntakeSchema = z.object({
         .array(z.string())
         .optional()
         .describe("Hard stops pre-approved BY NAME, e.g. create-repo:owner/slug."),
+      merge: z
+        .enum(["hub", "person"])
+        .optional()
+        .describe(
+          "Who merges an approved PR. hub = the hub merges by itself once review, QA and the build passed on its head, only into the target repo and branch the contract records (never the default branch of an existing repo). person (parity's default) = a person merges.",
+        ),
       huntMinutes: z
         .number()
         .int()
@@ -242,7 +292,13 @@ const IntakeSchema = z.object({
   .refine((i) => !(i.source?.codeAccess === "none" && (i.source.repo || i.source.dir)), {
   path: ["source", "repo"],
   message: "source.repo only when there is code (codeAccess is none)",
-});
+})
+  // An optimization changes the site's own code: with no repository there is nothing to change, and with another
+  // one as the target it would be a migration under another name.
+  .refine((i) => i.kind !== "optimize" || (!!i.source?.repo && i.target?.repo === i.source.repo), {
+    path: ["target", "repo"],
+    message: "kind optimize needs source.repo, and target.repo the same repository",
+  });
 
 export type Intake = z.infer<typeof IntakeSchema>;
 

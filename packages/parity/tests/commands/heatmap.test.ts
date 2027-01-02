@@ -8,6 +8,7 @@ import {
   EXIT_DIFFERS,
   EXIT_IDENTICAL,
   EXIT_INCONCLUSIVE,
+  type HeatmapReport,
   type HeatmapSide,
   type HeatmapViewportResult,
   type HorizontalOverflow,
@@ -20,7 +21,12 @@ import {
   judgeHorizontalOverflow,
   judgePair,
   parseViewports,
+  heatmapAnswer,
+  reportLines,
+  sameAsBase,
+  samePicture,
 } from "../../src/commands/heatmap.ts";
+import { MATCHES_PROD } from "../../src/diff/pr-delta.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 /**
@@ -225,6 +231,18 @@ describe("aggregateVerdict", () => {
   it("all clean is identical", () => {
     expect(aggregateVerdict([result({}), result({ label: "mobile" })]).verdict).toBe("identical");
   });
+
+  it("names the viewports judged against the base only, and none that match prod", () => {
+    const agg = aggregateVerdict([
+      result({ label: "desktop", reason: MATCHES_PROD }),
+      result({ label: "mobile", reason: "no new finding vs base" }),
+    ]);
+    expect(agg.verdict).toBe("identical");
+    expect(agg.reason).toBe(
+      "1/2 viewports judged against the base only, not a match with prod: mobile",
+    );
+    expect(aggregateVerdict([result({ reason: MATCHES_PROD })]).reason).toBeUndefined();
+  });
 });
 
 describe("exitCodeFor", () => {
@@ -276,6 +294,38 @@ describe("judgePair", () => {
     // The default 50px hotspot floor would have hidden this one; the gate and
     // the hotspot list have to agree or the comment contradicts the verdict.
     expect(r.hotspots.length).toBe(1);
+  });
+
+  describe("what floated over production's page in the recording", () => {
+    // A 400px-tall component with a notice drawn over its foot, as a recorded cookie notice is.
+    const judge = (height: number, patch: { x: number; y: number; w: number; h: number }, cand = false) => {
+      for (const p of [paths.prod, paths.prodRepeat]) makePngWithPatch(p, 100, 400, [200, 200, 200], patch);
+      if (cand) makePngWithOnePixelOff(paths.cand, 100, 400, [200, 200, 200]);
+      else makePng(paths.cand, 100, 400, [200, 200, 200]);
+      return judgePair({
+        spec: SPEC,
+        paths,
+        prod: side({ screenshot: paths.prod }),
+        cand: side({ screenshot: paths.cand }),
+        prodRepeatScreenshot: paths.prodRepeat,
+        covered: [{ x: 0, y: 400 - height, width: 100, height, name: 'section "We use cookies"' }],
+      });
+    };
+    it("FALSE POSITIVE: a cookie notice over the component is not the component's difference", () => {
+      const r = judge(40, { x: 0, y: 360, w: 100, h: 40 });
+      expect([r.verdict, r.diffPixels]).toEqual(["identical", 0]);
+      expect(r.reason).toMatch(/13\.0% of it is under .*We use cookies.* not compared/);
+    });
+    it("a difference beside it still fails", () => {
+      const r = judge(40, { x: 0, y: 360, w: 100, h: 40 }, true);
+      expect([r.verdict, r.diffPixels]).toEqual(["differs", 1]);
+      expect(r.reason).toContain("We use cookies");
+    });
+    it("a clean rest is not a pass when much of the component was hidden", () => {
+      const r = judge(200, { x: 0, y: 200, w: 100, h: 200 });
+      expect(r.verdict).toBe("inconclusive");
+      expect(r.reason).toMatch(/the rest is identical, but 53\.0%/);
+    });
   });
 
   it("different dimensions are inconclusive, NOT a pass by cropping", () => {
@@ -733,5 +783,197 @@ describe("horizontal overflow (#464)", () => {
       });
       expect(r.verdict).toBe("identical");
     });
+  });
+});
+
+describe("samePicture: a page that was already another size than prod", () => {
+  let t: ReturnType<typeof makeTmpDir>;
+  beforeEach(() => {
+    t = makeTmpDir();
+  });
+  afterEach(() => t.cleanup());
+  const side = (screenshot: string, over: Partial<HeatmapViewportResult> = {}) =>
+    ({
+      ...{ verdict: "inconclusive", cand: { screenshot } },
+      size: { prod: [200, 100], cand: [200, 150], matched: false },
+      ...over,
+    }) as HeatmapViewportResult;
+
+  it("is true only when base and cand are the same pixels, and both were really read", () => {
+    const [base, same, off, taller] = ["base", "same", "off", "taller"].map((n) =>
+      join(t.path, `${n}.png`),
+    ) as [string, string, string, string];
+    makePng(base, 200, 150, [9, 9, 9]);
+    makePng(same, 200, 150, [9, 9, 9]);
+    makePngWithOnePixelOff(off, 200, 150, [9, 9, 9]);
+    makePng(taller, 200, 160, [9, 9, 9]);
+    expect(samePicture(side(base), side(same))).toBe(true);
+    expect(samePicture(side(base), side(off))).toBe(false);
+    expect(samePicture(side(base), side(taller))).toBe(false);
+    // Two error pages are the same picture too: a side stopped before its size was read never counts.
+    const unread = { size: { prod: null, cand: null, matched: false } };
+    expect(samePicture(side(base, unread), side(same, unread))).toBe(false);
+    expect(samePicture(side(base), side(join(t.path, "none.png")))).toBe(false);
+  });
+
+  it("sees an edge moved by half a pixel, which pixelmatch takes for smoothing", () => {
+    const edge = (name: string, middle: number) => {
+      const png = new PNG({ width: 200, height: 150 });
+      for (let i = 0; i < png.data.length; i += 4) {
+        const x = (i / 4) % 200;
+        png.data.fill(x < 100 ? 0 : x === 100 ? middle : 255, i, i + 3);
+        png.data[i + 3] = 255;
+      }
+      const path = join(t.path, name);
+      writeFileSync(path, PNG.sync.write(png));
+      return path;
+    };
+    expect(samePicture(side(edge("a.png", 191)), side(edge("b.png", 64)))).toBe(false);
+  });
+
+  it("a page that is not twice the same picture is captured again, and only equal frames count", async () => {
+    const at = (n: string) => join(t.path, `${n}.png`);
+    makePng(at("a"), 200, 150, [9, 9, 9]);
+    makePng(at("b"), 200, 150, [9, 9, 12]);
+    makePng(at("c"), 200, 150, [9, 12, 9]);
+    makePngWithOnePixelOff(at("masked"), 200, 150, [9, 9, 9]);
+    const size = { prod: [200, 150], cand: [200, 150], matched: true };
+    let asked = 0;
+    const ask = (over: object, bases: string[], cand: string, masked: [string, string]) => () => {
+      asked++;
+      const r = {
+        ...{ verdict: "identical", size, noiseFloorPixels: 7, maskedCoverage: 0.01 },
+        ...over,
+      };
+      return Promise.resolve({
+        r: r as HeatmapViewportResult,
+        base: bases.map(at),
+        cand: at(cand),
+        masked: masked.map(at) as [string, string],
+      });
+    };
+    const none: [string, string] = ["no", "no"];
+    const [base, cand] = [side(at("a")), side(at("b"))];
+    // Whatever the verdict between the new captures: the first cand is the base's second capture.
+    expect(
+      await sameAsBase(base, cand, ask({ verdict: "differs" }, ["c", "b"], "c", none)),
+    ).toEqual({ same: true });
+    expect(
+      await sameAsBase(base, cand, ask({ verdict: "differs" }, ["c", "c"], "a", none)),
+    ).toEqual({ same: true });
+    // Never equal: what is left without the moving pixels decides, and says how much was left out.
+    expect(await sameAsBase(base, cand, ask({}, ["a", "a"], "c", ["a", "a"]))).toEqual({
+      same: true,
+      noise: { noiseFloorPixels: 7, maskedCoverage: 0.01 },
+    });
+    const refused = [
+      ask({}, ["a", "a"], "c", ["a", "masked"]),
+      ask({}, ["a", "a"], "c", none),
+      // Nothing moved, so no masked copy was written now: the equal ones in the folder are an earlier run's.
+      ask({ noiseFloorPixels: 0 }, ["a", "a"], "c", ["a", "a"]),
+      ask({ verdict: "differs" }, ["a", "a"], "c", ["a", "a"]),
+      // Two error pages are equal too.
+      ask(
+        { verdict: "inconclusive", size: { prod: null, cand: null, matched: false } },
+        ["c"],
+        "c",
+        ["c", "c"],
+      ),
+    ];
+    for (const more of refused) expect(await sameAsBase(base, cand, more)).toEqual({ same: false });
+    expect(asked).toBe(3 + refused.length);
+    // Already the same picture, another height than the base, or never read: nothing to capture again.
+    const all = ask({}, ["a"], "a", ["a", "a"]);
+    expect((await sameAsBase(base, base, all)).same).toBe(true);
+    const other = { size: { prod: [200, 100], cand: [200, 140], matched: false } } as never;
+    expect((await sameAsBase(base, side(at("b"), other), all)).same).toBe(false);
+    const unread = { size: { prod: null, cand: null, matched: false } };
+    expect((await sameAsBase(side(at("a"), unread), side(at("b"), unread), all)).same).toBe(false);
+    expect(asked).toBe(3 + refused.length);
+  });
+});
+
+describe("the text report", () => {
+  const finding = (i: number) => ({ type: "geometry", summary: `.item-${i} height 10px → 12px` });
+  const viewport = (label: string) =>
+    result({
+      label,
+      verdict: "differs",
+      reason: "412 pixels differ",
+      maskedCoverage: 0.02,
+      heatmapPath: `/out/${label}.png`,
+      findings: Array.from({ length: 7 }, (_, i) => finding(i)) as never,
+      placement: { judged: ["x 10 → 20"], named: ["y 1 → 2"] } as never,
+      prod: { ...result({}).prod, horizontalOverflow: { px: 9 } as never },
+    });
+  const report = {
+    verdict: "differs",
+    reason: "2 of 2 viewports",
+    mode: "section",
+    prodUrl: "https://www.example.com/",
+    candUrl: "https://cand.example.com/",
+    viewports: [viewport("mobile"), viewport("desktop")],
+  } as HeatmapReport;
+
+  it("has the verdict and every viewport's differences in its first 20 lines, and the verdict last", () => {
+    const { lines, tail } = reportLines(report);
+    const head = lines.slice(0, 20).join("\n");
+    expect(lines[0]).toBe("different: heatmap section · exit 1 · 2 of 2 viewports");
+    expect(tail.at(-1)).toBe(lines[0]);
+    for (const label of ["mobile", "desktop"]) expect(head).toContain(label);
+    expect(head.match(/\.item-4 height/g)).toHaveLength(2);
+    expect(head.match(/\[placement\] x 10/g)).toHaveLength(2);
+    // What only explains it still gets said, after.
+    const all = [...lines, ...tail].join("\n");
+    for (const said of [
+      "2.0% of the frame excluded",
+      "prod overflows sideways by 9px",
+      "2 more finding(s)",
+      "[placement, not judged] y 1",
+      "/out/desktop.png",
+      "prod: https://www.example.com/",
+      "cand: https://cand.example.com/",
+    ])
+      expect(all).toContain(said);
+  });
+
+  it("an inconclusive one never opens as anything else", () => {
+    const v = result({ verdict: "inconclusive", reason: "nothing to compare" });
+    const { lines, tail } = reportLines({
+      ...report,
+      ...{ verdict: "inconclusive", reason: "x", viewports: [v] },
+    });
+    expect(lines[0]).toBe("could not judge: heatmap section · exit 2 · x");
+    expect([...lines, ...tail].join("\n")).not.toMatch(/differ|same|identical/);
+  });
+
+  it("names what was left out of the comparison, also when it is the same", () => {
+    const v = result({
+      verdict: "identical",
+      maskedCoverage: 0.1,
+      absolute: { verdict: "differs", findings: [], preExisting: 3 },
+    });
+    const { lines, tail } = reportLines({
+      ...report,
+      ...{ verdict: "identical", reason: undefined, viewports: [v] },
+    });
+    expect(lines[0]).toMatch(/^same: heatmap section · exit 0 · 0 pixels/);
+    expect(tail[0]).toMatch(
+      /left out: 10\.0% of the frame.*; 3 difference\(s\).* base already has/,
+    );
+  });
+
+  it("false positive: no viewport, a failed page or a stopped read is never `same`", () => {
+    const same = result({ verdict: "identical" });
+    const unread = result({ verdict: "inconclusive" });
+    const broken = { ...same, cand: { ...same.cand, failed: "the page answered HTTP 500" } };
+    const of = (verdict: HeatmapReport["verdict"], viewports: HeatmapViewportResult[]) =>
+      heatmapAnswer({ verdict, viewports });
+    expect(of("identical", [same])).toBe("same");
+    expect(of("identical", [])).toBe("could not judge");
+    expect(of("inconclusive", [same])).toBe("could not judge");
+    expect(of("inconclusive", [same, unread])).toBe("could not judge");
+    expect(of("identical", [same, broken])).toBe("error");
+    expect(of("differs", [viewport("mobile"), broken])).toBe("different");
   });
 });

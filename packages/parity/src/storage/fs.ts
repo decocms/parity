@@ -2,6 +2,7 @@ import { type Dirent, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, 
 import { dirname, join } from "node:path";
 import type { FlowCapture } from "../types/schema.ts";
 import { Run } from "../types/schema.ts";
+import { withoutPacked } from "./packed-html.ts";
 
 export interface RunPaths {
   runDir: string;
@@ -51,7 +52,7 @@ export function runPathsFor(runDir: string): RunPaths {
 }
 
 /**
- * Drops `pages[].html` before serialization. The raw HTML is only needed
+ * Drops `pages[].html` and `pages[].serverHtml` before serialization. The raw HTML is only needed
  * while checks run against the in-memory report object (html-structural,
  * meta-seo, image-health, …); nothing reads it back from report.json
  * afterwards, and it was ~88 MB / 95% of a full run's file (issue #411).
@@ -66,7 +67,7 @@ function stripCaptureHtml<T extends { flowCaptures?: FlowCapture[] }>(run: T): T
     ...run,
     flowCaptures: run.flowCaptures.map((flow) => ({
       ...flow,
-      pages: flow.pages.map(({ html: _html, ...page }) => page),
+      pages: flow.pages.map((p) => withoutPacked(p)),
     })),
   };
 }

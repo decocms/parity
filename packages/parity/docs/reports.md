@@ -42,15 +42,21 @@ input instead, at the seam right before `runAllChecks`:
 
 ```
 <dir>/
-  context.json   formatVersion 1: the four capture arrays in original order WITH html, the
-                 resolved rc, ignore, viewports, candIsProduction, visualProbes as an ordered
-                 [key, probe] list, missingFiles, omittedArtifacts
+  context.json   formatVersion 2: the four capture arrays in original order, the resolved rc,
+                 ignore, viewports, candIsProduction, visualProbes as an ordered [key, probe]
+                 list, missingFiles, omittedArtifacts, and `packed`: where each page's documents
+                 and box tree are (`prodPages.3.html` -> files/0007-html.gz)
+  files/*.gz     each page's rendered and server HTML and its box tree, equal ones once; read
+                 when a check asks for them
   fetch.json     the fetch() calls the live-fetching checks made (method, URL, status, response
                  headers, body as text or base64, thrown network errors); written after the checks
+  fetch/*.gz     the body of each of those answers over 64 KB
   files/NNNN-*   every referenced screenshot, step screenshot, probe image and the prod
                  -repeat.png; every path in context.json is relative to <dir>
 ```
 
+- Format 1, with the documents inside `context.json`, is still read. An older parity refuses format 2 by its number.
+- A recording with a missing `.gz` is refused when it is opened, never judged with a page short.
 - A referenced file that did not exist is listed in `missingFiles`, never dropped silently. The exception is a page whose `pass` is `extra` (the extra-vitals pass captures with
   `skipScreenshot`, so its screenshot path never had a file): it is not listed.
 - `PageCapture.pass` (`extra` | `visual`, absent = captured by a flow) records which capture pass of
@@ -83,6 +89,30 @@ are the recording's). `staleRequests` is present only when a check made a prod-o
 (`METHOD url`) the recording never saw: that check judged without the data, the CLI exits 2, and
 automation should treat the run as incomplete. Absent on a normal run; additive, older reports
 still parse.
+
+### `prodVaries` — where production differs from itself (#908)
+
+A `--golden` run also carries an optional `prodVaries`, read from the recording's `prod-varies.json` (written by the
+hub's golden step, see `docs/hub.md`):
+
+```ts
+prodVaries?: {
+  measured: boolean; // false: the recording was never measured, every page is `unchecked`
+  recordedAt?: string; measuredAt?: string; seen?: string; kept?: string; maxShare?: number; reason?: string;
+  varying: number; regions: number; unsteady: number; unchecked: number; steady: number; setAside: number;
+  pages: { page: string; state: "steady" | "varies" | "unsteady" | "unchecked"; regions: number; setAside: string[]; reason?: string }[];
+  findings?: { // the checks other than the visual one (#1264)
+    known: number; // findings the recording has of production against itself
+    setAside: { id: string; check: string; page?: string; kind: "both" | "differs"; summary: string; reason: string }[];
+  };
+}
+```
+
+`page` is the visual pass's `path::viewport`. `setAside` lists the `visual:heatmap:` findings made `inconclusive`
+because they lie wholly inside a region where the recording's two loads of production differed. Absent = the run read
+no golden: not checked, never "does not vary". `findings.setAside` lists this run's findings made `inconclusive` because
+production has the same one, and no smaller, against itself on that page (`docs/hub.md`, what counts as the same).
+`findings` absent = the recording was not measured for them, and none was set aside. The run's summary and the HTML report print one line from it.
 
 **It holds full page HTML and screenshots of the captured sites. Do not commit it to this repo**
 (or any public one); keep it next to `parity-output/`, which is gitignored.
@@ -152,6 +182,35 @@ rule, so a broad acceptance never takes a new critical out of the score. The das
 **stale** acceptance — one that matched nothing in a scope that ran — in amber. Quote both numbers
 to a client: the headline alone hides how much was accepted rather than fixed.
 
+## A page's score: three groups, each with its own target
+
+`verdict.score` is the whole run's. A page of a migration has its own (`src/migrate/page-score.ts`), computed when it is
+read, from the report's findings on that page, so a report of any age has it. It is split by what each check judges:
+
+| Group | Target | What is in it |
+| --- | --- | --- |
+| `visual` ("Visual") | `parity.target`, or the milestone's (95 by default) | CSS, sections and their order, texts, images, fonts, heights, animation, what the server renders |
+| `behaviour` ("Funcionamento") | 100 | menus, filters, sorting, pagination, controls, links that fail or go to the wrong place, overlays that take the clicks, console errors |
+| `seo` ("SEO") | 100 | title, description, canonical, structured data, status, redirects |
+| `goLive` | in no page's score | analytics, tag manager, third parties, web vitals, cache, network volume: a local candidate cannot show them |
+
+The map from check to group is `CHECK_GROUP` in `src/checks/modules.ts`. Each group uses the formula of the run's score,
+with the same exclusions (accepted findings, `inconclusive`, links that wait for a page) and the cap a live critical sets.
+
+- **A page is at target when every group reaches its own.** 95/100/100 is; 100/100/92 is not, although its average is
+  above 95. One function says so for the page loop, the run loop, milestones, the closing verification and readiness:
+  `belowTarget` (`src/migrate/milestones.ts`).
+- **The one number shown is the average of the three, rounded down, and only shows progress.** Nothing decides on it.
+- **A group nothing judged is "não medido", never 100.** It counts 0 in the average and is not at target. A group is
+  judged when one of its checks filed a live finding on the page, or ran with something compared and did not say it could
+  not judge the page. A check's counts are the run's, not each page's: in a run over several pages a check that ran counts
+  for every page it did not withhold.
+- **The page loop walks no flow** (`--flows none`). Every group has a check that reads any page without one, so each is
+  judged there. What only a flow judges (purchase, search, login) is left to the closing verification, and the loop's
+  reason and the screen say so.
+
+Findings with no page (`robots.txt`, `sitemap.xml`, favicon) are in no page's score; they count in the run's.
+
 ## Why the score is what it is
 
 The dashboard explains its own headline. Under the score sits a **Why NN?** table: one row
@@ -174,6 +233,20 @@ Each row also names what weighed: its checks with live findings and how many —
 `visual parity 10/10 pages match · cookie-cep-modal-cls 2` is a 63 that comes from CLS, not
 from pages that look different. The Visual tile reads the same way (`10/10`, pages matching
 over pages checked, plus `not pixel diffs: …`).
+
+### Modules that measured nothing (score v4)
+
+A module whose checks judged nothing (every one `skipped`, or `nothing compared`) has no score. It
+has no `moduleVerdicts` entry and no weight in the average, and it is named instead: in
+`verdict.modulesNotMeasured`, under the verdict in the terminal, the HTML report and
+`parity summary`, and as a `not measured` row with `—` for a score in the `parity pr` table and the
+deck. One judged check is enough for the module to count as usual; a failed check or a finding that
+weighs always counts.
+
+Until score v3 such a module entered the average as a 100. `scenarios` did so on every run without
+`--scenario`, so v4 scores are equal or lower: `seo` at 50 beside an all-skipped `e2e` read 75 and
+now reads 50. Scores of different `scoreVersion` are never compared, so the first run after the
+upgrade shows no trend. Stored v3 reports keep the number they were written with.
 
 Visual parity gets its own line next to the verdict — `Visual: 13 of 14 pages match prod` —
 so a site that looks identical but carries SEO or console findings doesn't read as broken.
@@ -450,6 +523,10 @@ Additive and optional. Present on a captured page when the probe ran; absent on 
 recordings from before it existed, when the navigation response body could not be read (or belonged
 to another document, e.g. after a client-side redirect), and when the probe threw.
 `first-viewport-ssr` reads absence as "cannot judge" (inconclusive), never as "server-rendered".
+
+`pages[].serverHtml` is the navigation response's own body, which `server-html-parity` compares. Like `html` it is in
+memory while checks run and in `--record` recordings, never in `report.json`. A recording from before it existed has
+none: the check says nothing was compared.
 
 `{ viewportWidth, viewportHeight, serverChars, sections[] }`. Each section (outermost
 `data-manifest-key` element, else a landmark; at most `TOLERANCES.firstViewportSsr.maxSections`,

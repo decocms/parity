@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readEvents } from "../halts.ts";
 import { discoverRuns } from "../storage/fs.ts";
-import { hostOf, normPath } from "./coverage.ts";
+import { hostOf, measuredThisProd, normPath } from "./coverage.ts";
 import { type MigrationPlan, loadPlan } from "./plan.ts";
 import { loadSiteIndex } from "./site-index.ts";
 
@@ -150,7 +150,7 @@ export function scoreOfRecord(
   // single-site report of its candidate belongs to it but measured no pair: it is no score.
   const onProd = sa
     ? (r: RawRun) => typeof r.prodUrl === "string" && r.prodUrl !== "" && sa.belongs(r)
-    : (r: RawRun) => !prodHost || hostOf(r.prodUrl) === prodHost;
+    : measuredThisProd(dir, prodHost ?? null);
   const read = (p: string): RawRun | null => {
     try {
       return JSON.parse(readFileSync(p, "utf8"));

@@ -68,7 +68,10 @@ export interface AttainmentRow {
   /** `below` is the one to look at; `unmeasured` is NEVER shown as passing. */
   state: "below" | "unmeasured" | "ok";
   score: number | null;
+  said?: string;
   runId: string | null;
+  /** Its number is of the store's previous recording: shown, and counted as not measured. */
+  beforeRecording?: true;
 }
 
 /**
@@ -77,7 +80,8 @@ export interface AttainmentRow {
  * card and `parity milestones --json` cannot disagree.
  */
 export function attainmentView(a: Attainment): { rows: AttainmentRow[]; below: number; unmeasured: number } {
-  const rows = a.pages.map((p): AttainmentRow => ({ path: p.path, score: p.score, runId: p.runId, state: p.score === null ? "unmeasured" : p.atTarget ? "ok" : "below" }));
+  // A number of the previous recording is neither below nor at target: the page waits to be measured again.
+  const rows = a.pages.map((p): AttainmentRow => ({ path: p.path, score: p.score, ...(p.said ? { said: p.said } : {}), runId: p.runId, ...(p.beforeRecording ? { beforeRecording: true as const } : {}), state: p.score === null || p.beforeRecording ? "unmeasured" : p.atTarget ? "ok" : "below" }));
   const order = { below: 0, unmeasured: 1, ok: 2 } as const;
   rows.sort((x, y) => order[x.state] - order[y.state] || (x.score ?? 0) - (y.score ?? 0));
   return { rows, below: rows.filter((r) => r.state === "below").length, unmeasured: rows.filter((r) => r.state === "unmeasured").length };

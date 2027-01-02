@@ -22,41 +22,120 @@ export function buildTanstackDecoTheme(theme: ThemeBundle): string {
   ]);
 }
 
-export const tanstackDeco = `## Target: TanStack Start + Deco CMS (@decocms/blocks 8)
+/**
+ * The worker's own identity in `wrangler.jsonc` (`phases/workflows.md`, Step 1): the top-level `name` and
+ * `vars.DECO_SITE_NAME` become the site's slug, and nothing else moves. The copied template still calls itself
+ * `storefront-tanstack`, and deploying that collides with the template's own worker.
+ *
+ * Edited in place, not parsed and printed: the file is JSONC, its comments are the template's documentation, and
+ * a reprint would also reorder or reformat the keys that must stay byte-for-byte (`account_id`, `kv_namespaces`,
+ * `tail_consumers` point at real resources in deco's Cloudflare account). The edit is checked by parsing both
+ * sides: anything but those two values differing is a refusal, never a write.
+ */
+export function setWorkerIdentity(
+  text: string,
+  site: string,
+): { text: string; changed: boolean } | { error: string } {
+  let doc: Jsonc;
+  try {
+    doc = readJsonc(text);
+  } catch (e) {
+    return { error: `wrangler.jsonc does not parse: ${(e as Error).message}` };
+  }
+  const name = doc.strings.get("name");
+  const siteVar = doc.strings.get("vars.DECO_SITE_NAME");
+  if (!name) return { error: "wrangler.jsonc has no top-level string `name`" };
+  if (!siteVar) return { error: "wrangler.jsonc has no string `vars.DECO_SITE_NAME`" };
+  const value = JSON.stringify(site);
+  let out = text;
+  for (const at of [name, siteVar].sort((a, b) => b.start - a.start))
+    out = out.slice(0, at.start) + value + out.slice(at.end);
+  const before = JSON.parse(doc.json);
+  const after = JSON.parse(readJsonc(out).json);
+  before.name = after.name;
+  if (before.vars) before.vars.DECO_SITE_NAME = after.vars?.DECO_SITE_NAME;
+  if (JSON.stringify(before) !== JSON.stringify(after) || after.name !== site)
+    return { error: "the identity edit would change more than `name` and `vars.DECO_SITE_NAME`" };
+  return { text: out, changed: out !== text };
+}
 
-Generate the migrated storefront as a TanStack Start / Cloudflare Workers site on
-@decocms/blocks 8. In v8 the framework glue is SITE code, not a package: do not
-re-create v7's invoke/ctx/RequestContext/useCart shims. Versions are pinned in
-\`DECO_V8_VERSIONS\` (\`src/migrate/targets/index.ts\`); \`^8.4\` is a floor (8.0.0 is an
-accidental v7 build).
+/** The keys of `wrangler.jsonc` that point at deco's Cloudflare resources, as JSON, to tell whether anything moved them. */
+export function workerResources(text: string): string | null {
+  try {
+    const w = JSON.parse(readJsonc(text).json);
+    return JSON.stringify([w.account_id, w.kv_namespaces, w.tail_consumers]);
+  } catch {
+    return null;
+  }
+}
 
-### Setup (once)
-- Clone: \`gh repo clone decocms/tanstack-storefront <name>\`, \`bun install\`, \`bun run dev\` → http://localhost:5173
-- Packages: \`@decocms/blocks\`, \`@decocms/tanstack\`, \`@decocms/apps-vtex\`, \`@decocms/compat-v7\` (pure v7 helpers: matchers, commerce types, device) — all \`^8.4\`.
+interface Jsonc {
+  /** Plain JSON: comments and trailing commas out. */
+  json: string;
+  /** Each string value by its dotted key path, with its offsets (quotes included) in the source text. */
+  strings: Map<string, { start: number; end: number }>;
+}
 
-### Layout (v8)
-- \`.deco/index.ts\` — the block map (section key → component); \`.deco/blocks/*.json\` — saved content. \`.deco/schema.gen.json\` must say \`blocksMajor: 8\` (Studio only recognises v8 by it).
-- \`src/cms.ts\` — CMS setup; \`src/routes/$.tsx\` (+ \`index.tsx\`) — the catch-all page route.
-- \`src/sections/<Name>.tsx\` — a section is the CMS unit (mirror of Fresh's sections/); its exported \`Props\` is the schema.
-- \`src/server/*.functions.ts\` — one \`createServerFn\` per invoke key (VTEX: explicit \`sc\`, one \`Set-Cookie\` per header, \`markPrivate()\` on cart/user, HttpOnly cookies on the server).
-- Worker entry, cache and images belong to the site: start from \`examples/tanstack-worker-smoke\` in \`decocms/blocks\`; never copy v7's worker or \`Image\`.
-- No async section rendering in v8: \`/deco/render\` does not exist, deferred sections are a render-strategy difference, not a defect.
-
-### CLI
-- \`bun run dev\` / \`bun run build\`
-- \`parity deps --dir .\` after every install — \`@tanstack/react-router\`/\`react-start\` must be at least what the installed \`@decocms/tanstack\` is built against (older builds fine, then every page 500s).
-- \`bunx deco schema && bunx deco content && bunx deco check\` — 0 errors is the content gate; run after adding a section.
-
-### Styling
-**Tailwind** (utility classes) and CSS Modules for overrides, NOT SCSS design-token
-variables (that's FastStore v4). The captured Tailwind classes per component are the
-starting point; cross-check against the prod screenshots.
-
-### Commerce (VTEX)
-\`@decocms/apps-vtex\` is the thin client; call it from server functions rather than
-writing raw GraphQL/REST. Never rename saved block types.
-
-### Site still on v7
-\`manifest.gen.ts\` / \`invoke.gen.ts\` / \`bun run predev\`, \`createDecoWorkerEntry\` and
-\`/deco/invoke\` are v7. A v7 site is upgraded with the \`deco-v7-to-v8-migration\` script
-from \`decocms/blocks\` (intake kind \`framework-upgrade\`), not hand-edited.`;
+/** A small JSONC reader: enough to find a value's offsets, and to say no to anything it does not understand. */
+function readJsonc(text: string): Jsonc {
+  type Tok = { t: string; start: number; end: number };
+  const toks: Tok[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i] as string;
+    if (/\s/.test(c)) i++;
+    else if (text.startsWith("//", i))
+      i = text.indexOf("\n", i) < 0 ? text.length : text.indexOf("\n", i);
+    else if (text.startsWith("/*", i)) {
+      const e = text.indexOf("*/", i + 2);
+      if (e < 0) throw new Error("unterminated comment");
+      i = e + 2;
+    } else if (c === '"') {
+      let e = i + 1;
+      while (e < text.length && text[e] !== '"') e += text[e] === "\\" ? 2 : 1;
+      if (e >= text.length) throw new Error("unterminated string");
+      toks.push({ t: "s", start: i, end: e + 1 });
+      i = e + 1;
+    } else if ("{}[]:,".includes(c)) toks.push({ t: c, start: i, end: ++i });
+    else {
+      const m = /^[\w.+-]+/.exec(text.slice(i));
+      if (!m) throw new Error(`unexpected ${JSON.stringify(c)} at ${i}`);
+      toks.push({ t: "v", start: i, end: i + m[0].length });
+      i += m[0].length;
+    }
+  }
+  const strings: Jsonc["strings"] = new Map();
+  const src = (k: Tok) => text.slice(k.start, k.end);
+  let p = 0;
+  const next = () => {
+    const k = toks[p++];
+    if (!k) throw new Error("unexpected end");
+    return k;
+  };
+  const value = (path: string[]): string => {
+    const k = next();
+    if (k.t === "s") {
+      strings.set(path.join("."), { start: k.start, end: k.end });
+      return src(k);
+    }
+    if (k.t === "v") return src(k);
+    if (k.t !== "{" && k.t !== "[") throw new Error(`unexpected ${src(k)} at ${k.start}`);
+    const close = k.t === "{" ? "}" : "]";
+    const parts: string[] = [];
+    for (let n = 0; ; n++) {
+      if (toks[p]?.t === close) break;
+      if (k.t === "{") {
+        const key = next();
+        if (key.t !== "s" || next().t !== ":") throw new Error(`bad key at ${key.start}`);
+        parts.push(`${src(key)}:${value([...path, JSON.parse(src(key))])}`);
+      } else parts.push(value([...path, String(n)]));
+      if (toks[p]?.t === ",") p++;
+      else if (toks[p]?.t !== close) throw new Error(`expected , or ${close}`);
+    }
+    p++;
+    return `${k.t}${parts.join(",")}${close}`;
+  };
+  const json = value([]);
+  if (p !== toks.length) throw new Error("text after the document");
+  return { json, strings };
+}

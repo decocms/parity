@@ -3,22 +3,23 @@ import { interruptedFlows } from "../qa/runs.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { allowsEverything, inScope, scopeOrExit } from "../scope/routes.ts";
+import { capabilitiesDir, capabilitiesOffOrExit, excludedLines, offMessage, offOwner, profileRefusals, turnedOn } from "../scope/capabilities.ts";
 import chalk from "chalk";
 import ora from "ora";
 import { renameSync } from "node:fs";
 import type { Browser, Video } from "playwright";
 import { aggregateAudit, runAuditForPage } from "../audit/index.ts";
-import { ALL_CHECKS, type CheckContext } from "../checks/index.ts";
+import { ALL_CHECKS, type CheckContext, excludedByCapability } from "../checks/index.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
 import { installVitalsCollector } from "../engine/collect.ts";
 import { type CrawlOptions, type CrawlSummary, crawlSite } from "../engine/crawl.ts";
 import { FLOW_DEADLINE_MS, runFlow } from "../engine/flows.ts";
 import { fetchHomeHtml, runSelectorDiscoveryPass } from "../engine/selector-discovery-pass.ts";
 import { loadParityIgnore, loadParityRc } from "../ignore/parser.ts";
-import { type Platform, detectPlatform, detectSiteProfile } from "../learned/platform.ts";
-import { type SiteKind, describeSiteKind, detectionEvidence, isAnswer, resolveSiteKind } from "../qa/site-kind.ts";
+import { type Platform, detectPlatform, siteProfileWithEvidence } from "../learned/platform.ts";
+import { type SiteKind, describeSiteKind, isAnswer, resolveSiteKind } from "../qa/site-kind.ts";
 import { STORE_PROBES } from "../engine/flows/adversarial.ts";
-import { type SkippedFlow, splitFlowsByProfile } from "../board/store-findings.ts";
+import { type SkippedFlow, offFlowSkip, splitFlowsByProfile } from "../board/store-findings.ts";
 import { promoteStepsFromFlow } from "../learned/promote.ts";
 import { loadLearned, saveLearned } from "../learned/repo.ts";
 import { isLlmAvailable } from "../llm/client.ts";
@@ -44,6 +45,8 @@ export interface E2eCommandOptions {
   /** The `.parity` dir holding `qa.json` / `migration.json`. Default `./.parity` (`parity qa run` passes its QA dir). */
   dir?: string;
   flows: string;
+  /** `flows` was worked out by a caller, not typed: same meaning as `RunOptions.derived`. */
+  derived?: boolean;
   viewports: string;
   cep: string;
   /** Add-to-cart confirmation deadline in ms (overrides rc.addToCartConfirmMs). Issue #143. */
@@ -168,6 +171,31 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   }
   const routesScope = scopeOrExit({ routes: opts.routes });
   let flows = parseFlows(opts.flows);
+  // One dir for the registry and the site kind: the registry's defaults come from the same record.
+  const parityDir = opts.dir ?? capabilitiesDir(opts.routes);
+  const capabilitiesOff = capabilitiesOffOrExit(parityDir);
+  const refusedProfile = profileRefusals(capabilitiesOff, opts.profile);
+  if (refusedProfile.length > 0) {
+    for (const m of refusedProfile) console.error(chalk.red(`  ✖ ${m}`));
+    return 2;
+  }
+  const offFlows = flows.flatMap((flow) => {
+    const owner = offOwner(capabilitiesOff, "flows", flow);
+    return owner ? [{ flow, owner }] : [];
+  });
+  if (offFlows.length > 0) {
+    // Same rule as `run` (`offRequests`): naming what a decision turned off is an error, a default is
+    // dropped out loud, and a request with nothing left is not a run.
+    const refused = offFlows.filter(
+      (x) => !opts.derived && opts.flows?.trim() && (x.owner.source === "file" || offFlows.length === flows.length),
+    );
+    for (const x of refused) console.error(chalk.red(`  ✖ ${offMessage(`flow ${x.flow}`, x.owner)}`));
+    if (refused.length > 0) return 2;
+    flows = flows.filter((f) => !offFlows.some((x) => x.flow === f));
+    if (!opts.json)
+      for (const x of offFlows)
+        console.log(chalk.yellow(`  flow ${x.flow} excluded: ${x.owner.capability} is off (${x.owner.reason})`));
+  }
   if (routesScope) {
     // Flows click through nav/category/PDP links, which a URL filter cannot bound; only the home
     // flow can be pinned, and only when the home is in scope.
@@ -201,12 +229,12 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   const resolved = await resolveSiteKind({
     decided: opts.siteKind,
     flag: opts.profile,
-    dir: opts.dir,
+    dir: parityDir,
     rcProfile: rc.profile,
     detect: async () => {
       if (!homeHtml) return null;
-      const kind = detectSiteProfile({ url: opts.url, html: homeHtml });
-      return { kind, evidence: detectionEvidence(kind) };
+      const { profile: kind, evidence } = siteProfileWithEvidence({ url: opts.url, html: homeHtml });
+      return { kind, evidence };
     },
   });
   if (!resolved.ok) {
@@ -221,7 +249,7 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   // journey of any store, and a headless store misread as content must keep it.
   const kindCuts = Boolean(opts.siteKind) || isAnswer(site);
   if (kindCuts) rc.profile = site.kind;
-  const trimmed = e2eFlowsForKind(flows, { explicit: opts.flows, sweep: Boolean(opts.sweep) }, site);
+  const trimmed = e2eFlowsForKind(flows, { explicit: opts.flows, sweep: Boolean(opts.sweep), turnedOn: turnedOn(parityDir).flows }, site);
   flows = trimmed.flows;
   const flowsSkipped = trimmed.skipped;
   // --add-to-cart-timeout overrides .parityrc.json addToCartConfirmMs (#143).
@@ -274,8 +302,8 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   let platform: Platform = "custom";
   if (homeHtml) {
     platform = detectPlatform({ url: opts.url, html: homeHtml });
-    if (platform !== "custom" && !opts.json) {
-      console.log(chalk.dim(`  Detected platform: ${platform}`));
+    if (!opts.json) {
+      console.log(chalk.dim(`  Detected platform: ${platform === "custom" ? "unknown" : platform}`));
     }
   }
   const wantsAutoSelectors = opts.autoSelectors !== false && isLlmAvailable();
@@ -477,7 +505,7 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   const auditSpinner = opts.json
     ? null
     : ora("Audit checks (vitals/console/network/images/seo)…").start();
-  const auditResults = allPages.map(runAuditForPage);
+  const auditResults = allPages.map((p) => runAuditForPage(p, { vitals: !capabilitiesOff.perf }));
   const audit = aggregateAudit(auditResults);
   if (auditSpinner) auditSpinner.succeed(`${audit.totals.issues} audit issue(s)`);
 
@@ -494,11 +522,12 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
     ignore,
     outDir: paths.screenshotsDir,
     viewports,
+    capabilitiesOff,
   };
   const flowCheckResults: CheckResult[] = [];
   for (const check of ALL_CHECKS) {
     try {
-      const r = await check(checkCtx);
+      const r = excludedByCapability(check, checkCtx) ?? (await check(checkCtx));
       flowCheckResults.push(r);
     } catch (err) {
       flowCheckResults.push({
@@ -514,6 +543,8 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   const flowIssues = flowCheckResults.flatMap((r) => r.issues);
   if (checkSpinner)
     checkSpinner.succeed(`${flowCheckResults.length} check(s), ${flowIssues.length} flow issue(s)`);
+
+  const excluded = excludedLines(flowCheckResults);
 
   // ─── Aggregate + write report ───
   const durationMs = Date.now() - startedAt;
@@ -538,6 +569,7 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
     url: opts.url,
     generatedAt: new Date().toISOString(),
     durationMs,
+    excluded,
   });
   writeFileSync(paths.reportHtml, html, "utf8");
   writeRunReportJson(paths.runDir, {
@@ -548,7 +580,7 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
     flows,
     // Additive: which kind the run was measured under and who decided it; the filing reads it back.
     siteKind: site,
-    ...(flowsSkipped.length ? { flowsSkipped } : {}),
+    ...(offFlows.length + flowsSkipped.length ? { flowsSkipped: [...offFlows.map((x) => offFlowSkip(x.flow, x.owner)), ...flowsSkipped] } : {}),
     viewports,
     cep: rc.cep,
     timestamp: new Date(startedAt).toISOString(),
@@ -592,6 +624,7 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
     );
   } else {
     printSummary(enriched, paths.reportHtml);
+    for (const line of excluded) console.log(chalk.dim(`  excluded: ${line}`));
   }
 
   const worstSev =
@@ -663,7 +696,7 @@ function parseViewports(raw: string): Viewport[] {
  */
 export function e2eFlowsForKind(
   flows: FlowName[],
-  o: { explicit?: string; sweep: boolean },
+  o: { explicit?: string; sweep: boolean; turnedOn?: ReadonlySet<string> },
   site: SiteKind,
 ): { flows: FlowName[]; skipped: SkippedFlow[] } {
   if (o.sweep || site.kind !== "content" || !isAnswer(site)) return { flows, skipped: [] };
@@ -673,7 +706,7 @@ export function e2eFlowsForKind(
     const reason = `site profile is content (${evidence}); no store to exercise`;
     return { flows, skipped: [...STORE_PROBES].map((p) => ({ flow: `adversarial/${p}`, reason })) };
   }
-  const split = splitFlowsByProfile(flows, site.kind, evidence);
+  const split = splitFlowsByProfile(flows, site.kind, evidence, o.turnedOn);
   return { flows: split.run as FlowName[], skipped: split.skipped };
 }
 

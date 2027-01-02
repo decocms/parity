@@ -1,8 +1,9 @@
-import * as cheerio from "cheerio";
+import { loadHtml } from "../diff/load-html.ts";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import { isLocalhost } from "../util/localhost.ts";
 import type { CheckContext } from "./index.ts";
 import { probeTimeoutMs } from "./lib/probe-timeout.ts";
+import { STACK_CAUSES, provesDecoTanstack } from "./lib/stack-causes.ts";
 
 /**
  * SSR / no-JS render test. A TanStack candidate that defers every section
@@ -54,7 +55,7 @@ export async function ssrNoJs(ctx: CheckContext): Promise<CheckResult> {
       category: "functional",
       check: "ssr-no-js",
       summary: `SSR do candidato rende só ${candText.length} chars de texto — página em branco sem JS (CLS alto, SEO/acessibilidade quebrados)`,
-      details: `Todo o conteúdo carrega client-side. Marque seções above-the-fold com \`export const neverDefer = true\` ou adicione LoadingFallback.${prodUnknown ? "\n\nO SSR do prod não pôde ser baixado para comparação — não dá para saber se ele também adia o conteúdo." : ""}${devServerNote}`,
+      details: `Todo o conteúdo carrega client-side.${provesDecoTanstack(ctx.rc, [candHome]) ? ` ${STACK_CAUSES["ssr:blank"]}` : ""}${prodUnknown ? "\n\nO SSR do prod não pôde ser baixado para comparação — não dá para saber se ele também adia o conteúdo." : ""}${devServerNote}`,
       ...(candIsDevServer || prodUnknown ? { inconclusive: true } : {}),
     });
   } else if (prodText !== null && prodText.length > 0 && candText.length < prodText.length * 0.3) {
@@ -95,7 +96,7 @@ async function fetchSsrText(url: string): Promise<string | null> {
     const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(probeTimeoutMs(url, 15_000)) });
     if (!res.ok) return null;
     const html = await res.text();
-    const $ = cheerio.load(html);
+    const $ = loadHtml(html);
     $("script, style, noscript, template").remove();
     return $("body").text().replace(/\s+/g, " ").trim();
   } catch {

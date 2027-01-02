@@ -1,5 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { CLIENT_NOTE } from "./client-notes.ts";
+import { wordsLine } from "./question-words.ts";
 
 /**
  * Tells the owner, outside the hub, that a run needs them. A parked question blocks the work it
@@ -16,7 +18,15 @@ export interface Watched {
   id: string;
   name: string;
   /** Open questions only. */
-  questions: Array<{ id: string; question?: string; kind?: string; blocks?: string }>;
+  questions: Array<{
+    id: string;
+    question?: string;
+    kind?: string;
+    blocks?: string;
+    code?: string;
+    phase?: string;
+    options?: string[];
+  }>;
   runState: { status?: string; reason?: string } | null;
 }
 
@@ -41,8 +51,15 @@ export function alertsFor(
     const fresh = m.questions.filter((q) => !known.has(`${m.id}:${q.id}`));
     if (fresh.length) {
       const lines = fresh.map((q) => {
-        const text = (q.question ?? q.id).replace(/\s+/g, " ").slice(0, 280);
-        return `• ${q.kind === "hard-stop" ? "[bloqueia] " : ""}${text}${q.blocks ? ` (trava: ${q.blocks.slice(0, 120)})` : ""}`;
+        // A client's note is their content, and this goes to a third party: the hub shows it, the webhook does not.
+        // The hub's words when the shape has them; what it blocks is the run's identifier, said only when the
+        // sentence as written is all there is.
+        const said = wordsLine(q);
+        const text = q.blocks?.startsWith(CLIENT_NOTE)
+          ? "um comentário do cliente no quadro espera sua decisão"
+          : said.line.replace(/\s+/g, " ").slice(0, 280);
+        const blocks = !said.known && q.blocks ? ` (trava: ${q.blocks.slice(0, 120)})` : "";
+        return `• ${q.kind === "hard-stop" ? "[bloqueia] " : ""}${text}${blocks}`;
       });
       messages.push(
         `parity · ${m.name}: ${fresh.length === 1 ? "1 pergunta precisa" : `${fresh.length} perguntas precisam`} de você\n${lines.join("\n")}${url ? `\nResponder: ${url}` : ""}`,

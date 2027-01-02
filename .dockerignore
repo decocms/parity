@@ -1,0 +1,26 @@
+# The build context of packages/parity/Dockerfile.worker, the only image built from the repo root
+# (the sweep image's context is packages/parity). An allowlist, so a file nobody thought of (`.env`,
+# `.git`, `.parity`, `.context`, a captured store under `parity-output`) never reaches a layer.
+**
+!package.json
+!bun.lock
+# The package's build copies these into dist/agent-kit.
+!agents
+!skills
+!packages/*/package.json
+!packages/*/src
+!packages/cockpit/index.html
+!packages/cockpit/mcp.html
+!packages/cockpit/vendor
+!packages/cockpit/vite.config.ts
+!packages/cockpit/vite.config.mcp.ts
+!packages/parity/scripts
+!packages/parity/skills
+!packages/parity/templates
+
+# Last match wins: the same names inside an allowed folder stay out.
+**/node_modules
+**/.env*
+**/.git
+**/.parity
+**/.context

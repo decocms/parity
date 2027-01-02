@@ -1,6 +1,7 @@
 import type { CaptureResult } from "../commands/heatmap.ts";
 import type {
   CheckResult,
+  ExpectedDivergence,
   FlowCapture,
   Issue,
   PageCapture,
@@ -25,6 +26,8 @@ import { consoleErrorsBaseline as consoleErrorsBaselineRaw } from "./console-err
 import { contentStructureParity as contentStructureParityRaw } from "./content-structure.ts";
 import { cookieCepModalCls as cookieCepModalClsRaw } from "./cookie-cep-modal-cls.ts";
 import { datalayerDiff } from "./datalayer-diff.ts";
+import { datalayerOnAction } from "./datalayer-on-action.ts";
+import { datalayerOnLoad } from "./datalayer-on-load.ts";
 import { faviconParity as faviconParityRaw } from "./favicon-parity.ts";
 import { firstViewportSsr as firstViewportSsrRaw } from "./first-viewport-ssr.ts";
 import { fixedStyleParity as fixedStyleParityRaw } from "./fixed-style-parity.ts";
@@ -37,9 +40,12 @@ import { lazySectionPresence as lazySectionPresenceRaw } from "./lazy-sections.t
 import { withHealthyCand } from "./lib/cand-degraded.ts";
 import { withRouteScope } from "./lib/route-scope.ts";
 import type { RoutesScope } from "../scope/routes.ts";
+import { type CapabilitiesOff, offOwner } from "../scope/capabilities.ts";
+import { stepProgress } from "../step-progress.ts";
 import { withCapturedPairs } from "./lib/captured.ts";
 import { withHtmlSnapshot } from "./lib/html-snapshot.ts";
 import { withSameVariant } from "./lib/variant-guard.ts";
+import { linkDestination as linkDestinationRaw } from "./link-destination.ts";
 import { linkTargetContent as linkTargetContentRaw } from "./link-target-content.ts";
 import { loginFlow } from "./login-flow.ts";
 import { metaSeoParity as metaSeoParityRaw } from "./meta-seo.ts";
@@ -51,7 +57,7 @@ import { pdpBreadcrumbs as pdpBreadcrumbsRaw } from "./pdp-breadcrumbs.ts";
 import { pdpGalleryRelated as pdpGalleryRelatedRaw } from "./pdp-gallery-related.ts";
 import { pictureMissingDims as pictureMissingDimsRaw } from "./picture-missing-dims.ts";
 import { plpControls } from "./plp-controls.ts";
-import { plpPagination } from "./plp-pagination.ts";
+import { foldMissingListing, plpPagination } from "./plp-pagination.ts";
 import { plpSorting } from "./plp-sorting.ts";
 import { purchaseJourneyFlow } from "./purchase-journey-flow.ts";
 import { redirectsParity as redirectsParityRaw } from "./redirects-parity.ts";
@@ -62,6 +68,7 @@ import { searchResults } from "./search-results.ts";
 import { sectionOrderParity as sectionOrderParityRaw } from "./section-order-parity.ts";
 import { seoDeepAudit as seoDeepAuditRaw } from "./seo-deep-audit.ts";
 import { serverfnErrorBody } from "./serverfn-error-body.ts";
+import { serverHtmlParity as serverHtmlParityRaw } from "./server-html.ts";
 import { serverFnHoverFlood } from "./serverfn-hover-flood.ts";
 import { spaNavigationFlow } from "./spa-navigation-flow.ts";
 import { ssrNoJs } from "./ssr-no-js.ts";
@@ -99,12 +106,16 @@ const thirdPartyScriptsParity = withCapturedPairs(thirdPartyScriptsParityRaw);
 const clickBlockerParity = withCapturedPairs(clickBlockerParityRaw);
 // Same reasoning: a never-answered side has no probe, and the guard gives the shared wording.
 const firstViewportSsr = withCapturedPairs(firstViewportSsrRaw);
+// Two builds in one run send two different documents by design: that pair says nothing about the migration.
+const serverHtmlParity = withCapturedPairs(withSameVariant(serverHtmlParityRaw));
 // Same: a never-answered side has no probe; the guard supplies the shared wording and caveat.
 const fixedStyleParity = withCapturedPairs(fixedStyleParityRaw);
 const imageLoadingHealth = withHtmlSnapshot(imageLoadingHealthRaw);
 const lazySectionPresence = withHtmlSnapshot(lazySectionPresenceRaw);
 const metaSeoParity = withHtmlSnapshot(metaSeoParityRaw);
 const navLinksHealth = withHtmlSnapshot(navLinksHealthRaw);
+// Names and addresses of links on both sides; two stacks served in one run are two menus.
+const linkDestination = withSameVariant(withHtmlSnapshot(linkDestinationRaw));
 // Both read the HTML of captured pages: link-target-content takes the footer/nav links from the
 // home snapshot, missing-cta lists the buttons of every paired page (and, like the structural diff,
 // is not judged across two stacks served in one run).
@@ -144,10 +155,35 @@ export interface CheckContext {
    */
   candIsProduction?: boolean;
   /**
+   * The migration's contract keeps the source's rendering (`rendering: "as-source"`), so a difference in the
+   * servers' HTML is a finding. Undefined = no migration, or one that is free to change it: only reported.
+   */
+  keepRendering?: boolean;
+  /**
+   * `--different-product`: the two sides show different products, on every page (`true`) or on these paths. Their
+   * texts, prices, images and options are then not differences; what the pages are made of still is. Undefined =
+   * read from the pages themselves (`productsDiffer`).
+   */
+  differentProduct?: boolean | string[];
+  /**
+   * The migration plan's decisions (`planDecisionRules`): the same rules the score accepts findings by, read by a
+   * check that has to leave a decided section out of a figure of its own and say so.
+   */
+  decisions?: ExpectedDivergence[];
+  /**
    * The migration's route allow-list (`.parity/routes.json`). Undefined = unscoped. Checks that
    * follow links or the sitemap narrow their URL set with it; `withRouteScope` bounds the captures.
    */
   scope?: RoutesScope | null;
+  /**
+   * Addresses of production whose page the plan has as `pending`, and that page (`waitingPaths`). Read by the sitemap
+   * comparison. Undefined = no migration, or no such page: nothing waits.
+   */
+  waitingPaths?: Record<string, string>;
+  /** `--block-tags`: no side loaded its tag manager, so what its tags do was not measured (`TAG_CHECKS`). */
+  tagsBlocked?: boolean;
+  /** What the migration turned off (`.parity/capabilities.json`). Undefined or empty = nothing. */
+  capabilitiesOff?: CapabilitiesOff;
   /**
    * Captures of the `--scenario` pass (both sides, each with `scenario` set). Read only by the
    * `scenarios` module: kept out of `prodPages`/`candPages` so a slow-3g capture never reaches a
@@ -186,6 +222,7 @@ export const ALL_CHECKS: Check[] = [
   clickBlockerParity,
   fixedStyleParity,
   firstViewportSsr,
+  serverHtmlParity,
   pdpGalleryRelated,
   footerLinksHealth,
   loginFlow,
@@ -195,6 +232,8 @@ export const ALL_CHECKS: Check[] = [
   plpSorting,
   plpControls,
   datalayerDiff,
+  datalayerOnLoad,
+  datalayerOnAction,
   spaNavigationFlow,
   serverFnHoverFlood,
   serverfnErrorBody,
@@ -214,6 +253,7 @@ export const ALL_CHECKS: Check[] = [
   sweepFlows,
   // Content, not presence: what a linked page holds, which buttons exist, what the checkout says
   linkTargetContent,
+  linkDestination,
   missingCta,
   checkoutPanels,
   a11yStructure,
@@ -259,6 +299,7 @@ export const ALL_CHECKS_BY_NAME: Record<string, Check> = {
   "click-blocker-parity": clickBlockerParity,
   "fixed-style-parity": fixedStyleParity,
   "first-viewport-ssr": firstViewportSsr,
+  "server-html-parity": serverHtmlParity,
   "pdp-gallery-related": pdpGalleryRelated,
   "footer-links-health": footerLinksHealth,
   "login-flow": loginFlow,
@@ -269,6 +310,8 @@ export const ALL_CHECKS_BY_NAME: Record<string, Check> = {
   "plp-sorting": plpSorting,
   "plp-controls": plpControls,
   "datalayer-diff": datalayerDiff,
+  "datalayer-on-load": datalayerOnLoad,
+  "datalayer-on-action": datalayerOnAction,
   "spa-navigation-flow": spaNavigationFlow,
   "serverfn-hover-flood": serverFnHoverFlood,
   "serverfn-error-body": serverfnErrorBody,
@@ -283,6 +326,7 @@ export const ALL_CHECKS_BY_NAME: Record<string, Check> = {
   "analytics-beacon-parity": analyticsBeaconParity,
   "section-order-parity": sectionOrderParity,
   "link-target-content": linkTargetContent,
+  "link-destination": linkDestination,
   "missing-cta": missingCta,
   "checkout-panels": checkoutPanels,
   "a11y-structure": a11yStructure,
@@ -292,6 +336,50 @@ export const ALL_CHECKS_BY_NAME: Record<string, Check> = {
   "reduced-motion-respect": reducedMotionRespect,
   "returning-visit": returningVisit,
 };
+
+const NAME_OF = new Map(Object.entries(ALL_CHECKS_BY_NAME).map(([name, check]) => [check, name]));
+
+/**
+ * The result of a check whose capability is off, or undefined when the check applies. Asked BEFORE
+ * the guards: one of them would answer first ("outside routes.json") and hide the real reason.
+ */
+export function excludedByCapability(check: Check, ctx: Pick<CheckContext, "capabilitiesOff">): CheckResult | undefined {
+  const name = NAME_OF.get(check);
+  const off = name && offOwner(ctx.capabilitiesOff, "checks", name);
+  if (!name || !off) return undefined;
+  const { capability, reason } = off;
+  return {
+    name,
+    status: "skipped",
+    severity: "low",
+    durationMs: 0,
+    summary: `excluded: ${capability} is off (${reason})`,
+    issues: [],
+    excluded: { capability, reason },
+  };
+}
+
+/**
+ * What these compare is the requests the tags make: without the container both sides are equally silent, which is no
+ * match. Not `datalayer-diff`: the store's own code pushes its events with the container blocked as with it.
+ */
+const TAG_CHECKS: ReadonlySet<string> = new Set([
+  "analytics-beacon-parity",
+  "third-party-scripts-parity",
+]);
+
+function notMeasuredWithoutTags(check: Check, ctx: CheckContext): CheckResult | undefined {
+  const name = NAME_OF.get(check);
+  if (!ctx.tagsBlocked || !name || !TAG_CHECKS.has(name)) return undefined;
+  return {
+    name,
+    status: "skipped",
+    severity: "low",
+    durationMs: 0,
+    summary: "not measured: tags were blocked (--block-tags)",
+    issues: [],
+  };
+}
 
 /**
  * Names of checks that REQUIRE flow captures (steps from purchase-journey).
@@ -366,6 +454,8 @@ export function getCheckByName(name: string): Check | undefined {
  * wrong check.
  */
 export async function runCheckTimed(check: Check, ctx: CheckContext): Promise<CheckResult> {
+  const excluded = excludedByCapability(check, ctx) ?? notMeasuredWithoutTags(check, ctx);
+  if (excluded) return excluded;
   const t0 = performance.now();
   const pending = withRouteScope(withHealthyCand(check))(ctx);
   const syncMs = Math.round(performance.now() - t0);
@@ -402,6 +492,7 @@ export async function runAllChecks(
   const push = (r: CheckResult, i: number) => {
     rank.set(r, i);
     results.push(r);
+    stepProgress({ what: "checks", done: rank.size, total: checksToRun.length });
   };
   await Promise.all(
     checksToRun.map(async (check, i) => {
@@ -425,6 +516,7 @@ export async function runAllChecks(
   );
   // Same array reference (callers hold it); entries a caller pre-seeded have no rank and stay first.
   results.sort((a, b) => (rank.get(a) ?? -1) - (rank.get(b) ?? -1));
+  foldMissingListing(results);
   return results;
 }
 

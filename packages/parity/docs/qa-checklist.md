@@ -33,6 +33,7 @@ parity qa checklist record feature-checkout --dir .parity --status done \
 | Rotas e SEO | meta/canonical, redirects, sitemap e robots |
 | Performance | Core Web Vitals, cache na borda |
 | Segurança | revisão de segurança |
+| Na virada (`cutover`) | none: added with `parity qa checklist add` |
 | No aparelho | VoiceOver (PDP, menu), Modo Pouca Energia, 3G no iPhone, link no WhatsApp/Instagram/Facebook, Safari anônimo |
 
 Each item can carry:
@@ -75,6 +76,52 @@ Each item can carry:
   - `pass` only when every item is `done`.
 - **An empty checklist** is `unknown`.
 - **Modes:** it appears in both the migration and the standalone (`qa.json`) readiness.
+
+## Cutover items
+
+Some things can only be verified while the site switches over: third-party tags on the real domain,
+a health probe path, the canonical prefix. Note each one in the `cutover` section:
+
+```bash
+parity qa checklist add canonical-prefix --section cutover \
+  --label "canonical and og:url use the public domain" --dir .parity
+```
+
+- They do **not** count for `parity readiness`, which shows them as a note. Counting them would keep a
+  migration from ever reaching go-live.
+- `parity readiness --cutover` judges them: exit 0 needs every one `done`. It is the gate for calling
+  the migration done.
+- `--cutover` also looks for go-live notes left in `migration.json` (`goLiveNotes` and similar keys),
+  whatever the checklist holds. If there are any, or if the file cannot be read, the `cutover` item
+  does not pass (`unknown`, or `fail` when a checklist item failed). Move every note here, then delete
+  the key: moving some of them does not open the gate.
+- With no cutover item and no such notes, the exit code does not change, and the text and `cutoverNote`
+  in `--json` say that nothing was noted.
+- A checklist with only cutover items does not start the `qa-checklist` item.
+- An item with `"holds": false` only warns: `--cutover` names it while it is open, and it never holds the gate. With
+  nothing left that holds, the `cutover` item is `unknown`, never a pass. An item with no `holds` holds, as before.
+
+### The go-live list (hub)
+
+In a run the hub conducts, the run loop writes the go-live list into this section by itself, before each of its
+decisions (`src/hub/go-live-list.ts`). It adds one item for each of tag manager, purchase, forms, redirects, indexing,
+speed, chat and small pixels that production has, as `inventory.json` read it, plus Deco Analytics in every migration, each with who does it (`who`) and what
+proves it (`proof`). Production not read, or read in part, is "could not tell" (`known: false`): the item is there and
+says so, never dropped as "has none". A migration already running gets the list at its next step: its plan is not
+redone, and the hub changes only the fields it wrote (label, detail, `holds`, `who`, `proof`, `known`), never a status,
+note or evidence. An item it no longer wants is dropped only while nobody touched it.
+
+- **Which items hold go-live** is `GO_LIVE_HOLDS` in `src/qa/go-live-list.ts`: tag manager, purchase, forms, redirects,
+  indexing, small pixels and Deco Analytics hold; speed and chat only warn. A change there applies at the run's next
+  step.
+- **Deco Analytics** is asked of every migration, whatever production has. A person registers the store in Studio, which
+  gives the tag with its key; the proof is on the real address, because a preview's events are dropped.
+- **The tag manager** is also a card of the run from its start (`golive-tag-manager`, `from: "go-live-list"`, on the
+  plan's home page): install the container so that it loads only on the store's real address, never on localhost or a
+  preview, so no test reaches the store's analytics. Before the switch, its proof is the host check in the code and no
+  request to the tag manager on a deployed preview (the card's `verify`); after it, the tag seen loading. It is a task,
+  not a reading, and changes no page's score.
+- The go-live step is never `done` with no cutover item: an empty list is not ready.
 
 ## Cockpit
 

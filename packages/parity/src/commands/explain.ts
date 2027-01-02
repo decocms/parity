@@ -1,6 +1,7 @@
 import chalk from "chalk";
 import { callMessage, isLlmAvailable } from "../llm/client.ts";
-import { ISSUE_AGGREGATOR_SYSTEM_PROMPT } from "../llm/system-prompt.ts";
+import { skill } from "../llm/skill.ts";
+import { recordedStacks, skillFor } from "../llm/stacks.ts";
 import { wrapUntrusted } from "../llm/untrusted.ts";
 import { loadRun } from "../storage/fs.ts";
 
@@ -28,10 +29,11 @@ export async function explainCommand(
   );
 
   console.log(chalk.dim("Consultando LLM…\n"));
+  // A run report records no stack; the migration state does. Without one, the base alone.
   const text = await callMessage({
     feature: "explain",
-    systemPrompt: ISSUE_AGGREGATOR_SYSTEM_PROMPT,
-    userText: `Faça um deep-dive técnico sobre esta issue específica de uma migração Deco. Liste causa raiz prováveis e ações concretas em ordem de probabilidade.
+    systemPrompt: skillFor("explain", recordedStacks()),
+    userText: `${skill("explain", "REQUEST.md")}
 
 Issue:
 ${wrapUntrusted("issue", JSON.stringify(issue, null, 2))}

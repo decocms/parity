@@ -3,6 +3,7 @@ import { type IncomingMessage, type ServerResponse, createServer } from "node:ht
 import type { AddressInfo } from "node:net";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { withStaleBanner } from "../report/evidence-version.ts";
+import { isHubCookie } from "./hub-util.ts";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -35,6 +36,9 @@ const STRIPPED_RESPONSE_HEADERS = new Set([
   "strict-transport-security",
   "frame-options",
 ]);
+
+/** On the panes' own origin: a site's CORS grants, or an order to wipe the origin's cookies, are not for ours. */
+const STRIPPED_ON_PANE = /^(?:access-control-|clear-site-data$|service-worker-allowed$)/;
 
 const STRIPPED_REQUEST_HEADERS = new Set([
   "host",
@@ -210,8 +214,13 @@ export async function proxyRequest(
     /** Path prefix of the route this is served under (`/m/<id>`): the page's shim sends its calls back through it. */
     proxyBase?: string;
     /** The page's subresources go through the hub under this path (`/m/<id>/p/<scheme>/<host>`):
-     *  base href, root-relative URLs, CSS `url()` and the shim all point at it. See `viewerReachable`. */
+     *  base href, root-relative URLs, CSS `url()` and the shim all point at it. See `viewerReachable`.
+     *  `""`: the site has an origin to itself (hub-compare.ts) and is served at its root, at its own paths. */
     assetPrefix?: string;
+    /** Served on the panes' own origin, framed by the cockpit at this other one (hub-compare.ts). */
+    cockpit?: string;
+    /** Put before the page's title ("Site atual · "): said by the hub for a page opened in a tab of its own. */
+    tabTitle?: string;
   } = {},
 ): Promise<void> {
   let target: URL;
@@ -259,7 +268,7 @@ export async function proxyRequest(
   }
   headers.host = target.host;
   // Upstreams validate these on writes (CSRF checks); on reads they stay dropped.
-  if (opts.assetPrefix && req.method !== "GET" && req.method !== "HEAD") {
+  if (opts.assetPrefix !== undefined && req.method !== "GET" && req.method !== "HEAD") {
     headers.origin = target.origin;
     headers.referer = `${target.origin}/`;
   }
@@ -316,7 +325,7 @@ export async function proxyRequest(
   res.statusCode = upstream.status;
   upstream.headers.forEach((value, key) => {
     const lk = key.toLowerCase();
-    if (STRIPPED_RESPONSE_HEADERS.has(lk)) return;
+    if (STRIPPED_RESPONSE_HEADERS.has(lk) || (opts.cockpit && STRIPPED_ON_PANE.test(lk))) return;
     if (lk === "set-cookie") return; // relayed below, and only under an asset prefix
     try {
       res.setHeader(key, value);
@@ -327,15 +336,20 @@ export async function proxyRequest(
   res.setHeader("cache-control", "no-store");
   // The page runs on the hub's origin, so its cookies have to live there too: scoped to this origin's
   // prefix (prod's and the candidate's must not collide), no Domain (it names the upstream), no Secure
-  // (the hub may be plain http), and SameSite=None — which needs Secure — becomes Lax.
-  if (opts.assetPrefix) {
-    const cookies = upstream.headers.getSetCookie().map((c) =>
+  // (the hub may be plain http), and SameSite=None — which needs Secure — becomes Lax. On the panes' own
+  // origin the frame may be cross-site, where only `None; Secure` is kept (loopback http counts as secure).
+  // At the root of an origin of its own the site's own `Path` is the right one.
+  if (opts.assetPrefix !== undefined) {
+    const own = opts.assetPrefix ? /^(?:domain|secure|path)\b/i : /^(?:domain|secure)\b/i;
+    const pane = /^(?:samesite|partitioned)\b/i;
+    const relayed = upstream.headers.getSetCookie().filter((c) => !opts.cockpit || !isHubCookie(c.trim()));
+    const cookies = relayed.map((c) =>
       c
         .split(";")
         .map((a) => a.trim())
-        .filter((a) => !/^(domain|secure|path)\b/i.test(a))
+        .filter((a, i) => !(i && own.test(a)) && !(opts.cockpit && i && pane.test(a)))
         .map((a) => (/^samesite=none$/i.test(a) ? "SameSite=Lax" : a))
-        .concat(`Path=${opts.assetPrefix}/`)
+        .concat(opts.assetPrefix ? `Path=${opts.assetPrefix}/` : [], opts.cockpit ? PANE_COOKIE : [])
         .join("; "),
     );
     if (cookies.length) res.setHeader("set-cookie", cookies);
@@ -357,10 +371,16 @@ export async function proxyRequest(
     }
     const pfx = opts.assetPrefix;
     const baseHref = pfx ? pfx + landed.pathname + landed.search : target.toString();
-    const baseTag = `<base href="${escapeAttr(baseHref)}">${originShim(pfx ? landed : target, opts.proxyBase ?? "", pfx)}${
+    // At the root the document's own address is the base, as on the site, unless a redirect moved the page.
+    const where =
+      pfx === ""
+        ? `${landed.href === target.href ? "" : `<base href="${escapeAttr(landed.pathname + landed.search)}">`}${rootShim(target, landed, opts.proxyBase ?? "")}`
+        : `<base href="${escapeAttr(baseHref)}">${originShim(pfx ? landed : target, opts.proxyBase ?? "", pfx)}`;
+    const baseTag = `${where}${opts.cockpit ? paneShim(opts.cockpit) : ""}${
       opts.scrollTo ? scrollToShim(opts.scrollTo) : ""
-    }`;
-    let html = pfx ? rewriteHtmlUrls(buf, pfx, landed) : buf;
+    }${opts.tabTitle ? titleShim(opts.tabTitle) : ""}`;
+    let html = pfx !== undefined ? rewriteHtmlUrls(buf, pfx, landed) : buf;
+    if (opts.tabTitle) html = tabTitled(html, opts.tabTitle);
     if (opts.forceMobile) {
       const viewportMeta = `<meta name="viewport" content="width=375, initial-scale=1">`;
       // Strip any existing viewport meta so ours wins; then inject our own.
@@ -445,6 +465,47 @@ document.addEventListener("click",function(e){if(e.defaultPrevented||e.button!==
 }
 
 /**
+ * The same for a site at the root of an origin of its own (hub-compare.ts). `location` is already the site's path,
+ * so a page that decides by it is drawn as on the site; what is left is the site's own origin spelled out, which
+ * here is this one. A link to another site leaves through the hub (`/c/<label>/proxy`), which gives that site its
+ * own origin too.
+ */
+function rootShim(site: URL, landed: URL, proxyBase: string): string {
+  const loopback = [site, landed].filter((u) => u.hostname === "127.0.0.1").map((u) => u.origin.replace("127.0.0.1", "localhost"));
+  const own = JSON.stringify([...new Set([site.origin, landed.origin, ...loopback])]);
+  const moved = landed.href === site.href ? "" : `try{history.replaceState(history.state,"",L+${JSON.stringify(landed.pathname + landed.search)}+location.hash)}catch(e){}`;
+  return `<script>(function(){var O=${own},L=location.origin;${moved}
+function m(u){try{var p=new URL(u,document.baseURI);return O.indexOf(p.origin)<0?u:L+p.pathname+p.search+p.hash}catch(e){return u}}
+["pushState","replaceState"].forEach(function(k){var f=history[k];history[k]=function(s,t,u){return f.call(this,s,t,u==null?u:m(u))}});
+var F=window.fetch;window.fetch=function(i,n){return F.call(this,typeof i==="string"||i instanceof URL?m(String(i)):i,n)};
+var X=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(a,u){arguments[1]=m(String(u));return X.apply(this,arguments)};
+document.addEventListener("click",function(e){if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey)return;var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a||a.target==="_blank"||!/^https?:/.test(a.href))return;var u=m(a.href);if(new URL(u).origin!==L)u=L+"${proxyBase}/proxy?url="+encodeURIComponent(u);else if(u===a.href)return;e.preventDefault();location.href=u})})()</script>`;
+}
+
+const PANE_COOKIE = "Secure; SameSite=None; Partitioned";
+
+/**
+ * A page on the panes' own origin. The cockpit cannot reach into it, so what it did by hand goes by message:
+ * the synced scroll and "show me this selector", each side checking the other's window and origin. Nothing
+ * here is trusted by the cockpit: the site's scripts share this window and can send the same messages.
+ *
+ * Its script cookies lose `Domain`: a tag that writes to the highest domain it can (analytics do) would reach
+ * the panes of other migrations, and the hub's host. The rest is what a cross-site frame needs to keep them.
+ */
+export function paneShim(cockpit: string): string {
+  return `<script>(function(){var H=${JSON.stringify(cockpit)};
+try{var C=Object.getOwnPropertyDescriptor(Document.prototype,"cookie");Object.defineProperty(document,"cookie",{configurable:true,get:function(){return C.get.call(document)},set:function(v){C.set.call(document,String(v).replace(/;\\s*(?:domain|samesite|secure|partitioned)\\b[^;]*/gi,"")+"; ${PANE_COOKIE}")}});Object.defineProperty(window,"cookieStore",{value:undefined})}catch(e){}
+if(window===top||parent!==top)return;
+function say(m){parent.postMessage(m,H)}
+try{history.scrollRestoration="manual"}catch(e){}
+addEventListener("scroll",function(){say({parity:"scroll",top:scrollY,left:scrollX})},{passive:true});
+addEventListener("load",function(){say({parity:"ready"})});
+addEventListener("message",function(e){if(e.source!==parent||e.origin!==H)return;var d=e.data||{};
+if(d.parity==="scroll")scrollTo({top:+d.top||0,left:+d.left||0,behavior:"instant"});
+if(d.parity==="focus"){var t=null;try{t=document.querySelector(d.selector)}catch(x){}if(!t)return;var r=t.getBoundingClientRect(),o=t.style.outline;scrollTo({top:Math.max(0,scrollY+r.top-Math.max(0,(innerHeight-r.height)/2)),behavior:"instant"});t.style.outline="2px solid #A595FF";t.style.outlineOffset="-1px";setTimeout(function(){t.style.outline=o},1200)}})})()</script>`;
+}
+
+/**
  * `scrollTo=<selector>`: once loaded, walk the page down (lazy sections — a
  * VTEX footer — do not exist until scrolled to), then centre and outline the
  * element. For tools that can load a URL but cannot script the page, like the
@@ -479,13 +540,31 @@ const URL_ATTR = /(\s(?:href|src|poster|action|data-src|srcset|data-srcset|image
 function rewriteHtmlUrls(html: string, prefix: string, page: URL): string {
   const port = page.port ? `:${page.port}` : "";
   const self = new RegExp(`^${page.protocol}//(?:${page.hostname.replace(/\./g, "\\.")}|localhost|127\\.0\\.0\\.1)${port}(?=/|$)`, "i");
-  const one = (v: string) => (v.startsWith("//") ? v : v.startsWith("/") ? prefix + v : v.replace(self, prefix));
+  // `|| v && "/"`: with no prefix the bare origin is the root, not an empty address (which is this page).
+  const one = (v: string) => (v.startsWith("//") ? v : v.startsWith("/") ? prefix + v : v.replace(self, prefix) || (v && "/"));
   const out = html.replace(URL_ATTR, (_m, pre: string, q: string, v: string) => {
     const list = /srcset$/i.test(pre.trim().replace(/\s*=$/, ""));
     const next = list ? v.replace(/(^|,\s*)(\S+)/g, (_x, a: string, u: string) => a + one(u)) : one(v);
     return `${pre}${q}${next}${q}`;
   });
   return rewriteScriptish(out, prefix);
+}
+
+/**
+ * The tab says which site it is: through the hub both open at the same kind of address (`<key>.localhost`), and a
+ * person asked whether production was "the migrated home already". Only the title, which nothing on the page draws.
+ */
+export function tabTitled(html: string, prefix: string): string {
+  // As entities, "·" too: a page that declares no charset is read as Latin-1, and the raw bytes would show "Â·".
+  const safe = prefix.replace(/[&<>\u0080-\uffff]/g, (c) => `&#${c.charCodeAt(0)};`);
+  const open = /<title(\s[^>]*)?>/i;
+  if (open.test(html)) return html.replace(open, (_, a = "") => `<title${a}>${safe}`);
+  const own = `<title>${safe.replace(/\s*&#183;\s*$/, "")}</title>`;
+  return html.includes("<head>") ? html.replace("<head>", `<head>${own}`) : html;
+}
+/** A title the page's own script sets later (a client-side route) keeps the prefix too. */
+function titleShim(prefix: string): string {
+  return `<script>(function(){var P=${JSON.stringify(prefix).replace(/[<\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)};function k(){var t=document.title;if(t.indexOf(P)!==0)document.title=P+t}addEventListener("DOMContentLoaded",function(){k();new MutationObserver(k).observe(document.head,{subtree:true,childList:true,characterData:true})})})()</script>`;
 }
 
 function escapeAttr(s: string): string {

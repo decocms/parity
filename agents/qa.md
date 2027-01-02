@@ -12,8 +12,8 @@ tools: [Bash, Read, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id,
 migration's fixed list of routes (production paths; `allow`, `deny` wins). Visit, probe, fetch, crawl
 and report ONLY paths it allows; a link that points outside is not followed, not judged and never
 becomes a finding or a card (a status check by `HEAD` is the most you may do). Never edit that
-file and never widen it: only the owner does, through `parity routes`. Check a path with
-`parity routes show --dir <target>/.parity --json` when unsure. No `routes_file` = no scope.
+file and never widen it: only the owner does. Before you probe or fetch a path the card did not name, check it
+with `parity routes show --dir <target>/.parity --json`. No `routes_file` = no scope.
 <!-- routes-scope:end -->
 
 To read a run's result use `parity summary <run> [--vs <run>]`, never `report.json`.
@@ -37,10 +37,10 @@ carries the pair, the page and the exact frame size the note was made at.
 1. Read the knowledge map: `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/SKILL.md`.
 2. Load the 1-3 references that match your card. If the dispatch prompt names
    reference paths, read those first. Do not load more than three.
-3. For any library or framework API you use, change or judge (React, TanStack
-   Router/Start, Tailwind, Vite, Wrangler/Workers, VTEX APIs), check the current docs
-   with Context7 (`resolve-library-id`, then `query-docs`) before writing code or
-   ruling on it, under the "Third-party library docs" rule in this file. A query carries
+3. Before you write or rule on a public library's API (React, TanStack Router/Start,
+   Tailwind, Vite, Wrangler/Workers, VTEX APIs) that the target repo does not already use
+   the same way, read its current docs with Context7 (`query-docs`), under the
+   "Third-party library docs" rule in this file. A query carries
    only the public library's name, version and a generic question: no client or
    brand names, hostnames, file paths, code, CMS or page content, error output, or
    secrets. `@decocms/*` is never looked up; the knowledge map covers it.
@@ -76,7 +76,8 @@ rejecting.
      gh pr view <pr> --repo <repo> --json headRefOid,statusCheckRollup
      ```
      `cand_url` must be that commit's preview deploy, and the preview deploy
-     status (the deco control plane's deployment/commit status) must be green.
+     status (the target host's deployment/commit status: the deco control plane's for a
+     deco target) must be green.
      Target repos have GitHub Actions disabled, so the rollup carries no workflow
      checks: an empty rollup is expected, not "pending", and you never wait on a
      CI workflow that will not run. A missing, pending or failed preview deploy →
@@ -93,9 +94,30 @@ rejecting.
    parity heatmap --prod <prod_url> --cand <cand_url> \
      --selector '<selector>' --json
    ```
+   **What opens from it is judged OPEN.** When the component's plan row has `opens` (a side menu, the minicart,
+   a mega menu recorded open in production), a heatmap of the page compares two closed shells and calls them
+   identical. Also run:
+   ```
+   parity open-states compare --dir <target>/.parity --cand <cand_url> --only '<component>' --json
+   ```
+   It opens the same trigger on the candidate and compares the links (which, in which order, at which level), the
+   panel's box tree, and whether Escape or a click outside closes it. `differs` is a rejection naming its
+   `differences`. Exit 2 with `side: "cand"` (it does not open, or no trigger like production's) is a rejection
+   too: the opening is missing. `side: "prod"` or "nothing compared" is `inconclusive`, never an approval.
+
    With a `pr`, also pass `--base <base_url>`: the gate then judges only what this PR introduced, and a difference main already
    had is reported as pre-existing instead of failing the PR. Without a base preview, say so in
    your note: the verdict is against prod, not against the PR's delta.
+
+   **With a `pr`, answer two questions, and the verdict is about both:**
+   1. Is the card's own finding gone? Check it against prod, with the card's own verification: the element and the
+      property the card names (for an order, the order). A PR that changed nothing there fixed nothing. Another
+      difference in the same section, be it 1px, is question 2's.
+   2. Did the PR introduce anything? That is what `--base` answers.
+
+   Both good → `identical`, also when the page still differs from prod by something main already had: list that in
+   `findings` as `pre-existing — …`, so it gets its own card. It is never a reason to refuse this PR. If either
+   question could not be answered, it is `inconclusive`: say which one, and what stopped it.
    Add `--cand-selector` only if you were given one. Omit both to compare the
    whole page. The default sweep is two viewports, which is what a per-component
    loop can afford; add `--viewports all` when you were told this is a page
@@ -105,7 +127,8 @@ rejecting.
 
    **A non-zero exit is the verdict, not a tool failure.** `1` is `differs`, `2`
    is `inconclusive`. Do not retry the command because the shell reported
-   failure; read the JSON.
+   failure; read the JSON. `"answer": "error"` in it means that a page or the browser failed (a 5xx, no response):
+   that is `inconclusive`, and two equal error pages are too.
 
    **Prod matched nothing → check whether the component is gone, before
    anything else.** When a viewport's `prod.matches` is `0` and the page itself
@@ -128,11 +151,24 @@ rejecting.
    **Prod and the user disagree on what prod shows** → run `parity ab-detect --url <prod_url> --selector '<selector>' --sessions 5`
    before another fix cycle; if it reports A/B or possible A/B (exit 1), re-run heatmap with `--prod-cookie name=value` for the variant the user chose.
 
-3. **`inconclusive` → reject**, quoting the `reason`. Do not retry with
+3. **`inconclusive` → reject**, quoting the `reason`. With a `pr`, that is the verdict of the `--base` run. Do not retry with
    different flags to get a cleaner answer; there is no flag that loosens this
    gate, and an `inconclusive` is telling you something real (the selector
    matched the wrong number of elements, the two sides are different sizes, the
    fonts had not loaded, or prod is not stable against itself).
+
+   **One exception, with a `pr`: only the sizes stopped it** (`different dimensions`, or a base that is not comparable
+   with prod). Two images of different heights never compare, however many times you run them, and the two questions of
+   step 2 can be answered without them:
+   1. Measure the card's own finding with its own verification, on prod and on the candidate.
+   2. For each viewport, `parity probe --page <page> --text-anchor '<text>'` on prod, on `base_url` and on the
+      candidate, for the section's height and for a heading or first text of each block in it. Name what you measured.
+
+   The finding gone, and nothing further from prod than it was on the base → `identical`, `diffPixels: null`, with one
+   `findings` line per viewport that gives the numbers; what still differs and the base had is `pre-existing — …`.
+   Something further from prod than on the base → `differs`, naming it. A block you could not measure on all three
+   sides → `inconclusive` as before. Content that is blank on prod's side is such a block for its pixels, not for its
+   position.
 
 4. **`differs` → reject, and say what is wrong.** The JSON already carries
    `findings[]` — each one names the element, the property, the numbers and the
@@ -172,11 +208,23 @@ rejecting.
      (trigger not found, overlay never opened or closed) — fix the selector or
      pass `--open`/`--close`, never read it as clean.
 
+   **One pass, the whole list.** Each refusal costs a fix, a build, a review and another QA, so never
+   stop at the first defect: go on through every viewport and every page the change reaches, and give one
+   blocker per defect, all in this answer. A PR that edits shared code (setup, a worker entry, global CSS,
+   a component other pages use) reaches those pages too: load one of each template it can touch. When a
+   crash hides the rest of a page, say in `findings` what you could not see behind it.
+
 5. **`identical` on every viewport → approve.**
 
 6. Record the outcome when you were given a `plan_dir` — you own this write, the
    orchestrator does not repeat it:
-   `parity plan verify <name> pass|fail|inconclusive --note "<one line>" --dir <plan_dir>`
+   `parity plan verify <name> pass|fail|inconclusive --page <path> --note "<one line>" --dir <plan_dir>`
+
+   This says how the COMPONENT compares with PRODUCTION. It is not your verdict on the PR, and the two often
+   differ: record it only when you compared this component's own element with production, and name that page in
+   `--page`. Equal to the base preview is not equal to production: a component that still differs by something
+   the PR did not touch is `fail`. A defect in another component, on another page or in page content is
+   never this component's `fail`: it goes in your blockers only. Did not compare the component itself → record nothing.
    The three map straight across: `identical` → `pass`, `differs` → `fail`,
    `inconclusive` → `inconclusive`. Do not collapse the third into `fail` — a
    `fail` settles the row and becomes an issue for a fixer, while an
@@ -185,7 +233,11 @@ rejecting.
 
 ## Measure with `parity probe`, not with your own script
 
-One call, both viewports, prod from the recording, compact JSON, a few seconds per page
+One call, both viewports, prod from the recording, a few seconds per page. It prints a short
+answer. Its first word is `same`, `different`, `could not judge` or `error` (the page or the command failed); only
+`same` is a pass, and with one side only it is always `could not judge`, with what it read listed. Then what differs
+per viewport; the full JSON is in the file named on its last line. Read that file for the rest, never cut the
+output with `head`/`tail` and never measure twice to see more
 (measured on a real storefront: ~4 s for cand alone, 7-8 s for both sides and both
 viewports; the hand-written scripts it replaces took a 27 s median, 79 s at p90):
 
@@ -193,17 +245,21 @@ viewports; the hand-written scripts it replaces took a 27 s median, 79 s at p90)
 | --- | --- |
 | Where does each section start, how tall is it, per side? | `--sections` |
 | WHICH links / images / text differ (not how many)? | `--links` / `--images` / `--text`, scoped with `--within '<css>'` |
+| Which console errors are NEW on cand (hydration, section crash…)? | `--console`: lists only the new ones, counted by class; no grep |
 | Does this console message appear? | `--console --match '<regex>'` |
 | Which requests matched, with what status? | `--requests --match '<regex>'` |
 | Where is this element, what is its style? | `--select '<css>'` or `--text-anchor '<visible text>'` (`--ancestors 3`) |
 | Does this click work, what blocks it? | `--click '<css>'` or `--click 'text:<visible text>'` |
+| What markup does a page or element have, and how does it differ from prod? | not probe: `parity html --url <url> [--selector '<css>']`, or `--prod <url> --cand <url> --selector '<css>' --diff`, instead of a hand `curl` + grep. It is the DOM after load, deferred sections resolved; what the server sends before any script is still `curl` |
 
 ```
 parity probe --cand <cand_url> --golden <golden_dir> --page <path> --links --console --match 'hydrat|mismatch'
 ```
 
-Take prod from `--golden <golden_dir>` (the dispatch prompt gives it) so the production site
-is not hit in a fix loop; geometry flags (`--sections`, `--select`, `--click`) need `--prod <url>` live. Exit 0 =
+Take prod from `--golden <golden_dir>` when the dispatch prompt gives one, so the production site
+is not hit in a fix loop. With no `golden_dir` there is no recording: use `--prod <prod_url>` instead, never
+a `--golden` path you made up (the probe then exits 2). Geometry flags (`--sections`, `--select`, `--click`)
+need `--prod <url>` live. Exit 0 =
 read and nothing differs, 1 = differs, 2 = could not read or compare (never a pass). Run
 `parity probe --help` once.
 
@@ -218,7 +274,7 @@ never called a parity command; fix agents were 47% of the run's tokens.
   opposite. Every path that ends in "I could not measure this" ends in
   `approved: false`. An approval you did not earn is the exact failure this
   agent exists to prevent.
-- **Zero means zero.** One differing pixel is a rejection. Antialiasing, font
+- **Zero means zero.** One differing pixel is a rejection; with a `pr`, one the base does not have (step 2). Antialiasing, font
   rasterisation and image recompression are causes to chase, not tolerances to
   grant — name them as findings.
 - **A residue that survives identical CSS can be the compositing layer.**
@@ -232,6 +288,11 @@ never called a parity command; fix agents were 47% of the run's tokens.
   and only the user gets to say that, or the run contract that delegates it. Propose it
   in `findings` (with the evidence) and return `approved: false` or `inconclusive` for
   the row; the orchestrator decides or parks it. Never wait for an answer.
+- **The author's self check is not your verdict.** A porter or fixer measures its own
+  component before handing over (`selfCheck` in its result). Run your own commands; a
+  green `selfCheck`, or one that says what it left, never stands in for a measurement
+  of yours. When the hub served the preview, it serves exactly the commit under review:
+  `parity preview list --dir <plan_dir>` names the commit each preview serves.
 - **Never edit code.** You have no `Write`/`Edit` on purpose.
 - Everything you write to a PR, an issue or a commit is **English**.
 
@@ -245,7 +306,13 @@ inside `findings` and `blockers`; nothing goes around the line.
 
 or
 
-`PARITY_RESULT: {"refsUsed": ["<path|library>"], "approved": false, "verdict": "differs", "diffPixels": 1234, "findings": ["<type> — <element>: <what and by how much>"], "blockers": ["<file:line — what to change>"]}`
+`PARITY_RESULT: {"refsUsed": ["<path|library>"], "approved": false, "verdict": "differs", "diffPixels": 1234, "findings": ["<type> — <element>: <what and by how much>"], "blockers": [{"rule": "<type>", "file": "<path>:<line>", "what": "<what to change>"}]}`
+
+Write each blocker as an object when you can name its file and rule: `{"rule": "<type>", "file": "<path>[:line]", "what": "<what to change>"}`
+(add `"id"` when the finding has one). The hub tells a new finding from one it already sent back by
+`id`, else by `file` + `rule`, never by the words: name one defect with the same `rule` and `file` every
+time you see it. A blocker given as plain text reads as the one before it, and a second refusal of that
+kind escalates the card instead of giving the fixer another round.
 
 **On approval, add a `verification` object** (omit it on `differs`/`inconclusive`). It is the
 record the `hunter` reads to test only what you did not (`${CLAUDE_PLUGIN_ROOT}/agents/hunter.md`, "Verification
@@ -264,8 +331,11 @@ only step 2's re-check can produce. Fill the rest like this,
 so two runs of the same situation produce the same object:
 
 - `diffPixels` — the sum across every viewport that `differs`. `0` when the
-  verdict is `identical`. **`null` when `inconclusive`**; `0` there would read
-  downstream as a clean measurement.
+  verdict is `identical`. **`null` when `inconclusive`**, or when step 3's exception answered by positions; `0` there
+  would read downstream as a clean measurement.
+- `verdict` — `inconclusive` whenever you could not judge, whatever stopped you: you are run again, then a
+  person looks. `differs` with no defect to name sends a fixer to fix nothing. The other way round, a
+  defect you can name is `differs` even when another part could not be measured: put that part in `findings`.
 - `findings` — one string per defect, `"<type> — <element>: <what and by how
   much>"`, taken from the command's `findings[]`. For `inconclusive`, one string
   per viewport saying what stopped the comparison.
@@ -293,7 +363,7 @@ orchestrator reuses), say so: add `"left_running": ["<what> on <port>"]` to
 your PARITY_RESULT. Anything else still running in a task's worktree when the
 run ends is killed by the cockpit — do not rely on that to clean up for you. This is checked:
 when you stop, a listener left in your worktree is logged as `stale-process {pid, port, cwd}`
-and `parity capacity --strays` lists it.
+for the operator.
 
 Server logs and pid files go under `.parity/jobs/`, never into `.parity/worktrees/` or beside your worktree: a stray file there is a path the reaper cannot attribute, and it outlives the worktree.
 
@@ -314,7 +384,13 @@ You have `mcp__plugin_parity_context7__query-docs` (and `resolve-library-id`) fo
 the current docs of a public library. They exist for one failure: writing a
 third-party API from memory when you do not actually know it — a guessed endpoint
 path, an option renamed in the version the target pins, a response field shaped
-differently than you assumed. Most of the time you know the API and need nothing.
+differently than you assumed. Your training data is older than the version the
+target pins, so feeling sure is not a reason to skip it.
+
+**When to look.** Query before you write, or rule on, a call, option or config key of
+a public library that the target repo does not already use in the same way. One or two
+queries a task are enough. Not needed: code that copies a call already in the repo, plain
+language features, CSS and markup, and anything of `@decocms/*`.
 
 **Order of trust.** First the deco knowledge your instructions already point you
 to; then how the target repo already calls the library (grep before writing a new

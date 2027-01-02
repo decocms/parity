@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { devNull } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { writeFileSync } from "node:fs";
@@ -16,9 +17,11 @@ const IDLE = "\n\n────────────────\n❯ \n──
 /** A fake tmux/git: records every command; `screen` is what capture-pane returns. */
 function fake(opts: { sessionExists?: boolean; screen?: string; existing?: string[] } = {}) {
   const calls: string[][] = [];
+  const envs: Array<Record<string, string | undefined> | undefined> = [];
   const exec: Exec = {
-    run(cmd) {
+    run(cmd, _cwd, _input, env) {
       calls.push(cmd);
+      envs.push(env);
       if (cmd[1] === "has-session") return { status: opts.sessionExists ? 0 : 1, stdout: "" };
       if (cmd[1] === "capture-pane") return { status: 0, stdout: opts.screen ?? IDLE };
       if (cmd[1] === "display-message") return { status: 0, stdout: "2 3\n" };
@@ -26,7 +29,7 @@ function fake(opts: { sessionExists?: boolean; screen?: string; existing?: strin
     },
     exists: (p) => (opts.existing ?? []).includes(p),
   };
-  return { exec, calls };
+  return { exec, calls, envs };
 }
 
 let tmp: ReturnType<typeof makeTmpDir>;
@@ -67,6 +70,23 @@ describe("planLaunch (what --dry-run prints)", () => {
     expect(p.intake.source?.dir).toBeUndefined();
   });
 
+  it("for the hub to conduct: the folders, the clones and the intake, and no terminal session at all", async () => {
+    const f = fake();
+    const r = await launchMigration(opts({ conductor: "hub", env: { ANTHROPIC_API_KEY: "sk-x" } }), f.exec);
+    expect(r.migrate).toBe("hub");
+    expect(r.plan.steps.length).toBeGreaterThanOrEqual(4);
+    const tmux = f.calls.filter((c) => c[0] === "tmux" && c[1] !== "has-session");
+    expect(tmux).toEqual([]);
+    expect(f.calls.some((c) => c.join(" ").includes("/parity:migrate"))).toBe(false);
+    expect(existsSync(join(r.plan.targetDir, ".parity", "intake.json"))).toBe(true);
+  });
+
+  it("for the hub to conduct, a tmux session of the same name is no obstacle: tmux is never asked (#907)", () => {
+    const f = fake({ sessionExists: true });
+    expect(planLaunch(opts({ conductor: "hub", pluginDir: undefined }), f.exec).slug).toBe("acme-store");
+    expect(f.calls.filter((c) => c[0] === "tmux")).toEqual([]);
+  });
+
   it("refuses when the folder or the session exists", () => {
     const dir = join(tmp.path, "acme-store");
     expect(() => planLaunch(opts(), fake({ existing: [dir] }).exec)).toThrow("already exists");
@@ -104,6 +124,10 @@ describe("launchMigration", () => {
     expect(existsSync(file)).toBe(true);
     expect(JSON.parse(readFileSync(file, "utf8")).target.dir).toBe(r.plan.targetDir);
     const order = f.calls.map((c) => c[1]);
+    // Launched from the hub's chat it is still a plugin session of its own, not one of the hub's.
+    const tmux = f.envs[order.indexOf("new-session")];
+    expect(tmux).toEqual({ PARITY_HUB_SESSION: undefined });
+    expect(Object.keys(tmux ?? {})).toHaveLength(1);
     expect(order.indexOf("new-session")).toBeLessThan(order.indexOf("send-keys"));
     expect(f.calls.at(-1)).toEqual(["tmux", "send-keys", "-t", "migration-acme-store", "Enter"]);
   });
@@ -172,5 +196,68 @@ describe("design source", () => {
     const file = join(tmp.path, "bad.fig");
     writeFileSync(file, "not a fig");
     await expect(launchMigration(opts({ intake: di(file) }), fake({ existing: [file] }).exec)).rejects.toThrow("import the design");
+    // The person fixes the file and tries again: the folder of the failed launch would refuse them.
+    expect(existsSync(join(tmp.path, "acme-store"))).toBe(false);
+  });
+});
+
+describe("a launch on a given credential", () => {
+  const KEY = "sk-ant-api03-RECOGNIZABLE";
+  const env = { ANTHROPIC_API_KEY: KEY, CLAUDE_CODE_OAUTH_TOKEN: undefined, PARITY_HUB_URL: undefined };
+
+  it("hands it to tmux over stdin: never in a command, the plan or the disk", async () => {
+    const { exec, calls } = fake();
+    const inputs: string[] = [];
+    const spy: Exec = { ...exec, run: (cmd, cwd, input) => {
+      if (input) inputs.push(input);
+      return exec.run(cmd, cwd);
+    } };
+    const r = await launchMigration(opts({ env }), spy);
+    expect(r.migrate).toBe("sent");
+    expect(calls).toContainEqual(["tmux", "start-server", ";", "source-file", "-"]);
+    expect(calls.some((c) => c[1] === "new-session")).toBe(false);
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]).toMatch(new RegExp(`^new-session -e ANTHROPIC_API_KEY=${KEY} -d -s migration-acme-store -c `));
+    // What would win over the key is unset, and the machine's own login cannot be the answer to a prompt.
+    expect(inputs[0]).toContain("env -u CLAUDE_CODE_OAUTH_TOKEN -u PARITY_HUB_URL claude");
+    expect(inputs[0]).toContain("apiKeyHelper");
+    expect(JSON.stringify([calls, r.plan])).not.toContain(KEY);
+    expect(readFileSync(join(r.plan.targetDir, ".parity", "intake.json"), "utf8")).not.toContain(KEY);
+  });
+
+  it("the clones run on it too, and nothing else does (a tmux server keeps what it starts with)", async () => {
+    const { exec } = fake();
+    const got: Array<[string, Record<string, string | undefined> | undefined]> = [];
+    const spy: Exec = { ...exec, run: (cmd, cwd, input, e) => {
+      got.push([cmd.slice(0, 2).join(" "), e]);
+      return exec.run(cmd, cwd);
+    } };
+    const org = { ...env, GH_TOKEN: "github_pat_RECOGNIZABLE", SSH_AUTH_SOCK: undefined };
+    await launchMigration(opts({ env: org }), spy);
+    const clones = got.filter(([c]) => c === "git clone");
+    expect(clones).toHaveLength(2); // source and target: the assertion below compares something
+    for (const [, e] of clones) {
+      expect(e).toMatchObject({ ...org, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" });
+      // Neither the machine's git files nor its `gh` login: an `insteadOf` or a helper per address lives there.
+      // The user file is parity's own, with only the proxy, certificate and author settings (org-git.ts).
+      expect(e?.GIT_CONFIG_GLOBAL).toMatch(/git-kept\.gitconfig$/);
+      expect(e?.GIT_CONFIG_SYSTEM).toBe(devNull);
+      expect(e?.GIT_CONFIG_NOSYSTEM).toBe("1");
+      expect(e?.GH_CONFIG_DIR).toMatch(/gh-none$/);
+    }
+    for (const [c, e] of got) if (c !== "git clone" && c !== "git -C") expect(e, c).toBeUndefined();
+  });
+
+  it("a refused session says so without it", async () => {
+    const { exec } = fake();
+    const no: Exec = { ...exec, run: (cmd, cwd) => (cmd[1] === "start-server" ? { status: 1, stdout: "" } : exec.run(cmd, cwd)) };
+    const e = await launchMigration(opts({ env }), no).catch((x: Error) => x);
+    expect((e as Error).message).toContain("start the tmux session failed");
+    expect((e as Error).message).not.toContain(KEY);
+  });
+
+  it("without one, the command is the one it always was", () => {
+    const p = planLaunch(opts(), fake().exec);
+    expect(JSON.stringify(p.steps)).not.toMatch(/apiKeyHelper|"env/);
   });
 });

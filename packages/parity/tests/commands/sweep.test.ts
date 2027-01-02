@@ -120,6 +120,19 @@ describe("planSweepFlows: the site kind decides the menu audit and the probes, -
     expect(planSweepFlows(undefined, store, all)).toEqual({ flows: all().join(","), skipped: [], store: true });
     expect(planSweepFlows("homepage,adversarial", store, all)).toEqual({ flows: "homepage,adversarial", skipped: [], store: true });
   });
+
+  it("the capability registry narrows a store and beats the kind on a content site", () => {
+    const off = { "purchase-journey": { reason: "later milestone", source: "file" as const } };
+    const p = planSweepFlows(undefined, store, all, { off, turnedOn: new Set() });
+    expect(p.flows.split(",")).toEqual(all().filter((f) => !["purchase-journey", "cart-interactions", "checkout"].includes(f)));
+    expect(p.store).toBe(false);
+    // Three flows and the two store halves of the probes, all with the capability as the reason.
+    expect(p.skipped).toHaveLength(5);
+    for (const s of p.skipped) expect(s.reason).toBe("capability purchase-journey is off (later milestone)");
+    const on = planSweepFlows(undefined, content, all, { off: {}, turnedOn: new Set(["plp", "pdp"]) });
+    expect(on.flows.split(",")).toEqual(expect.arrayContaining(["plp", "pdp"]));
+    expect(on.flows.split(",")).not.toContain("purchase-journey");
+  });
 });
 
 describe("diffIssues / mergeIssues", () => {
@@ -357,6 +370,25 @@ describe("applyCardReview", () => {
 });
 
 describe("normalizeAgentIssue", () => {
+  it("an evidence kind of the agent's own does not cost the file: the path says it, the word stays as label", () => {
+    const evidence = [
+      { kind: "log", path: "/r/report.json" },
+      { kind: "image", path: "/r/home.png", label: "Home" },
+      { kind: "trace", path: "/r/t.zip" },
+    ];
+    expect(normalizeAgentIssue({ evidence })).toEqual({
+      evidence: [
+        { kind: "console", path: "/r/report.json", label: "log" },
+        { kind: "screenshot", path: "/r/home.png", label: "Home" },
+        { kind: "trace", path: "/r/t.zip" },
+      ],
+    });
+    // Evidence with no path is still not evidence.
+    expect(normalizeAgentIssue({ evidence: [{ kind: "log" }] })).toEqual({
+      evidence: [{ kind: "log" }],
+    });
+  });
+
   it("accepts the shapes agents actually write: bare evidence paths, steps as an array", () => {
     const n = normalizeAgentIssue({
       id: "x",

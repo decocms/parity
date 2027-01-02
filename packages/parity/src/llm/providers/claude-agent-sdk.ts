@@ -20,9 +20,9 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { credentialEnv } from "../../../../../hooks/lib/accounts.mjs";
-import { hubConfig, lease, report } from "../../../../../hooks/lib/hub-lease.mjs";
-import { parseResetMs } from "../../../../../hooks/lib/token-pool.mjs";
+import { credentialEnv } from "../../agent-runtime/accounts.mjs";
+import { hubConfig, lease, report } from "../../agent-runtime/hub-lease.mjs";
+import { parseResetMs } from "../../agent-runtime/token-pool.mjs";
 import { tryRepairJson } from "../client.ts";
 import type { ImageInput, MessageCallParams, ToolCallParams } from "../types.ts";
 import { noteFailure, noteModel, noteUsage } from "../usage.ts";
@@ -35,6 +35,8 @@ import { noteFailure, noteModel, noteUsage } from "../usage.ts";
 export function isClaudeAgentSdkAvailable(): boolean {
   // A sandbox that leases its account from the hub has no login of its own.
   if (hubConfig()) return true;
+  // Nor has a server that hands an organization's subscription to this process: the token is the login.
+  if (process.env.CLAUDE_CODE_OAUTH_TOKEN) return true;
   const dir = join(homedir(), ".claude");
   return existsSync(dir);
 }
@@ -141,36 +143,53 @@ function baseSdkOptions(model: string, controller: AbortController): Record<stri
  * `undefined` = no hub configured, `false` = the hub refused or is unreachable (fail closed: the call
  * is skipped with the reason in the ledger, never a silent fall back to some other credential).
  * The leased token goes into the child's `env` only, and nothing here logs it. The role of every
- * call parity makes itself is `other`: only a process parity starts can be routed, never a
- * subagent inside a Claude Code session.
+ * call parity makes itself is `other`; a process parity starts for an agent (hub/dispatch.ts) leases
+ * under the agent's name.
  */
 interface Leased {
   label: string;
 }
-let warnedHub = false;
-async function leaseAccount(model: string, opts: Record<string, unknown>): Promise<Leased | false | undefined> {
+export async function leaseCredential(
+  model: string | undefined,
+  role = "other",
+): Promise<
+  | (Leased & { env: Record<string, string | undefined> })
+  | { refused: string; earliestAt?: string | null; unreachable?: true }
+  | undefined
+> {
   const cfg = hubConfig();
   if (!cfg) return undefined;
-  let got: Awaited<ReturnType<typeof lease>>;
   try {
-    got = await lease(cfg, { role: "other", model });
+    const got = await lease(cfg, { role, model });
+    if ("none" in got)
+      return {
+        refused: `no Claude account available from the hub: ${got.error}${got.earliestAt ? ` (earliest ${got.earliestAt})` : ""}`,
+        earliestAt: got.earliestAt,
+      };
+    return { label: got.label, env: credentialEnv(got.token) };
   } catch (e) {
-    const msg = (e as Error).message;
-    if (!warnedHub) console.error(`[llm-claude-sdk] ${msg}: LLM features are skipped until the hub answers`);
-    warnedHub = true;
-    noteFailure(msg);
+    return { refused: (e as Error).message, unreachable: true };
+  }
+}
+
+let warnedHub = false;
+async function leaseAccount(model: string, opts: Record<string, unknown>): Promise<Leased | false | undefined> {
+  const got = await leaseCredential(model);
+  if (!got) return undefined;
+  if ("refused" in got) {
+    if (got.unreachable) {
+      if (!warnedHub) console.error(`[llm-claude-sdk] ${got.refused}: LLM features are skipped until the hub answers`);
+      warnedHub = true;
+    }
+    noteFailure(got.refused);
     return false;
   }
-  if ("none" in got) {
-    noteFailure(`no Claude account available from the hub: ${got.error}${got.earliestAt ? ` (earliest ${got.earliestAt})` : ""}`);
-    return false;
-  }
-  opts.env = { ...process.env, ...credentialEnv(got.token) };
+  opts.env = { ...process.env, ...got.env };
   return { label: got.label };
 }
 
-const LIMIT_TEXT = /usage limit|rate limit|limit reached|limit will reset|hit your limit/i;
-const DEAD_TEXT = /authentication|invalid (?:api key|token)|credit balance|not logged in|\/login/i;
+export const LIMIT_TEXT = /usage limit|rate limit|limit reached|limit will reset|hit your limit/i;
+export const DEAD_TEXT = /authentication|invalid (?:api key|token)|credit balance|not logged in|\/login/i;
 
 /** Tell the hub how the leased call went. Never throws and never carries a token. */
 async function settle(

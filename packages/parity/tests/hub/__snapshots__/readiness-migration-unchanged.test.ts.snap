@@ -134,6 +134,7 @@ exports[`readiness: a migration is judged exactly as before > a milestone-scoped
       "status": "unknown",
     },
     {
+      "code": "site-index-never",
       "detail": "o crawl do site nunca rodou (parity site-index)",
       "id": "site-index",
       "label": "Mapa do site completo e legados decididos (site-wide)",
@@ -148,6 +149,7 @@ exports[`readiness: a migration is judged exactly as before > a milestone-scoped
       "status": "fail",
     },
     {
+      "code": "sweep-never",
       "detail": "nenhum sweep rodou ainda",
       "id": "qa-sweep",
       "label": "qa-sweep rodou sem achado aberto (site-wide)",
@@ -169,6 +171,7 @@ exports[`readiness: a migration is judged exactly as before > a milestone-scoped
       "status": "pass",
     },
     {
+      "code": "drift-never",
       "detail": "parity drift nunca foi reportado (sem source-drift-*.md)",
       "id": "drift",
       "label": "Drift da origem reconciliado (site-wide)",
@@ -196,12 +199,14 @@ exports[`readiness: a migration is judged exactly as before > an empty migration
       "status": "pass",
     },
     {
+      "code": "login-never",
       "detail": "o teste de login nunca rodou (rode parity run com o fluxo login e credenciais)",
       "id": "login",
       "label": "Login funciona na candidata",
       "status": "unknown",
     },
     {
+      "code": "checkout-never",
       "detail": "o teste de checkout nunca rodou (parity sweep, fluxo checkout)",
       "id": "checkout",
       "label": "Checkout até o Pix funciona",
@@ -215,6 +220,7 @@ exports[`readiness: a migration is judged exactly as before > an empty migration
       "status": "unknown",
     },
     {
+      "code": "site-index-never",
       "detail": "o crawl do site nunca rodou (parity site-index)",
       "id": "site-index",
       "label": "Mapa do site completo e legados decididos",
@@ -222,12 +228,14 @@ exports[`readiness: a migration is judged exactly as before > an empty migration
       "status": "unknown",
     },
     {
+      "code": "plan-no-pages",
       "detail": "nada comparado: o plano não tem páginas (parity plan)",
       "id": "coverage",
       "label": "Páginas do plano comparadas nos dois lados",
       "status": "fail",
     },
     {
+      "code": "sweep-never",
       "detail": "nenhum sweep rodou ainda",
       "id": "qa-sweep",
       "label": "qa-sweep rodou sem achado aberto",
@@ -247,6 +255,7 @@ exports[`readiness: a migration is judged exactly as before > an empty migration
       "status": "pass",
     },
     {
+      "code": "drift-never",
       "detail": "parity drift nunca foi reportado (sem source-drift-*.md)",
       "id": "drift",
       "label": "Drift da origem reconciliado",

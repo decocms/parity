@@ -158,13 +158,6 @@ export async function resolveSiteKind(
   };
 }
 
-/** Evidence line for a detection: what the home page showed. */
-export function detectionEvidence(kind: SiteProfile): string {
-  return kind === "content"
-    ? "no commerce backend or storefront platform signal in the home HTML"
-    : "commerce backend or storefront platform signal in the home HTML";
-}
-
 /** One line for the console: `content (qa.json: qa.json site: …)`. */
 export function describeSiteKind(s: SiteKind): string {
   return `${s.kind} (${s.source}: ${s.evidence})`;

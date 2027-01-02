@@ -3,7 +3,7 @@
  * knows what the machines reported plus the limits they observed, and Anthropic does not expose
  * the quota of a setup-token account. Every line that shows one says so.
  */
-import type { AccountUsage, AccountView, AccountWindow } from "./hub.ts";
+import type { AccountUsage, AccountView, AccountWindow, AccountsBase } from "./hub.ts";
 import { fmtDur } from "./time.ts";
 
 export const SOURCE_LABEL: Record<string, string> = {
@@ -28,7 +28,91 @@ export function lastUsedText(a: Pick<AccountView, "lastUsedAt" | "lastMachine">,
   return `usada ${agoText(a.lastUsedAt, now)}${a.lastMachine ? ` em ${a.lastMachine}` : ""}`;
 }
 
-/** Only an imported credential expires; "expira em 3 h" / "expirou". */
+/** What the last check of a credential said. Never checked is said as such: it is not a pass. */
+export function keyText(a: Pick<AccountView, "live">, now = Date.now(), by = "pela Anthropic"): string {
+  if (!a.live) return "não verificada";
+  return `${a.live.invalid ? "recusada" : "aceita"} ${by} ${agoText(a.live.at, now)}`;
+}
+
+export interface OrgCredentialText {
+  base: AccountsBase;
+  title: string;
+  /** What one is called: "Adicionar <unit>". */
+  unit: string;
+  by: string;
+  empty: string;
+  /** Where a person cuts it off for real: removing it here does not. */
+  revoke: string;
+  placeholder: string;
+  hint: string;
+  /** What the tool needs besides the secret; the hub validates it. */
+  fields: Array<{ key: string; label: string; placeholder: string }>;
+  note?: string;
+  /** Signing in with a Claude account is offered too. Only the operator's own organization: the server refuses the others. */
+  login?: true;
+}
+export const ORG_CLAUDE: OrgCredentialText = {
+  base: "/api/org-accounts",
+  title: "Claude",
+  unit: "API key",
+  by: "pela Anthropic",
+  empty: "Sem uma, os agentes não começam a trabalhar nas migrações desta organização.",
+  revoke: "no Console da Anthropic",
+  placeholder: "sk-ant-api03-…",
+  hint: "Cobrada por uso, sem janela de 5h.",
+  fields: [],
+  note: "Só API key: login com assinatura fica desligado para organizações enquanto a Anthropic não aprovar esse uso por escrito.",
+};
+/** The same for the operator's own organization, where the server also takes a subscription. */
+export const OWN_CLAUDE: OrgCredentialText = {
+  ...ORG_CLAUDE,
+  unit: "credencial",
+  login: true,
+  placeholder: "sk-ant-oat01-… ou sk-ant-api03-…",
+  hint: "Assinatura: rode `claude setup-token` em qualquer computador e cole o token. Ou cole uma API key, cobrada por uso.",
+  note: "Assinatura só nesta organização, a de quem opera o hub. As outras usam API key.",
+};
+/** One per tool the hub accepts a credential for (`TOOL_KINDS` on the server; a test compares the two). */
+export const ORG_TOOLS: OrgCredentialText[] = [
+  {
+    base: "/api/org-accounts/github",
+    title: "GitHub",
+    unit: "token",
+    by: "pelo GitHub",
+    empty: "Usado para ler e publicar branches e abrir PRs.",
+    revoke: "no GitHub",
+    placeholder: "github_pat_…",
+    hint: "De preferência um token restrito aos repositórios da migração, com escrita em conteúdo e pull requests.",
+    fields: [],
+  },
+  {
+    base: "/api/org-accounts/vtex-cms",
+    title: "CMS da VTEX",
+    unit: "token",
+    by: "pela VTEX",
+    empty: "Usado pelo parity cms para ler e escrever conteúdo.",
+    revoke: "na VTEX",
+    placeholder: "eyJ…",
+    hint: "O token de sessão de quem edita o CMS. A VTEX o vence em cerca de um dia e o hub não o renova.",
+    fields: [
+      { key: "account", label: "Conta VTEX", placeholder: "acme" },
+      { key: "store", label: "Id da loja no CMS", placeholder: "faststore" },
+    ],
+  },
+  {
+    base: "/api/org-accounts/nuvemshop",
+    title: "Nuvemshop",
+    unit: "token",
+    by: "pela Nuvemshop",
+    empty: "Usado pelo parity catalog para gravar o catálogo na loja de destino.",
+    revoke: "na Nuvemshop",
+    placeholder: "token da API de administração",
+    hint: "O token de acesso do aplicativo instalado na loja.",
+    fields: [{ key: "store", label: "Id da loja", placeholder: "1234567" }],
+  },
+];
+
+/** Only an imported credential or a VTEX token expires; "expira em 3 h" / "expirou". */
 export function expiresText(iso: string | null, now = Date.now()): string | null {
   if (!iso) return null;
   const ms = Date.parse(iso) - now;
@@ -72,6 +156,8 @@ export const ESTIMATE_NOTE =
   "Estimativa parcial: a Anthropic não expõe a cota de uma conta de setup-token. O uso mostrado é só o das chamadas de LLM do próprio parity (as que o CLI faz pelo Agent SDK e reporta ao hub); NÃO inclui a sessão do orquestrador nem os subagentes, que são a maior parte do consumo. Por isso o percentual, a margem e o tempo até o limite tendem a subestimar: o sinal confiável é o limite observado. A franquia nominal por plano é editável em .accounts.json, na pasta de contas do hub.";
 
 export const MARGIN_NOTE = "Desligada por padrão: com o uso parcial acima, a margem só dispara tarde. Use só se quiser evitar uma conta que o próprio parity já consumiu muito.";
+
+export const ORG_MARGIN_NOTE = "0 = usar até o limite. Com 10, uma conta para em 90% da semana ou da sessão de 5 horas, pela leitura da Anthropic, e o hub passa para a próxima. Se a conta tem um limite próprio, vale o mais baixo. Um agente já em andamento termina nela.";
 
 export function scopeText(m: { labels?: string[]; roles?: string[] }): string {
   return `contas: ${m.labels?.length ? m.labels.join(", ") : "todas"} · papéis: ${m.roles?.length ? m.roles.join(", ") : "todos"}`;
@@ -190,4 +276,45 @@ export const DAY_PRESETS: Array<{ value: string; label: string; days: number[] }
 export function dayPreset(days: number[]): string {
   const key = [...days].sort().join();
   return DAY_PRESETS.find((p) => p.days.join() === key)?.value ?? "custom";
+}
+
+/** A credential that came in as a person's subscription (the server stores an organization's as `token`). */
+export const isSubscriptionSource = (s: AccountView["source"]) => s === "token" || s === "login" || s === "import";
+
+/** Why the hub passes over an organization's credential, in the order the server asks (`credential()`, hub-accounts.ts). */
+export type SkipReason = "refused" | "expired" | "subscription" | "parked" | "limited" | "outside-window" | "cap-5h" | "cap-week" | "margin-5h" | "margin-week";
+export const SKIP_TEXT: Record<SkipReason, string> = {
+  refused: "recusada pela Anthropic na última verificação",
+  expired: "expirou",
+  subscription: "é uma assinatura, e esta organização só usa API key",
+  parked: "pausada",
+  limited: "chegou ao limite",
+  "outside-window": "fora do horário dela",
+  "cap-5h": "chegou à parte das 5 horas que você liberou",
+  "cap-week": "chegou à parte da semana que você liberou",
+  "margin-5h": "perto do limite das 5 horas (margem)",
+  "margin-week": "perto do limite da semana (margem)",
+};
+
+/**
+ * Which of an organization's Claude credentials its migrations spend now, read off the view the way the server picks
+ * (`credential()` in src/server/hub-accounts.ts): the first in the list's order that was not refused, has not expired,
+ * is not a subscription where the organization may not use one, and that its own rules (`blocked`, decided there) let
+ * work now. One with its own hours goes before the others. One nobody checked is used, as there.
+ */
+export function orgInUse(
+  view: { accounts: Array<Pick<AccountView, "label" | "live" | "expiresAt" | "source" | "window" | "blocked">>; subscription?: boolean },
+  now = Date.now(),
+): { current: string | null; next: string | null; skipped: Array<{ label: string; why: SkipReason }> } {
+  const skipped: Array<{ label: string; why: SkipReason }> = [];
+  const usable: string[] = [];
+  for (const a of [...view.accounts].sort((x, y) => Number(!x.window) - Number(!y.window))) {
+    if (a.live?.invalid) skipped.push({ label: a.label, why: "refused" });
+    else if (Date.parse(a.expiresAt ?? "") <= now) skipped.push({ label: a.label, why: "expired" });
+    // The server reads the token's prefix; the view says how it came in, and only these are a subscription.
+    else if (isSubscriptionSource(a.source) && !view.subscription) skipped.push({ label: a.label, why: "subscription" });
+    else if (a.blocked) skipped.push({ label: a.label, why: a.blocked as SkipReason });
+    else usable.push(a.label);
+  }
+  return { current: usable[0] ?? null, next: usable[1] ?? null, skipped };
 }

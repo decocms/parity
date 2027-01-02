@@ -1,5 +1,13 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { TARGETS, getTargetTheme, TARGET_NAMES } from "../../src/migrate/targets/index.ts";
+import { agentKitRoot } from "../../src/agent-kit.ts";
+import {
+  TARGETS,
+  TARGET_NAMES,
+  getTargetTheme,
+  listTargets,
+} from "../../src/migrate/targets/index.ts";
 import type { ThemeBundle } from "../../src/types/migrate.ts";
 
 const THEME: ThemeBundle = {
@@ -28,6 +36,16 @@ describe("target theme registry (#309)", () => {
     expect(missing).toEqual([]);
   });
 
+  it("declares a template for every registered target, with its theme inside the copied tree", () => {
+    // template-bootstrap fails on a target with none: the run would stop at that phase.
+    expect(TARGET_NAMES.length).toBeGreaterThanOrEqual(6);
+    for (const name of TARGET_NAMES) {
+      const b = TARGETS[name]?.bootstrap;
+      expect(b?.template, name).toMatch(/^[\w.-]+\/[\w.-]+$/);
+      expect(b?.themeAt, name).toMatch(/^src\/.+\.(s?css)$/);
+    }
+  });
+
   it("gives FastStore v4 SCSS, because @faststore/cli mandates the --fs-* contract", () => {
     const t = getTargetTheme("faststore-v4");
     expect(t?.filename).toBe("custom-theme.scss");
@@ -47,7 +65,9 @@ describe("target theme registry (#309)", () => {
   });
 
   it("names the command that produced the file, so the header is not misleading", () => {
-    expect(getTargetTheme("faststore-next")?.build(THEME)).toContain("--target faststore-next");
+    expect(getTargetTheme("faststore-deco-file")?.build(THEME)).toContain(
+      "--target faststore-deco-file",
+    );
     expect(getTargetTheme("tanstack-deco")?.build(THEME)).toContain("--target tanstack-deco");
   });
 
@@ -64,5 +84,26 @@ describe("target theme registry (#309)", () => {
 
   it("returns null for an unknown target instead of throwing", () => {
     expect(getTargetTheme("nope")).toBeNull();
+  });
+});
+
+describe("target playbooks", () => {
+  it("name only target skills that exist", () => {
+    // The decofile target's playbook sent agents to `skills/target-faststore-next/SKILL.md`, a name the skill had
+    // lost: the reference was dropped and the porter worked without the target's rules.
+    const named = listTargets().flatMap((t) =>
+      [...(TARGETS[t.id]?.playbook ?? "").matchAll(/skills\/(target-[\w-]+)\/SKILL\.md/g)].map(
+        (m) => ({
+          target: t.id,
+          skill: m[1] as string,
+        }),
+      ),
+    );
+    expect(named.map((n) => n.target)).toContain("faststore-deco-file");
+    for (const n of named)
+      expect(
+        existsSync(join(agentKitRoot(), "skills", n.skill, "SKILL.md")),
+        `${n.target}: ${n.skill}`,
+      ).toBe(true);
   });
 });

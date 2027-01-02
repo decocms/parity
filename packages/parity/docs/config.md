@@ -81,6 +81,8 @@ more than `serverFnFloodBudget` (default 10) requests matching
 `serverFnPattern` (default `"_serverFn"`, TanStack Start's server-fn route
 convention — override it if your framework uses a different one). The check
 skips cleanly on sites where the pattern never matches (e.g. Fresh/non-SPA).
+Zero matches on hover is a pass only where the listing shows the pattern is in
+use: a TanStack page (default pattern only), or a matching request on page load.
 
 `coupon.invalidCode` overrides the default code used by the `apply-invalid-coupon`
 step. `coupon.validCode` is opt-in: when set, the cart-interactions flow also
@@ -103,10 +105,12 @@ nags — that the flow runner should close before/while interacting. It's
 **merged with** the built-in defaults (cookie banners, toasts, alertdialogs),
 never replacing them. Before that sweep, a cookie-consent banner is accepted:
 by known accept buttons (OneTrust and common "Aceitar todos" variants) or, for
-a plain `<div>` banner, by a text-only button (`Continuar e fechar`,
-`Continuar`, `Fechar`, `Entendi`, `OK`) — but only when a small container
+a plain `<div>` banner, by a text-only button (`Continuar`, `Fechar`,
+`Entendi`, `OK`) — but only when a small container
 around that button mentions cookies (privacy or consent wording alone is not
-enough), so a "Fechar" or "Continuar" on an unrelated modal is never clicked (issue #172). You usually won't need it: unnamed overlays that
+enough). A label that says it accepts and closes, in Portuguese, Spanish or English (`Aceitar e fechar`,
+`Aceptar y cerrar`, `Accept & close`), may be a link with no address too, and a notice that names only the
+privacy policy is enough. So a "Fechar" or "Continuar" on an unrelated modal is never clicked (issue #172). You usually won't need it: unnamed overlays that
 actually intercept a click are handled **structurally** (issue #146) — before
 retrying a failed add-to-cart, parity checks whether the buy button is still
 the topmost element at its click point (`document.elementFromPoint`) and, if

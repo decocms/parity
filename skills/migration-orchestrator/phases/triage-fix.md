@@ -145,6 +145,9 @@ data, not a classification.
 
 **The `deterministic` step** runs against **the PR's preview** (never localhost, same reason as
 3b): `parity heatmap --prod <prod_url><page> --cand <preview><page> --selector '<component selector>' --json`
+(plus `--base <the base branch's preview><page>`: it then refuses only what the PR added. For a card whose `kind` is `logic`,
+`perf` or `sensitive` that is the answer; a `style` card that is `identical` only against the base is not a pass: add `qa`,
+which says whether the card's own finding is gone)
 `identical`, or, when the card is about one measured value, the `parity probe` that proves the
 candidate's value now equals prod's. `differs` (exit 1) goes back to the `fixer` with the diff, max
 2 cycles like any gate. **`inconclusive` (exit 2) adds `qa` to the route** (reason: "deterministic
@@ -244,7 +247,7 @@ brief** in the orchestrator skill (the card, its findings, target `conventions.r
 1-2 reference paths); the `Run:` line and the last line of that template are this list:
 - `cand_url`: its OWN preview port (`bun run preview -- --port <n> --strictPort`, one per agent), never the dev server;
 - `pages`: the paths it owns (what `parity gate --only` and `probe --page` take);
-- `golden_dir`: `<target.dir>/.parity/golden` (absolute: the fixer works from a worktree, where a relative `.parity/golden` does not exist), the one prod recording (`parity state get golden --json`), so prod is not hit in a fix loop (`--golden`);
+- `golden_dir`: `<target.dir>/.parity/golden` (absolute: the fixer works from a worktree, where a relative `.parity/golden` does not exist), the one prod recording (`parity state get golden --json`), so prod is not hit in a fix loop (`--golden`). Only when that recording exists (its `context.json` is there): with none, leave the line out and the agent measures against `prod_url`, since a `--golden` folder with no recording makes `probe` and `gate` exit 2;
 - the baseline is recorded (see above) and the agent runs `parity gate` before every commit;
 - the measuring rule, verbatim: "measure with `parity probe` (run `parity probe --help` first), verify with `parity gate`; never write a browser script, and if `probe` cannot answer, say what was missing as `probeGap` in PARITY_RESULT".
 Never write "a small playwright/bun script" or "optionally `parity ...`" in a prompt: three of four
@@ -263,7 +266,10 @@ round, each admitted as above; get their numbers by matching the titles `parity 
    the `deterministic` step for a lighter route, 3 / 3b / 3c for the others.
 3. **Review gate (code).** Spawn `reviewer` with the PR number + conventions. If
    `approved: false`, re-spawn the `fixer` with the `blockers` and repeat (max 2
-   review cycles per issue, then the issue escalates: see "When a gate escalates").
+   review cycles per issue, then the issue escalates: see "When a gate escalates"). The one
+   exception, for every gate: a second refusal whose blockers all carry an `id` or a `file` +
+   `rule` that no earlier refusal of that gate named is a new defect, and gets another cycle, up
+   to 4 refusals by one gate. Plain-text blockers always count as a repeat.
 3b. **QA gate (pixels).** Invoke the Task tool with `subagent_type: "qa"`,
    passing `scope`, `name`, `prod_url`, `cand_url` (**the PR's preview deploy**),
    `selector`, `target_dir`, `plan_dir`, `pr` and `repo`. It posts the verdict

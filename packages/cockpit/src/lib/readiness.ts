@@ -1,6 +1,6 @@
 /** Go-live readiness grouped by what the owner can do about it. Pure: the grouping is what is tested. */
-import type { ExcludedItem, Readiness, ReadinessItem } from "./hub.ts";
-import { S } from "./strings.ts";
+import type { CapabilityRow, ExcludedItem, Readiness, ReadinessItem } from "./hub.ts";
+import { S, type Tone } from "./strings.ts";
 
 export interface ReadinessGroups {
   blocking: ReadinessItem[];
@@ -31,11 +31,49 @@ export function readinessAction(i: ReadinessItem): { label: string; link: string
   return null; // `run:<id>` points at a report the hub does not render
 }
 
+/** An item's name on screen: two server labels name a command or a file and are said by `id`, in a migration only. */
+export const readinessLabel = (i: Pick<ReadinessItem, "id" | "label">, r: Pick<Readiness, "standalone">): string => {
+  const said = !r.standalone && S.ready.itemLabel[i.id];
+  // In a reading of some pages, the server marks what still judges the whole site: the mark stays.
+  return said ? said + (i.label.endsWith(" (site-wide)") ? " (site inteiro)" : "") : i.label;
+};
+
 /**
- * "N de M itens ok", plus "K fora da conta" when standalone QA excluded items. The excluded are never
- * added to N or M: a profile that turned an item off did not judge it, and folding it into either
- * number would read as "checked and fine" (or hide that a check was dropped). A migration has no
- * `excluded`, so its summary is exactly what it always was.
+ * An item's reason in plain words, and the server's own sentence for the disclosure when they differ. Keyed by
+ * the stable `code`, never by the sentence: an unknown or absent code shows the sentence as it came, never blank.
+ */
+export function readinessReason(i: Pick<ReadinessItem, "detail" | "code">): { text: string; technical?: string } {
+  const plain = i.code ? S.ready.reason[i.code] : undefined;
+  return plain ? { text: plain, technical: i.detail } : { text: i.detail };
+}
+
+/** The headline. `runs`: how many runs the coverage ledger read. With none, "not yet" is not a finding: nothing was measured. */
+export function readinessHead(r: Readiness, runs?: number): { tone: Tone; label: string } {
+  if (!r.items.length || (!r.ready && runs === 0)) return { tone: "neutral", label: S.ready.nothing };
+  return r.ready ? { tone: "ok", label: S.ready.yes } : { tone: "bad", label: S.ready.no };
+}
+
+/**
+ * Where a capability's state comes from: a decision someone saved (with their reason, as they wrote it), or a
+ * default and why. A default's reason is said by its `reasonCode`; an older server's sentence shows as it came.
+ */
+export function capabilityOrigin(c: Pick<CapabilityRow, "source" | "reason" | "reasonCode">, siteProfile: string | null): string {
+  if (c.source === "file") return `decisão salva${c.reason ? `: ${c.reason}` : ""}`;
+  const why = (c.reasonCode && S.capabilities.why[c.reasonCode]) || c.reason;
+  if (why) return `valor padrão: ${why}`;
+  const site = siteProfile === "content" ? "um site de conteúdo" : siteProfile === "commerce" ? "uma loja" : siteProfile;
+  return site ? `valor padrão para ${site}` : "valor padrão: ligada";
+}
+
+/** A capability's name and what it covers; an id with no label shows itself and the server's description. */
+export const capabilityLabel = (c: Pick<CapabilityRow, "id" | "description">): [string, string] =>
+  S.capabilities.label[c.id] ?? [c.id, c.description];
+
+/**
+ * "N de M itens ok", plus "K fora da conta" when the QA profile or the capability registry excluded
+ * items. The excluded are never added to N or M: what turned an item off did not judge it, and folding
+ * it into either number would read as "checked and fine" (or hide that a check was dropped). With
+ * nothing excluded the summary is exactly what it always was.
  */
 export function readinessSummary(r: Readiness): string {
   const base = S.ready.summary(r.items.filter((i) => i.status === "pass").length, r.items.length);
@@ -43,7 +81,7 @@ export function readinessSummary(r: Readiness): string {
   return n ? `${base} · ${S.ready.summaryExcluded(n)}` : base;
 }
 
-/** The excluded group, in the order the reader listed it. Empty for a migration. */
+/** The excluded group, in the order the reader listed it. Empty when nothing is off. */
 export const excludedItems = (r: Readiness): ExcludedItem[] => r.excluded ?? [];
 
 export interface ReadinessNote {

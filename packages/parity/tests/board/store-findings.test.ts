@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -12,8 +12,10 @@ import { ALL_CHECKS_BY_NAME } from "../../src/checks/index.ts";
 import { MODULES } from "../../src/checks/modules.ts";
 import { plpPagination } from "../../src/checks/plp-pagination.ts";
 import { STORE_PROBES } from "../../src/engine/flows/adversarial.ts";
+import { turnedOn } from "../../src/scope/capabilities.ts";
 import type { Issue, SiteKindRecord } from "../../src/types/schema.ts";
 import { makeContext } from "../helpers/make-context.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const FIXTURE = join(__dirname, "../fixtures/qa/content-portal.sweep.report.json");
 const report = (): { allIssues: Issue[] } => JSON.parse(readFileSync(FIXTURE, "utf8"));
@@ -142,6 +144,33 @@ describe("splitStoreFindings on a content portal's sweep report", () => {
         new RegExp(`${STORE_IDS.length} store finding\\(s\\) filed anyway`),
       );
     }
+  });
+
+  it("a finding of a check or flow capabilities.json turned on is filed on a content site", () => {
+    const issues = [
+      { id: "purchase-journey-flow:x", check: "purchase-journey-flow" },
+      { id: "sweep:checkout:pay", check: "sweep-flows" },
+      { id: "login-flow:x", check: "login-flow" },
+    ] as Issue[];
+    expect(splitStoreFindings(issues, CONTENT).skipped).toHaveLength(3);
+    const on = { checks: new Set(["purchase-journey-flow"]), flows: new Set(["checkout"]) };
+    const { keep, skipped } = splitStoreFindings(issues, CONTENT, "--profile", on);
+    expect(keep.map((i) => i.id)).toEqual(["purchase-journey-flow:x", "sweep:checkout:pay"]);
+    expect(skipped.map((s) => s.id)).toEqual(["login-flow:x"]);
+  });
+
+  it("turning browser-sweep on brings no store finding back", () => {
+    const issues = report().allIssues;
+    const split = (enabled?: Record<string, boolean>) => {
+      const dir = makeTmpDir().path;
+      if (enabled) writeFileSync(join(dir, "capabilities.json"), JSON.stringify({ enabled }));
+      const { keep, skipped } = splitStoreFindings(issues, CONTENT, "--profile", turnedOn(dir));
+      return [keep.length, skipped.length];
+    };
+    expect(split()).toEqual([8, 11]);
+    expect(split({ "browser-sweep": true })).toEqual([8, 11]);
+    // The guard on the guard: a store capability still does.
+    expect(split({ "purchase-journey": true })[0]).toBeGreaterThan(8);
   });
 
   it("search checks are any-site, whatever the kind", () => {

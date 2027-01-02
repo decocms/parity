@@ -6,17 +6,15 @@ not the routing.
 ## Bootstrapping the target repo
 
 Scaffold by **copying the code** from **`deco-sites/faststore-next-template`**
-(the generic form of a production site's platform layer — same
-copy/re-init model as the other two targets). Clone it, copy the tree,
-re-init git, set the new remote. It ships: `src/app/` App Router structure,
-`src/sdk/gallery/` (PLP pagination + ISR, with its own boundary tests — don't
-reinvent this), `src/proxy.ts` (gradual-cutover reverse-proxy pattern, see
-below), `src/sdk/deco/` (CMS bootstrap), VTEX GraphQL resolvers in
-`src/customizations/src/graphql/vtex/`, **native Synerise resolvers**
-(`.../thirdParty/synerise*.ts` + `src/sdk/synerise/` + the CSR-only rendering
-rule), observability (OTel), and the WebOps deploy accommodations (see
-Hard rules). See `TEMPLATE.md` in that repo for the exact TODO list —
-grep for `TODO_` after cloning.
+(the hub's template step does it: clone, copy the tree without its history,
+commit on the migration branch). It is the shell only: Next.js App Router +
+React + Tailwind v4, the Deco CMS wiring (`.deco/index.ts` block map,
+`.deco/blocks/*.json`, `src/sdk/deco/`), a catch-all CMS route, `Header`,
+`Footer`, `Hero` and `RichText` sections, UI atoms, i18n, robots, sitemap and
+health probes, with yarn as its package manager. It does **not** ship commerce
+(PLP/PDP/search/cart, a GraphQL BFF), a reverse proxy, search integrations or
+deploy config: each is added per migration. See `TEMPLATE.md` in that repo
+for its own adoption list.
 
 The repo itself (does it exist? create it private?) is `repo-setup` step 0 in
 `skills/migration-orchestrator/SKILL.md` — check before copying anything.
@@ -40,7 +38,8 @@ the CMS. A build is green with just code AND renders correctly with just
 code — decofiles are what turn it into a real site (see "Bootstrapping a
 site's content" below).
 
-**Gradual cutover via `proxy.ts`**: this target's reverse-proxy pattern lets
+**Gradual cutover via `proxy.ts`** (not in the template; a migration that
+needs it adds it): this target's reverse-proxy pattern lets
 the new site go live on the client's domain one route at a time instead of
 an all-or-nothing switch — `resolveProxyOrigin(pathname)` returns an origin
 for any path not yet migrated, and the request is proxied whole to the
@@ -51,11 +50,20 @@ mechanism, don't design a new one per migration.
 
 ## Bootstrapping a site's content (the part the template doesn't ship)
 
-The template ships zero decofiles on purpose — content is per-site. This is
-where `parity capture`'s VTEX IO capture pays off: it already reads
-`window.__RUNTIME__` on every captured page and writes `blocks.json` with
-each block's **resolved content** (banner images/text/links/shelf config)
-plus downloaded content images. Emit that as `.deco/blocks/*.json` shaped to
-match this target's section registry (`src/sections/<Path>.tsx` — the file
-path IS the Studio block key, see the 3-point-equivalent rule below), not as
-`faststore-v4`'s `cms/faststore/*.jsonc` CMS schema shape.
+The template ships only neutral example decofiles — content is per-site.
+With no source repository, the hub's `content` step writes it from the
+capture: the VTEX IO block tree `parity capture` read from
+`window.__RUNTIME__` on each page (`blocks.json`, with each block's resolved
+content) and the images it downloaded (`assets/content/`). Pages become
+`.deco/blocks/pages-<slug>.json`, the header and footer `Header.json` and
+`Footer.json`, each section keyed `site/sections/<Name>.tsx`; images land in
+`public/content/`. What cannot be read from outside — scheduled or segmented
+content, which products a collection id holds — is listed in
+the run's open items (`parity state get content-open.json --json`) with the
+page and block it was seen on, never filled in.
+
+When the components were ported under their own names instead of those keys,
+the step composes each page from what the porters saved: in the plan's order,
+`.deco/blocks/<Section>-<page slug>.json`, else `<Section>.json`, else the
+section alone. It only adds what a page lacks, and replaces the template's
+sample page. Porters never write a `pages-*.json`.

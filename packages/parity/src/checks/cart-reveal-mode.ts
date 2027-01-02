@@ -188,10 +188,5 @@ function detailFor(
     "  - click-drawer:          trigger tem handler de click que abre drawer inline",
     "  - click-navigate-*:      trigger é link que NAVEGA pro checkout/cart",
     "  - inline-notification:   drawer já foi aberto pelo add-to-cart",
-    "",
-    "Causas comuns de divergência em migração Deco Fresh→TanStack:",
-    "  1. Migração trocou o elemento <a href=...> por <button> (ou vice-versa)",
-    "  2. Migração removeu o data-toggle / aria-haspopup que ativava o drawer",
-    "  3. Migração desmontou o handler hover-only mas manteve o link de fallback",
   ].join("\n");
 }

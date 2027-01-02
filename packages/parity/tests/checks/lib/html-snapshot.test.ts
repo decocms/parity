@@ -1,6 +1,8 @@
+import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getCheckByName } from "../../../src/checks/index.ts";
 import { htmlUnread } from "../../../src/checks/lib/html-snapshot.ts";
+import { lazyField, packFields } from "../../../src/storage/packed-html.ts";
 import { makeContext } from "../../helpers/make-context.ts";
 import { makePageCapture } from "../../helpers/make-page-capture.ts";
 import { mockFetch } from "../../helpers/mock-fetch.ts";
@@ -63,6 +65,18 @@ describe("htmlUnread", () => {
     expect(htmlUnread(cand({ html: undefined }))).toBe(true);
     expect(htmlUnread(cand({ html: RICH, htmlSnapshotFailed: true }))).toBe(true);
     expect(htmlUnread(cand({ html: "<html><head></head><body></body></html>" }))).toBe(false);
+  });
+
+  // Asked of every page before each HTML check: opening them all was a gunzip per page per check.
+  it("reads a packed page without opening it, and a packed empty one as unread", () => {
+    const gz = gzipSync(RICH);
+    const trailerOnly = Buffer.concat([Buffer.alloc(gz.length - 4), gz.subarray(-4)]);
+    const held = cand({ html: undefined });
+    lazyField(held, "html", () => trailerOnly);
+    expect(htmlUnread(held)).toBe(false);
+    const emptied = packFields(cand({ html: RICH }));
+    emptied.html = "";
+    expect(htmlUnread(emptied)).toBe(true);
   });
 });
 

@@ -8,10 +8,11 @@
  * it just appends. This is deliberately the same shape `parity plan set-status`
  * has: a thin, deterministic write, not a prose convention.
  */
-import { appendFileSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEmit } from "./halts.ts";
 import { notifyEvent } from "./notify.ts";
+import { appendLines } from "./util/append-line.ts";
 
 /** A recorded migration event. `type` groups it; the rest is free-form data. */
 export interface MigrationEvent {
@@ -29,19 +30,31 @@ export interface MigrationEvent {
 /**
  * Append one event to `<dir>/events.jsonl` (dir defaults to `.parity`). The
  * timestamp is stamped here so every emitter is consistent. Never throws — a
- * failed emit must not take a real command down with it.
+ * failed emit must not take a real command down with it. Returns whether the line reached the file,
+ * for the caller that has to say the same thing again when it did not.
  */
-export function emitEvent(dir: string, type: string, data: Record<string, unknown> = {}): void {
+export function emitEvent(dir: string, type: string, data: Record<string, unknown> = {}): boolean {
+  let written = false;
   try {
     const file = join(dir, "events.jsonl");
     mkdirSync(dirname(file), { recursive: true });
-    const event: MigrationEvent = { ts: new Date().toISOString(), type, ...data };
-    appendFileSync(file, `${JSON.stringify(event)}\n`);
+    // A command run by a hub dispatch writes as that dispatch (`PARITY_DISPATCH_ID`, hub/dispatch.ts): the agent
+    // name and time window it was attributed by are shared by two agents of one type running together.
+    const dispatchId = process.env.PARITY_DISPATCH_ID;
+    const event: MigrationEvent = {
+      ts: new Date().toISOString(),
+      type,
+      ...(dispatchId ? { dispatchId } : {}),
+      ...data,
+    };
+    appendLines(file, `${JSON.stringify(event)}\n`);
+    written = true;
     afterEmit(dir, type, data);
     notifyEvent(dir, type, data);
   } catch {
     /* an activity-log write must never break the command that emitted it */
   }
+  return written;
 }
 
 /**

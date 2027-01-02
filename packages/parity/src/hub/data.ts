@@ -1,11 +1,12 @@
-import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { appendFileSync, closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { loadCoverage } from "../migrate/coverage.ts";
-import { loadPlan } from "../migrate/plan.ts";
+import { isExpired, loadPlan } from "../migrate/plan.ts";
 import { scoreOfRecord } from "../migrate/score.ts";
 import { measureComponents, planRows } from "../migrate/progress.ts";
 import { siteIndexSummary } from "../migrate/site-index.ts";
+import { eventWindow } from "./event-window.ts";
 import { foldLoop } from "./loop.ts";
 import { deriveLane, parseQueue, prNumbers } from "./queue.ts";
 import { queueOf } from "./queue-overlay.ts";
@@ -13,10 +14,20 @@ import { mergedSeen, peekPr, prCtx } from "./pr-state.ts";
 import { type MigrationEvent, emitEvent } from "../events.ts";
 import { openHalts } from "../halts.ts";
 import { belongsTo, unpublishedRead } from "./unpublished.ts";
-import { answerQuestion as answerQuestionLine, readQuestions } from "../questions.ts";
+import {
+  ApprovalCall,
+  type Question,
+  answerQuestion as answerQuestionLine,
+  isApproval,
+  isYes,
+  readQuestions,
+} from "../questions.ts";
+import { type ApprovalSeal, approvalContent } from "./approval-seal.ts";
 import { discoverRuns, loadRunDir } from "../storage/fs.ts";
+import { writeStateAtomic } from "../migrate/state-file.ts";
 import { type TaskContext, appendBudgetRequest } from "../task/inbox.ts";
-import { type Run, pairRuns, parseEvents } from "../timeline/compute.ts";
+import { withWriteLock } from "./dir-lock.ts";
+import { type Run, pairRuns, parseEventLines, parseEvents } from "../timeline/compute.ts";
 
 /**
  * What the hub shows, read straight from `.parity/`.
@@ -39,7 +50,7 @@ import { type Run, pairRuns, parseEvents } from "../timeline/compute.ts";
 const STOP_TYPES = new Set(["loop-stop", "run-parked", "paused", "stale-background", "stalled"]);
 
 /** Bookkeeping that follows a stop without meaning the run came back. */
-const TAIL_TYPES = new Set(["agent-stop", "agent-backgrounded"]);
+const TAIL_TYPES = new Set(["agent-stop", "agent-backgrounded", "span-stop", "span"]);
 
 /** Hidden from the live feed by default: hundreds a round, none of them a decision. */
 export const NOISE_TYPES = new Set([
@@ -55,6 +66,10 @@ export const NOISE_TYPES = new Set([
   // `parity watch` writes one a minute for as long as the session lives: over a day it buries
   // every decision under the feed's and the Sessions view's caps.
   "heartbeat",
+  // A worker's timing lines (#1072): several per task, read by `parity time --steps` and `parity cost`.
+  "span",
+  "span-start",
+  "span-stop",
 ]);
 
 const readText = (p: string): string | null => {
@@ -90,12 +105,188 @@ export function readJsonl<T = Record<string, unknown>>(p: string): T[] {
 }
 
 export function readEvents(dir: string): MigrationEvent[] {
-  return parseEvents(readText(join(dir, "events.jsonl")) ?? "").events;
+  try {
+    return cachedEvents(dir);
+  } catch {
+    return [];
+  }
 }
 
-/** The newest `limit` events, bookkeeping included — the live board folds its state from them. */
-export function eventsBackfill(dir: string, limit = 3000) {
-  return readEvents(dir).slice(-limit);
+/**
+ * The log's text; throws when it exists and cannot be read: "no agent ever ran" or "nothing new" would be a
+ * lie. A log nobody has written yet is not that; it is empty.
+ */
+function logText(dir: string): string {
+  try {
+    // ponytail: reads the whole log per call, as every overview poll does; seek to a remembered offset if logs reach tens of MB.
+    return readFileSync(join(dir, "events.jsonl"), "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT" || !dirExists(dir)) throw e;
+    return "";
+  }
+}
+
+/** `readEvents` for a screen that says "nothing ran" of an empty log: it must not say so of an unreadable one. */
+export const readEventsOrThrow = (dir: string): MigrationEvent[] => {
+  try {
+    return cachedEvents(dir);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT" || !dirExists(dir)) throw e;
+    return [];
+  }
+};
+
+/**
+ * What a read of `events.jsonl` already parsed, per file. The hub and the loops read the whole log on
+ * every request and every decision, a dozen times each; at 20k events (5 MB) the JSON parse alone was
+ * ~40 ms a read, and most of a decision's time (#872). The log is append-only, so a read parses only
+ * the bytes written since the last one.
+ *
+ * `end` is the byte after the last newline: a line still being written (a writer mid-append, or a
+ * file whose last line has no newline) is parsed on every read and never cached, so it is counted
+ * once it is whole and, until then, counts exactly as a whole read would count it.
+ *
+ * Appending never changes what is before `end`, so a file that is not just longer is read again from
+ * the start: another inode (rotated, renamed over), shorter than `end` (truncated), or its first or
+ * last cached bytes differ (rewritten in place, as `writeFileSync` does). Same size with a new mtime
+ * is read again too: append-only logs do not do that, a rewrite does. What it cannot see is a rewrite
+ * that keeps the size and the first and last 4 KB and changes only the middle: nothing writes that.
+ */
+interface LogCache {
+  dev: number;
+  ino: number;
+  size: number;
+  mtimeMs: number;
+  end: number;
+  head: Buffer;
+  tail: Buffer;
+  lines: number;
+  /** The whole lines, sorted the way `parseEvents` sorts them. */
+  sorted: MigrationEvent[];
+  /** The unterminated line, when it parses, for `size`. */
+  open: MigrationEvent[];
+}
+const LOG_CACHE = new Map<string, LogCache>();
+/** The hub serves many migrations; the loops read one. The oldest read goes first. */
+const LOG_CACHE_MAX = 16;
+const WINDOW = 4096;
+const evMs = (e: MigrationEvent) => Date.parse(e.ts);
+
+function readAt(fd: number, from: number, to: number): Buffer {
+  const buf = Buffer.alloc(Math.max(0, to - from));
+  let got = 0;
+  while (got < buf.length) {
+    const n = readSync(fd, buf, got, buf.length - got, from + got);
+    if (n === 0) break;
+    got += n;
+  }
+  return got === buf.length ? buf : buf.subarray(0, got);
+}
+
+/** Throws what the read threw (ENOENT included); the callers decide what an absent log means. */
+function cachedEvents(dir: string): MigrationEvent[] {
+  const path = resolve(dir, "events.jsonl");
+  const fd = openSync(path, "r");
+  try {
+    const st = fstatSync(fd);
+    let c = LOG_CACHE.get(path);
+    const same = c && c.dev === st.dev && c.ino === st.ino;
+    // The tail is compared on a hit too: a rewrite to the same size inside one mtime tick (a coarse
+    // filesystem clock, two writes in one millisecond) keeps size and mtime and changes the bytes.
+    if (c && same && c.size === st.size && c.mtimeMs === st.mtimeMs && readAt(fd, c.end - c.tail.length, c.end).equals(c.tail)) {
+      // Most recently used goes last, so eviction takes the oldest.
+      LOG_CACHE.delete(path);
+      LOG_CACHE.set(path, c);
+      return c.open.length ? [...c.sorted, ...c.open].sort((a, b) => evMs(a) - evMs(b)) : c.sorted.slice();
+    }
+    const appended =
+      c !== undefined &&
+      same &&
+      st.size > c.size &&
+      readAt(fd, 0, c.head.length).equals(c.head) &&
+      readAt(fd, c.end - c.tail.length, c.end).equals(c.tail);
+    if (!appended) c = undefined;
+    const from = c?.end ?? 0;
+    const chunk = readAt(fd, from, st.size);
+    // A byte offset just past a newline never splits a UTF-8 character.
+    const cut = chunk.lastIndexOf(0x0a) + 1;
+    const whole = parseEventLines(chunk.subarray(0, cut).toString("utf8"), c?.lines ?? 0);
+    const end = from + cut;
+    let sorted = c?.sorted ?? [];
+    if (whole.events.length) {
+      const last = sorted.at(-1);
+      const inOrder = whole.events.every((e, i, a) => evMs(e) >= evMs(i ? (a[i - 1] as MigrationEvent) : (last ?? e)));
+      // Stable: sorting the sorted prefix plus the new lines in file order is the order a whole read sorts to.
+      sorted = inOrder ? sorted.concat(whole.events) : sorted.concat(whole.events).sort((a, b) => evMs(a) - evMs(b));
+    }
+    const lines = (c?.lines ?? 0) + whole.lines;
+    const open = parseEventLines(chunk.subarray(cut).toString("utf8"), lines).events;
+    const head = c && c.head.length >= WINDOW ? c.head : readAt(fd, 0, Math.min(WINDOW, end));
+    const next: LogCache = {
+      ...{ dev: st.dev, ino: st.ino, size: st.size, mtimeMs: st.mtimeMs, end, lines, sorted, open, head },
+      tail: readAt(fd, Math.max(0, end - WINDOW), end),
+    };
+    LOG_CACHE.delete(path);
+    LOG_CACHE.set(path, next);
+    if (LOG_CACHE.size > LOG_CACHE_MAX) LOG_CACHE.delete(LOG_CACHE.keys().next().value as string);
+    return open.length ? [...sorted, ...open].sort((a, b) => evMs(a) - evMs(b)) : sorted.slice();
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** How many of the newest events, bookkeeping included, a client starts from: the live board folds its state from them. */
+const BACKFILL = 3000;
+
+export interface NewSince {
+  items: MigrationEvent[];
+  /** The cursor to send as `since` next time: the last line read, whether or not it was an event. */
+  next: number;
+  /** Fingerprint of line `next`; send it back with the cursor. Null = no line read yet. */
+  mark: string | null;
+  /** The cursor is not in this log any more (truncated, rotated): `items` start over and replace what the caller holds. */
+  reset: boolean;
+  /** Lines are left after `next`: ask again at once. */
+  more: boolean;
+  /** Lines read for this answer that are not events (torn, corrupt). They keep their number. */
+  skipped: number;
+}
+
+/**
+ * What is new in `events.jsonl` after the cursor, for a client that cannot hold the SSE stream open.
+ * The cursor is the stream's: `seq`, the line number (`parseEvents`, server/event-stream.ts).
+ *
+ * With no `since` it is the backfill (what `GET /api/events` answers) plus the cursor to go on from,
+ * out of ONE read: two reads would lose what lands between them.
+ *
+ * A line number alone cannot tell that a log was replaced and grew past it again: the caller would skip
+ * the new log's first lines in silence. `mark`, the fingerprint of the line at the cursor, does.
+ *
+ * Throws when the log exists and cannot be read (`logText`).
+ */
+export function newSince(dir: string, opts: { since?: number; mark?: string; limit?: number } = {}): NewSince {
+  const text = logText(dir);
+  // What follows the last newline is a line still being written: it has no number until it is whole.
+  const lines = text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter((l) => l.trim());
+  const markOf = (n: number) =>
+    n > 0 ? createHash("sha256").update(lines[n - 1] as string).digest("hex").slice(0, 16) : null;
+  if (opts.since === undefined) {
+    const { events, skipped } = parseEvents(lines.join("\n"));
+    return { items: eventWindow(events, BACKFILL), next: lines.length, mark: markOf(lines.length), reset: false, more: false, skipped };
+  }
+  const reset = opts.since > lines.length || (opts.since > 0 && opts.mark !== undefined && opts.mark !== markOf(opts.since));
+  const from = reset ? 0 : opts.since;
+  const next = Math.min(lines.length, from + Math.min(Math.max(opts.limit ?? 500, 1), 1000));
+  const { events, skipped } = parseEvents(lines.slice(from, next).join("\n"));
+  return {
+    // File order, like the stream: parseEvents sorts by time, and a page must not end on a line that is not its last.
+    items: events.map((e) => ({ ...e, seq: from + (e.seq as number) })).sort((a, b) => a.seq - b.seq),
+    next,
+    mark: markOf(next),
+    reset,
+    more: next < lines.length,
+    skipped,
+  };
 }
 
 export function eventsTail(dir: string, opts: { limit?: number; all?: boolean } = {}) {
@@ -256,13 +447,20 @@ function runStateBase(events: MigrationEvent[], now: number): RunState {
  */
 export const AGENT_STALE_MS = 3 * 60 * 60 * 1000;
 
+/** Written on a joined computer and taken back (`joined-workers.ts` stamps each line with who ran it). */
+const awayFrom = (e: MigrationEvent) => e.workerKind === "joined";
+
 /** The rule above as a predicate over unmatched runs; the Sessions view applies the same one. */
 export function liveRule(events: MigrationEvent[], now = Date.now()) {
-  // The live session is whoever wrote the newest event that names one.
-  const current = [...events].reverse().find((e) => typeof e.session === "string" && e.session)?.session as
-    | string
-    | undefined;
-  return (r: Run) => r.stopMs === undefined && (!current || !r.session || r.session === current) && now - r.startMs <= AGENT_STALE_MS;
+  // The live session is whoever wrote the newest event that names one. Not an agent lent to a joined computer
+  // (`awayFrom`): it has a session of its own there, runs beside the hub's, and never replaces it.
+  const named = events.filter((e) => typeof e.session === "string" && e.session);
+  const current = named.filter((e) => !awayFrom(e)).at(-1)?.session as string | undefined;
+  const lent = new Set(named.flatMap((e) => (awayFrom(e) ? [e.session as string] : [])));
+  return (r: Run) =>
+    r.stopMs === undefined &&
+    (!current || !r.session || r.session === current || lent.has(r.session)) &&
+    now - r.startMs <= AGENT_STALE_MS;
 }
 
 /** Why an agent whose session died is not running: the halt the log recorded, and when it ended. */
@@ -286,7 +484,7 @@ export interface LostCause {
 export function lostCause(events: MigrationEvent[], r: { id?: string; startMs: number; session?: string }): LostCause | undefined {
   const start = events.findIndex((e) => (r.id ? e.type === "agent-start" && e.id === r.id : Date.parse(e.ts) >= r.startMs));
   if (start < 0) return undefined;
-  const replaced = r.session ? events.findIndex((e, i) => i > start && typeof e.session === "string" && e.session !== "" && e.session !== r.session) : -1;
+  const replaced = r.session ? events.findIndex((e, i) => i > start && !awayFrom(e) && typeof e.session === "string" && e.session !== "" && e.session !== r.session) : -1;
   const end = replaced < 0 ? events.length : replaced;
   let found: { haltId: string; cause: LostCause; at: number } | undefined;
   for (let i = start + 1; i < end; i++) {
@@ -312,7 +510,29 @@ export function lostCause(events: MigrationEvent[], r: { id?: string; startMs: n
   return closed ? { ...found.cause, resumedAt: closed.ts } : found.cause;
 }
 
-export function runningAgents(events: MigrationEvent[], now = Date.now()) {
+/**
+ * The log as the screens read it: an agent on a joined computer writes its own events there, and they come back with its
+ * result, so until then the hub only knows it handed the task over (`worker-task-start`). That line stands in for the
+ * `agent-start`, and the task's end for a stop nobody wrote (that computer was lost). Readers that decide what runs next
+ * count their own records, never this.
+ */
+export function withJoined(events: MigrationEvent[]): MigrationEvent[] {
+  const handed = events.filter((e) => e.type === "worker-task-start" && typeof e.agent === "string");
+  if (!handed.length) return events;
+  const known = new Set(events.flatMap((e) => (e.type === "agent-start" ? [e.id] : [])));
+  // A task handed over twice (its computer was lost) is one agent, from the last time.
+  const last = new Map(handed.map((e) => [e.id, e]));
+  return events.flatMap((e) => {
+    if (known.has(e.id) || !last.has(e.id)) return [e];
+    if (e === last.get(e.id)) return [{ ...e, type: "agent-start" }];
+    if (e.type === "worker-task" && events.indexOf(e) > events.indexOf(last.get(e.id) as MigrationEvent))
+      return [{ ...e, type: "agent-stop", ok: e.status === "done" }];
+    return [e];
+  });
+}
+
+export function runningAgents(log: MigrationEvent[], now = Date.now()) {
+  const events = withJoined(log);
   const open = pairRuns(events).runs.filter((r) => r.stopMs === undefined);
   const live = liveRule(events, now);
   const shape = (r: (typeof open)[number]) => ({
@@ -338,14 +558,48 @@ export { type Question, forAgent, readQuestions } from "../questions.ts";
 
 const openQuestions = (dir: string) => readQuestions(dir).filter((q) => q.status === "open");
 
-/** The hub's answer: the same validated line `parity question answer` writes, `via: "hub"`. */
+/**
+ * The hub's answer: the same validated line `parity question answer` writes, `via: "hub"`.
+ * `seal`: people sign in. An approval is then answered only by one of them (`by`; the role was checked
+ * before this), and the answer carries the hub's seal: what a dispatch the hub runs takes as a yes.
+ */
 export function answerQuestion(
   dir: string,
   id: string,
   answer: string,
+  opts: { by?: string; revision?: string; seal?: ApprovalSeal } = {},
 ): { ok: true } | { ok: false; error: string } {
   if (!id || !answer.trim()) return { ok: false, error: "id and answer are required" };
-  const r = answerQuestionLine(dir, id, answer.trim(), { via: "hub" });
+  const { seal, by } = opts;
+  const sealing = seal && isApproval(id);
+  if (sealing && !by)
+    return {
+      ok: false,
+      error: "with sign-in, an approval is answered by a signed-in admin on the hub's Approvals screen",
+    };
+  const r = answerQuestionLine(dir, id, answer.trim(), {
+    via: "hub",
+    by,
+    ...(sealing && by
+      ? {
+          seal: (q: Question, a: string) => {
+            // A request that does not say what it runs has nothing to bind a yes to: it gets none.
+            const call = ApprovalCall.safeParse(q.approval).data;
+            return call
+              ? seal.sign({
+                  dir,
+                  id,
+                  content: approvalContent(call),
+                  decision: isYes(a) ? "approve" : "deny",
+                  by,
+                })
+              : undefined;
+          },
+        }
+      : {}),
+    // An approval runs something: whoever answers one says which content they read. "" matches none.
+    revision: opts.revision || (isApproval(id) ? "" : undefined),
+  });
   return r.ok ? { ok: true } : r;
 }
 
@@ -406,19 +660,44 @@ export function addTask(
 
 /**
  * Raise the fix-round budget: owner-only, reached solely through the hub's admin-gated route. The
- * new total must exceed the current one, or "raise" would be a no-op or a cut. The orchestrator
- * applies it; this only records the request and the event the cockpit shows it by.
+ * new total must exceed the current one, or "raise" would be a no-op or a cut. Written at once, so a
+ * run nobody but the hub conducts goes on with it; the inbox line and `budget-request` stay, for the
+ * plugin's orchestrator (which finds it applied) and for the screens. What waits only for this is answered.
  */
 export function requestBudget(dir: string, fixRounds: unknown, reason: unknown, via = "hub") {
-  const cur = readJson<{ budget?: { fixRounds?: number; used?: number } }>(join(dir, "migration.json"))?.budget;
-  if (typeof cur?.fixRounds !== "number") return { ok: false as const, error: "this migration has no round budget" };
-  if (!Number.isInteger(fixRounds) || (fixRounds as number) <= cur.fixRounds || (fixRounds as number) <= (cur.used ?? 0)) {
-    return { ok: false as const, error: `the new total must be a whole number above the current ${cur.fixRounds}` };
-  }
   const why = typeof reason === "string" ? reason.trim().slice(0, 500) : "";
-  const item = appendBudgetRequest(dir, fixRounds as number, why || undefined, via);
-  emitEvent(dir, "budget-request", { fixRounds, from: "owner", via });
-  return { ok: true as const, id: item.id, fixRounds: fixRounds as number };
+  const r = withWriteLock(dir, () => {
+    const state = readJson<Record<string, unknown> & { budget?: { fixRounds?: number; used?: number } }>(join(dir, "migration.json"));
+    const cur = state?.budget;
+    if (!state || typeof cur?.fixRounds !== "number") return { ok: false as const, error: "this migration has no round budget" };
+    if (!Number.isInteger(fixRounds) || (fixRounds as number) <= cur.fixRounds || (fixRounds as number) <= (cur.used ?? 0)) {
+      return { ok: false as const, error: `the new total must be a whole number above the current ${cur.fixRounds}` };
+    }
+    writeStateAtomic(dir, { ...state, budget: { ...cur, fixRounds: fixRounds as number } });
+    const item = appendBudgetRequest(dir, fixRounds as number, why || undefined, via);
+    emitEvent(dir, "budget-request", { fixRounds, from: "owner", via });
+    emitEvent(dir, "state-set", { key: "budget", by: "owner" });
+    return { ok: true as const, id: item.id, fixRounds: fixRounds as number };
+  });
+  // After the lock, which answering takes too.
+  if (r.ok) settleBudget(dir, r.fixRounds);
+  return r;
+}
+
+/** Answers the open questions that a page (`router.ts`) or a round's verification (`round-verify.ts`) asked for want of fix rounds. */
+function settleBudget(dir: string, fixRounds: number): void {
+  const spent = new Set(
+    readEvents(dir).flatMap((e) =>
+      e.type === "verify-end" && e.status !== "inconclusive" && (e.budget as { left?: unknown } | undefined)?.left === false
+        ? [`run: verification r${e.round}`]
+        : [],
+    ),
+  );
+  for (const q of readQuestions(dir)) {
+    const n = /^page .+: budget\.fixRounds (\d+)$/.exec(q.blocks ?? "")?.[1];
+    if (q.status === "open" && ((n && Number(n) < fixRounds) || spent.has(q.blocks ?? "")))
+      answerQuestionLine(dir, q.id, "resumed", { by: "budget", note: `the fix-round budget was raised to ${fixRounds} in the hub` });
+  }
 }
 
 /** The newest budget request and whether the run has taken it: `applied` once `budget.fixRounds` reaches it. */
@@ -601,6 +880,8 @@ export function defaultOutput(dir: string): string {
 export function overview(dir: string, output = defaultOutput(dir), now = Date.now()) {
   // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
   const state = readJson<Record<string, any>>(join(dir, "migration.json"));
+  // biome-ignore lint/suspicious/noExplicitAny: read for two ids only; the contract validates it
+  const intake = readJson<Record<string, any>>(join(dir, "intake.json"));
   const events = readEvents(dir);
   const scores = events
     .filter((e) => e.type === "score")
@@ -664,7 +945,13 @@ export function overview(dir: string, output = defaultOutput(dir), now = Date.no
       budget: state.budget,
       currentPage:
         typeof state.currentPage === "string" ? state.currentPage.slice(0, 200) : state.currentPage,
+      // Every page a loop holds now, by its lease: `currentPage` is one path, and pages are worked side by side.
+      currentPages: (loadPlan(dir)?.pages ?? []).flatMap((p) => (p.claim && !isExpired(p.claim, now) ? [p.path] : [])),
       target: state.target?.name,
+      // What the first screen names the migration by ("VTEX IO → FastStore v4"): the record's, else the form's,
+      // read before discovery wrote anything. Ids, never words: the cockpit owns the words.
+      stack: state.source?.stack ?? intake?.source?.stack ?? (intake?.source?.design ? "figma" : undefined),
+      platform: state.target?.platform ?? intake?.target?.id,
       autonomy: state.autonomy?.mode,
       pagesClosed: Array.isArray(state.pagesClosed) ? state.pagesClosed.length : undefined,
     },
@@ -700,7 +987,7 @@ export const dirExists = (dir: string) => existsSync(dir) && statSync(dir).isDir
  * The migration spine, in the orchestrator's order (SKILL.md "phase router"). A step can stand
  * for several phases that are one stretch of work to a reader: `transpile` is part of the port.
  */
-const PHASE_STEPS: Array<{ id: string; label: string; members: string[] }> = [
+export const PHASE_STEPS: Array<{ id: string; label: string; members: string[] }> = [
   { id: "discovery", label: "discovery", members: ["discovery"] },
   { id: "reconcile", label: "reconcile", members: ["reconcile", "client-notes"] },
   { id: "repo-setup", label: "repo-setup", members: ["repo-setup"] },
@@ -715,14 +1002,16 @@ const PHASE_STEPS: Array<{ id: string; label: string; members: string[] }> = [
   },
   { id: "build-green", label: "build-green", members: ["build-green"] },
   { id: "nav-strategy", label: "nav-strategy", members: ["nav-strategy"] },
-  { id: "triage", label: "triage", members: ["triage"] },
-  { id: "fix", label: "fix", members: ["fix", "stack-review"] },
+  // An optimize run's phases (#1069) are its triage, fix and measure: the baseline finds what costs most, the
+  // optimization changes it, the final measurement says what is left of it.
+  { id: "triage", label: "triage", members: ["triage", "baseline"] },
+  { id: "fix", label: "fix", members: ["fix", "stack-review", "optimization"] },
   // The verification: its sources are not phases any more, but a run saved by an older plugin
   // still carries those phase names, so they fold into this step.
   {
     id: "parity",
     label: "parity",
-    members: ["parity", "performance", "benchmark", "qa-sweep", "source-drift"],
+    members: ["parity", "performance", "benchmark", "qa-sweep", "source-drift", "final-measure"],
   },
   { id: "go-live", label: "go-live", members: ["go-live"] },
   { id: "done", label: "done", members: ["done"] },
@@ -829,6 +1118,25 @@ export interface RoundSummary {
   text?: string;
   /** rounds/ file that holds the full text. */
   file?: string;
+  /**
+   * An optimize run's round (#1069), from its `perf-opt-end`: the cause it tried, how it ended, and each page and
+   * viewport before and after, from one run. Additive; `score` / `scoreDelta` are the mean after and change.
+   */
+  optimize?: {
+    cause: string | null;
+    causeTitle?: string;
+    pr?: number;
+    status: string;
+    kept: boolean;
+    reason: string;
+    /** `heap`: the JS heap's median in MB after a forced GC on each side (#1069); absent when memory was not read. */
+    pages: Array<{
+      at: string;
+      before: number | null;
+      after: number | null;
+      heap?: { before: number | null; after: number | null };
+    }>;
+  };
 }
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
@@ -897,6 +1205,44 @@ export function roundSummaries(dir: string, events = readEvents(dir)): RoundSumm
       file: files.has(`${round}.md`) ? `${round}.md` : undefined,
     });
   }
+  // An optimize run's rounds write no summary: their `perf-opt-end` (only those carry `round`) is the round.
+  for (const e of events) {
+    const round = num(e.round);
+    if (e.type !== "perf-opt-end" || round === undefined || e.status === "inconclusive") continue;
+    const cause =
+      e.cause && typeof e.cause === "object" ? (e.cause as Record<string, unknown>) : null;
+    const after = e.after && typeof e.after === "object" ? (e.after as Record<string, unknown>) : {};
+    // biome-ignore lint/suspicious/noExplicitAny: a free-form event record
+    const memory = (after.memory as Record<string, Record<string, any>> | undefined) ?? {};
+    // biome-ignore lint/suspicious/noExplicitAny: a free-form event record
+    const mb = (r: any) => {
+      const v = num(r?.settled?.heap?.median);
+      return v === undefined ? null : Math.round(v / 104857.6) / 10;
+    };
+    const pages = Object.entries((after.pages as Record<string, Record<string, unknown>>) ?? {}).map(
+      ([at, x]) => ({
+        ...{ at, before: num(x?.before) ?? null, after: num(x?.after) ?? null },
+        ...(memory[at] ? { heap: { before: mb(memory[at].before), after: mb(memory[at].after) } } : {}),
+      }),
+    );
+    const both = pages.filter((x) => x.before !== null && x.after !== null);
+    const mean = (f: (x: (typeof both)[number]) => number) =>
+      both.length ? Math.round((both.reduce((n, x) => n + f(x), 0) / both.length) * 10) / 10 : undefined;
+    const title = typeof cause?.title === "string" ? cause.title : undefined;
+    byRound.set(round, {
+      ...{ round, from: "event", ts: e.ts },
+      score: mean((x) => x.after as number),
+      scoreDelta: mean((x) => (x.after as number) - (x.before as number)),
+      // Not `prs`, which the card says were merged: a round's PR is opened, and merged only when it is kept.
+      optimize: {
+        ...(num(e.pr) === undefined ? {} : { pr: e.pr as number }),
+        cause: typeof cause?.id === "string" ? cause.id : null,
+        ...(title ? { causeTitle: title } : {}),
+        ...{ status: String(e.status), kept: e.kept === true, reason: String(e.reason ?? "") },
+        pages,
+      },
+    });
+  }
   for (const f of files) {
     const m = /^(\d+)\.md$/.exec(f);
     const round = m ? Number(m[1]) : undefined;
@@ -938,5 +1284,10 @@ export function hubOverview(dir: string, output = defaultOutput(dir), now = Date
     // How long the current step has been running: since the last phase-change.
     stepSince: lastPhaseChange?.ts ?? null,
     summaries,
+    // Why an optimize run's rounds ended, with its numbers (`OptimizeStop`); absent while they go on, or in any
+    // other run.
+    optimizeStop: [...events].reverse().find((e) => e.type === "phase-change" && e.stop)?.stop as
+      | { kind: string; reason: string; numbers: Record<string, number | string | null> }
+      | undefined,
   };
 }

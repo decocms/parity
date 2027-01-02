@@ -3,6 +3,7 @@ import { extractSectionIds, normalizeSectionId } from "../../checks/lazy-section
 import { classify } from "../../diff/console.ts";
 import type { ConsoleEntry, PageCapture, StepCapture } from "../../types/schema.ts";
 import { capturePage } from "../collect.ts";
+import { LAZY_SECTION_URL, SECTION_ADAPTERS, sectionHeaderOf } from "../platforms/index.ts";
 import type { FlowContext, FlowResult } from "./shared.ts";
 import {
   captureInpSnapshot,
@@ -60,7 +61,9 @@ const NAV_LINK_SELECTORS: string[] = [
   "[class*='header' i] a[href]",
 ];
 
-const SECTION_MARKER_SELECTOR = "[data-section], [data-deco-section]";
+const SECTION_MARKER_SELECTOR = ["[data-section]", ...SECTION_ADAPTERS.map((a) => a.marker)].join(
+  ", ",
+);
 
 /**
  * Pure helper: pick the first candidate href whose PATH differs from the
@@ -105,6 +108,26 @@ export function classifyNavigationType(params: {
   return params.markerSurvived ? "spa" : "full-reload";
 }
 
+/** Set before a click: a full page load destroys the JS context and the marker with it (`classifyNavigationType`). */
+export async function markDocument(page: Page): Promise<void> {
+  await page
+    .evaluate(() => {
+      (window as unknown as { __parity_nav_marker?: number }).__parity_nav_marker = Date.now();
+    })
+    .catch(() => undefined);
+}
+
+/** null = the page could not be read, which says neither. */
+export const markerSurvived = (page: Page): Promise<boolean | null> =>
+  withCap<boolean | null>(
+    page.evaluate(
+      () =>
+        (window as unknown as { __parity_nav_marker?: number }).__parity_nav_marker !== undefined,
+    ),
+    1_500,
+    null,
+  );
+
 export interface SectionParityInput {
   f5NetworkSections: string[];
   f5DomCount: number;
@@ -137,6 +160,15 @@ export function computeSectionParityRegression(input: SectionParityInput): Secti
     spaSignal,
     signalSource: useNetwork ? "network" : "dom",
   };
+}
+
+/**
+ * Zero markers on both renders is not "equal": the page carries nothing this step can count (another
+ * stack, or a DOM read that failed), so nothing was compared.
+ */
+export function sectionParityStatus(r: SectionParityResult): StepCapture["status"] {
+  if (r.f5Signal === 0 && r.spaSignal === 0) return "skipped";
+  return r.regression ? "failed" : "ok";
 }
 
 async function countSectionMarkerNodes(page: Page): Promise<number> {
@@ -192,16 +224,15 @@ async function collectNavLinkLocators(
  */
 function attachSectionNetworkListener(page: Page): { stop: () => string[] } {
   const ids: string[] = [];
-  const LAZY_URL_PATTERN = /\/(deco\/render|_loader)\b/;
   const listener = (resp: Response) => {
     try {
       const url = resp.url();
-      const decoSection = resp.headers()["x-deco-section"];
+      const decoSection = sectionHeaderOf(resp.headers());
       if (decoSection) {
         ids.push(normalizeSectionId(decoSection));
         return;
       }
-      if (LAZY_URL_PATTERN.test(url)) {
+      if (LAZY_SECTION_URL.test(url)) {
         const seg = new URL(url).pathname.split("/").filter(Boolean).pop();
         if (seg) ids.push(normalizeSectionId(seg));
       }
@@ -330,11 +361,7 @@ export async function flowSpaNavigation(ctx: FlowContext): Promise<FlowResult> {
     // Marker set BEFORE the click — a real full page reload destroys the
     // JS execution context, so it can never be read back as true. A
     // client-side (History API) navigation preserves it.
-    await page
-      .evaluate(() => {
-        (window as unknown as { __parity_nav_marker?: number }).__parity_nav_marker = Date.now();
-      })
-      .catch(() => undefined);
+    await markDocument(page);
 
     const consoleDuringNav: ConsoleEntry[] = [];
     const onConsole = (msg: {
@@ -373,18 +400,10 @@ export async function flowSpaNavigation(ctx: FlowContext): Promise<FlowResult> {
 
     const afterUrl = page.url();
     const urlChanged = afterUrl !== beforeUrl;
-    const markerSurvived = await withCap(
-      page
-        .evaluate(
-          () =>
-            (window as unknown as { __parity_nav_marker?: number }).__parity_nav_marker !==
-            undefined,
-        )
-        .catch(() => false),
-      1_500,
-      false,
-    );
-    const navType = classifyNavigationType({ urlChanged, markerSurvived });
+    const navType = classifyNavigationType({
+      urlChanged,
+      markerSurvived: (await markerSurvived(page)) ?? false,
+    });
 
     // The nav click just fired above is a real interaction. When it's a
     // genuine SPA nav (`markerSurvived`) the JS context — and with it
@@ -466,10 +485,12 @@ export async function flowSpaNavigation(ctx: FlowContext): Promise<FlowResult> {
       spaDomCount,
     });
 
-    const step3Status: StepCapture["status"] = parity.regression ? "failed" : "ok";
+    const step3Status: StepCapture["status"] = sectionParityStatus(parity);
     const step3Note = parity.regression
       ? `SPA-nav render mostrou menos sections que F5 do mesmo destino (${parity.signalSource}: ${parity.spaSignal} < ${parity.f5Signal})`
-      : undefined;
+      : step3Status === "skipped"
+        ? "nothing compared: no section marker on the SPA render or on the F5 render"
+        : undefined;
     steps.push({
       step: 3,
       name: "verify-section-parity",
@@ -488,7 +509,9 @@ export async function flowSpaNavigation(ctx: FlowContext): Promise<FlowResult> {
       },
       actionDescription: parity.regression
         ? `Regressão de sections detectada — ${step3Note}`
-        : `Paridade de sections OK (${parity.signalSource}: spa=${parity.spaSignal}, f5=${parity.f5Signal})`,
+        : step3Status === "skipped"
+          ? "Paridade de sections não verificada: nenhum marcador de section nos dois renders"
+          : `Paridade de sections OK (${parity.signalSource}: spa=${parity.spaSignal}, f5=${parity.f5Signal})`,
     });
     reportEnd(3, "verify-section-parity", step3Status, Date.now() - t3, step3Note);
 

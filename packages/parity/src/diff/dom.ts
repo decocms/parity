@@ -1,6 +1,7 @@
-import * as cheerio from "cheerio";
+import { loadHtml } from "./load-html.ts";
 import { collapseWhitespace, normalizeForCompare } from "../engine/normalize.ts";
 import { TOLERANCES } from "../checks/tolerances.ts";
+import { fromDocument } from "../storage/packed-html.ts";
 
 export interface DomCounts {
   h1: number;
@@ -89,8 +90,13 @@ function parseDim(raw: string | undefined): number | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+/** Read-only: the same snapshot goes to every check that asks for this page (see `fromDocument`). */
 export function snapshotDom(html: string): DomSnapshot {
-  const $ = cheerio.load(html);
+  return fromDocument(html, readDom);
+}
+
+function readDom(html: string): DomSnapshot {
+  const $ = loadHtml(html);
 
   const counts: DomCounts = {
     h1: $("h1").length,

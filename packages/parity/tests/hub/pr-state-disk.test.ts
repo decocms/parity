@@ -2,7 +2,9 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { componentCard, warmCardPr } from "../../src/hub/card.ts";
+import { type GitAccess, gitScopeKey, withGitAccess } from "../../src/hub/org-git.ts";
 import { peekPr, prCtx, setGhRunner, warmPrs } from "../../src/hub/pr-state.ts";
+import { createOrgAccounts } from "../../src/server/hub-accounts.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 afterEach(() => setGhRunner());
@@ -64,6 +66,85 @@ describe("pr-state disk cache", () => {
     // one rewrite: every entry carries the same stamp
     expect(new Set(Object.values<{ at: number }>(disk(dir).prs).map((e) => e.at)).size).toBe(1);
     tmp.cleanup();
+  });
+});
+
+describe("pr-state memory cache", () => {
+  const of = (org: string | undefined, access: () => GitAccess) =>
+    Object.assign(access, { org: () => org });
+
+  it("reads a warm cache without opening the organization's credential", async () => {
+    let opened = 0;
+    let asked = 0;
+    setGhRunner(async () => {
+      asked++;
+      return ghJson({ state: "OPEN" });
+    });
+    const access = of("org_a", () => {
+      opened++;
+      return { token: "a" };
+    });
+    const ctx = { repo: "acme/shared" };
+    await withGitAccess(access, async () => {
+      await warmPrs(ctx, [7]);
+      for (let i = 0; i < 3; i++) expect(peekPr(ctx, 7).state).toBe("open");
+      await warmPrs(ctx, [7]);
+    });
+    // The runner here is a fake: only the real one opens it, to call `gh`.
+    expect([asked, opened]).toEqual([1, 0]);
+    // What the hub and the loops hand in does name its organization.
+    expect(withGitAccess(createOrgAccounts({}).forLoop("org_a").git, gitScopeKey)).toBe(
+      "org:org_a:",
+    );
+  });
+
+  it.each([
+    ["two organizations", "org_a", "org_b"],
+    ["two migrations of none", undefined, undefined],
+  ])("with no credential, %s share nothing", async (_, a, b) => {
+    const [one, two] = [makeTmpDir("prs-org-a"), makeTmpDir("prs-org-b")];
+    setGhRunner(async () => {
+      throw new Error("no credential");
+    });
+    const none = () => ({ error: "no credential" });
+    put(one.path, {
+      "7": { at: Date.now(), info: { number: 7, state: "merged", title: "of A" } },
+    });
+    const read = (org: string | undefined, dir: string) =>
+      withGitAccess(of(org, none.bind(null)), () => peekPr({ repo: "acme/shared", dir }, 7));
+    expect(read(a, one.path).title).toBe("of A");
+    expect(read(b, two.path)).toEqual({ number: 7, state: "unknown" });
+    for (const t of [one, two]) t.cleanup();
+  });
+
+  it("one organization's answer is not served to another that names the same repository", async () => {
+    const ctx = { repo: "acme/shared" };
+    // One runner for both: setting another one empties the cache this is about.
+    let up = true;
+    setGhRunner(async () => {
+      if (!up) throw new Error("no access");
+      return ghJson({ state: "MERGED", title: "of A" });
+    });
+    await withGitAccess(
+      of("org_a", () => ({ token: "a" })),
+      () => warmPrs(ctx, [7]),
+    );
+    up = false;
+    for (const access of [{ token: "b" }, { error: "no credential" }])
+      await withGitAccess(
+        of("org_b", () => access),
+        async () => {
+          await warmPrs(ctx, [7]);
+          expect(peekPr(ctx, 7)).toEqual({ number: 7, state: "unknown" });
+        },
+      );
+    // A's own is still there.
+    expect(
+      withGitAccess(
+        of("org_a", () => ({ token: "a" })),
+        () => peekPr(ctx, 7).title,
+      ),
+    ).toBe("of A");
   });
 });
 

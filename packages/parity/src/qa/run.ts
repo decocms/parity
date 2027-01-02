@@ -10,6 +10,7 @@ import { loadMilestones } from "../commands/milestones.ts";
 import { type StandaloneContext, standaloneContext } from "./mode.ts";
 import { type BoardSyncRecord, readBoardSync } from "./board-cards.ts";
 import { type ItemId, STORE_ONLY_ITEMS, type QaProfile } from "./profiles.ts";
+import { type CapabilitiesOff, capabilitiesOff, offOwner } from "../scope/capabilities.ts";
 import { type QaSite, qaSite } from "./runs.ts";
 import { listRuns } from "../storage/fs.ts";
 
@@ -204,7 +205,7 @@ export interface QaRunPlan {
  */
 export function planQaRun(
   ctx: StandaloneContext,
-  o: { output: string; scope?: string[]; sweep?: boolean; dir?: string; stepTimeoutMin?: number },
+  o: { output: string; scope?: string[]; sweep?: boolean; dir?: string; stepTimeoutMin?: number; off?: CapabilitiesOff },
 ): QaRunPlan {
   const { qa, profile } = ctx;
   const cand = qa.candUrl as string;
@@ -223,6 +224,13 @@ export function planQaRun(
   // holds qa.json (`planDir` for run, `dir` for e2e and sweep), not a copy of the answer, and the
   // report records `qa.json` as the source. The sweep used to get neither and detected on its own.
   const kindDir = o.dir ? { dir: o.dir } : {};
+  const off = o.off ?? {};
+  // `run` and `e2e` drop these themselves (`derived`) and put the home, or a listing and a product
+  // page, in their place; the plan says it, so `--dry-run` does too.
+  for (const f of profile.run.base === "run" ? flows.split(",") : e2eFlowsFor(qa, profile)) {
+    const owner = offOwner(off, "flows", f);
+    if (owner) notApplied.push(`flow ${f}: capability ${owner.capability} is off (${owner.reason})`);
+  }
 
   if (profile.run.base === "run") {
     if (profile.run.skipChecks?.length)
@@ -235,6 +243,7 @@ export function planQaRun(
         prod: qa.prodUrl as string,
         cand,
         flows,
+        derived: true,
         viewports: "mobile,desktop",
         cep: "01310-100",
         runs: "1",
@@ -269,6 +278,7 @@ export function planQaRun(
       opts: {
         url: cand,
         flows: e2eFlowsFor(qa, profile).join(","),
+        derived: true,
         viewports: "mobile,desktop",
         cep: "01310-100",
         output: o.output,
@@ -281,6 +291,8 @@ export function planQaRun(
   }
 
   if (!profile.sweep) steps.push({ name: "sweep", skipped: `profile ${profile.id} has no sweep` });
+  else if (off["browser-sweep"])
+    steps.push({ name: "sweep", skipped: `capability browser-sweep is off (${off["browser-sweep"].reason})` });
   else if (o.sweep === false) steps.push({ name: "sweep", skipped: "--no-sweep" });
   else if (o.scope)
     steps.push({
@@ -300,7 +312,7 @@ export function planQaRun(
         // Never files cards: no `board`, no `yes`. Filing is `parity sweep file`, a person's call.
       },
     });
-  if (applies(qa, profile, "checkout") && !(typeof profile.readiness.checkout === "object" && "attest" in profile.readiness.checkout))
+  if (applies(qa, profile, "checkout") && !off["purchase-journey"] && !(typeof profile.readiness.checkout === "object" && "attest" in profile.readiness.checkout))
     notApplied.push(
       "checkout: the sweep runs the checkout flow only with `checkout.enabled` in .parityrc.json; without it the checkout item stays unknown (never a pass)",
     );
@@ -424,7 +436,7 @@ export async function qaRunCommand(
 
   let plan: QaRunPlan;
   try {
-    plan = planQaRun(ctx, { output, scope: scope.paths, sweep: opts.sweep, dir, stepTimeoutMin: opts.stepTimeoutMin });
+    plan = planQaRun(ctx, { output, scope: scope.paths, sweep: opts.sweep, dir, stepTimeoutMin: opts.stepTimeoutMin, off: capabilitiesOff(dir) });
   } catch (e) {
     return fail((e as Error).message, opts.json);
   }

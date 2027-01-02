@@ -1,8 +1,17 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type CheckContext, runAllChecks } from "../../src/checks/index.ts";
 import { pairCaptures } from "../../src/checks/lib/pairing.ts";
+import { goldenPages } from "../../src/commands/gate.ts";
 import type { CaptureResult } from "../../src/commands/heatmap.ts";
 import {
   GOLDEN_STALE_AFTER_DAYS,
@@ -436,6 +445,22 @@ describe("withGoldenFetch", () => {
     expect(globalThis.fetch).toBe(orig);
   });
 
+  it("one the caller can do without (`force-cache`) throws, is never fetched, and is not stale", async () => {
+    const { result, stale } = await withGoldenFetch(log, PROD, () =>
+      fetch(`${PROD}/unseen`, { cache: "force-cache" }).catch((e) => (e as Error).name),
+    );
+    expect(result).toBe("UnrecordedFetchError");
+    expect(stale).toEqual([]);
+  });
+
+  it("`reload` is production as it is now: fetched, and not stale", async () => {
+    globalThis.fetch = (async () => new Response("live")) as unknown as typeof fetch;
+    const { result, stale } = await withGoldenFetch(log, PROD, async () =>
+      (await fetch(`${PROD}/unseen`, { cache: "reload" })).text(),
+    );
+    expect([result, stale]).toEqual(["live", []]);
+  });
+
   it("an unrecorded prod request is reported stale, thrown, and never fetched", async () => {
     const real = vi.fn(async () => new Response("live"));
     globalThis.fetch = real as unknown as typeof fetch;
@@ -630,4 +655,67 @@ describe("goldenPlatform", () => {
     const old = await recorded(fixture(tmp()));
     expect(goldenPlatform(old)).toBe("custom");
   });
+});
+
+describe("goldenPages: what `parity gate --golden` reads of prod", () => {
+  /** A PNG header is all it reads. */
+  const png = (w: number, h: number) => {
+    const b = Buffer.from(PNG);
+    b.writeUInt32BE(w, 16);
+    b.writeUInt32BE(h, 20);
+    return b;
+  };
+  async function read(w: number, h: number, html: string, served?: string, status = 200) {
+    const f = fixture(tmp(), { prodHtml: html });
+    for (const p of f.ctx.prodPages) Object.assign(p, { serverHtml: served, status });
+    await recorded(f);
+    const files = join(f.dir, "files");
+    const prods = readdirSync(files).filter((n) => /visual-_root.*prod/.test(n));
+    expect(prods.length).toBeGreaterThan(0);
+    for (const n of prods) writeFileSync(join(files, n), png(w, h));
+    const g = goldenPages(f.dir);
+    if ("error" in g) throw new Error(g.error);
+    return g;
+  }
+  it("takes the height in CSS px at either pixel ratio, and counts prod's controls", async () => {
+    const html = '<a href="/a">A</a><a>no href</a><button>B</button><input type="hidden"><input>';
+    // The visual pass takes a phone's page at ratio 1: 412 px wide, and already in CSS px.
+    const one = await read(412, 6876, html, "<p>é</p>");
+    expect(one.heights["/::mobile"]).toBe(6876);
+    expect(one.interactive["/::mobile"]).toBe(3);
+    // Bytes of what the server sent, not of the rendered DOM.
+    expect(one.html["/::mobile"]).toBe(9);
+    const served = await read(412, 6876, html, '<header><a href="/new">What is new</a></header>');
+    expect(served.content["/::mobile"]).toEqual([["/new", "What is new"]]);
+    const dense = await read(1082, 6300, "<p>nothing to click</p>");
+    expect(dense.heights["/::mobile"]).toBe(2400);
+    // No control in the recorded DOM is no reading: a count of 0 would excuse any drop.
+    expect(dense.interactive).toEqual({});
+    expect(dense.html).toEqual({});
+    expect(dense.content).toEqual({});
+    // Fewer than a drop can be measured from: 130 -> 0 would read as "toward prod's 2".
+    expect((await read(412, 900, '<a href="/">A</a><button>B</button>')).interactive).toEqual({});
+    // A challenge page prod answered says nothing about what prod sends.
+    const refused = await read(412, 900, html, "<header>Are you a robot?</header>", 403);
+    // toMatchObject takes {} for any object: each reading is asserted empty on its own.
+    for (const k of ["heights", "interactive", "html", "content"] as const)
+      expect(refused[k], k).toEqual({});
+    expect(refused.pages).toContain("/");
+  });
+});
+
+describe("makeRelocator and a read-only recording", () => {
+  it.skipIf(process.getuid?.() === 0)(
+    "gives the run a copy it can change, of a file a joined worker keeps read-only",
+    () => {
+      const src = join(tmp(), "golden-file.png");
+      writeFileSync(src, PNG);
+      chmodSync(src, 0o444);
+      const out = makeRelocator(join(tmp(), "run"))(src);
+      expect(out).not.toBe(src);
+      writeFileSync(out, "changed");
+      expect(readFileSync(out, "utf8")).toBe("changed");
+      expect(readFileSync(src)).toEqual(PNG);
+    },
+  );
 });

@@ -1,41 +1,48 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
-import { type CellState, type ScenarioCell, type ScenarioMatrix, canShots, loadScenarios, scenarioShotUrl } from "../lib/hub.ts";
-import type { Tone } from "../lib/strings.ts";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@ui/components/dialog.tsx";
+import { type ScenarioCell, type ScenarioMatrix, type ScenarioRunRef, base, canShots, loadScenarios, scenarioShotUrl } from "../lib/hub.ts";
+import { asksAdminToken, hubFetch } from "../lib/session.ts";
+import { ORDER, type Verdict, VERDICT, pageParts, plainReason, testOneAsk, verdictOf } from "../lib/scenario-verdict.ts";
 import { QaChecklist } from "./hub-qa-checklist.tsx";
+import { Measured, measuredWhen } from "./measured.tsx";
 import { Empty, Section, Skeleton, StatusChip } from "./hub-parts.tsx";
+import { usePoll } from "./hub-time.tsx";
 
 /**
- * Cenários: pages × environment scenarios of the newest run that captured any (`parity run
- * --scenario`). A cell is green only when both sides were captured, readable and judged with no
- * finding; every hole (not captured, unreadable, unjudged) says why in grey or amber. The grid's
- * job is to show what was NOT measured as plainly as what failed.
+ * Cenários: each automated scenario, production and the new site side by side under the same condition, from the
+ * newest scenario pass on record (a "Testar agora" here, the go-live's own pass, or a `parity run --scenario`).
+ * Four states and no other: igual only when both sides were captured, readable and judged with no finding; a
+ * scenario the pass did not ask for is "não rodado", and every hole in between is "não deu para julgar". Nothing
+ * unread reads as igual.
  */
 
-const STATE: Record<CellState, { tone: Tone; label: string; cls: string }> = {
-  pass: { tone: "ok", label: "ok", cls: "border-tone-ok/40 bg-tone-ok/10 text-tone-ok" },
-  fail: { tone: "bad", label: "falha", cls: "border-tone-bad/50 bg-tone-bad/15 text-tone-bad" },
-  warn: { tone: "warn", label: "atenção", cls: "border-tone-warn/50 bg-tone-warn/15 text-tone-warn" },
-  inconclusive: { tone: "info", label: "inconclusivo", cls: "border-tone-info/40 bg-tone-info/10 text-tone-info" },
-  "not-measured": { tone: "neutral", label: "não medido", cls: "border-dashed border-border text-muted-foreground" },
-};
-const ORDER: CellState[] = ["fail", "warn", "inconclusive", "not-measured", "pass"];
+const SEVERITY: Record<string, string> = { critical: "crítico", high: "grave", medium: "médio", low: "baixo" };
+const FROM: Record<ScenarioRunRef["from"], string> = { reading: "testado no hub", "go-live": "passada antes do go-live", run: "run da migração" };
 
 /** The page frame every screen draws for itself (see hub-tasks). */
 const WRAP = "mx-auto w-full max-w-6xl p-3 sm:p-4";
 
-const KIND: Record<string, string> = { network: "Rede", power: "Energia", "in-app": "App", storage: "Sessão", a11y: "Acessibilidade" };
-
-/** `/p/x::mobile` → `/p/x` + `mobile`. */
-const pageParts = (key: string) => {
-  const i = key.lastIndexOf("::");
-  return i < 0 ? { path: key, vp: "" } : { path: key.slice(0, i), vp: key.slice(i + 2) };
+interface Ask {
+  id: string;
+  kind: string;
+  running?: boolean;
+  outcome?: string;
+  reason?: string;
+  scenarios?: string[];
+  left?: string[];
+}
+const loadAsks = async (): Promise<{ asks: Ask[]; canAsk: boolean } | null> => {
+  const r = await hubFetch(`${base()}/api/measure-now`).catch(() => null);
+  return r?.ok ? r.json() : null;
 };
 
-export function ScenariosScreen() {
+export function ScenariosScreen({ admin = "", pages = [], setAdmin }: { admin?: string; pages?: string[]; setAdmin?: (v: string) => void }) {
   const [m, setM] = useState<ScenarioMatrix | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [sel, setSel] = useState<{ page: string; scenario: string } | null>(null);
+  const [runId, setRunId] = useState<string | undefined>(undefined);
+  const [page, setPage] = useState<string | null>(null);
+  const [big, setBig] = useState<{ id: string; label: string; cell: ScenarioCell } | null>(null);
   // The tab lives in the URL (`?tab=device`) like every other view state, so a link opens it.
   const [tab, setTabState] = useState<"auto" | "checklist">(() => (["checklist", "device"].includes(new URLSearchParams(location.search).get("tab") ?? "") ? "checklist" : "auto"));
   const setTab = (t: "auto" | "checklist") => {
@@ -45,21 +52,32 @@ export function ScenariosScreen() {
     history.replaceState(history.state, "", u);
     setTabState(t);
   };
+  const [tick, setTick] = useState(0);
+  const [rowErr, setRowErr] = useState("");
+  const asks = usePoll(loadAsks, tick, 5000);
+  const running = asks?.asks.find((a) => a.kind === "scenarios" && a.running);
   const load = useCallback(() => {
-    loadScenarios()
+    loadScenarios(runId)
       .then((x) => {
         setM(x);
         setErr(null);
       })
       .catch((e: Error) => setErr(e.message));
-  }, []);
-  useEffect(load, [load]);
+  }, [runId]);
+  // A pass that ends is read at once: the newest result replaces the one on screen.
+  useEffect(load, [load, running?.id]);
 
   if (err) return <div className={WRAP}><Empty>Não foi possível ler os cenários: {err}</Empty></div>;
   if (!m) return <div className={WRAP}><Skeleton className="h-64" /></div>;
 
-  const cell = sel ? m.cells[sel.page]?.[sel.scenario] : undefined;
-  const scen = sel ? m.scenarios.find((s) => s.id === sel.scenario) : undefined;
+  const shown = page && m.pages.includes(page) ? page : (m.pages[0] ?? null);
+  const requested = new Set(m.scenarios.map((s) => s.id));
+  const canAsk = Boolean(asks?.canAsk && admin);
+  // Back to the newest pass: a test asked while an older one is on screen must show its own result.
+  const asked = () => {
+    setRunId(undefined);
+    setTick((t) => t + 1);
+  };
 
   return (
     <div className={`${WRAP} space-y-4`}>
@@ -67,7 +85,7 @@ export function ScenariosScreen() {
         <div>
           <h2 className="text-lg font-semibold">Cenários</h2>
           <p className="text-sm text-muted-foreground">
-            A mesma página em condições reais (rede lenta, economia de bateria, link aberto dentro do Instagram, visita de retorno), prod × candidata na mesma condição.
+            A mesma página em condições reais (rede lenta, economia de bateria, link aberto dentro do Instagram, visita de retorno), produção e site novo na mesma condição.
           </p>
         </div>
         <Button size="sm" variant="outline" className="ml-auto" onClick={load}>
@@ -97,225 +115,329 @@ export function ScenariosScreen() {
 
       {tab === "checklist" ? (
         <QaChecklist />
-      ) : !m.run ? (
-        <Section title="Nenhum run com cenários ainda">
-          <div className="space-y-3 text-sm">
-            <p className="text-muted-foreground">Nenhum run desta migração capturou um cenário. Rode, gravando dentro do <code>.parity</code>:</p>
-            <pre className="overflow-x-auto rounded-md bg-muted p-3 text-xs">
-              parity run --prod &lt;prod&gt; --cand &lt;cand&gt; --scenario slow-3g,low-power,inapp-instagram,returning --output .parity/parity-output
-            </pre>
-            <p className="text-muted-foreground">
-              Lista completa: <code>parity scenarios</code>.
-            </p>
-          </div>
-        </Section>
       ) : (
         <>
-          <Summary m={m} />
-          {m.skippedReason && <p className="text-sm text-tone-warn">Cenários não rodaram neste run: {m.skippedReason}</p>}
-          <Section
-            title="Páginas × cenários"
-            right={
-              <span>
-                run {m.run.id} · {m.pages.length} página(s) · {m.scenarios.length} cenário(s)
-              </span>
-            }
-          >
-            {m.pages.length === 0 ? (
-              <Empty>O run pediu cenários, mas nenhuma captura foi gravada.</Empty>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full border-separate border-spacing-1 text-sm">
-                  <thead>
-                    <tr>
-                      <th className="px-2 py-1 text-left text-xs font-medium text-muted-foreground">Página</th>
-                      {m.scenarios.map((s) => (
-                        <th key={s.id} className="min-w-28 px-2 py-1 text-left align-bottom text-xs font-medium" title={s.label}>
-                          <span className="block text-[10px] uppercase tracking-wide text-muted-foreground">{KIND[s.kind] ?? s.kind}</span>
-                          {s.id}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
+          <TestNow m={m} pages={pages} admin={admin} setAdmin={setAdmin} canAsk={canAsk} asks={asks?.asks ?? []} running={running} onAsked={asked} onChecklist={() => setTab("checklist")} />
+
+          {!m.run ? (
+            <Section title="Resultado">
+              <Empty>Nenhum cenário foi testado nesta migração ainda. Nada aqui conta como ok.</Empty>
+            </Section>
+          ) : (
+            <Section
+              title="Resultado"
+              right={
+                m.runs.length > 1 ? (
+                  <select
+                    value={m.run.id}
+                    onChange={(e) => setRunId(e.target.value)}
+                    className="rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
+                    aria-label="Qual passada de cenários"
+                  >
+                    {m.runs.map((r, i) => (
+                      <option key={r.id} value={r.id}>
+                        {i === 0 ? "a mais nova · " : ""}
+                        {measuredWhen(r.timestamp)} · {FROM[r.from]}
+                        {r.unreadable ? " · ilegível" : ""}
+                      </option>
+                    ))}
+                  </select>
+                ) : undefined
+              }
+            >
+              <div className="space-y-3">
+                <Measured at={m.run.timestamp} commit={m.run.commit} testid="scenario-run">
+                  {" "}
+                  · {FROM[m.run.from]}
+                  {m.run.by ? ` por ${m.run.by}` : ""}
+                </Measured>
+                {m.run.unreadable ? (
+                  <p className="text-sm text-tone-warn">Esta passada não pôde ser lida ({m.run.unreadable}). Nenhum cenário dela conta como igual.</p>
+                ) : m.skippedReason ? (
+                  <p className="text-sm text-tone-warn">Os cenários não rodaram nesta passada: {m.skippedReason}</p>
+                ) : m.pages.length === 0 ? (
+                  <p className="text-sm text-tone-warn">A passada pediu cenários, mas nenhuma página foi capturada.</p>
+                ) : null}
+                {m.pages.length > 1 && (
+                  <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Página">
                     {m.pages.map((p) => {
                       const { path, vp } = pageParts(p);
                       return (
-                        <tr key={p}>
-                          <td className="whitespace-nowrap px-2 py-1">
-                            <span className="font-mono text-xs">{path}</span>
-                            {vp && <span className="ml-2 text-xs text-muted-foreground">{vp}</span>}
-                          </td>
-                          {m.scenarios.map((s) => {
-                            const c = m.cells[p]?.[s.id];
-                            const st = STATE[c?.state ?? "not-measured"];
-                            const active = sel?.page === p && sel?.scenario === s.id;
-                            return (
-                              <td key={s.id}>
-                                <button
-                                  type="button"
-                                  onClick={() => setSel(active ? null : { page: p, scenario: s.id })}
-                                  aria-pressed={active}
-                                  title={c?.reason ?? c?.findings[0]?.summary ?? st.label}
-                                  className={`flex w-full items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-left text-xs font-medium transition-colors ${st.cls} ${active ? "ring-2 ring-ring" : "hover:brightness-110"}`}
-                                >
-                                  <span>{st.label}</span>
-                                  {c && c.findings.filter((f) => !f.inconclusive).length > 0 && (
-                                    <span className="tabular-nums">{c.findings.filter((f) => !f.inconclusive).length}</span>
-                                  )}
-                                </button>
-                              </td>
-                            );
-                          })}
-                        </tr>
+                        <button
+                          key={p}
+                          type="button"
+                          role="tab"
+                          aria-selected={p === shown}
+                          onClick={() => setPage(p)}
+                          className={`rounded-md border px-2 py-1 text-xs ${p === shown ? "border-ring bg-accent" : "border-border text-muted-foreground"}`}
+                        >
+                          <span className="font-mono">{path}</span> {vp}
+                        </button>
                       );
                     })}
-                  </tbody>
-                </table>
+                  </div>
+                )}
+                <Tally m={m} page={shown} />
+                {rowErr && <p className="text-xs text-tone-warn">{rowErr}</p>}
+                <ul className="divide-y divide-border rounded-lg border border-border">
+                  {/* What differs first, then what could not be judged; the registry's order within each. */}
+                  {m.automated
+                    .map((s) => {
+                      const cell = shown ? m.cells[shown]?.[s.id] : undefined;
+                      return { s, cell, verdict: verdictOf(requested.has(s.id) && !m.run?.unreadable, cell) };
+                    })
+                    .sort((a, b) => ORDER.indexOf(a.verdict) - ORDER.indexOf(b.verdict))
+                    .map(({ s, cell, verdict }) => (
+                      <ScenarioRow
+                        key={s.id}
+                        id={s.id}
+                        label={s.label}
+                        unchecked={s.unchecked}
+                        runId={m.run?.id ?? ""}
+                        verdict={verdict}
+                        cell={cell}
+                        onOpen={cell ? () => setBig({ id: s.id, label: s.label, cell }) : undefined}
+                        test={canAsk && !running ? () => ask(testOneAsk(s.id, shown), admin).then((e) => { setRowErr(e); asked(); }) : undefined}
+                      />
+                    ))}
+                </ul>
               </div>
-            )}
-          </Section>
+            </Section>
+          )}
 
-          {sel && cell && scen && <CellDetail runId={m.run.id} page={sel.page} label={scen.label} cell={cell} onClose={() => setSel(null)} />}
+          <Section
+            title="Só no aparelho"
+            right={
+              <button type="button" className="underline" onClick={() => setTab("checklist")}>
+                abrir a checklist
+              </button>
+            }
+          >
+            <div className="space-y-2">
+              <p className="text-xs text-muted-foreground">Nenhum emulador reproduz estes: estão na Checklist, seção "No aparelho", para executar num celular de verdade com evidência.</p>
+              <ul className="space-y-1 text-sm">
+                {m.deviceOnly.map((s) => (
+                  <li key={s.id} className="flex flex-wrap items-center gap-2">
+                    <span>{s.label}</span>
+                    <span className="font-mono text-[11px] text-muted-foreground">{s.id}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </Section>
         </>
       )}
 
-      {tab === "auto" && (
-      <div className="grid gap-4 md:grid-cols-2">
-        <Section title="Ainda não rodados" right={<span>{m.notRun.length}</span>}>
-          {m.notRun.length === 0 ? (
-            <Empty>Todos os cenários automáticos rodaram neste run.</Empty>
-          ) : (
-            <div className="space-y-2">
-              <p className="text-xs text-muted-foreground">Cobertura que ninguém mediu. Não contam como ok.</p>
-              <div className="flex flex-wrap gap-1.5">
-                {m.notRun.map((s) => (
-                  <StatusChip key={s.id} tone="neutral" title={s.label}>
-                    {s.id}
-                  </StatusChip>
-                ))}
-              </div>
+      <Dialog open={!!big} onOpenChange={(o) => !o && setBig(null)}>
+        <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-[min(96vw,1400px)]">
+          <DialogHeader>
+            <DialogTitle>{big?.label}</DialogTitle>
+          </DialogHeader>
+          {big && m.run && (
+            <div className="grid gap-4 md:grid-cols-2">
+              <Shot title="Produção" runId={m.run.id} side={big.cell.prod} large />
+              <Shot title="Site novo" runId={m.run.id} side={big.cell.cand} large />
             </div>
           )}
-        </Section>
-        <Section
-          title="Só no aparelho"
-          right={
-            <button type="button" className="underline" onClick={() => setTab("checklist")}>
-              abrir a checklist
-            </button>
-          }
-        >
-          <div className="space-y-2">
-            <p className="text-xs text-muted-foreground">Nenhum emulador reproduz estes: estão na Checklist, seção "No aparelho", para executar num celular de verdade com evidência.</p>
-            <ul className="space-y-1 text-sm">
-              {m.deviceOnly.map((s) => (
-                <li key={s.id} className="flex items-center gap-2">
-                  <StatusChip tone="neutral">{s.id}</StatusChip>
-                  <span className="text-muted-foreground">{s.label}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </Section>
-      </div>
-      )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
 
-function Summary({ m }: { m: ScenarioMatrix }) {
-  const total = ORDER.reduce((n, k) => n + m.counts[k], 0);
+/** POST a scenario pass; the server takes the URLs from the record and checks every id against the registry. */
+async function ask(body: object, admin: string): Promise<string> {
+  const r = await hubFetch(`${base()}/api/measure-now`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(admin !== "session" ? { "x-parity-admin": admin } : {}) },
+    body: JSON.stringify(body),
+  }).catch((e: Error) => e);
+  return r instanceof Error ? r.message : r.ok ? "" : ((await r.json().catch(() => null))?.error ?? `HTTP ${r.status}`);
+}
+
+function TestNow({ m, pages, admin, setAdmin, canAsk, asks, running, onAsked, onChecklist }: { m: ScenarioMatrix; pages: string[]; admin: string; setAdmin?: (v: string) => void; canAsk: boolean; asks: Ask[]; running?: Ask; onAsked: () => void; onChecklist: () => void }) {
+  // What no check judges yet starts unticked, as the default ask leaves it out: ticked, it only says the page opened.
+  const [picked, setPicked] = useState<Set<string>>(() => new Set(m.automated.filter((s) => !s.unchecked).map((s) => s.id)));
+  const [page, setPage] = useState("");
+  const [err, setErr] = useState("");
+  const last = asks.find((a) => a.kind === "scenarios" && !a.running);
+  const toggle = (id: string) =>
+    setPicked((p) => {
+      const n = new Set(p);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  const go = async (body: object) => {
+    setErr(await ask(body, admin));
+    onAsked();
+  };
   return (
-    <>
-      {/* Phone: one line of chips, the grid stays on screen. */}
-      <div className="flex flex-wrap gap-1.5 sm:hidden">
-        {ORDER.map((k) => (
-          <StatusChip key={k} tone={STATE[k].tone}>
-            {m.counts[k]} {STATE[k].label}
-          </StatusChip>
-        ))}
+    <Section title="Testar agora" right="cada cenário abre cada página em produção e no site novo">
+      <div className="space-y-3 text-sm">
+        {canAsk ? (
+          <>
+            <div className="flex flex-wrap gap-1.5" aria-label="Cenários a testar">
+              {m.automated.map((s) => (
+                <label key={s.id} className={`flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs ${picked.has(s.id) ? "border-ring bg-accent" : "border-border text-muted-foreground"}`} title={s.id}>
+                  <input type="checkbox" checked={picked.has(s.id)} onChange={() => toggle(s.id)} className="size-3" />
+                  {s.label}
+                  {s.unchecked && <span className="text-muted-foreground">(sem verificação ainda)</span>}
+                </label>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select value={page} onChange={(e) => setPage(e.target.value)} className="rounded-md border border-border bg-background px-2 py-1" aria-label="Página">
+                <option value="">Páginas do marco atual (até 5)</option>
+                {pages.map((p) => (
+                  <option key={p}>{p}</option>
+                ))}
+              </select>
+              {running ? (
+                <>
+                  <span className="text-tone-info">testando {running.scenarios?.length ?? ""} cenário(s)… leva alguns minutos</span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={async () => {
+                      const r = await hubFetch(`${base()}/api/measure-now/stop`, { method: "POST", headers: admin !== "session" ? { "x-parity-admin": admin } : {} }).catch(() => null);
+                      setErr(r?.ok ? "" : "não foi possível parar");
+                      onAsked();
+                    }}
+                  >
+                    Parar
+                  </Button>
+                </>
+              ) : (
+                <Button size="sm" disabled={!picked.size} onClick={() => go({ kind: "scenarios", scope: page ? "page" : "milestone", page, scenarios: m.automated.map((s) => s.id).filter((id) => picked.has(id)) })}>
+                  Testar agora
+                </Button>
+              )}
+            </div>
+          </>
+        ) : (
+          // The token is asked here: the overview shows its field only beside a button to press, so "informe na Visão
+          // geral" sent the person to a field that was not there.
+          asksAdminToken() && setAdmin ? (
+            <label className="flex flex-wrap items-center gap-2 text-muted-foreground">
+              Para testar daqui, o token de administrador:
+              <input type="password" value={admin} onChange={(e) => setAdmin(e.target.value)} autoComplete="off" aria-label="Token de admin" className="rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground" />
+            </label>
+          ) : (
+            <p className="text-muted-foreground">Só um administrador do hub pede um teste; o resultado aparece aqui para todos.</p>
+          )
+        )}
+        {err && <p className="text-xs text-tone-warn">{err}</p>}
+        {last && last.outcome !== "measured" && (
+          <p className="text-xs text-tone-warn" title={last.reason}>
+            O último teste não deu resultado ({last.outcome === "stopped" ? "parado" : last.outcome === "inconclusive" ? "nada pôde ser julgado" : "falhou"}){last.reason ? `: ${last.reason}` : ""}
+          </p>
+        )}
+        {last?.left?.length ? <p className="text-xs text-muted-foreground">O passe mede até 5 páginas: ficaram de fora {last.left.join(", ")}.</p> : null}
+        <p className="text-xs text-muted-foreground">Produção é aberta ao vivo: a gravação de produção (golden) nunca foi capturada sob um cenário, então não serve para comparar aqui.</p>
+        <p className="text-xs text-muted-foreground">
+          Nos cenários de app (Instagram, Facebook, WhatsApp), o hub reproduz o navegador do app (user agent) e os parâmetros de rastreio, não o navegador de dentro do app de verdade: esse fica na{" "}
+          <button type="button" className="underline" onClick={onChecklist}>
+            Checklist, seção "No aparelho"
+          </button>
+          .
+        </p>
       </div>
-    <div className="hidden gap-2 sm:grid sm:grid-cols-5">
+    </Section>
+  );
+}
+
+function Tally({ m, page }: { m: ScenarioMatrix; page: string | null }) {
+  const requested = new Set(m.scenarios.map((s) => s.id));
+  const n: Record<Verdict, number> = { same: 0, different: 0, unjudged: 0, "not-run": 0 };
+  for (const s of m.automated) n[verdictOf(requested.has(s.id) && !m.run?.unreadable, page ? m.cells[page]?.[s.id] : undefined)]++;
+  return (
+    <div className="flex flex-wrap gap-1.5">
       {ORDER.map((k) => (
-        <div key={k} className="rounded-xl border border-border bg-card p-3">
-          <div className="text-2xl font-semibold tabular-nums">{m.counts[k]}</div>
-          <div className="mt-1">
-            <StatusChip tone={STATE[k].tone}>{STATE[k].label}</StatusChip>
-          </div>
-          <div className="mt-1 text-[11px] text-muted-foreground">{total ? Math.round((m.counts[k] / total) * 100) : 0}% das células</div>
-        </div>
+        <StatusChip key={k} tone={VERDICT[k].tone}>
+          {n[k]} {VERDICT[k].label}
+        </StatusChip>
       ))}
     </div>
-    </>
   );
 }
 
-function Side({ title, runId, side }: { title: string; runId: string; side?: ScenarioCell["prod"] }) {
+function ScenarioRow({ id, label, unchecked, runId, verdict, cell, onOpen, test }: { id: string; label: string; unchecked?: boolean; runId: string; verdict: Verdict; cell?: ScenarioCell; onOpen?: () => void; test?: () => void }) {
+  const v = VERDICT[verdict];
+  const live = (cell?.findings ?? []).filter((f) => !f.inconclusive);
+  const why = verdict === "unjudged" ? (cell?.reason ?? cell?.findings[0]?.summary) : undefined;
   return (
-    <figure className="min-w-0 flex-1 space-y-1">
-      <figcaption className="flex items-center gap-2 text-xs">
-        <span className="font-semibold">{title}</span>
-        {side ? (
-          <span className={side.status >= 400 || !side.status ? "text-tone-bad" : "text-muted-foreground"}>
-            {side.status || "sem resposta"}
-          </span>
-        ) : (
-          <span className="text-muted-foreground">não capturado</span>
-        )}
-      </figcaption>
-      {side?.finalUrl && <div className="truncate font-mono text-[11px] text-muted-foreground" title={side.finalUrl}>{side.finalUrl}</div>}
-      {side?.error && <div className="text-xs text-tone-warn">{side.error}</div>}
-      {side?.shot && canShots() ? (
-        <div className="max-h-[480px] overflow-y-auto rounded-md border border-border bg-muted">
-          <img src={scenarioShotUrl(runId, side.shot)} alt={`${title} sob o cenário`} className="w-full" loading="lazy" />
+    <li className={`grid gap-3 p-3 ${verdict === "not-run" && !cell ? "" : "lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]"}`} data-testid={`scenario-${id}`}>
+      <div className="min-w-0 space-y-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusChip tone={verdict === "different" && !live.some((f) => f.severity === "high" || f.severity === "critical") ? "warn" : v.tone}>{v.label}</StatusChip>
+          <span className="font-medium">{label}</span>
         </div>
-      ) : (
-        <div className="grid h-32 place-items-center rounded-md border border-dashed border-border text-xs text-muted-foreground">sem imagem</div>
-      )}
-    </figure>
-  );
-}
-
-function CellDetail({ runId, page, label, cell, onClose }: { runId: string; page: string; label: string; cell: ScenarioCell; onClose: () => void }) {
-  const st = STATE[cell.state];
-  const { path, vp } = pageParts(page);
-  return (
-    <Section
-      title={`${path} ${vp ? `(${vp})` : ""} · ${label}`}
-      right={
-        <span className="flex items-center gap-2">
-          <StatusChip tone={st.tone}>{st.label}</StatusChip>
-          <Button size="sm" variant="ghost" onClick={onClose}>
-            Fechar
-          </Button>
-        </span>
-      }
-    >
-      <div className="space-y-4">
-        {cell.reason && <p className="text-sm text-muted-foreground">{cell.reason}</p>}
-        {cell.findings.length > 0 && (
-          <ul className="space-y-2">
-            {cell.findings.map((f) => (
-              <li key={f.id} className="rounded-md border border-border p-2">
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <StatusChip tone={f.inconclusive ? "info" : f.severity === "high" || f.severity === "critical" ? "bad" : "warn"}>
-                    {f.inconclusive ? "inconclusivo" : f.severity}
-                  </StatusChip>
-                  <code className="text-muted-foreground">{f.check}</code>
-                </div>
-                <p className="mt-1 text-sm">{f.summary}</p>
-                {f.details && <pre className="mt-1 overflow-x-auto whitespace-pre-wrap text-xs text-muted-foreground">{f.details}</pre>}
+        <div className="font-mono text-[11px] text-muted-foreground">{id}</div>
+        {verdict === "same" && <p className="text-xs text-muted-foreground">Os dois lados abriram e foram comparados nesta condição, sem diferença.</p>}
+        {verdict === "not-run" && (
+          <p className="text-xs text-muted-foreground">
+            {unchecked ? "Ainda não há verificação para este cenário, por isso o teste completo não o inclui. Testado sozinho, só mostra se a página abre." : "Esta passada não testou este cenário. Não conta como igual."}
+          </p>
+        )}
+        {why && (
+          <p className="text-xs text-tone-warn" title={why}>
+            {plainReason(why)}
+          </p>
+        )}
+        {live.length > 0 && (
+          <ul className="space-y-1">
+            {live.map((f) => (
+              <li key={f.id} className="text-xs" title={f.check}>
+                <span className="font-medium">{SEVERITY[f.severity] ?? f.severity}:</span> {f.summary}
               </li>
             ))}
           </ul>
         )}
-        {cell.state === "pass" && <p className="text-sm text-muted-foreground">Os dois lados responderam e foram comparados sob este cenário, sem achado.</p>}
-        <div className="flex flex-col gap-4 md:flex-row">
-          <Side title="Prod" runId={runId} side={cell.prod} />
-          <Side title="Candidata" runId={runId} side={cell.cand} />
-        </div>
+        {test && (
+          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={test}>
+            Testar só este
+          </Button>
+        )}
       </div>
-    </Section>
+      {cell && (cell.prod || cell.cand) ? (
+        <button type="button" onClick={onOpen} className="grid grid-cols-2 gap-2 text-left" title="Abrir grande">
+          <Shot title="Produção" runId={runId} side={cell.prod} />
+          <Shot title="Site novo" runId={runId} side={cell.cand} />
+        </button>
+      ) : verdict === "not-run" ? null : (
+        <div className="grid grid-cols-2 gap-2">
+          <Shot title="Produção" runId={runId} />
+          <Shot title="Site novo" runId={runId} />
+        </div>
+      )}
+    </li>
+  );
+}
+
+function Shot({ title, runId, side, large }: { title: string; runId: string; side?: ScenarioCell["prod"]; large?: boolean }) {
+  return (
+    <figure className="min-w-0 space-y-1">
+      <figcaption className="flex items-center gap-2 text-xs">
+        <span className="font-semibold">{title}</span>
+        {side ? (
+          <span className={side.status >= 400 || !side.status ? "text-tone-bad" : "text-muted-foreground"}>{side.status || "sem resposta"}</span>
+        ) : (
+          <span className="text-muted-foreground">não capturado</span>
+        )}
+      </figcaption>
+      {large && side?.finalUrl && (
+        <div className="truncate font-mono text-[11px] text-muted-foreground" title={side.finalUrl}>
+          {side.finalUrl}
+        </div>
+      )}
+      {side?.shot && canShots() ? (
+        <div className={`${large ? "max-h-[75vh]" : "h-40"} overflow-hidden rounded-md border border-border bg-muted ${large ? "overflow-y-auto" : ""}`}>
+          <img src={scenarioShotUrl(runId, side.shot)} alt={`${title} neste cenário`} className="w-full" loading="lazy" />
+        </div>
+      ) : (
+        <div className={`grid ${large ? "h-64" : "h-40"} place-items-center rounded-md border border-dashed border-border text-xs text-muted-foreground`}>sem imagem</div>
+      )}
+    </figure>
   );
 }

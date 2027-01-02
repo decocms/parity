@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { paneState } from "../task/wake.ts";
 import { designImportCommand } from "../commands/design.ts";
+import { isolated } from "../hub/org-git.ts";
 import { type Intake, parseIntake } from "./schema.ts";
 
 /**
@@ -42,17 +43,29 @@ export interface LaunchOptions {
   confirmAs?: string;
   pluginDir?: string;
   now?: () => Date;
+  /**
+   * Who conducts the migration. `plugin` (default): a tmux session running Claude Code, typed `/parity:migrate`.
+   * `hub`: no session at all; the hub's run loop conducts it once the owner confirms the contract.
+   */
+  conductor?: "plugin" | "hub";
+  /**
+   * The Claude credential the session runs on, and with sign-in the organization's GitHub and tools (undefined =
+   * unset that variable). The clones get it too. Without it, the machine's own logins.
+   */
+  env?: Record<string, string | undefined>;
 }
 
 /** Injected so tests never touch tmux, git or the disk. */
 export interface Exec {
-  run(cmd: string[], cwd?: string): { status: number; stdout: string };
+  /** `env`: what to change in this process's environment for the command (undefined = unset). */
+  run(cmd: string[], cwd?: string, input?: string, env?: Record<string, string | undefined>): { status: number; stdout: string };
   exists(path: string): boolean;
 }
 
 export const realExec: Exec = {
-  run(cmd, cwd) {
-    const r = spawnSync(cmd[0] as string, cmd.slice(1), { cwd, encoding: "utf8", timeout: 600_000 });
+  run(cmd, cwd, input, env) {
+    const merged = env ? Object.fromEntries(Object.entries({ ...process.env, ...env }).filter(([, v]) => v !== undefined)) : undefined;
+    const r = spawnSync(cmd[0] as string, cmd.slice(1), { cwd, input, encoding: "utf8", timeout: 600_000, env: merged });
     return { status: r.status ?? 1, stdout: r.stdout ?? "" };
   },
   exists: existsSync,
@@ -91,13 +104,15 @@ export function findPluginDir(explicit?: string, from = import.meta.dirname): st
 export function planLaunch(opts: LaunchOptions, exec: Exec): LaunchPlan {
   const { intake, errors } = parseIntake(opts.intake);
   if (!intake) throw new Error(`invalid intake:\n${errors.join("\n")}`);
-  const pluginDir = findPluginDir(opts.pluginDir);
-  if (!pluginDir) throw new Error("cannot find the parity plugin directory; pass --plugin-dir");
+  // The hub's run loop needs neither the plugin nor tmux: an install from npm has no plugin checkout (#907).
+  const plugin = opts.conductor !== "hub";
+  const pluginDir = plugin ? findPluginDir(opts.pluginDir) : null;
+  if (plugin && !pluginDir) throw new Error("cannot find the parity plugin directory; pass --plugin-dir");
   const slug = slugFor(intake, opts.name);
   const dir = resolve((opts.root ?? join(homedir(), "migrations")).replace(/^~(?=\/|$)/, homedir()), slug);
   const session = `migration-${slug}`;
   if (exec.exists(dir)) throw new Error(`${dir} already exists`);
-  if (exec.run(["tmux", "has-session", "-t", session]).status === 0)
+  if (plugin && exec.run(["tmux", "has-session", "-t", session]).status === 0)
     throw new Error(`tmux session ${session} already exists`);
 
   const sourceDir = join(dir, "source");
@@ -145,7 +160,11 @@ export function planLaunch(opts: LaunchOptions, exec: Exec): LaunchPlan {
     if (!exec.exists(design.file)) throw new Error(`source.design.file not found: ${design.file}`);
     steps.push({ what: "import the design (.fig)", cmd: ["design-import", design.file, join(targetDir, ".parity")] });
   }
+  if (opts.conductor === "hub") return { slug, dir, session, sourceDir, targetDir, intake: written, steps };
+  const env = Object.entries(opts.env ?? {});
   const claude = [
+    // Names only, never a value: the plan is printed and its commands end up in error messages.
+    ...(env.length ? ["env", ...env.flatMap(([k, v]) => (v === undefined ? ["-u", k] : []))] : []),
     "claude",
     "--model",
     "opus",
@@ -154,7 +173,10 @@ export function planLaunch(opts: LaunchOptions, exec: Exec): LaunchPlan {
     "--add-dir",
     dir,
     "--add-dir",
-    pluginDir,
+    pluginDir as string,
+    // Claude Code asks once whether to use a key it finds in the environment, and "no" means the machine's own
+    // login. The helper outranks that login, so the session runs on the key it was given whatever the answer.
+    ...(opts.env?.ANTHROPIC_API_KEY ? ["--settings", '{"apiKeyHelper":"printenv ANTHROPIC_API_KEY"}'] : []),
   ];
   steps.push(
     {
@@ -168,7 +190,7 @@ export function planLaunch(opts: LaunchOptions, exec: Exec): LaunchPlan {
 
 export interface LaunchResult {
   plan: LaunchPlan;
-  /** "sent" | why the command was not typed (the session is still up: type it yourself). */
+  /** "sent" | why the command was not typed (the session is still up: type it yourself) | "hub": no session, the hub conducts. */
   migrate: string;
 }
 
@@ -195,8 +217,28 @@ async function sendWhenIdle(exec: Exec, session: string): Promise<string> {
   return "pane-not-idle";
 }
 
+/**
+ * `new-session` with variables of its own, over stdin: `-e KEY=value` on the command line would show the
+ * credential in `ps`, and the client's environment becomes every later session's when it starts the server.
+ */
+function newSession(cmd: string[], env: Record<string, string | undefined>): { cmd: string[]; input: string } {
+  const [tmux, verb, ...rest] = cmd as [string, string, ...string[]];
+  const vars = Object.entries(env).flatMap(([k, v]) => (v === undefined ? [] : ["-e", `${k}=${v}`]));
+  return { cmd: [tmux, "start-server", ";", "source-file", "-"], input: `${[verb, ...vars, ...rest].map(shq).join(" ")}\n` };
+}
+
 export async function launchMigration(opts: LaunchOptions, exec: Exec = realExec): Promise<LaunchResult> {
   const plan = planLaunch(opts, exec);
+  try {
+    return await runLaunch(plan, opts, exec);
+  } catch (e) {
+    // `planLaunch` refuses a folder that exists, so this one is ours; left behind, it would refuse the retry.
+    rmSync(plan.dir, { recursive: true, force: true });
+    throw e;
+  }
+}
+
+async function runLaunch(plan: LaunchPlan, opts: LaunchOptions, exec: Exec): Promise<LaunchResult> {
   for (const step of plan.steps) {
     if (step.cmd[0] === "write") {
       const file = step.cmd[1] as string;
@@ -209,11 +251,16 @@ export async function launchMigration(opts: LaunchOptions, exec: Exec = realExec
     } else if (step.what.startsWith("send ")) {
       return { plan, migrate: await sendWhenIdle(exec, plan.session) };
     } else {
-      const r = exec.run(step.cmd, step.cwd);
+      const s = opts.env && step.cmd[1] === "new-session" ? newSession(step.cmd, opts.env) : { cmd: step.cmd, input: undefined };
+      // A clone is the organization's read of its repository. Not tmux: a server it starts keeps that environment for every later session.
+      // With its config files out of reach too (`isolated`): `insteadOf` or a helper per address in them would still apply.
+      // A migration launched from the hub's chat is a session of its own, not one of the hub's (plugin-handshake.ts).
+      const env = step.cmd[1] === "new-session" && !opts.env ? { PARITY_HUB_SESSION: undefined } : step.cmd[0] === "git" && opts.env ? isolated(opts.env) : undefined;
+      const r = exec.run(s.cmd, step.cwd, s.input, env);
       if (r.status !== 0) throw new Error(`${step.what} failed: ${step.cmd.join(" ")}`);
     }
   }
-  return { plan, migrate: "not-run" };
+  return { plan, migrate: opts.conductor === "hub" ? "hub" : "not-run" };
 }
 
 export const readIntakeFile = (file: string): unknown => JSON.parse(readFileSync(file, "utf8"));

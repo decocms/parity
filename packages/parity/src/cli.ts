@@ -3,6 +3,8 @@ import {
   registerCommands as registerCatalogCommands,
 } from "@decocms/catalog";
 import { DESCRIPTION, registerCommands } from "@decocms/vtex-cms";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import chalk from "chalk";
 import { Command, InvalidArgumentError, Option } from "commander";
 import { abDetectCommand } from "./commands/ab-detect.ts";
@@ -17,6 +19,7 @@ import { cacheGapCommand } from "./commands/cache-gap.ts";
 import { cacheCommand } from "./commands/cache.ts";
 import { browserServeCommand } from "./commands/browser.ts";
 import { capacityCommand } from "./commands/capacity.ts";
+import { WAIT_S, previewDown, previewList, previewUp } from "./commands/preview.ts";
 import { checkCommand } from "./commands/check.ts";
 import { cockpitCommand } from "./commands/cockpit.ts";
 import { hubCommand } from "./commands/hub.ts";
@@ -29,6 +32,7 @@ import {
   intakeValidateCommand,
 } from "./commands/intake.ts";
 import { compareCommand } from "./commands/compare.ts";
+import { consentDetectCommand } from "./commands/consent-detect.ts";
 import { consoleCommand } from "./commands/console.ts";
 import { contentFreshnessCommand } from "./commands/content-freshness.ts";
 import { cssModulesCommand } from "./commands/css-modules.ts";
@@ -47,18 +51,21 @@ import {
 } from "./commands/design.ts";
 import { driftCommand } from "./commands/drift.ts";
 import { milestonesCommand } from "./commands/milestones.ts";
+import { decoFieldCommand } from "./commands/deco-field.ts";
 import { portPageCommand } from "./commands/deco-port-page.ts";
 import { depsCommand } from "./commands/deps.ts";
 import { readinessCommand } from "./commands/readiness.ts";
 import { doctorCommand } from "./commands/doctor.ts";
-import { goldenReplaceCommand } from "./commands/golden.ts";
+import { goldenMeasureCommand, goldenReplaceCommand } from "./commands/golden.ts";
 import { stateGetCommand, stateSetCommand } from "./commands/state.ts";
 import { coverageCommand, waiveCommand } from "./commands/coverage.ts";
 import { pluginDoctorCommand } from "./commands/doctor-plugin.ts";
+import { capabilitiesSetCommand, capabilitiesShowCommand, capabilitiesToggleCommand } from "./commands/capabilities.ts";
 import { routesAddCommand, routesRemoveCommand, routesSetCommand, routesShowCommand } from "./commands/routes.ts";
 import { scenariosCommand } from "./commands/scenarios.ts";
-import { qaChecklistInitCommand, qaChecklistListCommand, qaChecklistRecordCommand } from "./commands/qa-checklist.ts";
+import { qaChecklistAddCommand, qaChecklistInitCommand, qaChecklistListCommand, qaChecklistRecordCommand } from "./commands/qa-checklist.ts";
 import { e2eCommand } from "./commands/e2e.ts";
+import { evalReportCommand, evalRunCommand, evalScoreCommand } from "./commands/eval.ts";
 import { eventCommand } from "./commands/event.ts";
 import { execCommand } from "./commands/exec.ts";
 import { knowledgeGapCommand, knowledgeGapsCommand } from "./commands/knowledge.ts";
@@ -94,11 +101,15 @@ import { iosCommand } from "./commands/ios.ts";
 import { journeyCommand } from "./commands/journey.ts";
 import { learnedStats, learnedValidate } from "./commands/learned.ts";
 import {
+  lessonAcceptCommand,
   lessonAddCommand,
+  lessonCandidatesCommand,
   lessonDraftKnowledgeCommand,
   lessonListCommand,
   lessonPromoteCommand,
+  lessonRepeatsCommand,
   lessonRetireCommand,
+  lessonStatsCommand,
   lessonWithdrawCommand,
 } from "./commands/lesson.ts";
 import { listCommand, listModulesCommand } from "./commands/list.ts";
@@ -108,6 +119,7 @@ import { mcpCommand } from "./commands/mcp.ts";
 import { migrateCommand } from "./commands/migrate.ts";
 import { overlayCommand } from "./commands/overlay.ts";
 import { pairCommand, sectionArgsFromTask } from "./commands/pair.ts";
+import { navModesCommand } from "./commands/nav-modes.ts";
 import {
   planBoardCommand,
   planClaimCommand,
@@ -116,6 +128,7 @@ import {
   planNotesCommand,
   planPageCommand,
   planReconcileCommand,
+  planRedoCommand,
   planAddComponentCommand,
   planAddPageCommand,
   planSetPageStatusCommand,
@@ -137,11 +150,17 @@ import { qaMilestoneCommand } from "./qa/milestone.ts";
 import { QA_PROFILE_IDS } from "./qa/profiles.ts";
 import { replayCommand } from "./commands/replay.ts";
 import { reportCommand } from "./commands/report.ts";
+import { buyCommand } from "./commands/buy.ts";
 import { rerenderCommand } from "./commands/rerender.ts";
 import { runCommand } from "./commands/run.ts";
 import { sectionCommand } from "./commands/section.ts";
 import { serveCommand } from "./commands/serve.ts";
 import { statesCommand } from "./commands/states.ts";
+import {
+  openStatesCompareCommand,
+  openStatesRecordCommand,
+  openStatesShowCommand,
+} from "./commands/open-states.ts";
 import { stressCommand } from "./commands/stress.ts";
 import {
   studioCommentCommand,
@@ -158,17 +177,24 @@ import {
   sweepScheduleCommand,
 } from "./commands/sweep.ts";
 import { timeCommand } from "./commands/time.ts";
+import { costCommand } from "./commands/cost.ts";
 import { timelineCommand } from "./commands/timeline.ts";
+import { toolsCommand } from "./commands/tools.ts";
+import { setRegistry } from "./timeline/registry.ts";
 import { usageCommand } from "./commands/usage.ts";
 import { varianceCommand } from "./commands/variance.ts";
 import { vitalsCommand } from "./commands/vitals.ts";
+import { captureOptionsOf, parseConsent } from "./engine/capture-options.ts";
 import { isNoiseProfileName, NOISE_PROFILE_NAMES, setNoiseProfile } from "./engine/noise.ts";
 import { stepCollector } from "./engine/probe-steps.ts";
 import { loadParityRc } from "./ignore/parser.ts";
 import { regressionIssues, runRegressionSpecs } from "./engine/regression-specs.ts";
 import { getPackageVersion } from "./util/version.ts";
+import { enforcePluginHandshake } from "./plugin-handshake.ts";
 
 const program = new Command();
+// `parity tools` and the hub read the command list off this tree, never off a written copy of it.
+setRegistry(program);
 
 /**
  * Printed by every deprecated command name before it delegates to the same
@@ -220,9 +246,9 @@ program
   )
   .option(
     "--prod <url>",
-    "Production URL (source of truth, e.g. Fresh site). Omit for a single site — the run will point you to `parity e2e` (issue #141).",
+    "Production URL (source of truth). Omit for a single site — the run will point you to `parity e2e` (issue #141).",
   )
-  .requiredOption("--cand <url>", "Candidate URL (migrated site, e.g. TanStack)")
+  .requiredOption("--cand <url>", "Candidate URL (migrated site)")
   .option(
     "--preset <name>",
     "Bundle of defaults: smoke (fast, ~30s, no LLM) | full (deep audit) | ci (CI-tuned)",
@@ -240,7 +266,7 @@ program
   )
   .option(
     "--prod-cookie <name=value>",
-    "Cookie set on every prod browser context and plain request; repeatable. Pins prod to one A/B variant (e.g. a Fresh-vs-TanStack bucket cookie) so the run does not compare whichever build each fresh context drew. Values are redacted in logs and report.json.",
+    "Cookie set on every prod browser context and plain request; repeatable. Pins prod to one A/B variant (e.g. the bucket cookie of an old-vs-new build split) so the run does not compare whichever build each fresh context drew. Values are redacted in logs and report.json.",
     collectCookie,
     [],
   )
@@ -343,13 +369,17 @@ program
   )
   .option(
     "--accept-prod-quirks",
-    "Demote prod-side cart-empty journey failures (VTEX session quirk) from failed to skipped. The cart-reveal-mode-divergence check still emits critical if prod/cand markup intents differ, so this flag never masks a real regression. See issue #12.",
+    "Demote prod-side cart-empty journey failures (the session loses the cart between pages) from failed to skipped. The cart-reveal-mode-divergence check still emits critical if prod/cand markup intents differ, so this flag never masks a real regression. See issue #12.",
     false,
   )
   .option(
     "--cand-is-production",
     "Cand is the final production domain, not a staging host. Disables staging detection (cand on another host with noindex everywhere), so noindex/nofollow on cand is critical and third-party origins missing on cand are high again.",
     false,
+  )
+  .option(
+    "--different-product [paths]",
+    "The two sides show different products: on every page, or on these comma-separated paths. Texts, prices, images and variant options are then not differences; sections, their order and parts (gallery, title, price, installments, buy button), layout and behaviour still are, and a missing price or gallery still fails. Without it, a product page whose JSON-LD names another product on each side is read the same way.",
   )
   .option(
     "--record <dir>",
@@ -432,7 +462,14 @@ program
     "--profile <type>",
     "Site kind: commerce | content. Scopes modules/flows/CEP. `content` (blog/custom site with no storefront) drops the e2e purchase journey, scopes flows to the homepage, and skips CEP. When omitted: qa.json `site`, then .parity/migration.json `siteProfile`, then .parityrc.json `profile`, then detection on the prod home. The source that decided is printed and written to report.json `siteKind`. Issues #254/#255.",
   )
-  .action(async (opts) => {
+  .addOption(captureOption("block-writes"))
+  .addOption(captureOption("keep-consent"))
+  .addOption(captureOption("browser-path"))
+  .addOption(captureOption("block-tags"))
+  .addOption(captureOption("consent"))
+  .action(async (opts, cmd: Command) => {
+    // `--flows purchase-journey` equals the default: only commander knows whether it was typed.
+    opts.flowsGiven = opts.flow !== undefined || cmd.getOptionValueSource("flows") === "cli";
     // --flow is just sugar for --flows with a single value
     if (opts.flow) {
       opts.flows = opts.flow;
@@ -854,6 +891,18 @@ program
       }),
   )
   .addCommand(
+    new Command("redo")
+      .description(
+        "Rebuild the plan's rows from the sections the store declares (VTEX IO's block tree), read from the recording of production or a capture that read them: no visit to the store. MERGES into the plan on record: decided rows (done, as-is, upgrade, verified, notes) and pages (status, navigation) stay; a guessed row nobody ported is folded into the section that holds it, or left as vanished with its reason. Dry-run unless --apply; refused while an agent holds a page.",
+      )
+      .option("--apply", "Write the redone plan; default only prints what it would change", false)
+      .option("--dir <path>", "Directory holding migration-plan.json", ".parity")
+      .option("--json", "Print the result as JSON", false)
+      .action((opts) => {
+        process.exit(planRedoCommand(opts.dir, { apply: Boolean(opts.apply), json: Boolean(opts.json) }));
+      }),
+  )
+  .addCommand(
     new Command("set-page-status")
       .description("Mark a page pending|code|done|skipped (code = route built, content missing)")
       .argument("<path>", "Page path, e.g. / or /refrigeracion")
@@ -1126,6 +1175,10 @@ program
         "pass | fail | inconclusive. `inconclusive` means the comparison could not be made (wrong element count, different sizes, an unstable reference) — the row stays open rather than settling, because nothing was measured.",
       )
       .option("--note <text>", "What was seen")
+      .option(
+        "--page <path>",
+        "The page the component itself was compared on. Without it the verdict is kept as someone's judgement and never counts as a measurement (not identical, not differs)",
+      )
       .option("--at <iso>", "Timestamp (default: now)")
       .option(
         "--dir <path>",
@@ -1133,7 +1186,7 @@ program
         ".parity",
       )
       .action((name, verdict, opts) => {
-        process.exit(planVerifyCommand(opts.dir, name, verdict, { note: opts.note, at: opts.at }));
+        process.exit(planVerifyCommand(opts.dir, name, verdict, { note: opts.note, at: opts.at, page: opts.page }));
       }),
   )
   .addCommand(
@@ -1146,13 +1199,14 @@ program
       .option("--dir <path>", "Directory holding migration-plan.json", ".parity")
       .option("--limit <n>", "Audit at most N components", (v) => Number.parseInt(v, 10))
       .option("--only <names>", "Comma-separated component names (a comma inside a name: \\,)", splitNames)
+      .option("--page <path>", "Measure on this plan page only (globals included), with no scan of other prod pages; stops when the candidate does not answer it")
       .option("--order <list>", "Bucket priority: never-verified,touched,rotation (rotation = oldest check first)")
       .option("--touched <files...>", "Files or component names changed this round (the `touched` bucket)")
       .option("--viewports <list>", "Comma-separated viewports", DEFAULT_VIEWPORTS)
       .option("--parallel <n>", "Components in flight at once", (v) => Number.parseInt(v, 10), 2)
       .option("--max-minutes <n>", "Stop starting components after N minutes", (v) => Number.parseFloat(v))
       .option("--scan-pages <n>", "Upper bound on prod pages scanned (plan, golden, routes the run touched, sitemap sample) to find where components with no page edge render", (v) => Number.parseInt(v, 10), 40)
-      .option("--golden <dir>", "A recording whose prod pages join the edge scan (its DOM is reused when it holds section markers)")
+      .option("--golden <dir>", "A recording of prod: each component's prod side is cut from it, or read live where it cannot be placed; its pages also join the edge scan (its DOM is reused when it holds section markers)")
       .option("--no-render", "Scan server HTML only (default: also read each page's rendered DOM after the autoscroll)")
       .option("--scan-minutes <n>", "Time budget for the edge scan", (v) => Number.parseFloat(v), 20)
       .option("--resume", "Skip components already audited by the last run", false)
@@ -1355,6 +1409,17 @@ program
   });
 
 program
+  .command("tools")
+  .argument("[dirs...]", "The migrations' .parity/ dirs (or their target repos) to add up (default .parity)")
+  .description(
+    "Which tools the hub's agents used, which they were told to use and left, and why. Read from the steps ledgers (<dir>/steps/<dispatch>.jsonl) and events.jsonl: per parity command and per agent role the calls, dispatches, failures, refusals by reason, time and size of the output returned to the agent (the commands inside `parity exec` count as themselves); what agents did by hand instead (own browser script, own parser, script file, fetch, gh, git, grep); where the text agents read came from, by purpose; for each command an agent file or brief told it to run and it did not, the reason the code knows (refused, failed, failed before, capability off) or the agent gave (`toolsSkipped` in PARITY_RESULT), else `not-said`; the CLI's commands nobody called, over how many dispatches, migrations and phases (`not enough runs to tell` under 50 dispatches and 2 migrations); candidates to join, fix or drop, with counts and dispatch ids; and what QA found with a command the card's producer never ran (found late). Names and counts only: no command text, URL, path or output. Exit 0, or 2 with nothing to report.",
+  )
+  .option("--json", "Emit the report as JSON", false)
+  .action((dirs, opts) => {
+    process.exit(toolsCommand(dirs, opts));
+  });
+
+program
   .command("time")
   .description(
     "How long a migration took and why it stopped. From <dir>/events.jsonl: wall-clock, active and stopped hours (stops by reason: usage-limit, auth, machine-down, waiting-owner, ci, crash, unknown), per phase and round; work time by agent type and outcome (median/p90); tokens by agent and by account label. Logs without halt-* events get stops rebuilt from paused/resumed and silences over 30 min, counted `unknown`, never active. --round n gives the figures the round-summary carries (wallMs, activeMs, haltMs). Exit 0, or 2 `no data` on a missing/empty log.",
@@ -1362,9 +1427,26 @@ program
   .option("--dir <dir>", "Directory holding events.jsonl (the target's .parity/)", ".parity")
   .option("--round <n>", "Only one round (events carrying a numeric `round`)")
   .option("--transcripts <dir>", "A Claude Code project dir to search for transcripts when events do not point at them")
+  .option("--steps", "Per kind of step instead: total, count, median and p90; the longest ones; work done again; waiting by reason; wall and summed time apart", false)
+  .option("--top <n>", "With --steps: how many of the longest spans to list (default 10)")
+  .option("--compare <dir>", "With --steps: another migration's .parity (or a copy of one round's) to compare kind by kind")
   .option("--json", "Emit the report as JSON", false)
   .action((opts) => {
     process.exit(timeCommand(opts));
+  });
+
+program
+  .command("cost")
+  .description(
+    "What a migration cost: model (llm-usage.jsonl) plus machine (the worker tasks' spans in events.jsonl, priced per kind of worker). Measured and estimated are apart: a cost the provider reported vs tokens times the price table; machine seconds are measured, their price is the operator's own figure. No price for a kind of worker = its time is shown and the price reads `not set`, never 0; an old log without spans says machine time `not recorded`. Exit 0, or 2 on no data or bad input.",
+  )
+  .option("--dir <dir>", "Directory holding events.jsonl and llm-usage.jsonl (the target's .parity/)", ".parity")
+  .option("--by <key>", "Group by page | card | phase | role | worker | step")
+  .option("--machine-prices <json>", 'Price per kind of worker, e.g. \'{"local":{"watts":120,"usdPerKwh":0.2},"container":{"usdPerHour":0.08}}\'; or PARITY_MACHINE_PRICES')
+  .option("--prices <file>", "Model price table (USD per million tokens, per model id); or PARITY_PRICES")
+  .option("--json", "Emit the report as JSON", false)
+  .action((opts) => {
+    process.exit(costCommand(opts));
   });
 
 program
@@ -1460,8 +1542,9 @@ program
 
 program
   .command("lesson")
+  .alias("lessons")
   .description(
-    "Evidence-gated lessons (`.parity/lessons.json`): a cue + an action + the run findings that proved it. `add` refuses a lesson with no evidence; `list` shows only active ones (what dispatch prompts paste); `retire` takes one out with a reason; `withdraw` removes a reversed finding's evidence and retires every lesson left with none. `plan verify <c> fail`, `plan audit` and `accept --id` withdraw automatically. With a shared home, `promote` shares lessons across migrations of the same stack, `list` merges them in marked by origin, and `draft-knowledge` prints a scrubbed draft for skills/knowledge/. See docs/lessons.md.",
+    "Evidence-gated lessons (`.parity/lessons.json`): a cue + an action + the run findings that proved it. `add` refuses a lesson with no evidence; `list` shows only active ones (what dispatch prompts paste); `retire` takes one out with a reason; `withdraw` removes a reversed finding's evidence and retires every lesson left with none. `plan verify <c> fail`, `plan audit` and `accept --id` withdraw automatically. With a shared home, `promote` shares lessons across migrations of the same stack, `list` merges them in marked by origin, and `draft-knowledge` prints a scrubbed draft for skills/knowledge/. `candidates` proposes lessons from finished migrations' records and `accept` takes one into the shared home; `repeats` groups the failures and review defects they share. See docs/lessons.md.",
   )
   .addCommand(
     new Command("add")
@@ -1488,7 +1571,7 @@ program
   )
   .addCommand(
     new Command("retire")
-      .argument("<id>", "The lesson id (l-<n>)")
+      .argument("<id>", "The lesson id (l-<n>), or a finding of this run (f-<hash>)")
       .requiredOption("--reason <why>", "Why it no longer holds — required")
       .option("--dir <dir>", "The target's .parity/", ".parity")
       .action((id, opts) => {
@@ -1508,11 +1591,26 @@ program
       }),
   )
   .addCommand(
+    new Command("stats")
+      .description(
+        "What the hub's agents were given, what they said they used, and how many cards closed at first pass with and without it; then the findings of this run. Rates only with enough closed cards on both sides.",
+      )
+      .option("--json", "Emit JSON", false)
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .action((opts) => {
+        process.exit(lessonStatsCommand(opts));
+      }),
+  )
+  .addCommand(
     new Command("promote")
       .description(
         "Merge active lessons with live evidence into the shared home (PARITY_LESSONS_HOME / .parityrc.json lessonsHome), keyed by source → target stack. A no-op with no home.",
       )
       .option("--dir <dir>", "The target's .parity/", ".parity")
+      .option(
+        "--include-learned",
+        "Also the lessons the hub learned from agents' reports: read them first, other migrations will follow them",
+      )
       .action((opts) => {
         process.exit(lessonPromoteCommand(opts));
       }),
@@ -1527,6 +1625,42 @@ program
       .option("--dir <dir>", "The target's .parity/", ".parity")
       .action((opts) => {
         process.exit(lessonDraftKnowledgeCommand(opts));
+      }),
+  )
+  .addCommand(
+    new Command("candidates")
+      .description(
+        "Read finished migrations' .parity/ folders and print candidate lessons for their stack, grouped by problem: what to look for, what to do, in how many migrations, and the run, card and PR that proved each. The bar is a lesson's (merged, measured at the target after the merge, passed by QA, not reversed); an older record that lacks a field is listed apart as not proven. A selector or a cause needs proof in 2 migrations. Writes nothing, no model call. Exits 2 when there is no candidate.",
+      )
+      .argument("<folders...>", "Finished migrations' .parity/ folders (or the repos holding them)")
+      .option("--json", "Emit JSON", false)
+      .action((folders, opts) => {
+        process.exit(lessonCandidatesCommand(folders, opts));
+      }),
+  )
+  .addCommand(
+    new Command("accept")
+      .description(
+        "A person's yes to one candidate from `lesson candidates`: it goes to the shared home (PARITY_LESSONS_HOME / .parityrc.json lessonsHome) with its evidence, scrubbed, marked as an agent's words. Refuses one that is not proven.",
+      )
+      .argument("<id>", "The candidate id (c-<hash>)")
+      .argument("<folders...>", "The same folders `lesson candidates` read")
+      .action((id, folders) => {
+        process.exit(lessonAcceptCommand(id, folders));
+      }),
+  )
+  .addCommand(
+    new Command("repeats")
+      .description(
+        "Read finished migrations' .parity/ folders together and group the failures (an agent that said it failed, a failed step) and the review/QA defects (a gate's changes, a card-followup) that repeat in 2+ migrations, by normalized signature or the gate's rule. Each group says in how many migrations, cards and dispatches, with pointers (folder, events line, card, the card whose change carried it or \"not recorded\"), and its gap from the record only: no-knowledge, not-loaded (routing), loaded, or unknown (never no-knowledge), and for a defect the earlier card whose PR changed its file, or not known. --drafts writes one scrubbed draft lesson per group for a person to review. Read-only on the folders, no model call. Exits 0 with a repeat, 1 when a folder could not be read, 2 with none or too few migrations.",
+      )
+      .argument("<folders...>", "Finished migrations' .parity/ folders (or the repos holding them)")
+      .option("--min <n>", "Migrations a problem must be seen in", "2")
+      .option("--knowledge <dir>", "The skills/knowledge/ folder to search (default: the plugin's)")
+      .option("--drafts <dir>", "Write one draft lesson per group here (never inside a folder read)")
+      .option("--json", "Emit JSON", false)
+      .action((folders, opts) => {
+        process.exit(lessonRepeatsCommand(folders, opts));
       }),
   );
 
@@ -1577,6 +1711,33 @@ program
       .option("--json", "Emit one-line JSON", false)
       .action((opts) => {
         process.exit(loopStagnationCommand(opts));
+      }),
+  )
+  .addCommand(
+    new Command("page")
+      .argument("<path>", "A page of the migration plan")
+      .description(
+        "The hub's loop for ONE page (triage, fix, gates, re-measure), experimental. Alone it only prints what the router would do next. With --run it does it: it starts paid model sessions, pushes branches and opens PRs in the target, files cards, and stops for everything only a person may do (a merge, a login, a checkout). Exits 0 stopped at its target (or only looked), 1 ended before it (the reason is printed), 2 could not run.",
+      )
+      .option("--dir <dir>", "The target's .parity/ directory", ".parity")
+      .option("--run", "Start the loop. Costs money.", false)
+      .option("--json", "Emit one-line JSON", false)
+      .action(async (page, opts) => {
+        const { loopPageCommand } = await import("./commands/loop-page.ts");
+        process.exit(await loopPageCommand(page, opts));
+      }),
+  )
+  .addCommand(
+    new Command("run")
+      .description(
+        "The hub's loop for the WHOLE migration, experimental: pages in milestone order, each through the page loop, and around them the phases. A phase the hub has no code for yet is parked as a question for a person, never skipped. Alone it only prints what the run router would do next. With --run it does it, with every cost of `loop page --run`, up to three pages side by side while the run has agents free. Merging stays with a person. Exits 0 stopped with the migration done (or only looked), 1 ended before it (the reason is printed), 2 could not run.",
+      )
+      .option("--dir <dir>", "The target's .parity/ directory", ".parity")
+      .option("--run", "Start the loop. Costs money.", false)
+      .option("--json", "Emit one-line JSON", false)
+      .action(async (opts) => {
+        const { loopRunCommand } = await import("./commands/loop-run.ts");
+        process.exit(await loopRunCommand(opts));
       }),
   );
 
@@ -1644,6 +1805,60 @@ program
         process.exit(workersDownCommand(opts));
       }),
   );
+
+// A worker on another machine joins a migration a hub conducts (#1071). Not `workers`, which starts the old
+// plugin's sessions on this machine.
+program
+  .command("worker")
+  .description("This machine works for a migration a hub conducts (see docs/hub.md, \"Workers that join\").")
+  .addCommand(
+    new Command("join")
+      .description(
+        "Sign in to the hub with a machine credential (PARITY_MACHINE_TOKEN or --credential-file, never an argument), say what this machine has and take as many tasks as it has room for, each in a folder of its own that is removed after it. Only outgoing connections. Ctrl-C once: finish the current task and leave; twice: give it back and leave.",
+      )
+      .requiredOption("--hub <url>", "The hub: https, plain http only to loopback, or to a private network address with --private-http")
+      .requiredOption("--migration <id>", "The migration to work for, as the hub names it (/m/<id>/)")
+      .option("--parallel <n>", "The most tasks at once (default: the hub decides, by this machine's mode and what it has free)", (v) => Number(v))
+      .option("--roles <list>", "Only these roles (comma-separated: fixer,porter,command…); default any the credential allows")
+      .option("--name <name>", "How the hub's screen names this worker")
+      .option("--no-browser", "Take no task that needs a browser")
+      .option("--private-http", "Allow plain http to a private network address (a home or office network you trust)")
+      .option("--credential-file <path>", "A file holding the machine credential")
+      .option("--own-account", "Run agents on this computer's own Claude login, kept here and never sent; only for a migration with no organization, or the one the hub runs with --subscription-org")
+      .option("--root <dir>", "Where the tasks' folders go (default: a new folder in the system's temp dir, removed at the end)")
+      .action(async (opts) => {
+        const { joinWorker } = await import("./commands/worker-join.ts");
+        process.exit(
+          await joinWorker({
+            ...opts,
+            roles: opts.roles ? String(opts.roles).split(",").map((r: string) => r.trim()).filter(Boolean) : undefined,
+          }),
+        );
+      }),
+  );
+
+// What a container of the worker image runs for one task (`PARITY_WORKER=container`): the task on stdin, its
+// result on stdout. Hidden: nobody types it, the hub's container worker does.
+program
+  .command("worker-task", { hidden: true })
+  .description("Run ONE worker task read from stdin and print its result (the container worker's entry point).")
+  .action(async () => {
+    const { workerTaskCommand } = await import("./hub/worker-task.ts");
+    process.exit(await workerTaskCommand());
+  });
+
+// One component's facts for its porter (`hub/port-facts.ts`), made in a process of their own so the hub keeps
+// answering while two pages of megabytes and production's stylesheets are parsed. Hidden: the porting loop runs it.
+program
+  .command("port-facts", { hidden: true })
+  .description("Make ONE component's port facts from --input (JSON) and print them as one JSON line.")
+  .requiredOption("--input <json>", "What `portFacts` takes, as JSON")
+  .action(async (opts) => {
+    const { portFacts } = await import("./hub/port-facts.ts");
+    const line = `${JSON.stringify(await portFacts(JSON.parse(opts.input)))}\n`;
+    // Out first, then exit: a keep-alive socket of a download would otherwise hold the process open.
+    process.stdout.write(line, () => process.exit(0));
+  });
 
 program
   .command("site")
@@ -2227,6 +2442,10 @@ program
     "--psi",
     "Read PageSpeed Insights (public API; optional key in env PARITY_PSI_KEY, never logged) instead of local Lighthouse: the numbers the client sees, lab (LCP/CLS/TBT/FCP/SI/TTFB) plus CrUX field data when present. --viewports picks the strategy; --runs takes the median. Both URLs must be public: a localhost --cand is refused. A page PSI cannot read is inconclusive, never a pass. #504.",
   )
+  .option(
+    "--memory",
+    "Also read browser memory per page in report.json (`memory`): JS heap after a forced garbage collection, DOM nodes and event listeners once settled, and their growth after leaving and coming back 3 times in the same document (a likely leak in a client-side router). Median and spread over at least 5 fresh loads (more with --runs); fewer than 2 readings is inconclusive, never zero; two readings differ only when their bands (median ± spread) do not overlap. Ignored with --psi. #1069.",
+  )
   .option("--output <dir>", "Output directory", "./parity-output")
   .option("--open", "Open the HTML report when done", false)
   .action(async (opts) => {
@@ -2250,7 +2469,7 @@ program
   .option("--no-auto-selectors", "Skip LLM-based selector discovery")
   .option(
     "--accept-prod-quirks",
-    "Demote prod-side cart-empty journey failures (VTEX session quirk) from failed to skipped. The cart-reveal-mode-divergence check still emits critical if prod/cand markup intents differ, so this flag never masks a real regression. See issue #12.",
+    "Demote prod-side cart-empty journey failures (the session loses the cart between pages) from failed to skipped. The cart-reveal-mode-divergence check still emits critical if prod/cand markup intents differ, so this flag never masks a real regression. See issue #12.",
     false,
   )
   .option("--pt", "Tell the LLM to respond in Brazilian Portuguese. Issue #67.")
@@ -2270,15 +2489,15 @@ program
   )
   .description(
     [
-      "User Navigation Benchmark: warm before/after story for a Fresh→TanStack migration.",
+      "User Navigation Benchmark: warm before/after story for a migration.",
       "Simulates a real journey (home → PLP → scroll/paginate → PDP → switch variant) on",
       "both sites, hovering to prefetch and warming caches first, times each phase, records",
       "a HAR, measures Web Vitals with Lighthouse, and emits ONE self-contained HTML report",
       "(PT/EN toggle) you can share with a client.",
     ].join("\n"),
   )
-  .requiredOption("--prod <url>", "Production URL (Fresh — the 'before')")
-  .requiredOption("--cand <url>", "Candidate URL (TanStack — the 'after')")
+  .requiredOption("--prod <url>", "Production URL (the 'before')")
+  .requiredOption("--cand <url>", "Candidate URL (the 'after')")
   .option("--viewports <list>", "mobile,desktop (pick one or both)", "mobile,desktop")
   .option("--warmup-runs <n>", "Journey passes to warm caches before measuring", "2")
   .option("--measured-runs <n>", "Measured passes per side (median, kills variance)", "3")
@@ -2294,7 +2513,7 @@ program
   )
   .option(
     "--journey <type>",
-    "Journey shape: commerce (home→PLP→PDP→variant) | content (home→page A→page B, for blog/custom sites with no PLP/PDP). Auto-detected from the platform when omitted. Issue #251.",
+    "Journey shape: commerce (home→PLP→PDP→variant) | content (home→page A→page B, for blog/custom sites with no PLP/PDP). Auto-detected from the prod home page when omitted. Issue #251.",
   )
   .option(
     "--pages <paths>",
@@ -2370,7 +2589,7 @@ program
 program
   .command("css-trace")
   .description(
-    "Inspect which CSS rules (from which stylesheets) are affecting a DOM element. Single URL mode lists every matched rule; --prod + --cand mode diffs computed styles between Fresh and TanStack sides.",
+    "Inspect which CSS rules (from which stylesheets) are affecting a DOM element. Single URL mode lists every matched rule; --prod + --cand mode diffs computed styles between the prod and cand sides.",
   )
   .option("--url <url>", "Single URL to inspect (mutually exclusive with --prod/--cand)")
   .option("--prod <url>", "Production URL (for comparison mode)")
@@ -2451,6 +2670,11 @@ program
     "--no-resolve-deferred",
     "Do not resolve deferred (htmx hx-get + intersect/revealed/load) sections; the HTML keeps their placeholders",
   )
+  .option(
+    "--fresh",
+    "Read production live even when the migration keeps a read of the same page younger than 15 minutes. Without it, inside a migration a page of production (source.prodUrl) read cleanly is reused, and stderr and `reused` say from when; a candidate or any other URL is always read.",
+    false,
+  )
   .option("--json", "Emit one-line JSON instead of pretty text", false)
   .action(async (opts) => {
     process.exit(await htmlCommand(opts));
@@ -2503,6 +2727,45 @@ program
   });
 
 /** Commander collector for `--prod-cookie`: validates here so a typo exits 2 instead of throwing mid-capture. */
+/**
+ * `--block-writes`, `--keep-consent`, `--browser-path` (#1242), `--block-tags`, `--consent`: one definition for
+ * every command that compares against production, so they read the same on `run`, `heatmap` and `section`.
+ */
+function captureOption(
+  name: "block-writes" | "keep-consent" | "browser-path" | "block-tags" | "consent",
+): Option {
+  if (name === "block-tags")
+    return new Option(
+      "--block-tags",
+      "Abort the tag manager's container script (gtm.js, Tealium, Adobe) on both sides, so ads, A/B tools and widgets it injects are on neither. The checks of requests to vendors then say `not measured`. With --golden it is taken from the recording.",
+    );
+  if (name === "consent")
+    return new Option(
+      "--consent <where:name=value>",
+      "Start with the consent already given: cookie:<name>=<value> or storage:<name>=<value> (localStorage), set before any page script, on the compared sites' own hosts only, both sides. The banner is then never clicked. `parity consent-detect` finds it. With --golden it is taken from the recording.",
+    ).argParser((v: string) => {
+      try {
+        return parseConsent(v);
+      } catch (err) {
+        throw new InvalidArgumentError((err as Error).message);
+      }
+    });
+  if (name === "block-writes")
+    return new Option(
+      "--block-writes",
+      "Stop requests that write (a cart, a newsletter, a beacon) before they leave the browser, on both sides. Reads by POST (GraphQL queries, deco loader invokes, a VTEX shipping simulation) pass; a POST it cannot tell is stopped and named, and then a match is inconclusive. Refuses the flows that exist to write. `run` does not measure the vitals with it. See docs/cli.md.",
+    );
+  if (name === "keep-consent")
+    return new Option(
+      "--keep-consent",
+      "Never click the cookie banner: keep the consent state the caller set up (a storage state, a cookie). Default: accepted, as always.",
+    );
+  return new Option(
+    "--browser-path <file>",
+    "Use this Chromium. Missing or not starting = inconclusive (exit 2); no other browser is launched or downloaded.",
+  );
+}
+
 function collectCookie(value: string, prev: string[]): string[] {
   if (value.indexOf("=") <= 0) throw new InvalidArgumentError("expected name=value");
   return [...prev, value];
@@ -2530,19 +2793,31 @@ program
   });
 
 program
+  .command("consent-detect")
+  .description(
+    "Which cookie or localStorage entry keeps this site's consent banner away? Loads the page with the tag manager blocked, accepts the banner, and proves each entry that changed on fresh visitors: with only it there is no banner, without it there is. Also reads its value after a reject. Exit 0 = proven (the value for --consent), 2 = not, with the reason.",
+  )
+  .requiredOption("--url <url>", "Page URL")
+  .option("--viewport <viewport>", "mobile | desktop | tablet", "desktop")
+  .option("--json", "Emit one-line JSON instead of pretty text", false)
+  .action(async (opts) => {
+    process.exit(await consentDetectCommand(opts));
+  });
+
+program
   .command("heatmap")
   .description(
-    "Is the candidate PIXEL-IDENTICAL to prod — yes, no, or 'nothing was compared'. Zero tolerance, no LLM, no flag to loosen it: one differing pixel fails. Sweeps mobile→2560px so a broken breakpoint cannot hide at the one size you checked, and captures prod twice first so a page that is not identical to itself reports its own noise floor instead of blaming the candidate. Use `parity section` to find out WHY something differs; use this to decide WHETHER it does.",
+    "Is the candidate PIXEL-IDENTICAL to prod — yes, no, or 'nothing was compared'. Zero tolerance, no LLM, no flag to loosen it: one differing pixel fails. Sweeps mobile→2560px so a broken breakpoint cannot hide at the one size you checked, and captures prod twice first so a page that is not identical to itself reports its own noise floor instead of blaming the candidate. Use `parity section` to find out WHY something differs; use this to decide WHETHER it does. The text starts with same, different, could not judge or error (a page or the browser failed), then what differs per viewport, what was left out of the comparison, and the file with the full result.",
   )
   .option("--prod <url>", "Production URL (the reference). Optional with --golden.")
   .requiredOption("--cand <url>", "Candidate URL")
   .option(
     "--golden <dir>",
-    "A --record recording: prod's full-page frame, its repeat (noise floor) and box tree come from it, so only the candidate is loaded (seconds, prod untouched). Full-page mode with preset viewports only; anything it cannot answer (--selector, a literal WxH size, --prod-cookie/--prod-storage-state, a page or viewport it lacks) reads prod live from --prod (or the recording's prod URL) and says so on stderr.",
+    "A --record recording: prod's full-page frame, its repeat (noise floor) and box tree come from it, so only the candidate is loaded (seconds, prod untouched). With --selector, prod's side is cut from that frame by the element's box in the recorded page. Preset viewports only; anything it cannot answer (a selector the recorded page does not place on exactly one element, a literal WxH size, --prod-cookie/--prod-storage-state, a page or viewport it lacks) reads prod live from --prod (or the recording's prod URL) and says so on stderr.",
   )
   .option(
     "--selector <sel>",
-    "Compare only this section instead of the whole page. Without it the comparison is full-page.",
+    "Compare only this section instead of the whole page. Without it the comparison is full-page. In section mode the element's own box is compared too: an x offset or a width change fails, a move down (what sits above it) and its gaps to its neighbours are named and left.",
   )
   .option(
     "--cand-selector <sel>",
@@ -2579,10 +2854,21 @@ program
     "Where to write the screenshots and heatmaps",
     "./parity-output/heatmap",
   )
+  .addOption(captureOption("block-writes"))
+  .addOption(captureOption("keep-consent"))
+  .addOption(captureOption("browser-path"))
+  .addOption(captureOption("block-tags"))
+  .addOption(captureOption("consent"))
+  .option(
+    "--fresh",
+    "Measure again even when the migration's .parity/measure-cache/ holds this answer. Without it, production's cut of the component from the same recording is reused, and so is a whole viewport whose candidate is a hub preview at the same commit (only for the porter's or fixer's own run; QA and the hub's gate always measure the candidate). Every reused answer says so on stderr and in `reused`, with when it was measured.",
+    false,
+  )
   .option("--json", "Emit one-line JSON instead of pretty text", false)
   .action(async (opts) => {
     process.exit(
       await heatmapCommand({
+        fresh: opts.fresh,
         prod: opts.prod,
         golden: opts.golden,
         cand: opts.cand,
@@ -2598,6 +2884,7 @@ program
         repo: opts.repo,
         outDir: opts.outDir,
         json: opts.json,
+        capture: captureOptionsOf(opts),
       }),
     );
   });
@@ -2687,6 +2974,11 @@ program
     "--plan-dir <dir>",
     "Run dir holding migration-plan.json. Its component rows are the only place the prod-side spelling of a component (`site/sections/Hero/HeroBannerV2.tsx`) and the cand-side one (`HeroSlideshow`) are written down together, so reading it lets the label pass pair nodes whose markup does not agree. Without it, unlabelled nodes fall back to the structural path.",
   )
+  .addOption(captureOption("block-writes"))
+  .addOption(captureOption("keep-consent"))
+  .addOption(captureOption("browser-path"))
+  .addOption(captureOption("block-tags"))
+  .addOption(captureOption("consent"))
   .option("--json", "Emit one-line JSON instead of pretty text", false)
   .action(async (opts, cmd) => {
     let fromTask: ReturnType<typeof sectionArgsFromTask> | null = null;
@@ -2734,6 +3026,7 @@ program
         wait: opts.wait,
         outDir: opts.outDir,
         json: opts.json,
+        capture: captureOptionsOf(opts),
       }),
     );
   });
@@ -2769,6 +3062,20 @@ program
   .option("--json", "Emit one-line JSON", false)
   .action(async (opts) => {
     process.exit(await iosCommand(opts));
+  });
+
+program
+  .command("nav-modes")
+  .description(
+    "How links navigate on a live site: for each page of the plan in scope with no recorded `navigation`, click a real link to it and say whether the document was loaded again (`reload`) or the page changed in place (`spa`). A route it could not measure takes the mode of the other measured pages of its kind, or stays unmeasured, always with why. Exit 2 when no route got a mode.",
+  )
+  .requiredOption("--url <url>", "The site to click on (production)")
+  .option("--dir <dir>", "The migration's .parity directory (its plan and routes.json)", ".parity")
+  .option("--only <paths>", "Comma-separated plan paths to measure (default: every undecided one)")
+  .option("--viewport <viewport>", "mobile | tablet | desktop", "desktop")
+  .option("--json", "Emit one-line JSON", false)
+  .action(async (opts) => {
+    process.exit(await navModesCommand(opts));
   });
 
 program
@@ -2830,7 +3137,7 @@ program
 program
   .command("hub")
   .description(
-    "Serve the running migration to a phone and to MCP clients: run state (an alert when the loop stopped), agents, live events, rounds, hunter findings, the queue, parked questions you can answer, and owner tasks you can send (appended to inbox.jsonl). The cockpit app at / (the lite page at /lite) and a Streamable HTTP MCP endpoint at /mcp whose RUN_OVERVIEW tool opens the same page as an MCP App (ui://parity/hub). Read-only except the inbox and answers: it never starts a run, opens a PR or edits the plan. A non-loopback --host requires a token.",
+    "Serve the running migration to a phone and to MCP clients: run state (an alert when the loop stopped), agents, live events, rounds, hunter findings, the queue, parked questions you can answer, and owner tasks you can send (appended to inbox.jsonl). The cockpit app at / (the lite page at /lite) and a Streamable HTTP MCP endpoint at /mcp whose RUN_OVERVIEW tool opens the same page as an MCP App (ui://parity/hub). With the admin token (or as an admin signed in) it also launches, starts and pauses migrations; without it, read-only except the inbox and answers. A non-loopback --host requires a token.",
   )
   .option(
     "--dir <dir>",
@@ -2838,12 +3145,12 @@ program
     (v: string, prev: string[]) => [...prev, v],
     [] as string[],
   )
-  .option("--config <file>", "JSON list of migrations, local ({id,name,dir}) or another hub ({id,name,url,token}). Default: ~/.config/parity/hub.json when no --dir is given")
+  .option("--config <file>", "JSON list of migrations, local ({id,name,dir}) or another hub ({id,name,url,token}); `orgId` is the owner when people sign in. Default: ~/.config/parity/hub.json when no --dir is given")
   .option("--output <dir>", "Directory holding runs/ (default: <dir>/parity-output)")
   .option("--host <host>", "Interface to bind. Anything but loopback requires --token.", "127.0.0.1")
   .option("--port <port>", "Port to bind", "4400")
   .option("--token <token>", "Shared secret (or PARITY_HUB_TOKEN). Web: ?token= once, then a cookie. MCP: Authorization: Bearer.")
-  .option("--admin-token <token>", "Second secret that allows LAUNCHING a migration from the wizard (or PARITY_HUB_ADMIN_TOKEN). Unset: the wizard can draft but not launch. Must differ from --token.")
+  .option("--admin-token <token>", "Second secret that allows LAUNCHING a migration from the wizard (or PARITY_HUB_ADMIN_TOKEN). Unset: only the browser that opens the one-time address printed on 127.0.0.1 can launch. Must differ from --token.")
   .option("--trust-access", "Behind Cloudflare Access: accept a valid Cf-Access-Jwt-Assertion instead of the token for the web app and /mcp (never for launching). Needs --access-team and --access-aud.")
   .option("--access-team <team>", "Access team name, <team>.cloudflareaccess.com (or PARITY_ACCESS_TEAM)")
   .option("--access-aud <aud>", "AUD tag of the Access application (or PARITY_ACCESS_AUD)")
@@ -2852,6 +3159,11 @@ program
   .option("--cand <url>", "Candidate URL for the side-by-side panes. The panes proxy only the prod and candidate hosts.")
   .option("--notify-url <url>", "Incoming webhook (Slack, Google Chat, Discord…) told about each new parked question and each run that stops, so the owner hears without opening the hub (or PARITY_HUB_NOTIFY_URL)")
   .option("--public-url <url>", "The hub's public address, linked from each notification (or PARITY_HUB_PUBLIC_URL)")
+  .option("--sign-in-org <id>", "People sign in with deco Studio, and only members of this organization (its Studio id, not the slug; several: comma-separated) get in, each to its own migrations (`orgId` in the config file) (or PARITY_HUB_SIGN_IN_ORG). The hub token and the admin token stop working, and the side by side needs --compare-url. Off loopback it needs an https --public-url. See docs/hub.md")
+  .option("--admins <list>", "With --sign-in-org: who may change things, as comma-separated Studio user ids or verified emails (or PARITY_HUB_ADMINS). Everyone else in the organization only reads")
+  .option("--studio-url <url>", "With --sign-in-org: the Studio to sign in with (or PARITY_HUB_STUDIO_URL; default https://studio.decocms.com)")
+  .option("--subscription-org <id>", "With --sign-in-org: the one organization of the list that is the hub's own operator and may add a Claude subscription (`claude setup-token`) besides API keys (or PARITY_HUB_SUBSCRIPTION_ORG; set the variable, not only this flag, when `parity loop` also runs in a terminal: it reads only the variable). Every other organization uses API keys only")
+  .option("--compare-url <url>", "With --sign-in-org: an origin used only for the compared sites, on another hostname than the hub's, e.g. https://compare.example.net or, one host per migration (required with several organizations), https://*.compare.example.net; on this machine http://*.localhost:4400 (or PARITY_HUB_COMPARE_URL). Without it the side by side and the previews stay off")
   .option("--include-archived", "List the migrations marked \"archived\": true in the config too (default: counted on the home, not listed, never read)")
   .action(async (opts) => {
     process.exit(
@@ -2859,6 +3171,11 @@ program
         notifyUrl: opts.notifyUrl,
         publicUrl: opts.publicUrl,
         includeArchived: opts.includeArchived,
+        signInOrg: opts.signInOrg,
+        admins: opts.admins,
+        studioUrl: opts.studioUrl,
+        compareUrl: opts.compareUrl,
+        subscriptionOrg: opts.subscriptionOrg,
         dir: opts.dir,
         config: opts.config,
         output: opts.output,
@@ -2961,6 +3278,44 @@ program
       }),
   );
 
+const capabilities = program
+  .command("capabilities")
+  .description(
+    "What this migration turns on and off (.parity/capabilities.json): purchase-journey, catalog, cms-content, login, perf, browser-sweep. Without the file the defaults come from siteProfile and the intake (a content site starts without purchase-journey, catalog and login). An invalid file or an unknown capability is exit 2, never 'all on'. Every edit logs a capabilities-changed event. `run`, `e2e`, `sweep`, `check` and `readiness` obey it and report what is off as excluded, never as a pass; the hub's dispatch refuses an agent that is off; the plugin's does not read it yet. See docs/capabilities.md.",
+  )
+  // Without this the parent takes a subcommand's --dir and the edit lands in ./.parity instead.
+  .enablePositionalOptions()
+  // A mistyped subcommand is an argument to the default action, which would print the state and exit 0.
+  .allowExcessArguments(false)
+  .option("--dir <path>", "The migration's .parity directory", ".parity")
+  .option("--json", "Emit one-line JSON, with the checks and agents each capability owns", false)
+  .action((opts) => process.exit(capabilitiesShowCommand(opts)));
+const capabilitiesEdit = (cmd: Command) =>
+  cmd
+    .option("--reason <why>", "Shown wherever the capability is reported as excluded (required to turn one off)")
+    // No default here: it would hide a --dir given before the subcommand, and the edit would land in ./.parity.
+    .option("--dir <path>", "The migration's .parity directory (default: .parity)")
+    .option("--by <who>", "Recorded in capabilities-changed (default: $PARITY_AGENT or cli)");
+const capabilitiesEditOpts = (opts: { dir?: string; reason?: string; by?: string }) => ({
+  ...opts,
+  dir: opts.dir ?? capabilities.opts<{ dir: string }>().dir,
+});
+capabilities.addCommand(
+  capabilitiesEdit(new Command("enable").description("Turn capabilities on").argument("<capability...>")).action((ids, opts) =>
+    process.exit(capabilitiesToggleCommand(ids, true, capabilitiesEditOpts(opts))),
+  ),
+);
+capabilities.addCommand(
+  capabilitiesEdit(new Command("disable").description("Turn capabilities off; needs --reason").argument("<capability...>")).action(
+    (ids, opts) => process.exit(capabilitiesToggleCommand(ids, false, capabilitiesEditOpts(opts))),
+  ),
+);
+capabilities.addCommand(
+  capabilitiesEdit(
+    new Command("set").description("Decide all of them at once: the named ones on, every other one off").argument("<capability...>"),
+  ).action((ids, opts) => process.exit(capabilitiesSetCommand(ids, capabilitiesEditOpts(opts)))),
+);
+
 program
   .command("coverage")
   .description(
@@ -2995,10 +3350,11 @@ program
   .option("--output <path>", "Parity output dir holding runs/ (default: <dir>/parity-output; standalone QA also looks at the parity-output next to <dir>)")
   .option("--min-identical <pct>", "Share of in-use components that must be measured identical", "90")
   .option("--milestone <id>", "Judge only a milestone's pages and flows (see `parity milestones`); site-wide items stay and are marked")
+  .option("--cutover", "Also judge the checklist's `cutover` items, which can only be verified while the site switches over. The gate for calling a migration done; without it they are shown and do not count. Go-live notes left in migration.json, or one that cannot be read, keep the item unknown (exit 2) until every note is moved and the key deleted; with nothing noted anywhere, a note (`cutoverNote` in --json) says so. See docs/qa-checklist.md", false)
   .option("--json", "Emit one-line JSON", false)
   .action((opts) => {
     process.exit(
-      readinessCommand({ dir: opts.dir, output: opts.output, minIdentical: Number(opts.minIdentical), json: opts.json, milestone: opts.milestone }),
+      readinessCommand({ dir: opts.dir, output: opts.output, minIdentical: Number(opts.minIdentical), json: opts.json, milestone: opts.milestone, cutover: opts.cutover }),
     );
   });
 
@@ -3033,6 +3389,18 @@ program
         process.exit(
           goldenReplaceCommand({ dir: opts.dir, from: recording, score: opts.score === undefined ? undefined : Number(opts.score), json: opts.json }),
         );
+      }),
+  )
+  .addCommand(
+    new Command("measure")
+      .description(
+        "Compare a recording's two loads of production with each other, offline, and write prod-varies.json into it: what the store has against itself, which a run with --golden then sets aside. The hub runs it after each recording. Exit 0 measured, 2 no readable recording.",
+      )
+      .argument("<recording>", "A `run --record` directory recorded with production on both sides")
+      .requiredOption("--out-dir <dir>", "Scratch folder for the diff images")
+      .option("--ab <json>", "What `parity ab-detect` said of production, to name the variant kept")
+      .action(async (recording, opts) => {
+        process.exit(await goldenMeasureCommand({ at: recording, outDir: opts.outDir, ab: opts.ab }));
       }),
   );
 
@@ -3173,6 +3541,20 @@ program
       .action((block, opts) => {
         process.exit(portPageCommand(block, opts));
       }),
+  )
+  .addCommand(
+    new Command("field")
+      .description(
+        "Read or change ONE field of a content block in a decofile (a `.deco/blocks/*.json`, or a file of many blocks: start the path with the block's name). Without --set/--text it prints the field's value. A field the file does not have is refused with the fields that are there; only that value's bytes change, and the result is checked to differ from the file in that value alone. Exit 0 read or written; 2 refused, nothing written.",
+      )
+      .argument("<file>", "The decofile or block file")
+      .argument("<path>", "The field: dotted (sections.0.props.title) or a JSON pointer (/Header - Desktop/logo)")
+      .option("--set <json>", "The new value, as JSON ('\"text\"', 3, true, {…})")
+      .option("--text <string>", "The new value, as a string, without JSON quoting")
+      .option("--json", "Emit one line of JSON: {ok, file, path, before, after} or {ok: false, refused}", false)
+      .action((file, path, opts) => {
+        process.exit(decoFieldCommand(file, path, opts));
+      }),
   );
 
 program
@@ -3215,6 +3597,41 @@ program
     process.exit(capacityCommand(opts));
   });
 
+const preview = program
+  .command("preview")
+  .description(
+    "The previews the hub serves itself when nothing deploys the target: a production build of ONE commit, on loopback, in its own worktree, refreshed on the same URL when the commit moves. The hub reserves a task's preview and gives its URL as `cand_url`; run `up` after each commit to serve your HEAD there.",
+  );
+preview
+  .command("up")
+  .description(
+    "Build and serve the reserved preview --key at a commit (default: HEAD of the current directory, which must be a worktree of the target's clone). Already up at that commit = answered at once. With no place on the machine it waits for one by itself, up to --wait seconds, and says so: do not write a loop around it. The text starts with serving, error or could not judge (nothing is served, so nothing can be measured). Exits 0 served (prints the URL and the commit), 1 its install, build or start failed (prints the log's end), 2 not started (unknown key, no recipe for the target, no place within the wait).",
+  )
+  .requiredOption("--dir <path>", "The migration's .parity directory")
+  .requiredOption("--key <key>", "The preview's key, as the brief names it")
+  .option("--sha <sha>", "The commit to serve; default HEAD of the current directory")
+  .option(
+    "--wait <seconds>",
+    "How long to wait for a place when the machine is full. The default leaves a build its time within an agent's 120 s shell limit",
+    String(WAIT_S),
+  )
+  .option("--no-wait", "Answer at once when there is no place")
+  .option("--json", "One JSON line", false)
+  .action(async (opts) => process.exit(await previewUp(opts)));
+preview
+  .command("down")
+  .description("Stop the preview --key (found by pid and directory, never by name or port).")
+  .requiredOption("--dir <path>", "The migration's .parity directory")
+  .requiredOption("--key <key>", "The preview's key")
+  .option("--json", "One JSON line", false)
+  .action(async (opts) => process.exit(await previewDown(opts)));
+preview
+  .command("list")
+  .description("The previews on record: key, URL, the commit each serves, its log.")
+  .requiredOption("--dir <path>", "The migration's .parity directory")
+  .option("--json", "JSON", false)
+  .action((opts) => process.exit(previewList(opts)));
+
 program
   .command("exec")
   .description(
@@ -3230,7 +3647,7 @@ program
 program
   .command("gate")
   .description(
-    "Fast pre-commit regression gate: did this change break a page that was fine at the last accepted state? Loads each page x viewport once (one browser, sequential, primed) and compares status, server HTML size, NEW section-crash / hydration / uncaught errors, page height after the scroll, interactive element count, server-rendered first-viewport sections and click-blocking overlays against `<dir>/gate-baseline.json`, a baseline of the candidate itself (NOT prod: that is `parity run`). No flows, no pixel diff, no vitals: it judges a page as it loads, so an interaction that breaks (a drawer that opens and ignores clicks) is not caught. Exits 0 no regression with at least one page compared, 1 a regression, 2 could not judge (cold or degraded candidate, no pages, no baseline, nothing compared) -- never 0 on an empty comparison. --update-baseline accepts the current state, and refuses when any page is unjudgeable.",
+    "Fast pre-commit regression gate: did this change break a page that was fine at the last accepted state? Loads each page x viewport once (one browser, sequential, primed) and compares status, server HTML size, NEW section-crash / hydration / uncaught errors, page height after the scroll, interactive element count, server-rendered first-viewport sections and click-blocking overlays against `<dir>/gate-baseline.json`, a baseline of the candidate itself (NOT prod: that is `parity run`). No flows, no pixel diff, no vitals: it judges a page as it loads, so an interaction that breaks (a drawer that opens and ignores clicks) is not caught. Exits 0 no regression with at least one page compared, 1 a regression, 2 could not judge (cold or degraded candidate, no pages, no baseline, nothing compared) -- never 0 on an empty comparison. --update-baseline accepts the current state, and refuses when any page is unjudgeable. The text leads with the exit code, the verdict and the summary, then what could not be judged, then per viewport the cells that moved with their reasons (unchanged ones as a count); the full result is always written to a file named on the last line, so do not cut the output with tail.",
   )
   .requiredOption("--cand <url>", "Candidate base URL")
   .option(
@@ -3240,7 +3657,7 @@ program
   .option("--pages-file <path>", "File of paths, one per line")
   .option(
     "--golden <dir>",
-    "A --record recording: its pages, and prod's page height so a change toward prod is an improvement",
+    "A --record recording: its pages, and prod's page height, control count and server HTML (size and content), so a change toward prod is an improvement",
   )
   .option("--viewports <list>", "mobile,tablet,desktop", "mobile,desktop")
   .option("--dir <path>", "Directory holding gate-baseline.json (the target's .parity)", ".parity")
@@ -3250,7 +3667,7 @@ program
     "Accept the current state as the baseline (merges; refuses if any page is unjudgeable)",
     false,
   )
-  .option("--json", "Emit one-line JSON instead of text", false)
+  .option("--json", "Print the full result as one-line JSON instead of the short text (it is in the file either way)", false)
   .action(async (opts) => {
     process.exit(await gateCommand(opts));
   });
@@ -3263,12 +3680,16 @@ const probeStep = probeSteps.collect;
 program
   .command("probe")
   .description(
-    "Read ONE page, fast, and print only what was asked (compact JSON): section tops and heights, which links / images / text differ (multiset diff, normalised hrefs), console messages matching a pattern, matching network responses, an element's box and computed style (by CSS selector or by its visible text), or whether a click lands and what it does. Use it INSTEAD of a throwaway browser script. It is `capturePage --lean` (the gate's fixed-depth scroll, animations frozen) plus in-page reads, on --cand and/or --prod, both viewports. --golden takes prod's side from a recording so prod is not hit in a fix loop (inventories, console and requests only: a recording holds no geometry). Every mode states how many items it read; a selector that matches nothing, a side that did not answer, zero items on both sides, or an empty diff on a page that appends on scroll is inconclusive, never a match. Exits 0 read and nothing differs, 1 something differs, 2 could not read or compare. With one side only nothing is compared (`compared: false`).",
+    "Read ONE page, fast, and print only what was asked: section tops and heights, which links / images / text differ (multiset diff, normalised hrefs), console messages matching a pattern, matching network responses, an element's box and computed style (by CSS selector or by its visible text), or whether a click lands and what it does. Use it INSTEAD of a throwaway browser script. It is `capturePage --lean` (the gate's fixed-depth scroll, animations frozen) plus in-page reads, on --cand and/or --prod, both viewports. --golden takes prod's side from a recording so prod is not hit in a fix loop (inventories, console and requests only: a recording holds no geometry). Every mode states how many items it read; a selector that matches nothing, a side that did not answer, zero items on both sides, or an empty diff on a page that appends on scroll is inconclusive, never a match. Exits 0 read and nothing differs, 1 something differs, 2 could not read or compare. With one side only nothing is compared (`compared: false`). Prints a short answer: same, different, could not judge (one side only is always this, with exit 0) or error (a page or the browser failed: no response, a 5xx) first, with the exit and the summary, then per viewport the page height of each side and what differs (5 entries per list, with how many more), equal reads as one count; the full result is always written to a file whose path is the last line. --json prints that full result instead (the shape code reads).",
   )
   .option("--cand <url>", "Candidate base URL")
   .option("--prod <url>", "Production base URL (live)")
   .option("--golden <dir>", "A --record recording: prod's side comes from it when every asked mode can be answered from it (not --sections / --select / --text-anchor / --click)")
-  .option("--page <path>", "Path (+ query) to read", "/")
+  .option(
+    "--page <path>",
+    "Path (+ query) to read; repeat it for several pages in ONE call (one browser, one short answer per page). Default: /",
+    (v: string, prev: string[] = []) => [...prev, v],
+  )
   .option("--viewports <list>", "mobile,tablet,desktop", "mobile,desktop")
   .option("--scroll <mode>", "none | depth:<viewports> | full (default: the gate's fixed depth; full with --golden, which was recorded scrolled to the end)")
   .option("--sections", "Top-level sections per side: name, top, height, placeholder; pairing, per-section delta, page height", false)
@@ -3276,10 +3697,14 @@ program
   .option("--images", "Distinct image sources and the diff", false)
   .option("--text", "Leaf text blocks (HTML text, not layout-visible) and the diff", false)
   .option("--within <selector>", "Scope --links / --images / --text to elements matching this CSS selector")
-  .option("--console", "Console errors and warnings per side, classified; which are new on cand", false)
+  .option("--console", "Console errors and warnings per side, classified; lists only what is NEW on cand, counted by class (hydration, section-crash, csp, not-found, request-failed, generic): no grep needed. --match narrows by message text", false)
   .option("--requests", "Network responses matching --match: counts by status, first ones, the diff", false)
   .option("--match <regex>", "Pattern for --console (message text) and --requests (URL); substring when not a valid regex")
-  .option("--select <css>", "An element's box, computed style, text and links per side, and the diff")
+  .option(
+    "--select <css>",
+    "An element's box, computed style, text and links per side, and the diff; repeat it to read several elements on the SAME load (never loop the command over selectors)",
+    (v: string, prev: string[] = []) => [...prev, v],
+  )
   .option("--text-anchor <text>", "Same as --select, finding the deepest element that contains this visible text")
   .option("--ancestors <n>", "With --select / --text-anchor: also the boxes of n ancestors")
   .option(
@@ -3332,7 +3757,8 @@ program
   )
   .option("--limit <n>", "Entries listed per category (totals are always complete)", "20")
   .option("--text-max <n>", "Cut text blocks at this many characters", "120")
-  .option("--pretty", "Indent the JSON", false)
+  .option("--json", "Print the full result as one-line JSON instead of the short answer (it is in the file either way)", false)
+  .option("--pretty", "Print the full result as indented JSON", false)
   .addHelpText(
     "after",
     `
@@ -3340,28 +3766,48 @@ Question -> flag (one example each; every call reads both viewports unless --vie
   Where does each section start, how tall?   probe --cand $C --prod $P --sections
   WHICH links differ (not how many)?         probe --cand $C --golden $G --links [--within 'header']
   Which images / text blocks differ?         probe --cand $C --golden $G --images | --text
+  What console errors are NEW on cand?       probe --cand $C --golden $G --console   (new ones only, by class)
   Does this console message appear?          probe --cand $C --golden $G --console --match 'hydrat|script tag'
   Which requests matched, with what status?  probe --cand $C --golden $G --requests --match '/api/'
   Where is this element, what style?         probe --cand $C --prod $P --text-anchor 'Frete gratis' --ancestors 3
+  Several elements / pages, one load each?   probe --cand $C --prod $P --select '.a' --select '.b' --page / --page /c/x
   Does this click work, what blocks it?      probe --cand $C --prod $P --click 'text:Add to cart'
   Type, then read (autocomplete)?            probe --cand $C --prod $P --type 'input[name=q]=rel' --requests --match autocomplete
   Choose an option, then read?               probe --cand $C --prod $P --select-option 'select.sort=price asc' --links --ordered
   Chain steps in order, then read?           probe --cand $C --prod $P --click '#buy' --click-role 'button:Close' --text --within '.drawer'
 Steps run in argument order, the same on both sides; a step that fails makes that side inconclusive (exit 2), never a match.
-Exit 0 read and nothing differs, 1 differs, 2 could not read or compare (never a pass).`,
+Exit 0 read and nothing differs, 1 differs, 2 could not read or compare (never a pass).
+Output: short by default, and the full JSON is always written to the file named on the last line: read that file
+rather than measuring again, and never cut the output with head/tail (it is already bounded and says what it left out).`,
   )
   .action(async (opts) => {
-    process.exit(await probeCommand({ ...opts, steps: probeSteps.steps }));
+    process.exit(
+      await probeCommand({
+        ...opts,
+        page: undefined,
+        pages: opts.page,
+        select: undefined,
+        selects: opts.select,
+        steps: probeSteps.steps,
+      }),
+    );
   });
 
 program
   .command("inventory")
   .description(
-    "Inventory a listing (--kind plp) or product page (--kind pdp) per side and viewport; with --cand and --prod, list what differs STRUCTURALLY: product card count and the price / installment / badge / swatch share of the cards (cards are found by image + product link + text, never by class name), facet groups, sort options, pagination mode, above-grid banner, breadcrumb, SEO text; PDP: variants, price and installments, buy CTAs, shipping simulation, rating. Prices, product identity and option counts are not judged (--ordered adds card order). Use it INSTEAD of a throwaway browser script. --page takes a comma list: banners are per-category, sample several. A page with zero cards is inconclusive, never clean. Exits 0 read and nothing differs, 1 differs, 2 could not read or compare.",
+    "With no --kind: the STORE's inventory, deterministic and model-free. Routes from every child sitemap, the home's header/footer/body links and one level from each template, and the platform's declared routes, each with where it was found, its status and its redirect; templates (page kind + ordered sections; content and one-viewport-only sections never split one), read from a bounded sample per kind; sections per template (VTEX IO: block id and app@major) and in how many templates each repeats; apps with decision null; and what to look at (landing pages, sitemap pages linked from none read, linked pages missing from the sitemap, redirects, errors, not read: a block page or a challenge is never an empty page). Writes <dir>/inventory.json. --progress: % migrated per template and for the store (each template once) from the inventory and the plan's rows, with each page's parity score when a run measured it; left-out sections shown beside, never counted; nothing measured prints \"not measured\". Exits 0 complete, 1 partial (a bound stopped it), 2 nothing read; --progress 0 measured, 2 not measured. With --kind: inventory a listing (--kind plp) or product page (--kind pdp) per side and viewport; with --cand and --prod, list what differs STRUCTURALLY: product card count and the price / installment / badge / swatch share of the cards (cards are found by image + product link + text, never by class name), facet groups, sort options, pagination mode, above-grid banner, breadcrumb, SEO text; PDP: variants, price and installments, buy CTAs, shipping simulation, rating. Prices, product identity and option counts are not judged (--ordered adds card order). Use it INSTEAD of a throwaway browser script. --page takes a comma list: banners are per-category, sample several. A page with zero cards is inconclusive, never clean. Exits 0 read and nothing differs, 1 differs, 2 could not read or compare.",
   )
-  .requiredOption("--kind <kind>", "plp | pdp")
+  .option("--kind <kind>", "plp | pdp: one page's anatomy (absent: the store's inventory)")
   .option("--cand <url>", "Candidate base URL")
   .option("--prod <url>", "Production base URL")
+  .option("--dir <dir>", "Store inventory: the migration's .parity (inventory.json, routes.json, the plan)", ".parity")
+  .option("--progress", "Store inventory: % migrated per template and for the store, from inventory.json and the plan", false)
+  .option("--max-time <s>", "Store inventory: total time bound in seconds (default 600)")
+  .option("--concurrency <n>", "Store inventory: requests at once, 1-4 (default 2)")
+  .option("--delay <ms>", "Store inventory: pause between one worker's requests (default 500; robots.txt crawl-delay when longer)")
+  .option("--sample <n>", "Store inventory: pages read per page kind (default 5; landing/content pages up to 40)")
+  .option("--max-pages <n>", "Store inventory: pages requested at most (default 200)")
   .option("--page <paths>", "Path(s) (+ query) to read, comma separated")
   .option("--viewports <list>", "mobile,tablet,desktop", "mobile,desktop")
   .option("--scroll <mode>", "none | depth:<viewports> | full (default: the gate's depth)")
@@ -3369,6 +3815,57 @@ program
   .option("--json", "JSON instead of compact text", false)
   .action(async (opts) => {
     process.exit(await inventoryCommand(opts));
+  });
+
+const evalCmd = program
+  .command("eval")
+  .description(
+    "Measure two agents on the same fixed tasks. `run` runs one side's agent on a task and scores the commit it ends in, `score` judges one finished commit, `report` compares the results. Only `run` calls a model. See docs/eval.md.",
+  );
+
+evalCmd
+  .command("run")
+  .description(
+    "Run one side's agent on a task: a fresh clone of the start commit with no path to the reference, a session with no settings, memory, skills or MCP servers of this machine, and the task's model, budget, turns and minutes. The commit it ends in is scored like `score`. No commit is a fail of the agent, a session that broke is inconclusive, and both stay in --results with their cost. Nothing is pushed. Side hub runs the hub's page loop on a one-card migration, with a local bare remote as the PR and the PR's head served locally as its preview, and scores the PR's head (see docs/eval.md, section Side hub). Exits 0 pass, 1 fail, 2 inconclusive or could not run.",
+  )
+  .argument("<task>", "Task file (JSON), with maxTurns and maxMinutes")
+  .requiredOption("--side <name>", "plugin or hub")
+  .option("--plugin <dir>", "Side plugin: a checkout of this repository, loaded as the only plugin. Side hub, optional: where the agents' prompts come from")
+  .option("--plugin-commit <sha>", "Side plugin: the commit --plugin must be at, with no local change")
+  .option("--build", "Side plugin: install and build the checkout's CLI first. Without it, a CLI built from another commit is refused", false)
+  .option("--results <file>", "Results file, appended to", "./parity-output/eval/results.jsonl")
+  .option("--json", "Print the result line instead of text", false)
+  .action(async (task: string, opts) => {
+    process.exit(await evalRunCommand({ ...opts, task }));
+  });
+
+evalCmd
+  .command("score")
+  .description(
+    "Score one finished commit: check it out in a clean directory, build and serve it, run `parity run --golden` against the task's frozen production, check that it does not proxy, embed or paste production, and run the task's acceptance command. Appends one line to --results. Exits 0 pass, 1 fail, 2 inconclusive (golden missing or changed, acceptance skipped, nothing measured).",
+  )
+  .argument("<task>", "Task file (JSON). It can be outside the repository; its directory is the parity config")
+  .requiredOption("--commit <sha>", "Full SHA of the commit to score")
+  .requiredOption("--side <name>", "Who produced the commit: plugin, hub, reference, start")
+  .option("--repo <url|path>", "Where to fetch the commit from (default: the task's repo)")
+  .option("--metrics <file>", "JSON with what the agent's run took: costUsd, wallSeconds, firstPassApproval, dispatches")
+  .option("--results <file>", "Results file, appended to", "./parity-output/eval/results.jsonl")
+  .option("--json", "Print the result line instead of text", false)
+  .action(async (task: string, opts) => {
+    process.exit(await evalScoreCommand({ ...opts, task }));
+  });
+
+evalCmd
+  .command("report")
+  .description(
+    "Median, spread between repeats and cost per page that reached the target, per task and side, with every run that did not pass listed, and the decision: the challenger wins only when it is worse on nothing. A difference smaller than the spread is a tie; fewer than 2 repeats is inconclusive. Exits 0 decided, 2 inconclusive.",
+  )
+  .option("--results <file>", "Results file", "./parity-output/eval/results.jsonl")
+  .option("--baseline <side>", "Side to beat", "plugin")
+  .option("--challenger <side>", "Side that has to win", "hub")
+  .option("--json", "Emit JSON instead of a Markdown table", false)
+  .action((opts) => {
+    process.exit(evalReportCommand(opts));
   });
 
 program
@@ -3550,6 +4047,58 @@ program
   });
 
 program
+  .command("open-states")
+  .description(
+    "What opens on a click or a hover (a side menu, the minicart, the search panel, a mega menu, filters, a size guide, a modal): found from what the markup declares, opened, and read open. `record` writes production's openings into a recording it has; `compare` opens the same ones on a candidate and compares contents, levels, box tree and how they close.",
+  )
+  .addCommand(
+    new Command("record")
+      .description(
+        "Open production's openings and write them into the recording (open-states.json + open-states/), each once per viewport: HTML, box tree, picture, links in order, second levels, and whether Escape or a click outside closes it. Never submits, buys, logs in or leaves the page. Only that file changes: the recording's pages are not recorded again. Exit 0 recorded, 2 nothing found or no recording.",
+      )
+      .requiredOption("--recording <dir>", "The recording (<target>/.parity/golden)")
+      .option("--plan-dir <dir>", "<target>/.parity: its plan names the kinds of page, so each kind is visited once")
+      .option("--pages <list>", "Pages to visit instead (comma-separated paths)")
+      .option("--viewports <list>", "Viewports (default: the recording's)")
+      .option("--per-page <n>", "Openings per page at most", "8")
+      .option("--budget <s>", "Seconds per viewport at most", "150")
+      .option("--json", "One line of JSON", false)
+      .action(async (opts) => {
+        process.exit(await openStatesRecordCommand(opts));
+      }),
+  )
+  .addCommand(
+    new Command("compare")
+      .description(
+        "Open each recorded opening on the candidate (its trigger found by kind and name) and compare it with production's: which links, in which order, at which level; the panel's box tree; whether Escape or a click outside closes it. Inconclusive, naming the side, when it does not open on one; never equal when nothing was compared. With --dir the result is kept for the hub (open-states-compare.json). Exit 0 all the same, 1 one differs, 2 nothing compared or one not judged.",
+      )
+      .requiredOption("--cand <url>", "Candidate origin")
+      .option("--dir <dir>", "<target>/.parity (its golden/ is the recording)")
+      .option("--recording <dir>", "A recording elsewhere")
+      .option("--only <list>", "Opening ids or plan rows, comma-separated")
+      .option("--viewports <list>", "Viewports (default: the recording's)")
+      .option("--json", "One line of JSON", false)
+      .action(async (opts) => {
+        process.exit(await openStatesCompareCommand(opts));
+      }),
+  )
+  .addCommand(
+    new Command("show")
+      .description(
+        "One recorded opening, as a port needs it, from the recording only (no browser, no network): what opens and closes it, the panel's box against the viewport and its picture; an outline of the open panel with sizes relative to it and only the styles that are not the default or inherited (equal siblings once, with a count and each one's text and href); its links by level; the recording's CSS rules for its classes, media queries kept, most-used first. Bounded, and it says what it left out. Exit 0 shown, 2 the id is not recorded or did not open at --viewport (the recorded ids are listed).",
+      )
+      .argument("<id>", "The opening's id (open-states.json, a plan row's opens)")
+      .option("--dir <dir>", "<target>/.parity (its golden/ is the recording; its briefs/facts/cache holds the stylesheets)")
+      .option("--recording <dir>", "A recording elsewhere")
+      .option("--viewport <vp>", "mobile or desktop (default: the first it opened at, the phone first)")
+      .option("--within <text or key>", "Narrow the outline and the CSS to one part: a text in it, a box-tree key or #n from the outline")
+      .option("--json", "One line of JSON", false)
+      .action((id, opts) => {
+        process.exit(openStatesShowCommand(id, opts));
+      }),
+  );
+
+program
   .command("overlay")
   .description(
     "Does opening an overlay move the page? For each trigger: read the <html> box width and a header anchor's x at rest, click the trigger, wait for the overlay, read again, close it (Escape or --close), read again. Any delta is an `overlay-layout-shift` — a scroll lock that removes the scrollbar without compensating. Exit 0 clean, 1 shift, 2 inconclusive (trigger matched nothing, overlay never opened/closed, or no scrollbar to remove).",
@@ -3609,7 +4158,7 @@ qa.addCommand(
     .option("--json", "Emit JSON (dry run includes each card's body)", false)
     .option(
       "--dir <dir>",
-      "The migration's .parity/ directory: a real filing records a `findings-filed` event there",
+      "The migration's .parity/ directory: a real filing records a `findings-filed` event there. When its contract keeps the cards off Studio (`board.destination` is not studio) nothing is sent, and the findings are counted against its own queue",
     )
     .option("--round <n>", "Round the findings belong to, carried on the event", (v) =>
       Number.parseInt(v, 10),
@@ -3675,6 +4224,18 @@ qaChecklist.addCommand(
     .option("--sections <list>", "Only these sections (pages,features,third-party,forms,seo,performance,security,device)")
     .option("--json", "Emit JSON", false)
     .action((opts) => process.exit(qaChecklistInitCommand(opts))),
+);
+qaChecklist.addCommand(
+  new Command("add")
+    .description("Add one item the templates do not have. --section cutover holds what can only be verified while the site switches over: it does not count for `parity readiness`, only for `parity readiness --cutover`. Refuses an id already in use")
+    .argument("<id>", "Item id: lowercase letters, digits and dashes")
+    .requiredOption("--section <s>", "pages | features | third-party | forms | seo | performance | security | device | cutover | custom")
+    .requiredOption("--label <text>", "What to verify")
+    .option("--detail <text>", "How to verify it, and what to expect")
+    .option("--path <path>", "Candidate path the item opens")
+    .option("--dir <dir>", "The .parity/ directory", ".parity")
+    .option("--json", "Emit JSON", false)
+    .action((id, opts) => process.exit(qaChecklistAddCommand(id, opts))),
 );
 qaChecklist.addCommand(
   new Command("list")
@@ -3814,6 +4375,21 @@ qa.addCommand(
       process.exit(qaProfilesCommand({ md: opts.md, json: opts.json }));
     }),
 );
+
+program
+  .command("buy")
+  .description(
+    "Does the buy button still put the product in the cart? On each viewport and in an anonymous session, click the buy button a visitor can really reach (hidden, covered, inert and disabled ones are skipped) on --page's shelf and then on the product page, and watch for the cart request or the add-to-cart navigation, on --cand and on --base. It stops at the cart: no cart or checkout document is ever loaded, no form is filled, no order is possible, and every answer says so. No model. Exits 0 when the candidate adds to the cart as the base does, 1 when the base does and the candidate does not, 2 when it could not tell (no buy button, out of stock, the base fails too, a page did not load): never a pass.",
+  )
+  .requiredOption("--cand <url>", "The site to judge (a PR's preview)")
+  .requiredOption("--base <url>", "The same site without the change")
+  .option("--page <path>", "A page with a shelf: its buy button is clicked first")
+  .option("--product <path>", "The product page to buy on; with --page, used when that page has no shelf")
+  .option("--viewports <list>", "mobile,tablet,desktop", "mobile,desktop")
+  .option("--json", "Print the full result as one-line JSON", false)
+  .action(async (opts) => {
+    process.exit(await buyCommand(opts));
+  });
 
 program
   .command("rerender")
@@ -4113,6 +4689,32 @@ program
 // directly (parseAsync + mocked commands) without the import itself invoking
 // a real CLI run. Issue #415.
 export { program };
-if (import.meta.main) {
+/**
+ * What an agent dispatch reads from the package, for scripts/pack-smoke.ts to load from an installed
+ * tarball (#907): no command loads an agent, a skill or the dispatch policy without a model call.
+ * Imported on call, so the CLI's start does not pay for the hub.
+ */
+export async function dispatchParts() {
+  const [{ agentKitRoot }, { loadAgent }, { judge }, { skillPart }] = await Promise.all([
+    import("./agent-kit.ts"),
+    import("./hub/dispatch.ts"),
+    import("./hub/dispatch-policy.ts"),
+    import("./llm/skill.ts"),
+  ]);
+  return { agentKitRoot, loadAgent, judge, skillPart };
+}
+// Not `import.meta.main`: the bundle compiles it to `require.main == require.module`, both undefined in
+// an ES module under node, so importing dist/cli.js ran the CLI. The path node or bun was given, links
+// resolved (the `parity` bin is one), is what says this file is the one being run.
+const invoked = (() => {
+  try {
+    return realpathSync(process.argv[1] ?? "") === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+if (invoked) {
+  // Before any command runs: a 0.x plugin calling a 1.x CLI must not half-run (#907).
+  enforcePluginHandshake(getPackageVersion());
   program.parseAsync(process.argv);
 }

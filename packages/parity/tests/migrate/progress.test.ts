@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { hubOverview } from "../../src/hub/data.js";
 import { planProgress } from "../../src/migrate/plan.js";
-import { measureComponents, planRows } from "../../src/migrate/progress.js";
+import { isMeasured, measureComponents, planRows, segmentOf } from "../../src/migrate/progress.js";
 import { cockpitApi } from "../../src/server/cockpit-api.js";
 import { migrationOverview } from "../../src/server/cockpit-actions.js";
 import { makeTmpDir } from "../helpers/tmp-dir.js";
@@ -43,12 +43,12 @@ describe("progress — one computation, honest denominator", () => {
 
   it("headline is over what is in use; the unlocated are counted apart; segments sum", () => {
     const m = measureComponents(planRows(plan as never));
-    expect(m.total).toBe(components.length);
+    expect(m.total).toBe(components.length - 1); // all but `Old`: vanished is no component of the store
     // floor: the fixture must exercise every branch, or the sums below prove nothing.
     expect(m.notSeen).toBeGreaterThanOrEqual(30);
     expect(m.inUse + m.notSeen).toBe(m.total);
     expect(Object.values(m.segments).reduce((a, b) => a + b, 0)).toBe(m.inUse);
-    expect(m.segments).toEqual({ identical: 2, unmeasured: 5, differs: 1, accepted: 1, dismissed: 1, notStarted: 2 });
+    expect(m.segments).toEqual({ identical: 2, unmeasured: 5, differs: 1, accepted: 1, dismissed: 0, notStarted: 2 });
     // Derived liveType is not a sighting; a stated one is; global is always in use.
     expect(m.notSeen).toBe(31); // 30 ghosts + the pending one whose liveType was only derived from a file
   });
@@ -87,6 +87,25 @@ describe("progress — one computation, honest denominator", () => {
     expect(lib.filter((c) => c.inUse).length).toBeGreaterThan(0);
     // What the cockpit folds client-side from this library is the server's measure, row for row.
     expect(measureComponents(lib.map((c) => ({ status: c.status, verdict: c.verdict, inUse: c.inUse })))).toEqual(want);
+  });
+
+  it("what a QA said of a pull request is neither identical nor different", () => {
+    for (const verdict of ["pass", "fail"]) {
+      const [said, read, audited] = planRows({
+        components: [
+          comp("Header", "done", { verified: verified(verdict) }),
+          comp("Footer", "done", { verified: verified(verdict, "/a") }),
+          comp("Hero", "done", { verified: { ...verified(verdict), parityVersion: "1.0.0" } }),
+        ],
+        pages: [],
+      } as never);
+      expect(segmentOf(said!)).toBe("unmeasured");
+      expect(segmentOf(read!)).toBe(verdict === "pass" ? "identical" : "differs");
+      expect(segmentOf(audited!)).toBe(segmentOf(read!));
+    }
+    expect(isMeasured(null)).toBe(false);
+    // A row of an older hub says nothing about it: read as it always was.
+    expect(segmentOf({ status: "done", verdict: "pass" })).toBe("identical");
   });
 
   it("a done page keeps its gate and reports its own, lower, component measure", () => {

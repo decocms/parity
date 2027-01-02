@@ -12,6 +12,7 @@
 
 import type { PageKind } from "../engine/sitemap-discover.ts";
 import type { Platform } from "../learned/platform.ts";
+import type { DeclaredView } from "../migrate/declared-plan.ts";
 import type { DeferralReport } from "../migrate/deferred.ts";
 import type { PlanDiscovery } from "../migrate/routes.ts";
 import type { StackSignals } from "../migrate/sources/classify.ts";
@@ -128,6 +129,12 @@ export interface InteractionHint {
   hasFocusRule: boolean;
 }
 
+/**
+ * Where a section's content comes from: the server's HTML response, or later (the browser, a second request).
+ * `unknown` = it was looked at and could not be told.
+ */
+export type SectionRendering = "server" | "deferred" | "unknown";
+
 /** A captured component enriched for migration. */
 export interface MigratedComponent extends ExtractedComponent {
   /** Deterministic Tailwind classes translated from computed styles (core IR). */
@@ -136,6 +143,8 @@ export interface MigratedComponent extends ExtractedComponent {
   interactions: InteractionHint[];
   /** "global" = appears on every page (header/footer/minicart); "page" = page-specific. */
   scope: "global" | "page";
+  /** Where its content comes from on the page it was captured on. Absent = captured before this was read. */
+  rendering?: SectionRendering;
   /**
    * When N structurally-identical instances of this component were detected
    * on the page (e.g. a row of shelves/carousels), this is that count and
@@ -199,6 +208,18 @@ export interface MigratedPage {
   template?: string;
   /** What deferred-content resolution did on this page; absent on captures from before it existed. */
   deferral?: DeferralReport;
+  /**
+   * VTEX IO: the block-tree roots read on this page (`store.home`, `store.search#category`). `blocks.json` is merged
+   * across pages, so this is what ties a block to the page it was seen on. Absent off VTEX IO and on older captures.
+   */
+  vtexRoots?: string[];
+  /** VTEX IO: the page's own `<title>` and meta description, as served. */
+  head?: { title?: string; description?: string };
+  /**
+   * The sections the page's platform declares, with their elements and boxes, one entry per viewport read
+   * (`declared-live.ts`). Present = the plan's rows for this page are its sections (`declared-plan.ts`).
+   */
+  declared?: DeclaredView[];
 }
 
 /** The full migration artifact (Phase 1 theme + Phase 2/3 pages/components). */

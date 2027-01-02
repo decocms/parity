@@ -228,7 +228,7 @@ never into a second one.
 | Scope | stage, page order, merge vs stack, who fixes (`qa.fixMode`) | `stage`, `budget.stackPrs`, `qa.fixMode` |
 | Routes | the fixed list of production paths the migration owns, when it covers only part of a domain (a blog under one path of a store). Default: none (no file) | `.parity/routes.json` via `parity routes set --by discovery` — a file of its own, never `migration.json` |
 | Done means | `parity.target`, no `benchmark` regression, `qa-sweep` run, `source-drift` reconciled (all sources of the pre-go-live verification; `parity readiness` passes) | `autonomy.contract.doneWhen`, `parity.target` |
-| Budgets | fix rounds, tokens (`budget.tokens`, optional: the run total `parity budget` measures; 80% warns, 100% stops the loop and parks), parallelism, PR size. Only the owner raises them: you never raise `budget.fixRounds` or `budget.tokens` yourself, delegated or not. An inbox item `{kind:"budget", fixRounds:N}` is applied through runner (`budget-change` event, `task-status` done); N at or below the rounds already used is refused with a note | `budget.*` |
+| Budgets | fix rounds, tokens (`budget.tokens`, optional: the run total `parity budget` measures; 80% warns, 100% stops the loop and parks), parallelism, PR size. Only the owner raises them: you never raise `budget.fixRounds` or `budget.tokens` yourself, delegated or not. An inbox item `{kind:"budget", fixRounds:N}` is usually in the state already (the hub writes it); if not, it is applied through runner (`budget-change` event, `task-status` done); N at or below the rounds already used is refused with a note | `budget.*` |
 | Measured at | which URL is the candidate (dev server, PR preview, production) and which is prod | `autonomy.contract.measuredAt`, `source.prodUrl` |
 | Out of bounds | what no agent touches, beyond the standing guardrails | `autonomy.contract.outOfBounds` |
 | Authorised actions | outward-facing actions the user pre-approves BY NAME, e.g. `create-repo:owner/name (private)`, `create-site:<slug>` | `autonomy.authorized` |
@@ -478,7 +478,7 @@ Never hand-edit the JSON. Flip a component's status through the CLI, via `runner
 
 ```
 parity plan set-status <name> <pending|partial|done|as-is|upgrade|skipped|vanished> [--note "<why>"] --dir <target.dir>/.parity
-parity plan verify     <name> <pass|fail|inconclusive> [--note "<what you saw>"] --dir <target.dir>/.parity
+parity plan verify     <name> <pass|fail|inconclusive> --page <path> [--note "<what you saw>"] --dir <target.dir>/.parity
 parity plan set-page-status <path> <pending|code|done|skipped> --dir <target.dir>/.parity
 parity plan reconcile  [--apply] [--dry-run]                         --dir <target.dir>/.parity
 parity plan page       <path> --cand <cand url> --json              --dir <target.dir>/.parity
@@ -577,6 +577,7 @@ SSE). Two producers fill it:
   `parity event <type> --dir <target>/.parity --data '<json>'`
   - `phase-change` when `phase` changes — `--data '{"phase":"porting","page":"/"}'`.
   - `score` once a parity score is known — `--data '{"page":"/","score":78,"trend":"+4"}'`.
+    Add `"groups":{"visual":85,"behaviour":100,"seo":92}` when known: a rise in any of them counts as progress.
   - `decision` when you accept a page or turn a client note into a plan change —
     `--data '{"page":"/","text":"accepted as-is: hover differs, within budget"}'`.
 
@@ -820,8 +821,9 @@ loads it into its own turn, so choose from the entries already known to you or
 tell the agent to pick from the map). Write them as `${CLAUDE_PLUGIN_ROOT}/skills/...`
 paths under a `References:` line, e.g. `References: <hydration-fixes path>, <css-tailwind path>`,
 and end the prompt with: "Read the knowledge map, then these references, before
-working; for library/framework APIs check current docs with Context7; list what you
-used as `refsUsed` in PARITY_RESULT." A missing `refsUsed` is a reason to re-dispatch
+working; when you write or rule on a public library's call, option or config key that the
+target repo does not already use the same way, check its current docs with Context7 if you
+have it (your own rules say when); list what you used as `refsUsed` in PARITY_RESULT." A missing `refsUsed` is a reason to re-dispatch
 once, like a missing prefix.
 
 ## Dispatch target line
@@ -906,7 +908,7 @@ card: <card id>                                  (only when it works a card)
 Task: port <component> | fix card #<n>: <title>
 Source: <source_dir>/<file> — open this first     (null → live-only; plus `source_project` when written)
 Findings: <only this task's: the card body, the row's failing checks, reviewer/qa blockers — never a whole report>
-Run: target_dir=<dir> cand_url=<own preview port> pages=<paths> golden_dir=<target.dir>/.parity/golden base_branch=<branch> build_cmd=<cmd> — gate baseline recorded
+Run: target_dir=<dir> cand_url=<own preview port> pages=<paths> golden_dir=<target.dir>/.parity/golden (only when recorded) base_branch=<branch> build_cmd=<cmd> — gate baseline recorded
 Conventions (target repo): <state.conventions.rules, verbatim>
 Gates (target repo): <state.conventions.gates, verbatim>
 References: <1-2 ${CLAUDE_PLUGIN_ROOT}/skills/... paths>
@@ -931,4 +933,4 @@ Measure with `parity probe` (run `parity probe --help` first), verify with `pari
   so a briefer hop per dispatch would add a model call and a file round-trip to every card
   and buy nothing. `briefer` stays for a reviewer's free-text note from the cockpit, where
   the job is measuring `context.json` and finding the file, which you do not do; pass its
-  `out` path as the card's `Findings`.
+  `out` path (`<target.dir>/.parity/briefs/<section>.md`) as the card's `Findings`.

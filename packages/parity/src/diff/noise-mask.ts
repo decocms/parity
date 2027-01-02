@@ -115,6 +115,32 @@ function dilateMask(src: Uint8Array, width: number, height: number, radius: numb
 }
 
 /**
+ * A fixed element's shadow and the small buttons on its edge are drawn outside its box, by an amount the recording
+ * does not hold.
+ */
+const COVER_EDGE_PX = 12;
+
+/** Adds rectangles to the mask, for what floated over the subject. Returns how many pixels they added. */
+export function maskRects(
+  mask: NoiseMask,
+  rects: readonly { x: number; y: number; width: number; height: number }[],
+): number {
+  let added = 0;
+  for (const r of rects) {
+    const x1 = Math.min(mask.width, Math.ceil(r.x + r.width) + COVER_EDGE_PX);
+    const y1 = Math.min(mask.height, Math.ceil(r.y + r.height) + COVER_EDGE_PX);
+    for (let y = Math.max(0, Math.floor(r.y) - COVER_EDGE_PX); y < y1; y++)
+      for (let x = Math.max(0, Math.floor(r.x) - COVER_EDGE_PX); x < x1; x++) {
+        const p = y * mask.width + x;
+        if (mask.data[p]) continue;
+        mask.data[p] = 1;
+        added++;
+      }
+  }
+  return added;
+}
+
+/**
  * Neutralise the masked pixels in a copy of both images, so a plain pixelmatch
  * run over the copies ignores exactly those pixels.
  *

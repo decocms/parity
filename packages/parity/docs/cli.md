@@ -7,7 +7,7 @@
 | `parity audit` | Single-site absolute audit (console + vitals + SEO + images) |
 | `parity e2e` | Single-site functional end-to-end: all flows + all checks |
 | `parity sweep` | Monthly QA sweep of one site: bounded whole-site crawl + all flows + logged-in area + adversarial probes + checkout to Pix; trend vs the previous sweep; cards on the Studio board (`sweep file`); control-plane cron payload (`sweep schedule`) |
-| `parity qa file` | File any list of findings (`Issue[]`) as Studio board cards through the same core as `sweep file` (card review, grouping, evidence, regression specs, update instead of duplicate), without a summary card — a migration's triage and pixel-gate findings. See [`sweep.md`](./sweep.md#one-qa-two-modes) |
+| `parity qa file` | File any list of findings (`Issue[]`) as Studio board cards through the same core as `sweep file` (card review, grouping, evidence, regression specs, update instead of duplicate), without a summary card — a migration's triage and pixel-gate findings. With `--dir` on a migration whose contract keeps its cards off Studio (`board.destination` is not `studio`; with none recorded, when there is no login), nothing is sent: the findings are counted against the migration's own queue, and the JSON says `board: "queue"`. See [`sweep.md`](./sweep.md#one-qa-two-modes) |
 | `parity qa init --kind <profile> [--url <prod>] [--cand <url>] [--site commerce\|content] [--pages "/,/p/x"] [--target <score>] [--dir .parity] [--force]` | Start QA of a site no migration orchestrates: writes `<dir>/qa.json` and nothing else. Never `intake.json` (read, written or overwritten, `--force` included): that is a migration's contract, and discovery must never read a QA dir as one. The profile (`--kind`, a profile id or its intake `kind`) is the owner's answer: without it the command asks on a terminal and refuses elsewhere. `--site` (store versus content) is the owner's answer too: only `--site content` drops login, checkout and the purchase journey; without it the home page is read and recorded as `siteSuggestion`, which changes nothing. `--pages` is normalised and de-duplicated (`/a` and `/a/` are one page). `--target` has no default and refuses anything but 0-100 (an empty value is an error, not 0). `--cand` ties runs to that candidate (required for `new-site`); without it, a single-site sweep cannot be attributed. Refuses a dir that holds a `migration.json`; `--force` replaces `qa.json` and drops its attestations and milestones. `parity readiness --dir <dir>` then judges standalone (see [qa-profiles.md](qa-profiles.md)) |
 | `parity qa milestone <id> [--pages <list>] [--flows <list>] [--name <text>] [--target <score>] [--remove] [--dir .parity] [--json]` | Add, change or remove one milestone in `qa.json` (`milestones`: `[{id, name, pages, flows, target?}]`, the intake's shape). Edits only that field, never the rest of the contract or its attestations, and through the strict schema: an id must be letters, digits, `.`, `_` or `-` (it is what `qa run --scope` takes), ids are unique, a milestone names at least one page, and an empty list is no milestone (the last `--remove` drops the field). `--pages` is required to create and replaces the list when given (paths normalised like `pages`); `--flows` replaces the list (`""` for none) and takes only the flows readiness judges, `purchase-journey`, `login`, `checkout` (any other name would be judged by nothing, so the milestone would read without it: refused, here and by the schema); `--name` defaults to the id. A path `qa.json` does not list, or a page kind (`home`, `pdp`: needs a plan), is accepted and said: every reader reports it as `missing`, never drops it. In standalone QA these come before `intake.json` in `parity milestones`, `parity readiness --milestone` and the hub: the first one written hides the intake's milestones and the last one removed brings them back, and the command says so. Exit 2 in a dir with a `migration.json`, with no or an invalid `qa.json`, or on an invalid edit (nothing written) |
 | `parity qa cards sync [--dir .parity] [--timeout 60] [--json]` | Read the Studio board (read-only) and write the cards of this QA's candidate into `<dir>/queue-sync.json` (`observed` rows plus a `board` record: `syncedAt`, `ok`, `site`, `read`, `matched`, `unattributed`, `otherHosts`, `filed`, `error` cut to 240 chars), which standalone readiness's `cards` item then reads. Only cards carrying the marker `parity sweep --board` / `parity qa file` write for the candidate host are read; marked cards of other hosts (`otherHosts`) and cards with no marker are counted, never attributed. Cards filed from now on also carry the finding id (`<!-- parity-finding id=… -->`), so a card-review rewrite still matches its finding when filed from the same run (the id alone, from another run, never dismisses a finding: ids are check + page). Every attempt is recorded, a failed one too, so readiness reports the failure instead of falling back. Exit 0 the board was read (an empty board too), 2 it was not (no `qa.json`, no `candUrl`, a dir holding a `migration.json`, no Studio login, an error, or no answer within `--timeout` seconds). See [qa-profiles.md](qa-profiles.md#board-cards) |
@@ -32,46 +32,57 @@
 | `parity check` | Run a single check (`<name>`) — skips sitemap + LLM aggregation; sub-10s loop |
 | `parity check content-freshness` | Is the candidate serving the CMS content on the repo's main? Read-only; run it instead of a deploy or `sync:kv` ([below](#parity-check-content-freshness--served-cms-content-vs-main-484)) |
 | `parity console` | Sub-10s capture of console errors/warnings + network failures for one URL |
-| `parity html` | Dump page/selector HTML or unified diff prod×cand (prettier + jsdiff). Resolves deferred (htmx `hx-get` + `intersect`/`revealed`/`load`) sections first so they are not placeholders; `--no-resolve-deferred` keeps the raw load |
+| `parity html` | Dump page/selector HTML or unified diff prod×cand (prettier + jsdiff). Resolves deferred (htmx `hx-get` + `intersect`/`revealed`/`load`) sections first so they are not placeholders; `--no-resolve-deferred` keeps the raw load. Inside a migration a clean read of production is reused for 15 minutes, said on stderr and in `reused`; `--fresh` reads it again |
 | `parity css-modules` | Scan a FastStore/CSS-Modules source tree for module classes passed as literal strings (`"a--half"` instead of `styles["a--half"]`) — silently dead styles. Exit 1 on findings, 2 when nothing was scanned |
-| `parity css-trace` | Inspect which CSS rules affect a DOM element; single-URL rule listing or prod×cand computed-style diff |
+| `parity css-trace` | Which CSS rules apply to an element, numbered in the order the cascade applies them (the element's `style` attribute after its rules, then its ancestors' rules), and per property the declaration that **wins** it (`Wins:`; `winners` in `--json`): the last one, `!important` first, the element's own before its nearest ancestor's. `--filter` names the properties; one no rule declares is said with its computed value. Single URL, or prod×cand with a computed-style diff |
 | `parity heatmap` | Is the candidate PIXEL-IDENTICAL to prod — `identical` / `differs` / `inconclusive`. Zero tolerance, every viewport, no LLM, no flag to loosen it; `--golden <dir>` reads prod's frames from a recording ([below](#parity-heatmap--the-zero-tolerance-gate), [`--golden`](#--golden-on-section-heatmap-and-locate)) |
 | `parity section` | Focused prod×cand diff of a section: HTML + screenshot + computed styles, plus an opt-in numeric box-tree diff (`--box-tree`). `--all` turns on every facet (box-tree + heatmap + CSS source + LLM-ready Markdown prompt) — `parity fix` is a deprecated alias for `section --all`. `--task <dir>` takes the prod/cand pair, page and exact frame size from a cockpit task. `--golden <dir>` reads prod's HTML facet from a recording ([`--golden`](#--golden-on-section-heatmap-and-locate)) |
 | `parity ab-detect` | Is prod A/B-testing a component? N fresh sessions, a structural hash of `--selector` (or the page) per session, plus the experiment signals each saw. Exit 0 no A/B, 1 A/B detected or possible (same structure, differing signals), 2 inconclusive ([below](#prod-runs-an-ab-test-parity-ab-detect---prod-cookie-487)) |
+| `parity consent-detect` | Which one cookie or localStorage entry keeps the consent banner of `--url` away, proven on fresh visitors, for `--consent`. Exit 0 proven, 2 not (with the reason). See [Captures without the tag manager](#captures-without-the-tag-manager-and-with-the-consent-given---block-tags---consent) |
+| `parity nav-modes` | How links navigate on a live site, route by route: `spa` (the page changes in place) or `reload` (the document loads again), measured with real clicks in one browser. Routes are the plan's pages in scope with no recorded `navigation` (`--dir`). A `reload` is believed only when a second click, after a longer wait, says it too. A route with no link to it, or whose click proved nothing, takes the mode of its kind when every measured page of that kind agrees (never for `other`); else `mode: null` with the reason. Options: `--url` (required), `--only <paths>`, `--viewport`, `--json` `{url, routes: [{path, kind, mode, reason}], known, of}`; exit 2 when no route has a mode |
 | `parity pair` | Given one element on one side (`--selector`, `--side prod\|cand`), find the same element on the other side — the cockpit's click-to-pair engine. Prints a reload-stable selector for both, the match method (text/image/position) and both boxes; exit 2 on no match or an ambiguous one (`--viewport`, `--json`) |
 | `parity ios` | Render in REAL Mobile Safari (Xcode iOS Simulator): one page (`--url`) or prod × cand (`--prod`/`--cand`, or `--task <dir>`) with a pixel diff; `--selector`/`--cand-selector` scroll the element into view first (`--device`, default "iPhone 17"). Boots the Simulator if needed and shuts down what it booted. Exit 2 when Xcode is missing or an element was not found — nothing measured, never a pass |
 | `parity scenarios` | The environment scenarios a run can be asked for (slow network, low power, in-app browsers, return visit, keyboard, accessibility tree) and the device-only ones that are a guided checklist (VoiceOver, iOS Low Power Mode). `--md` prints the table in [scenarios.md](./scenarios.md), `--json` the list |
-| `parity qa checklist init\|list\|record` | The QA checklist ([qa-checklist.md](./qa-checklist.md)): everything a person checks, by section (pages, features, third parties, forms, SEO, performance, security, device-only scenarios), with evidence in `.parity/qa/checklist.json`. Items backed by checks show the newest run's verdict as a suggestion, never as the status. `init` never overwrites a verdict; `partial`/`fail`/`blocked` need `--note`. Once started it is the go-live item `qa-checklist`; `feature-checkout` done is the `checkout` attestation a QA profile may require |
+| `parity qa checklist init\|add\|list\|record` | The QA checklist ([qa-checklist.md](./qa-checklist.md)): everything a person checks, by section (pages, features, third parties, forms, SEO, performance, security, device-only scenarios), with evidence in `.parity/qa/checklist.json`. Items backed by checks show the newest run's verdict as a suggestion, never as the status. `init` never overwrites a verdict; `partial`/`fail`/`blocked` need `--note`. Once started it is the go-live item `qa-checklist`; `feature-checkout` done is the `checkout` attestation a QA profile may require |
 | `parity states` | Compare a component's interactive states: declared motion (transitions, animations, `@keyframes`) + hover effects, prod vs cand |
 | `parity bench` | Compare ONE component in isolation at a harness route, same props both sides |
 | `parity locate` | Where is this element on each side? Finds it by label or text, prints the node each side matched, refuses when either side is ambiguous (`--label`, `--viewports`); `--golden <dir>` reads prod's box tree from a recording |
 | `parity variance` | Compare two or more runs of unchanged code: is a score change attributable to the code? |
+| `parity eval score\|report` | Measure two agents on the same fixed tasks ([eval.md](./eval.md)). `score <task> --commit <sha> --side <name>` builds, serves and scores one finished commit against the task's frozen production, and fails one that proxies, embeds or pastes production; exit 0 pass, 1 fail, 2 inconclusive. `report` gives median, spread, cost per page that reached the target, and the decision. Runs no agent and calls no model |
 | `parity milestones` | What ships first, resolved to plan page paths: `state.milestones`, else (standalone QA, no `migration.json`) `qa.json` `milestones`, else intake `scope.milestones`, else the default purchase journey; unmatched entries listed as `missing`; an invalid `qa.json` is reported (`qaInvalid` in `--json`), never a silent fall-back to the intake ([below](#parity-milestones--what-ships-first)) |
 | `parity deps [--dir .] [--json]` | In a `tanstack-deco` target, after an install: are `@tanstack/react-router`/`react-start` at least what the installed `@decocms/tanstack` is built against (its devDependencies)? Older builds fine and 500s every page at runtime. Exit 0 aligned, 1 drift (prints the `bun add` fix), 2 cannot tell |
 | `parity routes show\|set\|add\|remove` | The migration's fixed route allow-list (`.parity/routes.json`, production paths; opt-in). `show --preview` lists which plan pages and already-seen routes the list keeps and drops; every edit logs `routes-changed {by, from, to}`; invalid file or empty `allow` exits 2 ([scope.md](scope.md)) |
-| `parity readiness` | Is the migration ready to go live, from files on disk: eleven items `pass\|fail\|unknown` (including `coverage`: every plan page compared on both sides or waived), `unknown` never a pass; `--milestone <id>` judges only that milestone's pages and flows (site-wide items stay, marked); `--json`; exit 0 ready, 1 fails, 2 could not judge ([hub.md](hub.md#what-it-can-change)) **Standalone QA:** with no `migration.json` and a `qa.json` (`parity qa init`), the profile decides which items apply. Items it turns off are listed under `excluded` (id, label, reason) and are never in `items`, never a pass; `ready` also needs a result item (`score` or `cards`) and a flow item judged. Every item reads only runs of the prod and (when named) candidate in `qa.json`: a run of another store in the same output dir is ignored and counted in the detail. `cards` reads the Studio board once `parity qa cards sync` has (open high/critical cards of the candidate fail it; a high finding of the newest run whose card went `done`/`merged` before the run started fails as a regression, after it is `unknown` until a run verifies the fix, `archived` is final; `unknown` when the last read failed, was of another candidate, is older than the newest run or than 48 h, or misses a high finding of the newest run; a board with no card of the site passes only on a run with no high finding, saying so), and until then the high/critical findings of the newest run that compared every `qa.json` page (labeled provisional: run findings, not board cards), `drift` is excluded (no source repo or cut is recorded; see [qa-profiles.md](qa-profiles.md#drift)), `qa-sweep` the sweep report's medium-and-up findings (an empty queue proves nothing here), `score` uses `qa.json`'s `target` and a run that compared every listed page; an item marked for human attestation is `unknown` until `parity qa attest`. Runs are read from whichever of `<dir>/parity-output` and the `parity-output` next to `<dir>` holds this site's newest run (the other is reported as `standalone.alsoFound`); `--output` picks one. An invalid `qa.json` is one `unknown` item naming its errors (exit 2), never skipped. `intake.json` never switches the mode (with `--milestone`, milestones come from `parity milestones`: `qa.json`'s own `milestones` first, then the intake's, resolved against `qa.json`'s pages), and a migration is unaffected |
+| `parity capabilities [set\|enable\|disable]` | What this migration turns on and off (`.parity/capabilities.json`; opt-in). Without the file the defaults come from `siteProfile` and the intake. `--json` lists the checks and agents each capability owns; turning one off needs `--reason`; every edit logs `capabilities-changed {by, from, to}`; an invalid file or unknown capability exits 2. `run`, `e2e`, `sweep`, `check` and `readiness` leave out what is off and list it as excluded with its reason, never as a pass; the hub's dispatch refuses an agent that is off; the plugin's does not read it yet ([capabilities.md](capabilities.md#what-off-does)) |
+| `parity readiness` | Is the migration ready to go live, from files on disk: eleven items `pass\|fail\|unknown` (including `coverage`: every plan page compared on both sides or waived), `unknown` never a pass; `--cutover` also judges the checklist's cutover items (the gate for done): go-live notes left in `migration.json`, or a `migration.json` that cannot be read, keep `cutover` `unknown` (exit 2) until every note is moved and the key deleted, and with nothing noted anywhere the `--json` field `cutoverNote` says so (see [qa-checklist.md](./qa-checklist.md#cutover-items)); `--milestone <id>` judges only that milestone's pages and flows (site-wide items stay, marked); `--json`; exit 0 ready, 1 fails, 2 could not judge ([hub.md](hub.md#what-it-can-change)). Items of a capability that is off are listed under `excluded` with the reason and hold nothing back ([capabilities.md](capabilities.md#what-off-does)). **Standalone QA:** with no `migration.json` and a `qa.json` (`parity qa init`), the profile decides which items apply. Items it turns off are listed under `excluded` (id, label, reason) and are never in `items`, never a pass; `ready` also needs a result item (`score` or `cards`) and a flow item judged. Every item reads only runs of the prod and (when named) candidate in `qa.json`: a run of another store in the same output dir is ignored and counted in the detail. `cards` reads the Studio board once `parity qa cards sync` has (open high/critical cards of the candidate fail it; a high finding of the newest run whose card went `done`/`merged` before the run started fails as a regression, after it is `unknown` until a run verifies the fix, `archived` is final; `unknown` when the last read failed, was of another candidate, is older than the newest run or than 48 h, or misses a high finding of the newest run; a board with no card of the site passes only on a run with no high finding, saying so), and until then the high/critical findings of the newest run that compared every `qa.json` page (labeled provisional: run findings, not board cards), `drift` is excluded (no source repo or cut is recorded; see [qa-profiles.md](qa-profiles.md#drift)), `qa-sweep` the sweep report's medium-and-up findings (an empty queue proves nothing here), `score` uses `qa.json`'s `target` and a run that compared every listed page; an item marked for human attestation is `unknown` until `parity qa attest`. Runs are read from whichever of `<dir>/parity-output` and the `parity-output` next to `<dir>` holds this site's newest run (the other is reported as `standalone.alsoFound`); `--output` picks one. An invalid `qa.json` is one `unknown` item naming its errors (exit 2), never skipped. `intake.json` never switches the mode (with `--milestone`, milestones come from `parity milestones`: `qa.json`'s own `milestones` first, then the intake's, resolved against `qa.json`'s pages), and a migration is unaffected |
 | `parity drift` | How far has the SOURCE repo moved since the migration cut / last reconcile? Commits + changed files grouped by path as JSON; exit 0 none, 1 drift, 2 could not tell ([below](#parity-drift--what-did-the-source-ship-since-the-cut)) |
 | `parity gate` | Pre-commit regression gate: did this change break a page that was fine at the last accepted state? One load per page x viewport against the candidate's OWN baseline (`gate-baseline.json`); exit 0 no regression with at least one page compared, 1 regression, 2 could not judge ([below](#parity-gate--did-this-change-break-a-page-that-was-fine)) |
-| `parity probe` | Read ONE page, fast, print only what was asked (compact JSON): section heights, WHICH links / images / text differ, console and requests by pattern, an element's box and style, whether a click lands. The replacement for a throwaway browser script ([below](#parity-probe--one-question-one-page-seconds)) |
+| `parity probe` | Read ONE page, fast, print only what was asked (a short answer; the full JSON in a file, or `--json`): section heights, WHICH links / images / text differ, console and requests by pattern, an element's box and style, whether a click lands. The replacement for a throwaway browser script ([below](#parity-probe--one-question-one-page-seconds)) |
 | `parity state get <name>` | The one reader for migration data that has no dedicated command: ONE registered `migration.json` key (never the whole ~200 KB file), `intake.json`, `rounds/handover.md`, or `events.jsonl` filtered by `--type` / `--since` / `--limit` (default 50, max 500). An unregistered name exits 2 with the place that data lives; an unset key prints `null` and says so on stderr ([below](#one-home-per-datum)) |
 | `parity state set <key>` / `merge [<key>]` / `append [<key>]` | The one writer of `migration.json`: `--json '<value>'` or `--file <path\|->`, `--init` for the first write of a new migration. Registered keys only (an unknown one fails with its home; `gates…` is a registered family), a pointer key (`intake`) cannot grow sub-keys, `source.snapshot` is never rewritten, the write is atomic (temp file + rename) and logs `state-set {key}`. `set` replaces one key; `merge` puts scalars and shallow-merges objects and **refuses a list** (it would drop older `decisions`/`queue` entries); `append` adds to a list and keeps the old entries. With no key, `merge`/`append` take an object of keys in one write |
 | `parity doctor` | Lists `migration.json` keys and `.parity/` entries outside the layout registry (a `scopePages` copy beside `routes.json`, an `intake` copy, `round0..N` keys, `migration-plan.local.json`, loose `golden-*` dirs and `.pid`/`.log` files) with the place the data belongs; `attic/` is ignored. Exit 0 clean, 1 strays, 2 nothing to check ([below](#one-home-per-datum)) |
-| `parity golden replace <recording>` | Makes a finished `run --record` dir THE golden: moves it to `.parity/golden/`, deletes the previous one, points `state.golden` at it (`path`, `recordedAt`, URLs, `--score`) and logs one `golden-replaced {from, to, score}` event (`from: null` on the first install) and `state-set {key: golden}`. The swap stages the recording in `golden.next`, then two renames (`golden` → `golden.old`, `golden.next` → `golden`, then `.old` removed) with rollback. A kill between them leaves `golden.old` + `golden.next` and no `golden`; the next call recovers first (no usable source: it finishes the replace from `golden.next`; a fresh source: it drops the stale `.next` and restores `.old`), and a source that is `golden.next`/`golden.old` is refused. If the new recording cannot be moved back after a failure, it is kept in `golden.next` and the error says so. Superseded recordings are not kept; re-record if one is ever needed |
-| `parity inventory` | What a listing (`--kind plp`) or product page (`--kind pdp`) is made of, per side and viewport, and with `--cand` + `--prod` what differs structurally (not prices): cards, facets, sort, pagination, banner, variants, buy CTAs. The replacement for a throwaway card-counting script ([below](#parity-inventory--what-is-on-the-page-not-what-it-costs)) |
+| `parity golden replace <recording>` | Makes a finished `run --record` dir THE golden: moves it to `.parity/golden/`, deletes the previous one, points `state.golden` at it (`path`, `recordedAt`, URLs, `--score`, and `pages`: those it holds production of at every viewport) and logs one `golden-replaced {from, to, score}` event (`from: null` on the first install) and `state-set {key: golden}`. The swap stages the recording in `golden.next`, then two renames (`golden` → `golden.old`, `golden.next` → `golden`, then `.old` removed) with rollback. A kill between them leaves `golden.old` + `golden.next` and no `golden`; the next call recovers first (no usable source: it finishes the replace from `golden.next`; a fresh source: it drops the stale `.next` and restores `.old`), and a source that is `golden.next`/`golden.old` is refused. If the new recording cannot be moved back after a failure, it is kept in `golden.next` and the error says so. Superseded recordings are not kept; re-record if one is ever needed |
+| `parity golden measure <recording> --out-dir <scratch>` | Compares the recording's two loads of production with each other, offline, and writes `prod-varies.json` into it: what the store has against itself, which a `--golden` run then sets aside (see `docs/hub.md`). `--ab <json>` names the variant kept. The hub runs it after each recording, in a process of its own. Exit 0 measured, 2 no readable recording |
+| `parity inventory --prod <url>` | The STORE's inventory, deterministic and model-free: every route (child sitemaps, header/footer/body links one level from each template, the platform's declared routes) with where it was found, its status and redirect; templates (page kind + ordered sections) from a bounded sample per kind; sections and in how many templates each repeats; apps; and what to look at. Writes `.parity/inventory.json`; `--progress` prints % migrated per template and for the store ([below](#parity-inventory---prod--every-route-and-section-of-the-store)) |
+| `parity inventory --kind plp\|pdp` | What a listing (`--kind plp`) or product page (`--kind pdp`) is made of, per side and viewport, and with `--cand` + `--prod` what differs structurally (not prices): cards, facets, sort, pagination, banner, variants, buy CTAs. The replacement for a throwaway card-counting script ([below](#parity-inventory---kind--what-is-on-the-page-not-what-it-costs)) |
 | `parity capacity` | May one more heavy agent start on this machine now, and how many more? Cores, load, available memory, swap and free disk -> `slots`; exit 0 admit, 1 no headroom, 2 could not measure enough ([below](#parity-capacity--may-one-more-agent-start)) |
+| `parity preview` | The previews the hub serves itself when nothing deploys the target: `up` builds and serves one commit (default the caller's HEAD) for production, on loopback, on the URL the hub reserved for that key, refreshed in place when the commit moves; `down` stops it (by pid and directory); `list` names the commit each serves. Exit 0 served, 1 its install, build or start failed (the log's end is printed), 2 not started. With no place on the machine, `up` waits for one by itself for `--wait <seconds>` (default 60, one line says so), then exits 2 and says what to do; `--no-wait` answers at once ([hub.md](hub.md#previews-the-hub-serves-itself)) |
 | `parity exec` | Run ONE command and keep its whole output out of the caller's context: stdout+stderr go to `.parity/logs/<id>.log`; printed are the exit code, the time, every error/warning line with its line number, the last 20 lines and the log path. Deterministic, no LLM; the runner subagent uses it ([below](#parity-exec--a-long-log-never-enters-an-agents-context)) |
 | `parity deco port-page` | Port ONE CMS page block from a v7 source into a v8 target, deterministically: unwrap the `Lazy`/`SingleDeferred`/`Deferred` wrappers, apply the legacy type renames, rejoin strings spread into numeric keys, report `ids: [null]`, copy the saved blocks it references under the same name, remove the keys `deco check` calls `unknown field`. Exit 0 written and checked clean, 1 needs a decision (never a pass), 2 nothing written ([below](#parity-deco-port-page--the-hygiene-a-porter-improvised)) |
+| `parity deco field` | Read or change ONE field of a content block in a decofile: `parity deco field .deco/blocks/Hero.json cta.label [--set <json> \| --text <s>]` (a JSON pointer, `/Header v1.2/logo`, for a key with a dot). A field the file does not have is refused with the fields it has; only that value's bytes change, checked before it is written. Exit 0 read or written, 2 refused and nothing written ([below](#parity-deco-field--one-field-of-a-block)) |
 | `parity loop state` | Is the run draining for a context restart? Reads the `loop.json` next to the nearest `.parity/migration.json` (the file the Stop hook writes); exit 0 not draining, 1 draining (dispatch nothing), 2 unreadable |
-| `parity loop stagnation` | The round-level stagnation gate: did the last 2 rounds file any card the board had never seen (`findings-filed` from `parity qa file --dir --round`), and did the score rise? Exit 0 moving, 1 stagnant (nothing new, score flat), 2 cannot judge (a round with no filing or no score). Not the Stop hook's `noProgress`, which counts turns with no progress event |
+| `parity loop stagnation` | The round-level stagnation gate: did the last 2 rounds file any card the board had never seen (`findings-filed` from `parity qa file --dir --round`), and did the score rise (or any of the `groups` of the `score` event)? Exit 0 moving, 1 stagnant (nothing new, score flat), 2 cannot judge (a round with no filing or no score). Not the Stop hook's `noProgress`, which counts turns with no progress event |
+| `parity loop page <path> [--run]` | Experimental: the hub's loop for one page of the plan. Without `--run` it prints what the router would do next and starts nothing. With `--run` it starts paid model sessions, pushes branches and opens PRs, files cards, and parks a question for each step only a person may do. Where people sign in on the hub, an agent's call that needs an approval is refused here and never parked: only a loop the hub started takes a person's sealed yes ([hub.md](hub.md), "Who can say yes"). Exit 0 stopped at its target (or only looked), 1 ended before it, 2 could not run. See [migrate.md](migrate.md) |
+| `parity loop run [--run]` | Experimental: the hub's loop for the whole migration. Without `--run` it prints what the run router would do next and starts nothing. With `--run` it runs the plan's pages through `loop page`, with every cost of it, up to three side by side while the run has agents free (`budget.maxParallel` holds over all of them; merges and measurements go one at a time), and parks a question for each phase the hub has no code for yet. Exit 0 stopped with the migration done (or only looked), 1 ended before it, 2 could not run (also: `PARITY_WORKER=container` and Docker or the image is missing, the Claude credential is not an API key, or a container cannot reach the hub's model relay, see [hub.md](hub.md), "Where a task runs"). See [migrate.md](migrate.md) |
 | `parity budget` | The run's token budget (`budget.tokens`) against what it spent: the transcripts `parity timeline` reads plus parity's own `llm-usage.jsonl`. Records `budget-usage`; the autonomy Stop hook warns at 80% and stops the loop at 100% (`loop-stop {reason: token-budget}`, a `waiting-owner` halt). Exit 0 ok/warn, 1 spent, 2 cannot judge (no budget, nothing measured). Only the owner raises the budget |
 | `parity time` | How long did the migration take, and why did it stop? Wall, active and stopped hours (stops by reason), per phase and round; work time by agent x outcome (median/p90); tokens by agent and account label. `--round n --json` feeds the `round-summary` ([below](#parity-time--how-long-and-why-it-stopped)) |
+| `parity cost` | What did the migration cost? Model (the usage ledger) plus machine (worker task seconds x a price per kind of worker), measured and estimated apart, `--by page\|card\|phase\|role\|worker\|step` ([below](#parity-cost--model-plus-machine)) |
 | `parity timeline` | Where did the time and tokens go? Per phase/round, agent type, concurrency, measurement, pauses, score, token use by agent/kind/phase/tool, from `events.jsonl` and the Claude Code transcripts ([below](#parity-timeline--where-did-the-time-and-tokens-go)) |
 | `parity usage` | The CLI's own LLM calls by feature and by model: calls, empty/error rate, p50/p90 latency, tokens, cache hit ratio, cost, from `llm-usage.jsonl` ([below](#parity-usage--the-clis-llm-calls-by-role)) |
-| `parity agents` | One row per agent type from `<dir>/events.jsonl` and the usage ledger: runs, mean minutes, mean tokens per run (output, input + cache write, cache read), cost, models, first-attempt approval and rework. `--round N`, `--phase P`, `--json`, `--prices <file>` (or `PARITY_PRICES`; without it cost is `-`), `--dir` (default `.parity/`). Reads the agents' transcripts into the ledger first (`--no-collect` skips it). First-attempt approval = of the producer dispatches with `attempt` 1 that a gate judged, the share no gate sent back; rework = dispatches with `attempt` > 1 of those that carry one, and the share of tokens they spent. An agent no gate judged has approval `-`, never 100%; one whose dispatches carry no `attempt` (a gate, an older log) has rework `-`, never 0%. A `review-verdict` that names no `attempt` is listed aside (`unattributedVerdicts`), in nobody's rate. Exit 2: nothing to report |
+| `parity agents` | One row per agent type from `<dir>/events.jsonl` and the usage ledger: runs, mean minutes, mean tokens per run (output, input + cache write, cache read), cost, models, first-attempt approval and rework. `--round N`, `--phase P`, `--json`, `--prices <file>` (or `PARITY_PRICES`; without it cost is `-`), `--dir` (default `.parity/`). Reads the agents' transcripts into the ledger first (`--no-collect` skips it). First-attempt approval = of the producer dispatches with `attempt` 1 that a gate judged, the share no gate sent back; rework = dispatches with `attempt` > 1 of those that carry one, and the share of tokens they spent. An agent no gate judged has approval `-`, never 100%; one whose dispatches carry no `attempt` (a gate, an older log) has rework `-`, never 0%. A `review-verdict` that names no `attempt` is listed aside (`unattributedVerdicts`), in nobody's rate. A dispatch refused before it ran (the plugin's hook, or the hub's for an agent whose capability is off) counts in `runs` and in `denied` (`[denied: n]`), never in the minutes. Exit 2: nothing to report |
 | `parity mcp` | Expose the migration over MCP on stdio — state, board, worksheet, run verdicts ([`mcp.md`](./mcp.md)) |
 | `parity catalog` | Move a product catalog between platforms: `--from <source> --to <target>` (VTEX → Nuvemshop today), idempotent plan, resumable load, rollback, storefront assets. Same tree as the standalone `catalog` bin — reference: [`packages/catalog/README.md`](../../catalog/README.md) |
 | `parity cockpit` | The hub's React app on loopback with the writes on: component status and as-is / upgrade decisions, headless tasks, settings, PRs; the pre-React page at `/legacy` ([`cockpit.md`](./cockpit.md)) |
-| `parity hub` | The running migration on a phone and over MCP: run state with a stopped/stale alert, agents, live events, rounds, hunter findings, queue, parked questions (answerable) and owner tasks (sent to `inbox.jsonl`). `--dir`, `--host` (non-loopback requires `--token`/`PARITY_HUB_TOKEN`), `--port 4400`; `/mcp` is Streamable HTTP with the MCP App `ui://parity/hub` ([`hub.md`](./hub.md)) |
+| `parity hub` | The running migration on a phone and over MCP: run state with a stopped/stale alert, agents, live events, rounds, hunter findings, queue, parked questions (answerable) and owner tasks (sent to `inbox.jsonl`). `--dir`, `--host` (non-loopback requires `--token`/`PARITY_HUB_TOKEN`), `--port 4400`; on `127.0.0.1` without sign-in it prints, on a terminal only, a one-time address that signs the browser in as the admin ([`hub.md`](./hub.md#the-admins-browser-on-this-machine)); `--sign-in-org`/`--admins`/`--studio-url` make people sign in with deco Studio instead of the token, each organization seeing only its own migrations, and `--compare-url` (`PARITY_HUB_COMPARE_URL`) then gives the side by side an origin of its own, without which it is off; `/mcp` is Streamable HTTP with the MCP App `ui://parity/hub` ([`hub.md`](./hub.md)) |
 | `parity intake validate\|schema\|targets\|detect\|gaps` | The migration intake ([below](#parity-intake--the-answers-up-front)) |
 | `parity design import\|pages\|inspect\|search\|tokens\|render\|assets\|diff\|changes\|plan` | A Figma `.fig` as the design source: read it, render nodes, export assets, judge a candidate against a frame (exit 0 identical / 1 differs / 2 inconclusive, with the vertical offsets and the layers holding the error when it differs), list what a newer file changed (`changes`); `--remote` reads a hosted figma-file MCP ([`design.md`](./design.md)) |
 | `parity migrate new --intake <file>` | Start a migration from an intake: folders, clones, tmux session, `/parity:migrate` ([below](#starting-a-migration-from-an-intake)) |
@@ -89,7 +100,7 @@
 | `parity plan set-reference` | Point a component's comparison at a non-prod reference (a site, or `--design-node <file.fig>#<nodeId>`) and record why it diverges — keeps an intentional improvement from being reported as a defect on every run |
 | `parity plan verify` | Record that a component was actually compared, and against what |
 | `parity site index` | Background crawl of the prod sitemap (plus routes the run touched), rendered DOM read with the same reader as `plan audit`, into `<dir>/site-index.json` (page -> sections, server vs rendered-only; component -> pages, `reach`). Resumable, `--rate` pages/min (default 6), `--parallel 1-2`, `--max-pages`, honours robots.txt, never logs in. One per migration (a live pid refuses a second). Merges page->component edges and `reach` into the plan additively; a page that cannot be read is `unreadable`, never evidence of absence. Components never seen after a COMPLETE (unbounded, no unreadable, no robots-blocked page) crawl are listed as `legacyCandidates`, never decided. Also ADDS pages to the plan: one `from: "site-index"` row per crawled template (page kind + the section keys on at least 60% of that kind's pages) that has a plan component on it and none of the plan's own pages; it carries `templateInstances`, `samples` and `variants`, and is dropped while `pending` if its template disappears or a plan page joins it. A template with no plan component located is not added; `unlocatedTemplates` counts them. `--remerge` re-applies the index on disk to the plan (keys, aliases, selectors, template pages) without crawling and refuses while a crawler runs. Counts: `planned = located + unseen + unlocatable`; `unlocatable` rows have no section key or selector to look for and are neither seen nor unseen, nor ever legacy. Emits `index-start` / `index-progress {scanned,total,located,unseen,planned,unlocatable,unlocatedTemplates}` / `index-complete`. `--status` prints one JSON line (`stuck` is true past max(15 min, 3 flush gaps) without a heartbeat; `null` + `unknown: true` when no heartbeat or start time can be read); `--stop` sends SIGTERM and, if the crawler is still alive after 20 s (hung inside a read), SIGKILL. A per-migration lock (`site-index.lock`, O_EXCL, taken before any network I/O) refuses a second start; `--max-pages` is stored and a resume without it stays bounded (`--full` lifts it); `--prod` naming a different site than the index is refused (exit 2), never silently restarted |
-| `parity plan audit` | Measure inventory components on prod and the candidate (heatmap engine scoped to each element), locate edge-less ones on prod pages (each page is read twice: server HTML and the rendered DOM after the autoscroll, so sections a page defers count, reported as `locatedRenderedOnly`; pages come from the plan, `--golden`, routes the run touched — events, rounds, qa/sweep files, card queue — then a sitemap sample, bounded by `--scan-pages`/`--scan-minutes`; a page that fails to render is `unreadable`, never evidence of absence; `--no-render` = server only), record verdicts the way `plan verify` does. A row with no `liveType`/selector gets `site/sections/...` derived from its file (a key on no scanned prod page is unauditable, never identical); plain components inherit from the nearest importing section measured this run (`inherited`, never settles a row) or are reported `not-locatable` |
+| `parity plan audit` | Measure inventory components on prod and the candidate (heatmap engine scoped to each element), locate edge-less ones on prod pages (each page is read twice: server HTML and the rendered DOM after the autoscroll, so sections a page defers count, reported as `locatedRenderedOnly`; pages come from the plan, `--golden`, routes the run touched — events, rounds, qa/sweep files, card queue — then a sitemap sample, bounded by `--scan-pages`/`--scan-minutes`; a page that fails to render is `unreadable`, never evidence of absence; `--no-render` = server only), record verdicts the way `plan verify` does. A row with no `liveType`/selector gets `site/sections/...` derived from its file (a key on no scanned prod page is unauditable, never identical); plain components inherit from the nearest importing section measured this run (`inherited`, never settles a row) or are reported `not-locatable`. `--golden` also gives prod's side of each component, cut from the recording as `heatmap --golden` does, production's own variation set aside; one the recording cannot place is read live (`prodLive` counts them). `--page <path>` measures on that plan page only, its globals included, with no scan of other prod pages, and stops, changing no verdict, when the candidate does not answer it (`candDown`). Each verdict is written on the plan as it is then, under the hub's lock, so it can run beside page loops |
 | `parity plan merge` | Bring a freshly captured plan into the canonical one keeping every recorded decision — use instead of copying the file |
 | `parity watch` | One idempotent step of the outside watcher, for cron and boot: `--dir <target>/.parity` (default `.parity/`), `--target <dir>` (a live session's cwd must be in or under it; default the parent of `--dir`), `--tmux <session>` (read the pane for "Not logged in" / "Please run /login" / "Invalid API key" / "OAuth token"), `--boot`, `--restart-cmd <path>` / `--restart-after <min>`, `--json`. A live `claude` session writes a `heartbeat` (Linux `/proc`; macOS `lsof`; elsewhere it says it cannot tell and decides nothing); no session while the phase is not `done` opens a `crash` halt unless a usage-limit/owner wait explains it; a login error opens `auth`; the first run after a boot writes `machine-up` and a closed `machine-down` halt; a heartbeat gap over 5 min that no halt covers becomes a closed `unknown` halt; agents in flight (`agent-start` with no `agent-stop`) and no progress event for 20 min open a `stuck` halt whose detail names the oldest in-flight agent and its task (a runner parked on a foreground server or an unbounded wait loop keeps heartbeats coming for hours), closed by the next progress event. **Opt-in restart:** with `--restart-cmd <absolute path>` (command line only: `watch.json` is writable by the session's agents, so a `restartCmd` there is ignored and dropped), a `crash` halt open >= `--restart-after` minutes (default 5) runs the executable with no shell and no arguments, detached (cwd the target), under `<dir>/watch-restart.lock` (O_EXCL, stale after 10 min) so overlapping steps never start two. It writes `session-restart {by: "watch", attempt, logPath, error?}` (a path that is not absolute or not executable still counts as an attempt and carries `error`); a wrapper writes the output and `exit <code>` to `<dir>/jobs/restart-<n>.log` and appends `session-restart-exit {attempt, exit, logPath}`. The next heartbeat closes the halt as usual. Attempts are counted over a rolling 2 h, across halts, and cleared only once a heartbeat comes >= 10 min after the last attempt (a session that dies again within a few minutes does not reset them). Retries wait 15 min, then 30, 60 (doubling); once the 4th attempt has had 10 min and the session is still down it ends the halt and opens `crash` with `detail: "restart gave up"` and stops (`--json` lists both under `closed`/`opened`). Never while `<dir>/frozen` exists, the phase is `done`, a usage-limit/waiting-owner/ci halt is open, or a live session exists. State in `<dir>/watch.json` (last heartbeat, boot instant); open halts are read from `events.jsonl`. A page lease (`plan claim`) with no heartbeat for 90 s is listed as a note (`expired claim on <path> (by <id>, last heartbeat <ts>)`); watch never releases it, the next `plan claim` takes it over. Cron: `* * * * * parity watch --dir <target>/.parity --tmux migration --restart-cmd $HOME/bin/migration-ensure` (drop the flag to only observe) and `@reboot parity watch --dir <target>/.parity --boot` |
 | `parity event` | Append a typed migration event to `<dir>/events.jsonl` (`<type>`, `--dir` default `.parity/`, `--data <json>`) — the sanctioned emission path for hooks and the orchestrator. `parity hub` and `parity cockpit` tail this file into their live activity feed. Types: `phase-change`, `status`, `dispatch`, `bench`, `section`, `run`, `plan-mutation`, `score`, `note`, `build`, `commit` |
@@ -98,12 +109,16 @@
 | `parity route batch --dir <.parity> [--max-cards <n>] [--json]` | Which waiting (`todo`) queue cards may share one writer agent, worktree and PR (`phases/triage-fix.md`, Batching). Same round and component (no component: same page), at most `--max-cards` (default 4); a card whose route has `security`, `*-test`, `cms-writer`, `perf-optimizer` or `benchmark`, whose kind is `perf`/`sensitive`, or that has no route stays alone and is listed with the reason. A batch's route is the union of its cards' routes. The JSON carries `limits {maxPrFiles, maxPrLines}` from the budget, for the batch's fixer, which returns the cards it could not fit as `oversize`. Cards with no round recorded stay alone. Read-only: it writes nothing and emits nothing. Exit 2 when `migration.json` cannot be read (never "no batches") |
 | `parity queue show [--dir .parity] [--card <id>]` | Print the queue as the hub reads it: `migration.json`'s `queue` with the sync overlay (`.parity/queue-sync.json`) merged over it. The orchestrator reads the queue with this, never by cat-ing `migration.json`, whose PR links and PR-derived statuses live in the overlay. Exit 2 when `--card` names no card |
 | `parity queue sync [--dir .parity] [--dry-run] [--json]` | Reconcile the queue `status` with GitHub (written to `.parity/queue-sync.json`, never `migration.json`; see below): every PR of the card merged -> `done` (a card `deferred` with a `reason` stays), any open -> `in_review`, drafts only -> `in_progress`, all closed unmerged -> `todo` with `note: "PR closed without merge"`. `pr` may list several (`"67,68,69"`, `#n`, or a PR URL of the target repo); any other text in it makes the card unreadable, and a card's free text is never mined for PRs. A done card is never demoted by closed PRs, a deferral with a reason is never overridden by an open one. A card with no PR, or whose PRs `gh` cannot read, is never touched. **Linking:** a PR opened by `runner` names its card only in the title or branch, so sync lists the target repo's PRs created since the run's first event and appends each PR that is on no card yet to every card whose id is a token of its title/branch (exact id, else the longest hyphen-boundary prefix: `CHECK-ZERO-9` reaches `CHECK-ZERO`, and is appended even when that card already has PRs); a card with unreadable free-text `pr` is never overwritten. A `card-pr-linked {card, pr, by: "queue-sync", via}` event follows each write. The listing also seeds `pr-state.json` (state, `mergedAt`, draft), so linked PRs need no per-PR `gh pr view`. `--json` prints `{dryRun, changes, links: [{card, pr, via}], observed, withPrs, compared}`. **`--dry-run`** prints what would change (`would link (dry run)`) and writes nothing: no overlay, no events, no `pr-state.json` (PR states come from the listing or a read-only `gh pr view`), no `syncedAt`. PR states are cached in `.parity/pr-state.json` (merged/closed permanent, open ~2 min; `syncedAt` lets the Stop hook skip a sync under a minute old) and shared with the hub; the closed-without-merge note is cleared when the card moves on. Additive fields `prState`, `mergedAt`; one `status {kind:"queue", by:"queue-sync"}` event per move (plus `task-status` when the card id is an inbox task). Idempotent. The hook and sync own `.parity/queue-sync.json` (`{cards: {<id>: {pr?, status?, prState?, mergedAt?, note?}}}`, `note: null` drops the base note), re-read and replaced write-then-rename; the orchestrator owns `migration.json` and rewrites it whole once per dispatch cycle, which used to overwrite the links the hook had just written. Every reader (hub, readiness, milestones, `route check`, `plan reconcile`, `queue show`, the Stop hook) merges the overlay over the queue: `pr` numbers are unioned (free-text `pr` is left alone), the other fields win. **Who starts it:** always detached, so no caller waits on it or kills it. The Stop hook starts one each turn (skipped while the last sync is under a minute old); `parity watch` (cron) starts one every 5 minutes for an active migration only (not `phase: done`, not frozen), since a busy run's Stop hook rarely fires; the `gh pr merge` hook starts one once the merge is confirmed, after it has written its own move, so the card transitions once. `.parity/queue-sync.lock` (`{pid, start, pst, token}`) keeps two from running: it is live while its pid is (pid and process start time, so a reused pid does not hold it) and under ~75 s old; a stale one is taken over atomically; the sync removes it on exit by its token. **A sync that keeps failing** (`gh` unreachable: exit 2; a crash: exit 1) records `syncFail {exit, at, streak}` in `pr-state.json` and is not relaunched every tick: the next launch waits 15 min after one failure and an hour after two or more (by watch and by the Stop hook alike), a good run clears it, and one `queue-sync-failed {exit}` event is emitted per failure streak. The plugin runs it from the Stop hook every turn (bounded, best-effort); the PostToolUse hook `queue-from-gh.mjs` applies a `gh pr merge\|create\|close` at once, read from the command and confirmed with `gh pr view` (gh's own "Merged pull request" line is TTY-only) (`by: hook:merge`) and records `pr-merged`; a merged PR whose card is still not done after sync is reported as `queue-drift {card, pr}` |
-| `parity question add\|answer\|list` | Parked questions, `<dir>/questions.jsonl` (append-only, last line per id wins; `--dir` default `.parity/`). The only sanctioned writer: every line is validated with zod. `add --kind judgement\|hard-stop\|credential --phase <p> --question "<line>" [--option <a> …] --applied "<default or blocked>" --blocks "<what waits>" [--id <id>]` prints the id (default the next free `q-<phase>-<n>`; an existing id is refused) and emits `question-parked`. `answer <id> "<answer>" [--by user] [--via cli\|cockpit\|hub]` refuses an unknown or already answered id, appends `{id,ts,status:"answered",answer,by,via}` and emits `question-answered {id,by,via}`; the hub's `ANSWER_QUESTION` writes the same line with `via: "hub"`. `list [--open] [--json]` |
-| `parity feedback record\|list\|file` | What agents report about parity itself, `<dir>/feedback.jsonl` (append-only, zod-validated; `--dir` default `.parity/`). `record --trigger <t> --reason "<line>" --evidence "<command + timing, finding id or recording path>" [--agent <name>]` is local and offline, prints the id, and refuses a report with no evidence; triggers are `false-positive`, `missed-defect`, `nondeterminism`, `not-compared`, `missing-command`, `slow-command`, `broken-command`, `wrong-instruction`, `transform-defect`, `framework-defect`, `missing-knowledge`, `waited-for-human`, `spend-without-output`, `repeated-decision`, `rework`. `file` runs at the end of a round: one draft per cause fingerprint (trigger + reason with numbers, hosts and paths flattened), hostnames/urls/paths/ids replaced by placeholders, a secret-shaped string blocks that group (exit 1), at most `--cap` (5) per run. Without `--repo` it only writes `feedback-drafts.md` — the end-of-round step always runs it this way. `--repo` publishes to a tracker, and `--repo` is passed only by the owner or with the owner's OK: the scrub removes hosts, urls, paths and ids but not prose, so a client brand, a person's name or a figure written in `--reason` would reach a public issue. Read the drafts first. With `--repo owner/name` it files through `gh`; when `PARITY_AGENT` is set (an agent is running it) `--repo` is refused unless `--owner-approved` is also passed. It files through `gh` (an issue already carrying the fingerprint marker gets a comment instead) and records what it filed in `feedback-filed.json`; `--dry-run` prints only. Triggers whose defect belongs to another repository (`transform-defect`, `framework-defect`, `missing-knowledge`) are never filed here: routing is not built. Recordings are never attached |
+| `parity question add\|answer\|list` | Parked questions, `<dir>/questions.jsonl` (append-only, last line per id wins; `--dir` default `.parity/`). The only sanctioned writer: every line is validated with zod. `add --kind judgement\|hard-stop\|credential --phase <p> --question "<line>" [--option <a> …] --applied "<default or blocked>" --blocks "<what waits>" [--id <id>]` prints the id (default the next free `q-<phase>-<n>`; an existing id is refused) and emits `question-parked`. `answer <id> "<answer>" [--by user] [--via cli\|cockpit\|hub]` refuses an unknown or already answered id, appends `{id,ts,status:"answered",answer,by,via}` and emits `question-answered {id,by,via}`; the hub's `ANSWER_QUESTION` writes the same line with `via: "hub"`. `list [--open] [--json]`; a question about a client's note carries their words in `untrusted_client_note`, never in `question` |
+| `parity feedback record\|list\|file` | What agents report about parity itself, `<dir>/feedback.jsonl` (append-only, zod-validated; `--dir` default `.parity/`). `record --trigger <t> --reason "<line>" --evidence "<command + timing, finding id or recording path>" [--agent <name>]` is local and offline, prints the id, and refuses a report with no evidence; triggers are `false-positive`, `missed-defect`, `nondeterminism`, `not-compared`, `missing-command`, `slow-command`, `broken-command`, `wrong-instruction`, `transform-defect`, `framework-defect`, `missing-knowledge`, `waited-for-human`, `spend-without-output`, `repeated-decision`, `rework`. `file` runs at the end of a round: one draft per cause fingerprint (trigger + reason with numbers, hosts and paths flattened), hostnames/urls/paths/ids replaced by placeholders, a secret-shaped string blocks that group (exit 1), at most `--cap` (5) per run. Without `--repo` it only writes `feedback-drafts.md` — the end-of-round step always runs it this way. `--repo` publishes to a tracker, and `--repo` is passed only by the owner or with the owner's OK: the scrub removes hosts, urls, paths and ids but not prose, so a client brand, a person's name or a figure written in `--reason` would reach a public issue. Read the drafts first. With `--repo owner/name` it files through `gh`; when `PARITY_AGENT` is set (an agent is running it) `--repo` is refused unless `--owner-approved` is also passed. It files through `gh` (an issue already carrying the fingerprint marker gets a comment instead) and records what it filed in `feedback-filed.json`; `--dry-run` prints only. Triggers whose defect belongs to another repository (`transform-defect`, `framework-defect`, `missing-knowledge`) are never filed here: routing is not built. Recordings are never attached. The hub records the signals its own log proves at the end of each page and run loop (`docs/hub.md`, "What the loop records about parity itself") |
 | `parity lesson add\|list\|retire\|withdraw` | Evidence-gated lessons, `<dir>/lessons.json` (`--dir` default `.parity/`; contract in [`docs/lessons.md`](../../../docs/lessons.md)). `add --cue "<line>" --action "<line>" --evidence <run>:<ref> […]` prints the id (`l-<n>`) and refuses a lesson with no evidence; `<ref>` is an issue id, a sweep fingerprint, a selector id or `component:<plan name>`. `list [--all] [--json]` shows only `active` lessons unless `--all` (what dispatch prompts paste). `retire <id> --reason <why>`. `withdraw <ref> --reason <why>` marks every live evidence row citing `<ref>` withdrawn and retires each lesson left with none (exits 1 when nothing cited it). Reversals withdraw on their own: `plan verify <c> fail` and a `differs` from `plan audit` withdraw `component:<c>`, `accept add --id <id>` withdraws `<id>`. Emits `lesson-retired {id, reason, ref?}` |
-| `parity lesson promote\|draft-knowledge` | Lessons shared across migrations, opt-in via `PARITY_LESSONS_HOME` or `.parityrc.json` `lessonsHome` (see [config](./config.md)). `promote [--dir]` merges active lessons with live evidence into `<home>/lessons/<source.kind>__<target.name>.json`, deduped by normalised cue + action, evidence unioned and stamped with this migration's `origin` (`m-<hash>`); with no home it prints so and exits 0. With a home, `list` also prints the stack's shared lessons marked `[shared:<origin>]` (`from` in `--json`), and every withdrawal also withdraws this migration's rows in the shared file (retired ids `shared:l-<n>`). `draft-knowledge [--min N] [--redact a,b]` (default 3) prints a markdown draft of shared lessons proved in ≥N migrations, cue + action + count only, URLs/hosts/emails/`--redact` terms replaced; never writes, exits 2 when nothing qualifies |
+| `parity lesson stats [--json]` | What the hub's agents were given, what they said they used, and the cards closed at first pass with and without it (`not enough data to compare` under ten closed cards on either side), then the findings of this run with why each was withdrawn. `parity lesson retire f-<hash> --reason <why>` takes a finding out. `parity lessons` is the same command as `parity lesson`. Contract in [`docs/lessons.md`](../../../docs/lessons.md) |
+| `parity lesson promote\|draft-knowledge` | Lessons shared across migrations, opt-in via `PARITY_LESSONS_HOME` or `.parityrc.json` `lessonsHome` (see [config](./config.md)). `promote [--dir]` merges active lessons with live evidence into `<home>/lessons/<source.kind>__<target.name>.json`, deduped by normalised cue + action, evidence unioned and stamped with this migration's `origin` (`m-<hash>`); lessons the hub learned from agents' reports stay behind and are counted, unless `--include-learned`; with no home it prints so and exits 0. With a home, `list` also prints the stack's shared lessons marked `[shared:<origin>]` (`from` in `--json`), and every withdrawal also withdraws this migration's rows in the shared file (retired ids `shared:l-<n>`). `draft-knowledge [--min N] [--redact a,b]` (default 3) prints a markdown draft of shared lessons proved in ≥N migrations, cue + action + count only, URLs/hosts/emails/`--redact` terms replaced; never writes, exits 2 when nothing qualifies |
+| `parity lesson candidates <folders...> [--json]` | Candidate lessons from finished migrations' `.parity/` folders (or the repos holding them), for their stack (`<source.kind>__<target.name>`), grouped by problem (the signature a brief uses): `c-<hash>`, what to look for, what to do, the number of migrations, and each proof (migration `m-<hash>`, run, card, PR, QA verdict), ordered by migrations, then by what `llm-usage.jsonl` says the cards' agents cost. A proof is the bar a lesson has in a migration (merged, measured at the target after the merge, passed by QA, not reversed); a record that lacks a field is listed apart under "Not proven" with what it lacks. A selector or a cause needs proof in ≥2 migrations; fewer are counted, not shown. First it says what it read per folder (events, cards, standing findings, or why not: `empty`, `not found`, an organization's). Never prints a path, and scrubs store names, URLs, hosts and emails. Writes nothing, no model call. Exits 0 with a candidate, 2 with none. Contract in [`docs/lessons.md`](../../../docs/lessons.md) |
+| `parity lesson repeats <folders...> [--min N] [--knowledge <dir>] [--drafts <dir>] [--json]` | What finished migrations' `.parity/` folders repeat: failures (an agent that ended saying it failed, a failed step) and review/QA defects (a gate's `changes`, a `card-followup`), grouped by normalized signature or the gate's rule, seen in ≥N (2) migrations. Each group `r-<hash>` gives migrations, cards and dispatches, pointers (folder number, origin, events line, card, the card whose change carried it or `not recorded`) and its gap from the record only: `no-knowledge` (no knowledge file, `INDEX.md` quoted cue or earlier lesson on record covers it), `not-loaded` (something does, and the reads on record of every dispatch that made the change show it was not opened: routing), `loaded` (one opened it, or was given the lesson), or `unknown` (nothing on record says what they read; never reported as `no-knowledge`), and per defect pointer `shipped`: the one earlier card with a PR whose change touched the defect's file, else `not known: <why>`. Reads on record are the steps ledgers, `lessons-given` and the plugin's `ref-read` inside the failing dispatch's own window. `--drafts` writes one scrubbed draft lesson per group for a person, never inside a folder read. Read-only, no model call. Exits 0 with a repeat, 1 when a folder could not be read, 2 with none or too few migrations. Contract in [`docs/lessons.md`](../../../docs/lessons.md) |
+| `parity lesson accept <id> <folders...>` | A person's yes to one candidate of `lesson candidates` over the same folders: merges it into `<home>/lessons/<stack>.json` (home as for `promote`) with one evidence row per proof, each stamped with its migration's origin, its words scrubbed, keeping `match` (an agent wrote it). Exits 1 for an unknown or unproven id, or with no shared home; a rerun adds nothing |
 | `parity knowledge gap\|gaps` | The skill-gap log. `gap "<topic>" [--agent <name>] [--looked <path>] [--dir .parity]` appends `{ts,topic,agent,looked}` to `<dir>/skill-gaps.jsonl` when an agent finds no playbook for its card (the knowledge map tells agents to). `gaps [dirs...] [--json]` ranks topics (case/space-folded) by frequency across one or more `.parity/` dirs; exits 2 with `nothing recorded` when none of them has a log |
-| `parity task add\|ls` | The owner's inbox for a running migration. `add "<text>"` appends to `<dir>/inbox.jsonl` (`--dir` default `.parity/`, `--via cli\|web\|mcp`; optional context `--component`, `--page`, `--selector`, `--side prod\|cand`, `--viewport`, `--screenshot <path>`; `--comment` (needs `--component`) files a comment on that card, relayed to the agent working on it (see `card-comment`); `--to <dispatch id|orchestrator>` sends a chat message to one session instead — relayed verbatim with SendMessage, never a task or a card; the context flags, which the delivery message repeats so the card can be precise), prints the task id, and — if the session runs in tmux and its pane is verified idle — types `/parity:resume` into it (`--no-wake` skips). The autonomy Stop hook delivers each task once (`inbox.cursor`) and emits `task-status received`; the orchestrator then records `queued`/`deferred`/`in-progress`/`done`/`dropped` with `parity event task-status`. `ls [--json]` folds the latest status onto each task (`pending` = not yet delivered) |
+| `parity task add\|ls` | The owner's inbox for a running migration. `add "<text>"` appends to `<dir>/inbox.jsonl` (`--dir` default `.parity/`, `--via cli\|web\|mcp`; optional context `--component`, `--page`, `--selector`, `--side prod\|cand`, `--viewport`, `--screenshot <path>`; `--comment` (needs `--component`) files a comment on that card, relayed to the agent working on it (see `card-comment`); `--to <dispatch id|orchestrator>` sends a chat message to one session instead — never a task or a card; it is refused (exit 1, nothing written) when nobody would read it: a session that is not running, or `orchestrator` when no Claude Code orchestrator session exists (no `pane.json`), which is every run the hub drives; the context flags, which the delivery message repeats so the card can be precise), prints the task id, and — if the session runs in tmux and its pane is verified idle — types `/parity:resume` into it (`--no-wake` skips). The autonomy Stop hook delivers each task once (`inbox.cursor`) and emits `task-status received`; the orchestrator then records `queued`/`deferred`/`in-progress`/`done`/`dropped` with `parity event task-status`. `ls [--json]` folds the latest status onto each task (`pending` = not yet delivered) |
 | `parity chat say <text>` | Answers in the migration's deco.chat thread, through the local hub: `POST /api/chat/say` with the **hub** token (`--token` / `PARITY_HUB_TOKEN`; `--hub` / `PARITY_HUB_URL`, default `http://127.0.0.1:4400`, https or loopback only). `--dir` (default `.parity/`) says which migration; `--reply-to <messageId>` is the person's line from an inbox item with `via: chat`, acked `done` after the post. The bot token never leaves the hub. Exit 1 when the hub refuses (no thread yet, bot off) or is unreachable |
 | `parity cms login` | Sign into VTEX (browser SSO, no toolbelt needed) and remember the account and store — the session renews itself after that |
 | `parity cms whoami` | Account, store and session the next command will use — no request; exit 1 if a human has to log in |
@@ -126,7 +141,12 @@ mounted under parity — same commands, same flags. Full reference lives there.
 
 ### Events the UI reads
 
-- `status {kind: "component"|"page", name, from, to, by}` — a plan row moved (`parity plan set-status` / `set-page-status`, the cockpit, the MCP tools). `from` is `null` when the call created the row; no event when `from === to`. `by` is `$PARITY_AGENT` if set, else `cli`, `cockpit`, `mcp` or `reconcile`.
+Any event a command writes while a hub dispatch runs it also carries `dispatchId` (the hub gives the agent
+`PARITY_DISPATCH_ID`), as do the hub's own `approval-resolved` and `approval-refused` for that dispatch: the Sessions
+screen puts such an event under that dispatch alone. An event without it (older logs, the plugin's hooks) is
+attributed by agent name inside the run's window, which two concurrent agents of one type share.
+
+- `status {kind: "component"|"page", name, from, to, by}` — a plan row moved (`parity plan set-status` / `set-page-status`, the cockpit, the MCP tools). `from` is `null` when the call created the row; no event when `from === to`. `by` is `$PARITY_AGENT` if set, else `cli`, `cockpit`, `mcp`, `reconcile` or `run-loop`.
 - `agent-start {agent, id, task, page, component?, page?, round?, card?, …}` — `component`/`page` come only from the dispatch prompt's first line, `target: component=<name> page=<path>`; absent when the line is. `round` is `state.round` at dispatch; `card` is the id on a `card: <id>` line within the prompt's first four lines (absent, never guessed). `worktree` (optional, additive) is the path on a `worktree: <path>` line in those same four lines, else the dispatcher's cwd when it is inside `.parity/worktrees/<name>`: the hub uses it to show the unpublished work of exactly that worktree. `agent-stop` carries the same `round`/`card`; a background agent's stop (which only knows `agentId`) takes them, its `id` and a `durationMs` from the matching start.
 - `task-status {task, status, …}` — see `parity task`; still used when a comment also became a task.
 - `card-comment {task, component, page?, text, relayed, agent?}` — an owner comment on a card (`parity task add --comment --component <name>`). `relayed: true` = an agent was working on that component and the orchestrator forwarded it (`agent` names it); `false` = it waits in the card thread for the next dispatch.
@@ -134,14 +154,25 @@ mounted under parity — same commands, same flags. Full reference lives there.
 - `route-check {card, pr, missing: [step…], verdict: "ok"|"missing"|"inconclusive"}` — one per `parity route check` (`headSha` = the PR head it judged), run by the orchestrator or, when a merge has none for the current head, by the merge guard.
 - `route-check-unenforced {pr, note}` — the merge guard ran the check and got `inconclusive`; the merge was not blocked and the hub readiness lists it ("Merges sem route check").
 - `round-summary {round, score?, runId?, scoreDelta?, golden?, prs?: [{n, title}], cardsClosed?, cardsOpened?, hunt?: {tested, found, filed}, decisions?: [{surface, decision}], deferred?: [{item, reason}], next?: string[], wallMs?, activeMs?, haltMs?: {totalMs, byReason}, gate?: {commits, gated, ungated, noBaselineRuns}, text}` — the orchestrator's card at every round close (and when the run leaves the fix loop). Fields it cannot know are absent. `runId` names the round's closing run, which makes it the score of record (as does `runId` on the `source-run {source: "measure"}` event; [hub.md](hub.md#what-it-can-change)). `wallMs`/`activeMs`/`haltMs` are copied from `parity time --round <n> --json`; `byReason.unknown` is a stop nobody recorded a cause for, not work. `gate` is copied the same way: commits the hook saw in the round, how many came after a recorded gate baseline (`gated`) and how many before any (`ungated`), and `noBaselineRuns`, the `gate-no-baseline {cand}` events (a `parity gate` that compared nothing for want of a baseline).
+- `porting-start {id}` / `porting-end {id, end, why?, reason, resetAt?, questions?}` — one `runPorting`; `end` as in `page-loop-end`; `questions`: the ones open when it ended, which the run loop waits on. When it returns before its loop starts (its contract gate, its lock) or throws, the run loop writes both events for it, so a refusal counts as a failure. `port-batch {batch, branch}`, `port-pr {batch, pr, reopened?}`, `port-merged {batch, pr, head?, late?}` / `port-closed {batch, pr}` — a batch's branch and its PR; the newer of `port-pr` and `port-closed` for one PR says whether it is closed; `head` is the commit GitHub merged, `late` the components that landed after it. `port-stale {id, batch, component, pr, reason}` — that landing is not in the merged PR: its outcome reads `stale`, and the component lands again. `port-start` / `port-end {id, batch, step, component?, slot?, from?, outcome, reason?, sha?, file?, costUsd?, turns?}` — one step of it; `step` is `port | land | build | builder`; a builder's `from` is where it started, and a lost builder's `port-end` has the `sha` it pushed.
+- `page-loop-start {page, id, by}` / `page-loop-end {page, id, end, why?, reason, resetAt?, kept?}` — one `parity loop page --run`. `id` names its decisions in `.parity/steps/<id>.jsonl`; `end` is `stop | waiting | paused | stuck | failed`; `kept` lists the worktrees whose work is on no remote; `resetAt` (ISO), on a `paused` with `why: usage-limit`, is when the refusal said the account (or the pool's next one) is free again.
+- `run-loop-start {id, by}` / `run-loop-end {id, end, why?, reason}` — one `parity loop run --run`. `id` names its decisions in `.parity/steps/<id>.jsonl`; `end` is `stop | waiting | paused | stuck | failed`. `run-loop-wait {id, for: "limit", until?, reason}` — it waits on the usage limit, with the lease held, until `until` (ISO; the reset time on record, or the next probe). A phase it moves writes `phase-change {phase, from, by: "run-loop", reason}`. `run-step-start {id, step, attempt}` — it starts one of its steps (`inventory`, `target-repo`, `template`, porting…); the step's own end event is its record, and this start is what times it (the hub's first screen lists the setup steps with it).
+- `approval-resolved {id, kind, decision, agent, sealed?}` / `approval-refused {id, why, agent}` — a dispatch took the yes to approval `id` (spent; `sealed: true` when the hub checked a person's seal), or, with sign-in, did not take a yes (no seal, another hub's, already used, of another migration or question, for another call, or not `approve`) and asked again. Neither is the authority: with sign-in what is spent lives in the hub's memory.
+- `step-start {id, step, cards, page, round}` / `step-stop {id, step, page, outcome, reason?}` — a command of that loop (`build`, `gate`, `deterministic`, `route-check`, `measure`, `file-findings`). `outcome`: `ok | changes | inconclusive | failed | lost | aborted`; an `aborted` one counts as no attempt.
+- `no-change {id, agent, cards, page, pr?, sha?, reason?}` — a writer of that loop changed nothing. Without `pr`: it found no defect, and QA looks. With `pr`: it was sent a refusal and left the PR at `sha`, the commit that was refused, so no gate judges it again and a person is asked.
+- `nav-strategy-end {status, reason?, by?, spa?, reload?, cards?, unlisted?, questionId?, dispatchId?}` — one `runNavStrategy`; `status` is `decided | skipped | waiting | failed`. `by`: whose modes they are, `source` (production as measured, or the owner's answer) or `agent`. `unlisted`: files with an `<a>` that `spa-strategist` did not name, left as they are.
 - `findings-filed {round?, source?, file, created, regressions, updated, unproven}` — one per real `parity qa file --yes --dir <.parity>`. `created + regressions` are the cards the board had no fingerprint for (or had closed): the round's new findings, across every earlier round and source, which `parity loop stagnation` reads. `unproven` counts the findings the proof gate held.
+- `findings-left-out {page, round, count, items: [{kind: deferred|blocked, page?, reason}], text}` — what the triage of a page saw and did not draft, emitted when the hub files it. 20 items at most, `count` is all of them; an item said once for a page is not said again.
 - `budget-usage {round?, verdict: ok|warn|spent, limit, used, pct, partial}` — one per `parity budget` that could judge. `partial: true` = some transcripts were unreadable, so `used` is a floor. The Stop hook judges the latest one against `budget.tokens` as it is now, so an owner raise lifts the stop at once.
-- `milestone-change {from, to, reason}` — the active milestone moved (`to: null` after the last); `reason`: `readiness-pass | owner-accepted | parked`.
+- `milestone-change {from, to, reason, by?}` — the active milestone moved (`to: null` after the last); `reason`: `readiness-pass | owner-accepted | parked | pages-closed | verified` (`pages-closed`: an older `parity loop run` closed the milestone's last open page; `verified`: `parity loop run` verified the milestone and moved to the next one, `to: null` for the rest of the plan, `by: "run-loop"`, with `round` one up).
+- `round-start {round, pages, by, reason}` — `parity loop run` opened a round on the pages the last verification sent back; their loops from before it count for the last round. `verify-round-start {key}` / `verify-round-end {key, reason}` — one try of the round's verification by the run loop (`key`: `r<round>:<milestone|site>`, as on `verify-end`); `verify-round-end` is written only when it threw. A try with no `round-summary` after it was killed, and is never read as passed.
+- `page-closed {page, score, target, run, measuredAt, loop, next, by, reason}` — `parity loop run` wrote a page `done` because its loop stopped at its target and `run` measured `score` ≥ `target`; the row gets the same as `closed` in the plan. `next`: the page it goes to (`currentPage`), null = none open. `page-reopened {page, run?, score?, target?, cards?, to, by, reason}` — a run measured after that close has the page below its target, or the round's verification filed `cards` on it: the row goes back to `to` and `closed.reopened` says why. A `done` set by a person (no `closed`) is never reopened; it is named with its number when the run asks for the verification.
 
 - `halt-start {haltId, reason, detail?, resetAt?, since?}` / `halt-end {haltId, reason, durationMs, detail?}` — why and for how long the run was not moving. `reason` is `usage-limit | auth | machine-down | waiting-owner | ci | crash | stuck | unknown`. A halt is open from its start until an end with the same `haltId`; never two open for one reason, and opening another reason ends the previous one (`detail: "superseded by …"`). `usage-limit` is written by the StopFailure hook (`resetAt` only when the message carries an unambiguous reset) and ended by the resumer (`detail` says when it ended without a resume: `resume-failed`, `resume-gave-up: …`, `resume-skipped: …`). `waiting-owner` opens on `run-parked {reason: parked|hard-stop}` or `loop-stop {reason: parked-only|fix-round-budget|token-budget}` and ends at the next progress event (`commit`, `phase-change`, `score`, `decision`, `agent-stop`, `plan-mutation`, `question-answered`, `resumed`), its `durationMs` measured to that event. `stuck` opens from `parity watch` and ends at the next progress event like `waiting-owner`. `auth`, `crash`, `machine-down` and `unknown` come from `parity watch`; a halt found after the fact carries `since` (when it really began) and is written start and end together.
 - `heartbeat {}` — `parity watch` saw a live `claude` session in the target; at most one a minute. The gap between heartbeats is what an `unknown` halt measures.
 - `machine-up {downSince?}` — the first `parity watch` after a boot; `downSince` is the last heartbeat before it. Written with a closed `machine-down` halt for that interval.
 - `paused {errorType, attempts, phase}` / `resumed {via, waitedMs}` — the usage-limit pause and its resume (`parity timeline` pairs them); `halt-start`/`halt-end` with `reason: usage-limit` carry the same interval plus its cause.
+- `span-start {spanId, kind, ...about}` / `span-stop {spanId, kind, result, ms, ...about}` / `span {kind, ms, result?, ...about}` — how long one piece of work took (#1072). `kind`: `task` (a worker's whole task: its machine time), `checkout`, `install`, `build`, `gate`, `command`, or `wait:<reason>` (`slot`, `git-lock`, `install-lock`, `deploy`, `worker`: a task's wait in the queue for a joined worker, from the offer to its start, `name` saying what held it when the hub knew: `busy`, `no-browser`, `no-role`, `no-account`; `result` `ok` when taken, `fallback` or the task's status when none took it). `about`: `task` (the worker task's id: an agent's dispatch id, a page-loop step's id), `worker`, `workerKind` (`local` | `container`), `memoryGB`, `cpus`, `card`, `page`, `phase`, `role`, `attempt`, `round`, `name`, `sha`, `cache` (an install: `tree` = the checkout had its packages, `shared` = the download cache had some, `cold`). `ms` is measured on the process's monotonic clock, so a wall clock that went back gives no negative step; a start with no stop is "not closed" (a killed process) and never added up. Written by the hub's workers; a container's own pieces stay in it, the hub writes its task span. A joined worker's checkout, install, build, gate and command spans are kept as `span` lines under its task and worker (known kinds with a duration, at most 16, no free text), laid end to end from the moment it took the task and cut to the time the hub saw, so its `ts` is the hub's clock, never the worker's. Agents, page-loop steps, `measure`, halts and parked questions are not written again as spans: `parity time --steps` derives them from their own events.
 - `ref-read {agent, path}` — a subagent read a file under `skills/` (the knowledge map, a playbook or a knowledge reference). `path` is relative to the plugin root. Written by the `emit-activity` hook on `PostToolUse(Read)`; this is how a run shows which references an agent actually used.
 - `doc-lookup {agent, library}` — a subagent called Context7 (`resolve-library-id` or `query-docs`). `library` is the public library name or id only, never the query text. Written by the same hook on the Context7 tools' `PostToolUse`.
 
@@ -195,9 +226,11 @@ blocking path — see the SSR / no-JS row in `docs/checks.md`.
 | `parity plan claim [path] [--by <id>] [--dir .parity]` | Take a lease on a page so parallel workers never build the same one. Prints the token (stdout, one line). No path = the first `pending`, then `code`, page nobody holds live. Exit 2 = `held` (a live claim) or nothing to claim; an expired claim (no heartbeat for 90 s) is taken over. Emits `claim {page, by}`. See `docs/migrate.md` |
 | `parity plan heartbeat <path> <token> [--dir .parity]` / `parity plan release <path> <token>` | Renew (every 15 s) / drop a page lease. Exit 2 = `claim-lost`: the row was taken over or released, stop working it. `release` emits `claim-released {page}`, a lost claim `claim-lost {page}`; heartbeats emit nothing |
 | `parity workers up [--backend local\|conductor-cloud\|deco-sandbox] [-n <N>] [--dir .parity] [--project-id <id>] [--branch <name>] [--dry-run]` | Start N headless workers on one plan and record each in `<dir>/workers.json` (emits `workers-up {backend, n, started}`). `local` spawns detached `claude --permission-mode acceptEdits -p`, each looping `plan claim` → port → `set-page-status --token` → `plan release` (cwd = parent of `--dir`, logs in `<dir>/workers/<id>.log`, `PARITY_AGENT=<id>`). `conductor-cloud` runs `conductor --json workspace create` once per worker (the `conductor` CLI the usage-limit resumer already uses; auth = `CONDUCTOR_API_TOKEN`, `CONDUCTOR_API_KEY` or `conductor auth login`; `PARITY_CONDUCTOR_BIN` overrides the binary). The workspace starts from `--project-id`, else the repo's `origin` URL, on `--branch` (default: current branch), so commit and push `.parity/migration-plan.json` first, and the cloud image needs `parity` on `PATH`. Each workspace is its own clone, where the lease cannot see the other workers, so `up` splits the open pages (pending, then code, none held live) round-robin into disjoint lists. Each worker ports only its own list, commits, pushes and opens a PR. With fewer open pages than N it starts fewer workers. With none it exits 1. The first failed create stops `up` with exit 1 and the CLI's error; workspaces already created stay recorded. `deco-sandbox` is **not wired**: `SANDBOX_ENSURE` provisions a sandbox but cannot start a command in it, and parity has no control-plane client. `--dry-run` prints the `SANDBOX_ENSURE` arguments in the tool's real schema; without it the command exits 1 and starts nothing |
+| `parity worker join --hub <url> --migration <id> [--parallel <n>] [--roles <list>] [--name <name>] [--no-browser] [--private-http] [--credential-file <path>] [--own-account] [--root <dir>]` | This machine works for a migration a hub conducts (#1071), from another computer or a container: it dials out, signs in with a machine credential (`PARITY_MACHINE_TOKEN` or `--credential-file`, never an argument), and takes as many tasks as the hub reads room for in what this machine measures before each start, by the mode its operator gave it (at most `--parallel`, when given). `--own-account`: it runs agents on this computer's own Claude login when the hub's cannot go through the relay; the login never leaves it, and only a migration with no organization, or of the hub's `--subscription-org`, accepts it. Not `workers`, which starts the old plugin's sessions. See [hub.md](hub.md), "Workers that join". Exit 0 after it left, 1 when the hub refused it or stopped answering, 2 for a refused address or no credential |
 | `parity workers status [--dir .parity]` | One line per worker in `workers.json`: `local` → `running`/`exited` (pid probe), `conductor-cloud` → `conductor workspace status`. Exit 1 if a status could not be read |
 | `parity workers down [--dir .parity]` | Stop every recorded worker: `local` → SIGTERM to its process group (it was spawned detached, so this also ends its heartbeat loop); `conductor-cloud` → `conductor workspace archive`. A worker that could not be stopped stays in `workers.json` and the command exits 1, so a rerun retries exactly those. Emits `workers-down {left}` |
 | `parity plan reconcile [--apply] [--dir .parity] [--target-dir <repo>] [--report <report.json>]` | Catch the plan up with the run: forward-only status moves proposed from `migration.json` closed pages, ported evidence (`--target-dir`: the component's file exists in the target repo and the build phase is past green → `partial`; plus on a closed page, no open finding in the closing report/queue/`hunt/known.json` and no failed verification → `done`; every row left alone is listed as `held` with its reason, and missing data never counts as a pass), merged+approved PRs in `events.jsonl`, recorded verifications and decisions. Dry-run by default; `--apply` writes via the setters (`status` events fire, `by: reconcile`). Never touches `as-is`/`upgrade`/`skipped`/`vanished` |
+| `parity plan redo [--apply] [--dir .parity] [--json]` | Rebuild the plan's rows from the sections the store declares (VTEX IO's block tree; `docs/migrate.md`), read from the recording of production (`<dir>/golden`, every recorded viewport) or a capture that read them; no visit to the store, and when neither is on disk it says so and writes nothing. **Merges** into the plan on record: decided rows (`done`, `as-is`, `upgrade`, verified, notes, `manual`) stay, a declared row with a decided row's name takes its decision; pages keep status, navigation, lease, card and `closed`; a guessed row nobody ported is folded into the declared row whose element holds it (`foldedFrom`), or stays as `vanished` with its reason; a page the recording lacks keeps its rows and is listed as not read. Prints rows added, kept, taken out and folded, rows per page and declared sections before and after, and the pages still under the plan's minimum. Dry-run unless `--apply`; refused (exit 1) while an agent holds a page or the porting loop runs. Written from the recording, it also cuts each declared row's capture at every recorded viewport into the capture's `manifest.json` (`viewportVariants`). Logs `plan-redone` |
 | `parity prompt` | Export issues as a Markdown prompt for any LLM. The issues sit inside an `<untrusted-data nonce=…>` block, preceded by a rule telling the model that text is page data, never instructions (#771) — page copy quoted in an issue cannot steer the agent it is pasted into |
 | `parity summary <runId> [--vs <runId>] [--limit n] [--json] [--output dir]` | A run's measurement in a few lines, so nobody reads `report.json`: verdict and score, severity counts, issues per check, the top root causes (id, severity, check, count, one line) and, with `--vs`, the delta by issue id (fixed / new / persisting; the score delta only between runs of the same `scoreVersion`, else `null` with a note). An `inconclusive` run prints no score. Exit 0 printed, 2 run not found or inconclusive |
 | `parity explain` | LLM deep-dive on a specific issue (needs API key) |
@@ -231,7 +264,8 @@ compared" (`compared: 0` — e.g. `plp-sorting` on a client-rendered listing; na
 `notJudgedInScope` and printed beside the verdict) or (b) fewer than `MIN_JUDGED` (3, or the number
 of checks that ran if smaller) checks judged anything. A flow or module nobody asked for
 (`--flows none`: "não estava no escopo do run") carries no counts and stays neutral, so the
-per-fix loop is unaffected. A real fail or warn still wins over this.
+per-fix loop is unaffected. A real fail or warn still wins over this. When every module measured
+nothing the run is `inconclusive` too, even if a check that compared nothing said `warn`.
 
 A partial run that *did* execute some checks still reports on what it measured — that is what the
 `partial-run` caveat is for. `inconclusive` is strictly the nothing-at-all case, plus one sibling:
@@ -331,8 +365,9 @@ alias in `requestedModel`.
 | `--pages-file <path>` | Same as `--pages`, read from a text file (one entry per line, `#` comments). Overrides `--pages` when both are set |
 | `--no-warm` | Don't warm each side's URL before measuring vitals. By default every vitals-measured page (flow pages, `--vitals-pages`, visual-diff captures) is loaded once on **both** sides first, in a throwaway page with the measurement's device and cookies (its own context, so the measured load still has a cold browser cache), so a cold edge/loader/deferred-section cache on whichever side hit the route first isn't reported as a `web-vitals-mobile` or `cookie-cep-modal-cls` regression. Adds roughly one page load per measured page. Ignored under `--bypass-cache`, which measures cold on purpose. `report.json` records it under `vitalsWarmup` (`enabled`, `skippedReason`, `loadsPerPage`, `pages`, `loads`, `failed`, `totalMs`) |
 | `--no-prime-cand` | Don't prime a local dev candidate. When `--cand` is a localhost URL (a Vite-style server that compiles each route and its client modules on first request), `parity run` requests each distinct candidate URL once, **one at a time**, in a real page, with a 90s per-URL cap and no measurement, before each capture pass: `/` before the flows, the extra-vitals pages before that pass, the visual-diff pages (explicit, golden or sitemap-sampled) before that pass. Each URL is primed once per run. Pages a flow discovers on its own (PLP/PDP links) are not primed. Never applies to prod or a non-local candidate. A URL that never answers is recorded and the run continues. Separate from `--no-warm` because it is cand-only, measures nothing, and still runs under `--bypass-cache` (a compile cache is not an HTTP cache). Its cost is its own `prime-cand` line in the timing summary; `report.json.candPrime` records `attempted`, `failedUrls`, `totalMs`, `retried`, `recovered`. Also, for a local candidate, a visual or extra-vitals capture that never answered (status 0 / navigation timeout) is retried **once**, sequentially, after the pass's parallel batch (`PageCapture.retried: true`); a 404/500, prod and remote candidates are never retried, and `--no-prime-cand` does not turn the retry off. If more than a quarter of the warm-up + priming loads (at least two) never answer, the run prints a warning and adds the `cand-cold` run caveat. A local candidate also gets fewer simultaneous captures (2 contexts in the extra-vitals and visual passes, prod keeps 4) and its link/SSR probes wait 60s instead of aborting at 8-15s: an aborted request is what wedges a dev server mid-run (see the `cand-degraded` caveat). `--no-prime-cand` turns off the degradation watch too, since its baseline is the priming |
-| `--accept-prod-quirks` | Demote prod-side cart-empty journey failures (VTEX session quirk) from failed to skipped — see issue #12 |
+| `--accept-prod-quirks` | Demote prod-side cart-empty journey failures (the session loses the cart between pages) from failed to skipped — see issue #12 |
 | `--cand-is-production` | Cand is the final production domain. Turns off staging detection — by default a cand on another host that is `noindex` on every page prod indexes, or a cand on a local dev host (`localhost`, `127.0.0.0/8`, `[::1]`, `*.localhost`) with a non-local prod, is treated as a staging host: noindex/nofollow, third-party origins missing on cand and third-party request failures on cand become `inconclusive`, and `caveats` gets `cand-staging-host` |
+| `--different-product [paths]` | The two sides show different products: on every page, or on these comma-separated paths (a URL is read as its path). `server-html-parity` then compares what the page is made of, not what it says: texts, prices, images and variant options are not differences; sections, their order, and a product page's parts (gallery, title, price, installments, variants, buy button) are, and a missing one still fails. Without the flag, a product page is read for which product each side shows, with three answers: **same** (a shared sku/productID/gtin/mpn, from JSON-LD, microdata or `product:retailer_item_id`; the same name; or, when no name settles it, the same canonical path), **different** (another name, or ids that share nothing when a side has no name) or **unknown** (a side says nothing, or not a product page). Only *different* changes anything: across the whole run, findings that are the product's values (the list in `PRODUCT_VALUES`, `src/diff/expected-divergence.ts`: Product JSON-LD values, breadcrumb depth, a title/description/share tag both sides set, image and text pixels in `visual:heatmap`, element counts in `html-structural:counts`) are made inconclusive, outside the score, with "Not compared: the two sides show different products…" in their details. A critical finding, a missing part or section, a title cand lost, sizes, styles, order and behaviour are still judged. The report carries `products: [{page, by, prod, cand, notCompared: [{what, id}], comparable}]` (additive) and a `products-differ` caveat under the score; `comparable: false` (no structure lined up, no live finding) means the page is not judged, and its page score is none, never 100. The hub's brief for that page says it in one `products:` line. Kept in a `--record` recording and applied the same in `parity replay` |
 | `--record <dir>` | Save the exact input the checks ran on into `<dir>` (new or empty — refused otherwise, before any capture): captures with full page HTML, the resolved config, the visual pass's probes, every screenshot they reference, and the live `fetch` calls the checks made. Does not change the run's result or exit code; if saving fails it warns and the run continues. Layout and caveats in [reports.md](reports.md#--record-a-replayable-copy-of-what-the-checks-saw). **Contains full HTML and screenshots of both sites — never commit it** |
 | `--golden <dir>` | Use the **prod half** of a `--record` recording as the reference and capture only cand; `--prod` becomes optional (it defaults to the recording's). Validated before any browser work, exit 2 on each failure. Details, and what is and is not read from prod, in [`parity run --golden`](#parity-run---golden--capture-only-cand) |
 | `--json <path\|->` | Stream JSONL progress (one line per check/metadata) to a file or stdout (`-`) for agents/scripts |
@@ -341,6 +376,11 @@ alias in `requestedModel`.
 | `--scenario <ids>` | Environment scenarios to compare under (`slow-3g`, `low-power`, `inapp-instagram`, `returning`… see [scenarios.md](./scenarios.md)). A separate pass over up to 5 pages (scenarios × viewports × 2 loads each) feeds the `scenarios` module only; the default run is untouched. Unknown or device-only ids exit 2; ignored with a note on a `--golden` run. Default: `.parityrc.json` `scenarios` |
 | `--prod-cookie <name=value>` / `--cand-cookie` | Cookie on every browser context and plain request of that side; repeatable. Pins the side to one A/B variant — see below |
 | `--prod-header <"Name: value">` / `--cand-header` | Request header on every request of that side (all origins); repeatable. The header twin of `--prod-cookie` |
+| `--block-writes` | Stop requests that write before they leave the browser, on both sides; refuses the flows that write; no vitals. See [Captures that do not write to the store](#captures-that-do-not-write-to-the-store---block-writes---keep-consent---browser-path) |
+| `--keep-consent` | Never click the cookie banner (default: accepted) |
+| `--browser-path <file>` | Use this Chromium; missing or not starting = exit 2, no other browser |
+| `--block-tags` | Abort the tag manager's container on both sides. See [Captures without the tag manager](#captures-without-the-tag-manager-and-with-the-consent-given---block-tags---consent) |
+| `--consent <where:name=value>` | Start with the consent given (`cookie:` or `storage:`), both sides; the banner is never clicked |
 
 ### Pinning an A/B variant on `parity run` (`--prod-cookie`, `--prod-header`)
 
@@ -631,7 +671,10 @@ carries the full breakdown under `moduleVerdicts` (one entry per module:
 `uncappedScore` — the score before the cap at 79, which since score v3 binds
 only on a live critical finding or a check that failed without a finding, not
 on every FAIL), and the
-top-level `verdict.modulesRun` lists which modules contributed. The CLI
+top-level `verdict.modulesRun` lists which modules contributed. A module whose checks ran but
+**measured nothing** (all `skipped`, or nothing compared) is out of the score: it has no
+`moduleVerdicts` entry and is named in `verdict.modulesNotMeasured`
+([`reports.md`](./reports.md#modules-that-measured-nothing-score-v4)). The CLI
 summary prints a `modules: e2e 72 · seo 91 → composite 78` line (followed by one `html 14/15 page-pair judgements · 3 inconclusive (3 of 8 checks count)` line per module that has counts, judgements summed over checks rather than distinct pages, and a `no counts yet: …` line for the rest; see [`reports.md`](./reports.md#compared--passed-counts)), `parity pr`'s
 markdown comment gets a `### Modules` table, and the HTML report's dashboard
 shows a **Why NN?** table — each module's weight and the points it takes off
@@ -729,16 +772,28 @@ parity run --prod https://blog.example.com --cand https://cand.example.com --pro
   detected `content` is printed and recorded in `siteKind` as a suggestion and cuts nothing:
   `parity e2e --url` keeps the purchase journey of a headless store whose home shows no commerce
   marker. (`run` and `sweep` keep their older rule of trimming on detection, said out loud.)
+- **A recorded `content` does not drop the `e2e` module in `run`**: `migration.json`'s `siteProfile`
+  also sets the defaults of the capability registry, which leaves out the checks of the capabilities
+  that are off, and the rest of the module runs. `--profile commerce` then exits 2 while
+  `purchase-journey` or `catalog` is off ([capabilities.md](capabilities.md#what-off-does)). What
+  `capabilities.json` turns on for a content site stays on: `e2e` and `sweep` keep its flows and
+  the board filing keeps its findings.
 - **Auto-detection** — when nobody answered, the profile is derived from
   the prod home page's HTML and platform. The commerce **backend** is checked
   first (the same live-stack classifier `capture` uses): a deco/custom
   frontend that shows a real commerce marker (e.g. `vtexassets`) is `commerce`
   regardless of what host it's on — a deco storefront on a `.deco.site` host
   in front of VTEX is commerce, not content (issue #409). Only when no
-  backend signal is found does it fall back to the platform: a bare framework
-  (`deco`) or an unrecognized stack (`custom`) with no commerce marker
-  defaults to `content`. A failed fetch falls back to `commerce` (unchanged
-  behavior). Explicit `--profile`/`--only`/`--skip` always win.
+  backend signal is found does it fall back to the platform. A bare framework
+  (`deco`) or an unrecognized stack (printed as `unknown`, stored as `custom`)
+  does not decide: the page is `commerce` when it has a link to its own cart or
+  checkout (at the root, or after a locale or `/loja`, `/shop`, `/store`; also
+  `/cart.php` and OpenCart's `?route=checkout/cart`), a button or a `#` link
+  labelled as the cart, or a product with a buy button, and `content` when it
+  has text and none of those. A price in the text, Product JSON-LD alone or a link
+  to another site's cart is not a store. A failed fetch or a page with no readable
+  text (an empty client-rendered shell) is `commerce`. The run prints the profile
+  and the signal behind it. Explicit `--profile`/`--only`/`--skip` win over detection.
 - **Dropped modules are recorded, not silent** — when the auto-detected
   `content` profile drops the `e2e` module, the CLI prints a visible
   `INCONCLUSIVE:` line (not a dim/grey log), and `report.json`'s
@@ -1152,8 +1207,16 @@ against prod (that stays `parity run`). Flags: `--cand <url>` (required), `--pag
 `--viewports` (default `mobile,desktop`), `--dir` (default `.parity`; the baseline is
 `<dir>/gate-baseline.json`), `--only <paths>` (restrict to the pages a change touched; with a
 baseline-derived list it names the pages exactly, so a brand-new route is gated as "new"),
-`--golden <dir>` (a `--record` recording: its pages, and prod's page height so that a change
-toward prod is an improvement), `--update-baseline`, `--json`.
+`--golden <dir>` (a `--record` recording: its pages, and prod's page height, interactive
+count and server HTML, size and content, so that a change toward prod is an improvement), `--update-baseline`, `--json`.
+
+**Output.** The text leads with `gate: exit <n>, <verdict> · <summary>`, then every cell that could not be
+judged (`! inconclusive <page> [<viewport>]: <reason>`), then per viewport a tally and the cells that moved
+(regressed, new, improved) with their first reason and how many more; unchanged cells are only counted.
+At most 8 cells per list, with `… N more`, and the whole text stays under 3,000 characters. The full result
+(the `--json` object: `exit`, `summary`, `counts`, `cells`, `degraded`, `timing`) is always written to
+`$TMPDIR/parity-out/gate-<time>-<id>.json`, named on the last line. `--json` prints that object instead; the
+hub reads it that way.
 
 **What it captures** per page x viewport, with one browser and strictly sequential navigations
 (a dev server degrades under concurrent and aborted requests): HTTP status, server HTML size,
@@ -1169,11 +1232,12 @@ network/cache modules, and no prod capture.
 
 | Regressed (blocks) | Quiet (never blocks) |
 | --- | --- |
-| status 2xx -> not 2xx, or no answer after a good prime | a console error the baseline already had; a third-party error; an app `console.error`; a 404/CSP/request-failed line |
+| status 2xx -> not 2xx, or no answer after a good prime | a console error the baseline already had; an uncaught error the baseline has on another page, from the same script (said in the cell; a chunk named only by its hash has no stable name, so its error blocks after a rebuild); a third-party error; an app `console.error`; a 404/CSP/request-failed line |
 | a NEW section-crash / hydration / uncaught error, by stable key (a crash is keyed by its section, not its message) | height change within `heightRel` (5%) or under `heightMinPx` (100 px) |
 | page height beyond tolerance; with `--golden`, only when it moved AWAY from prod's height | height moving toward prod (reported as improved) |
-| interactive elements dropped by `interactiveDropRel` (10%) and at least `interactiveDropMin` (3) | more elements |
-| server HTML below `htmlCollapseRatio` (50%) of the baseline | |
+| interactive elements dropped by `interactiveDropRel` (10%) and at least `interactiveDropMin` (3); with `--golden`, only when they are also that far below prod's count, or further from it than the baseline was | more elements; a drop that ends near prod's count (reported as improved) |
+| with `--golden`: a section of the baseline that lost more than `contentLostShare` (20%) of the texts and links prod's server also sends | content the baseline never had, or that prod's server does not send either (it defers it); prices and other numbers; a shelf with other products in it |
+| server HTML below `htmlCollapseRatio` (50%) of the baseline; with `--golden`, unless it still has the content prod sends or, when the content could not be compared (an older baseline, too little in common), it moved toward prod's size and kept that share of it (the cell says when the content was not compared, and why) | smaller server HTML with the same content, under prod's own size too (reported as improved) |
 | a first-viewport section that was server-rendered is now deferred | |
 | a click-blocking overlay appeared (`clickProbe.blockedShareMin`) | |
 | transferred JS bytes, or server HTML bytes, grew by `weightRel` (10%) AND `weightMinBytes` (20 KB), both | growth meeting only one of the two; a page that got lighter (reported as improved) |
@@ -1266,6 +1330,112 @@ bookkeeping. Exit 0 a report; 2 `no data` (missing or empty log, a single instan
 carries). The same JSON is the MCP tool `TIME` and the hub route `GET /api/time[?round=n]`
 (`{noData: true, reason}` when there is nothing to report).
 
+### `parity time --steps` — per kind of step
+
+```
+parity time --steps --dir .parity [--top N] [--compare <other .parity>] [--json]
+```
+
+Every span (see `span-*` in the event list, plus agents, page-loop steps, `measure`, halts and parked questions read
+from their own events) grouped by kind: count, total, median and p90, failed, and not closed; the `--top` longest
+single ones (default 10); work done again, as the same build, install or gate on the same commit more than once
+(the runs past the first) and attempts that failed and were done again (the failed ones' time; a last attempt that
+failed is the open problem, not counted); and the waiting by reason (`person`, `review`, `usage-limit`, `slot`,
+`deploy`, …), each reason's overlaps counted once, with its share of the wall time. Spans overlap, so work is given
+twice and never mixed: `wallMs` (time anything ran) and `summedMs` (each span once, a page-loop step's own worker
+pieces not again). A span never closed is listed and counted as open, never added up; one whose stop is timestamped
+before its start and carries no monotonic `ms` is said in `notes` and not counted. An old log without `span-*` lines
+still gives its agents, steps, measurements and waits, and says in `notes` that worker, slot, checkout and install
+times were not recorded. `--compare` puts another migration's (or a copy of one round's) figures beside these, kind
+by kind; a kind on one side only reads "only on one side", never 0. Exit 0, or 2 `no data`.
+
+## `parity cost` — model plus machine
+
+```
+parity cost --dir .parity [--by page|card|phase|role|worker|step] [--machine-prices <json>] [--prices <file>] [--json]
+```
+
+Model: every line of `llm-usage.jsonl` (the agents' tokens are read from their transcripts first, as `parity usage`
+does). `measuredUsd` is a cost the provider reported on the line; `estimatedUsd` is the tokens times the price table
+(`--prices` / `PARITY_PRICES`, else the default one), `+` when a rate is missing; a call with no cost is `unpriced`,
+never 0. Machine: the seconds of every closed `task` span, by kind of worker, with its size (`memoryGB`, `cpus`).
+Their price is the operator's own figure per kind of worker, `--machine-prices` or `PARITY_MACHINE_PRICES` (the hub:
+its settings page, key `machinePrices`):
+
+```json
+{ "local": { "watts": 120, "usdPerKwh": 0.2 }, "container": { "usdPerHour": 0.08 } }
+```
+
+`usdPerHour`, or for one's own computer `watts` and `usdPerKwh`. There is no default rate. A kind with no price shows
+its time and `price: "not set"`, `usd: null`; some kinds priced is `partial`; a log with no worker task at all
+(older than #1072, or a CLI-only run) is `not recorded`. `totalUsd` is model + machine only when every part is known;
+otherwise it is null and `knownUsd` is the floor. A task never closed is counted as open, not timed, not priced. An
+agent dispatch is joined to its worker task through its id, so `--by worker` holds its model cost too. `workerWait
+{seconds, tasks}` is the time tasks waited in the queue for a joined worker (`wait:worker` spans), apart from the
+machine time and never priced; by worker, under the worker that then took the task (`(none)` when none did). It is
+absent where no joined worker ever was, and null ("not recorded", never 0) where joined workers worked and no wait was
+written. The same JSON is the MCP tool `COST` and the hub route `GET /api/cost[?by=…]`. Exit 0, or 2 on no data or bad
+input.
+
+## `parity tools` — which tools the agents used, left, and why
+
+```
+parity tools [dirs...] [--json]
+```
+
+Read by code from what the hub already stores: every tool call of every dispatch in
+`<dir>/steps/<dispatch>.jsonl`, the dispatches and the hub's own steps in `events.jsonl`. Several `.parity/` dirs (or
+target repos holding one) add up; they are numbered `m1`, `m2`… in the order given. **Names and counts only**: no
+command text, URL, path or output is printed; a file or page read again is a short hash.
+
+- **Usage**, per parity command and per agent role: calls, `--help` reads apart, dispatches, the calls that found a difference
+  (`differs`) and that could not judge (`inconclusive`), failures, refusals by the policy's reason (`unreadable`, `not-granted`…, or `approval-deny` / `approval-parked`), time from start to end, and
+  the size of the output returned to the agent. Time and size are over the calls where it was the only parity
+  command; a call with two is `shared`. The commands inside `parity exec` (its heredoc, or after `--`) count as
+  themselves. The shell is read with the dispatch policy's own parser, so a `.parity/` in a path, a `parity probe`
+  inside a quoted text and a `--help` are not calls. For a command whose exit code is its answer (`probe`, `heatmap`,
+  `gate`…: 1 = it found something, 2 = it could not judge) neither is a failure; bad arguments and a crash are.
+- **By hand instead** (`work`): the calls whose purpose is `read-production`, `measure`, `measure-script` or
+  `fetch-store`, by purpose, with calls, dispatches and roles. And per kind (`hand`): `browser-script`, `own-parser` (python/node inline), `script-file`, `fetch` (curl or
+  wget on the store), `gh`, `git`, `grep`; with the parity command that answers the same question where one does
+  (`fetch` → `html`, `browser-script` → `probe`). Failed calls that share one error are grouped by a hash of its first
+  line after the exit code, which alone is no cause: one cause behind many calls.
+- **Where the text agents read came from**: the output split by source, the shell by purpose (`parity`,
+  `parity-help` (a `--help` read: the manual, not a use), `read-code`, `write-code` (a file the shell writes,
+  `cat > src/x.tsx <<EOF`: the agent writing the target's code, not a script of its own), `git-gh`, `fetch-store`
+  (curl/wget), a script of its own split by what its code does: `read-production` (it fetches, or parses HTML or CSS),
+  `measure` (boxes, computed styles, image sizes, a browser), `measure-script` (its code is not on record, or does
+  neither), then `build-test`, `other`) and every other tool by name; the largest calls,
+  the targets read most often, and per card the files read and the pages fetched by more than one of its agents
+  (`sameCard[].files`, `.pages`; `targets` is both). Reading code is work:
+  it is its own line, not waste.
+- **Told to use and left**: the commands each dispatch's agent file and brief name (recorded on `agent-start` as
+  `expects`; an older dispatch reads today's agent file and says so). For each one not used, the reason the code knows
+  (`refused`, `failed`, `failed-before`, `capability-off`), else the agent's own word from the optional
+  `toolsSkipped` of its `PARITY_RESULT` (`not-needed`, `did-not-know-how`, `too-slow`, `failed`, `output-unusable`,
+  `wrong-tool`), else `not-said`. Never guessed. `not-needed` is a fine answer: usage is not a goal.
+- **Typed tools, pilot** (`pilot`, only when `agentTools` was on, see `hub.md`): per role, the dispatches with them and by
+  the shell, and per dispatch the calls, refusals, minutes and cost of each group. `over` says how many dispatches each
+  figure was read for, null is "not measured", and `enough: false` means there is no comparison yet.
+- **Never called**: every command of the CLI registry (read off the command tree itself) that no agent and no hub step
+  ran, with how many dispatches, migrations and phases that is over. Under 50 dispatches or 2 migrations it reads
+  `not-enough-runs`; a command told only in phases none of these migrations reached reads `phases-never-ran`. A
+  person's own calls are not recorded anywhere: `people: "not recorded"`. Nothing is proposed for deletion.
+- **Candidates**, each with counts and dispatch ids: two commands run one after the other on the same target (`join`),
+  a command that fails or is refused in 30% of 5+ calls, a command followed within 3 calls by the agent's own script
+  about the same target, and a large output (median 16k characters, or most calls cut by a `| head`/`| jq`…).
+- **Found late**: a command QA ran before refusing a card that no producer of that card (porter, fixer…) had run, and
+  how often the producer had been told to; and per command, the role and phase that called it first on each card.
+
+An unread or missing ledger, or one that lost steps, is listed with its count, and the notes say every count is a
+floor; no ledger read at all is exit 2, never a report of zeros. The same JSON is the hub route `GET /api/tools` (one
+migration) and `GET /api/tools/all` (every migration the request may see, added up; with sign-in, the active
+organization's), with one thing more: each command row, each `work` row and each output source carries `samples`,
+the newest six calls it counts (the largest six for an output source), each with the dispatch (`task`), the agent,
+the component or card its start names, the time, the first three lines of the command with secrets redacted (240
+characters at most), and the tool call's id, so the hub opens a line on what is behind it and links to that moment of
+the session. The printed report and `--json` carry none. Exit 0, or 2 with nothing to report.
+
 ## `parity timeline` — where did the time and tokens go?
 
 A migration used to be tuned from numbers read off agent completion notices one by one.
@@ -1312,8 +1482,8 @@ Totals print how many events they come from.
 | --- | --- |
 | `agent-start` | `agent`, `id` (the dispatching tool_use_id), `task` (redacted, 120 chars), `page`, `phase`, `attempt?` (porter / fixer: the Nth dispatch on the same `card`, else `component@page`, else `page`; denied and failed dispatches are not counted; absent for every other agent — perf-optimizer included, it is re-dispatched by design — when the dispatch names none of them, and when the log outgrew the hook's 8 MB read window), `model?`, `session`, `transcript`, `capacity?` `{slots, limitedBy, load1, availableGB}` |
 | `agent-backgrounded` | `agent`, `id`, `agentId` (a background launch returns at once) |
-| `agent-stop` | `agent`, `id?`, `agentId?`, `ok?`/`signal?`/`probeGap?` (the `PARITY_RESULT` line), `durationMs?`, `toolUses?`, `lastRequestTokens?`, `agentTranscript?` |
-| `review-verdict` | `verdict` (`approve` \| `changes`), `by` (`reviewer` \| `security` \| `qa`), `reasons[]` (the gate's `blockers`, else its `findings`, ≤ 8), `card?`, `page?`, `detail?` (qa's own verdict), `attempt?` (the attempt of the producer dispatch it judged: the latest producer start on the same card/page), `id`, `agentId?`, `round?`. Written by `hooks/emit-agent-lifecycle.mjs` once per gate run, from the `approved` field of its `PARITY_RESULT`; a gate that returned no `approved` (an API error, `card-reviewer`'s counts) judged nothing and writes none. A person's review is `parity event review-verdict --data '{…}'` |
+| `agent-stop` | `agent`, `id?`, `agentId?`, `ok?`/`signal?`/`probeGap?`/`toolsSkipped?` (the `PARITY_RESULT` line), `durationMs?`, `toolUses?`, `lastRequestTokens?`, `agentTranscript?` |
+| `review-verdict` | `verdict` (`approve` \| `changes` \| `inconclusive`: the gate said it could not judge, or refused with no blocker and no finding; it is run again and then a person is asked, and no fixer is sent; written as `changes` before #1078, and read the same), `by` (`reviewer` \| `security` \| `qa`), `reasons[]` (the gate's `blockers`, else its `findings`, ≤ 8), `card?`, `page?`, `detail?` (qa's own verdict), `keys?` (one per finding, `id:<id>` or `<file>|<rule>`, only when every blocker was an object that names one: the page loop's router gives a second refusal another fixer round when all its keys are new, up to 4 refusals by one gate; plain-text blockers read as a repeat), `attempt?` (the attempt of the producer dispatch it judged: the latest producer start on the same card/page), `id`, `agentId?`, `round?`. Written by `hooks/emit-agent-lifecycle.mjs` once per gate run, from the `approved` field of its `PARITY_RESULT`; a gate that returned no `approved` (an API error, `card-reviewer`'s counts) judged nothing and writes none. A person's review is `parity event review-verdict --data '{…}'` |
 | `card-route` | `card`, `kind` (a label: `style`/`content`/`logic`/`perf`/`cls-fallback`/`sensitive`), `component?`, `route[]` (`{step, agent?, reason}`), `reason`; emitted when the triager's route is applied and again each time steps are added. `agents.minutesPerCard` joins the last kind per card to its finished runs by `component` |
 | `stale-process` | `agent`, `agentId`, `pid`, `port`, `cwd`, `command?`: a listener left running in a stopped agent's linked worktree |
 | `measure` | `command` (`run`/`gate`), `seconds`, `pages`, `viewports`, `score?`, `exit`, `baseline?` (gate only: `recorded` when the run wrote the baseline, `missing` when there was none) |
@@ -1399,6 +1569,13 @@ needs the prefix above the model's minimum cacheable length: selector discovery,
 explain clear it on the sonnet tier; the short prompts (PLP/PDP matching, search terms, section
 understanding, component relabeling) do not, so their hit ratio stays at 0 by design rather than
 being padded.
+
+**What a prompt says about the stack.** The base prompt of each call names no stack. Knowledge of one
+(deco, VTEX, Shopify, Fresh → TanStack) is in `skills/<name>/<stack>.md`, and is added only when that
+stack was detected on the page (a deco TanStack page by the rule `parity intake` uses) or recorded in
+the run's `migration.json` (`--plan-dir`, default `.parity`; `source.kind`, `target`). An
+unknown stack gets the base prompt alone. The system prompt is then constant per set of stacks, and
+the cache holds across the calls of one run.
 
 ### Trying a faster model on one role
 
@@ -1511,6 +1688,21 @@ file is reported `unchanged` only when it ends up byte-identical to what was the
 Every source file is parsed before any is written (an invalid one is exit 2 with the target untouched). With no check available a rerun does NOT rewrite a file that is a pruned variant of the source: it is kept and reported `kept (unchecked)`, since re-pruning is impossible. A rewrite lists each key it brought back as `key-restored`. `--prune-from` is validated before anything is written (no `problems` array is exit 2). Paths in the forms `a[0]`, `a["key"]`
 are understood; one that cannot be located is reported as not removed.
 
+## `parity deco field` — one field of a block
+
+```bash
+parity deco field .deco/blocks/Hero.json title                      # prints the value, as JSON
+parity deco field .deco/blocks/Hero.json cta.label --text "Comprar"  # a string
+parity deco field .deco/blocks/Hero.json slides.0 --set '{"image": "https://example.com/c.webp", "alt": "C"}'
+parity deco field .decofile.json "/Header v1.2/logo" --text a.svg    # a file of many blocks: the block's name first
+```
+
+What agents did with a throwaway script. The file is edited as text at that one value, so indentation, key order,
+escapes and the final newline stay as they were; an object or list is written indented as the file is at that line.
+The new file is parsed and compared with the old one with only that value changed before it is written. A path the
+file does not have is refused, with the fields that are there, and nothing is written (exit 2): a typo never adds a
+key that no section reads. `--json` prints `{ok, file, path, before, after}` or `{ok: false, refused}`.
+
 ## `parity capacity` — may one more agent start?
 
 The orchestrator used to dispatch "up to 5" agents whatever the machine was doing.
@@ -1531,7 +1723,7 @@ parity capacity --json --max 3 --running 2           # the state's budget.maxPar
 | --- | --- | --- |
 | `memSlots` | `floor((availableGB - reserveGB) / perAgentGB)` | 1.5 GB per agent, 2 GB reserve |
 | `cpuSlots` | `floor((cores - load1 - reserveCores) / perAgentCores)` | 2 cores per agent, 0 reserve |
-| `swapCap` | `swapCap` when swap used / total is above the threshold **and** available memory is below `reserveGB + max × perAgentGB`, else no cap (`null`). Used swap is sticky (cold pages stay there after RAM frees up), so on its own it held a 12-core box with 12 GB free at 2 agents | above 0.75 -> 2 |
+| `swapCap` | `swapCap` when swap used / total is above the threshold **and** available memory is below `reserveGB + min(max, 5) × perAgentGB`, else no cap (`null`). Used swap is sticky (cold pages stay there after RAM frees up), so on its own it held a 12-core box with 12 GB free at 2 agents | above 0.75 -> 2 |
 | `diskSlots` | `floor((freeDiskGB - reserveDiskGB) / perAgentDiskGB)` | 1 GB per agent, 3 GB reserve |
 | `max` | `--max` | 5 |
 
@@ -1738,6 +1930,94 @@ reports per-check instability rather than a single "±3 points".
 It consumes saved runs rather than capturing, so the expensive part stays in
 `parity run` and this can be pointed at runs you already have.
 
+## Captures that do not write to the store (`--block-writes`, `--keep-consent`, `--browser-path`)
+
+A comparison opens production in a real browser, and what the page sends on load (a newsletter
+sign-up, a cart write, a beacon) reaches the store. `run`, `heatmap` and `section` take three
+options for that, the same on each; `run --record` (the recording of production) takes them as
+`run` does. All three are off by default, and with none of them the browser, the requests and the
+report are what they always were.
+
+| Option | What it does | Default |
+| --- | --- | --- |
+| `--block-writes` | Requests that write are stopped before they leave the browser, on both sides | off |
+| `--keep-consent` | The cookie banner is never clicked: the consent state the caller set up (a storage state, a cookie) stays | off: accepted |
+| `--browser-path <file>` | This Chromium. Missing or not starting: the result is `inconclusive` (exit 2), and no other browser is launched or downloaded | Playwright's own |
+
+They are plain options: nothing the caller passes runs inside the page. They apply to the whole
+browser, before the first page opens, so both sides always get the same. A shared browser
+(`PARITY_BROWSER_WS`) is not used with `--block-writes` or `--browser-path`.
+
+**What counts as a write.** A method is not enough: stores read their catalog by POST, and stopping
+those would change the page measured. In order:
+
+1. a platform's own API: a deco invoke of `…/loaders/…` reads and of `…/actions/…` writes; a VTEX
+   shipping simulation reads, any other orderForm call and the add-to-cart link (a GET) write; a
+   FastStore operation named `…Query` reads and `…Mutation` writes;
+2. GET, HEAD and OPTIONS read;
+3. a beacon (`sendBeacon`, `<a ping>`) and a form's own submission write;
+4. a GraphQL body with its text reads when every operation is a query, writes when one is a mutation;
+5. PUT, PATCH and DELETE write, and so does a POST of a form, a file or plain text.
+
+What is left is **unknown**: a POST with a JSON body none of these describe (a persisted GraphQL
+operation with no name that says what it is, a search vendor's API, a server function). It is
+**stopped**, because the option promises that nothing writes, and named. A comparison that stopped one
+never reads as a match: `heatmap` says `inconclusive` (exit 2), `section` exits 2, and `run` turns a
+`pass` into `inconclusive`. The fix is to tell it apart (a platform adapter in
+`src/engine/platforms/`), not to turn the option off. Analytics collectors are answered 204 as they
+always are.
+
+**What the report says.** `captureOptions` in `report.json` (`run`) and in the `--json` output
+(`heatmap`, `section`): the options in force and, with `--block-writes`, each request stopped by
+method, host and path (never a query string or a body), with its kind (`write` / `unknown`), why, and
+a count for both sides together. The text output prints the same. The field is absent when no option
+was given.
+
+**Coverage.** The guard is one browser-level CDP `Fetch` session, so it sees every target of the
+browser: the page, its iframes, dedicated and service workers, popups, and a `sendBeacon` or
+`keepalive` request sent on `pagehide` when a page is closed or navigated away. Playwright's
+`context.route` misses that last one (measured on a local page), and does not see what a service
+worker answers. Not covered: WebSocket and WebRTC traffic (there is no request to stop).
+
+**Flows that exist to write** (`purchase-journey`, `cart-interactions`, `login`, `account-area`,
+`adversarial`, `checkout`) are refused with `--block-writes`: `run` exits 2 before loading anything and
+says which. Pass `--flows` without them (`--flows homepage,plp,pdp,search`).
+
+**Vitals.** Every request waits on the guard for a round trip before it leaves, far more on a remote
+production than on a local candidate, so `run --block-writes` leaves the `vitals` module out (as
+`--skip vitals`) and says so. The HTTP cache itself stays on.
+
+**With a golden.** A recording keeps these rules (all but `--browser-path`), and a comparison with `--golden` takes
+them from it: nothing has to be repeated on `run`, `heatmap`, `section`, `gate`, `locate`, `probe`, `plan audit` or
+`open-states`. Asking for one the recording was not made with (or for another `--consent`) is refused: its prod is not
+the side this run would have captured, so `run --golden` exits 2, and `heatmap` / `section --golden` read prod live and
+say why. A recording with no rule is compared as it always was.
+
+## Captures without the tag manager, and with the consent given (`--block-tags`, `--consent`)
+
+A migrated site loads the tag manager only on the real address, so production is measured with ads, A/B tools and
+floating widgets that the candidate does not have. And the consent banner is clicked away on every load, which is slow
+and not always the same. On `run`, `heatmap` and `section`, off by default:
+
+| Option | What it does |
+| --- | --- |
+| `--block-tags` | The container script (`googletagmanager.com/gtm.js`, and the scripts of Tealium and Adobe's hosts) is aborted before it leaves the browser, on both sides. Matched by host: a store's own `/assets/gtm.js` loads, and so does a tag the page carries by itself (`gtag/js`). `window.dataLayer` is not touched. |
+| `--consent cookie:<name>=<value>` / `storage:<name>=<value>` | The cookie, or the `localStorage` key, is there before any script of the page runs, only on the hosts of the compared URLs (and their `www.` twin), on both sides. The banner is then never clicked: one that still shows is a real difference. |
+
+**What is not measured with `--block-tags`.** `analytics-beacon-parity` and `third-party-scripts-parity` compare the
+requests of the tags: they are `skipped` with "not measured: tags were blocked", never a pass. `datalayer-on-load` is measured
+only with this flag (the events each page pushes when it loads), and so is `datalayer-on-action` (when a visitor acts on it). `datalayer-diff` still
+judges, because the store's own code pushes its events without the container; its summary says that the events the tags
+push were not measured. Vitals are those of a page without its tags. A container served from the store's own host is
+not recognised, and loads.
+
+**Which entry is it?** `parity consent-detect --url <url>` loads the page with the tag manager blocked, accepts the
+banner and looks at which cookies and `localStorage` entries changed. Ids of analytics change too, so each candidate is
+proven (up to 6, one at a time): a fresh visitor with only that entry sees no banner, and one without it does. Exit 0
+prints the `--consent` to use, and the value after a reject when the banner has that button; exit 2 says why not (no
+banner without the tag manager, nothing written, the banner stayed). A consent kept in two entries together, in
+`sessionStorage` or on the server is not found.
+
 ## `--golden` on `section`, `heatmap` and `locate`
 
 `parity probe --golden` was the first single-page command that read prod from a `--record`
@@ -1750,8 +2030,12 @@ What a recording can answer, and what it cannot:
 | Command | From the recording | Read live from prod instead |
 | --- | --- | --- |
 | `locate` | prod's whole-`body` box tree at the recorded page and viewport | `--selector` other than `body`, a viewport or page the recording lacks, a truncated tree |
-| `heatmap` | prod's full-page frame, its repeat (the noise floor) and box tree, per preset viewport | `--selector`, a literal `WxH` size, `--prod-cookie` / `--prod-storage-state`, a viewport or page the recording lacks, a recording with no repeat frame or a clipped capture |
+| `heatmap` | prod's full-page frame, its repeat (the noise floor) and box tree, per preset viewport; with `--selector`, the element's crop of that frame and its subtree, placed through the recorded DOM | a selector the recorded page does not place on exactly one element (or whose recorded DOM and frame disagree at that place), a literal `WxH` size, `--prod-cookie` / `--prod-storage-state`, a viewport or page the recording lacks, a recording with no repeat frame or a clipped capture |
 | `section` | the HTML facet (`--output-html` alone) | any of styles, screenshot, `--heatmap`, `--box-tree`, `--css-source`, `--prompt` (no facet flag means all of them), a cookie / login pin, a viewport or page the recording lacks |
+
+With `--selector`, what was fixed to the screen over the element in the recorded frame (a cookie notice, a
+buy bar) is left out of the comparison and named in the reason (`covered` in `--json`). A clean rest is
+`inconclusive`, never `identical`, when more was hidden than the noise ceiling allows.
 
 Anything the recording cannot answer is read live from prod, with a note (stderr for `section` and
 `heatmap`, so `--json` stays one line; the `caveats` of `locate`), never compared against an empty
@@ -1759,6 +2043,58 @@ side. A recording that does not load exits 2. The JSON says where prod came from
 `prodFrom`, `heatmap` has `prodFrom` per viewport and `goldenRecordedAt`, and `locate` lists it in
 `caveats`. Prod's content drifts under a long loop, so the note carries the recording's age and a
 stale warning past a week.
+
+With `--selector`, `heatmap` resolves the selector in the recorded DOM (`cap.html` of that page and viewport),
+spells its element's structural path the way the box tree does (`body>main[0]>section[1]`), and cuts that node's
+box out of the frame and its repeat. When it cannot be sure which element that is (no match or several, a box tree
+that stopped before it, a DOM and frame that disagree at that place, a box outside the frame) prod is read live, and
+the note on stderr says which.
+
+When prod comes from the recording, `heatmap` reads the recording's `prod-varies.json` (where production differs from
+itself, #908; `docs/hub.md`) and applies the rule `run --golden` applies (`varyingRegionOf`,
+`src/diff/expected-divergence.ts`): another image or other text, or the kind of difference production showed there,
+lying wholly inside a varying region leaves `findings` for the viewport's `prodVaries.setAside` (each with its region).
+A crop's findings are moved into the frame's px first (the element's box × dpr), so a component that reaches past
+the region keeps its finding. A wrong size, spacing or style, a `missing` element, an overflow, and every finding of
+an `unsteady` or `unchecked` page stay. A viewport whose only findings were set aside is `inconclusive` (exit 2),
+never `identical`; one with others left still `differs`, and its reason counts what was set aside. Each viewport's
+`prodVaries` carries the page's state (`unchecked` when the recording was never measured); a prod read live has
+none, because its pixels are another load. `section` needs none of this: its pixel facets always read prod live.
+
+## Asked again: `.parity/measure-cache/`
+
+An agent asks the same measurement again, often minutes later, and often of a side that cannot have moved:
+production inside one recording, or the candidate at one commit the hub serves. Inside a migration (a `.parity` with
+`migration.json`, found from `--golden` or the working directory, worktrees included) these answers are kept in
+`.parity/measure-cache/` and reused:
+
+| Command | Reused | Keyed by | Kept for |
+| --- | --- | --- | --- |
+| `heatmap --golden --selector` | production's cut of the component from the recorded frame (its crop, repeat, subtree, placement) | the recording's identity (its `context.json` bytes), page, viewport, selector | the recording's life |
+| `heatmap --golden` | a whole viewport's answer, when the candidate is a hub preview (`previews.json`, its server alive) and production came from the recording | the above, plus the preview's commit, the candidate's path, `--cand-selector`, `--wait`, the viewport's size | 2 hours |
+| `html --url` / `--prod` of `html --diff` | the page's HTML, on production's own origin (`source.prodUrl`) only | URL, viewport, `--wait`, deferred resolution | 15 minutes |
+
+Every key also names parity's build (its version and the running bundle), so a new recording, commit or build never
+reads an old entry. What is not kept: a cut the recording could not make, an `inconclusive` viewport or one with a side
+error, a viewport with `--base` or `--cand-storage-state`, a preview that was rebuilt while it was measured, an HTML
+read that answered an HTTP error or left deferred sections as placeholders, any candidate that is not a hub preview
+(an agent's own server), and anything outside a migration.
+
+Who reads the candidate back: only an author's own run (`PARITY_AGENT` porter, fixer, fallbacker, perf-optimizer,
+reconciler, builder). QA, the reviewer, security, the hub's own page gate (no agent) and `parity run` always measure
+the new site; production's side from the recording they may reuse, since a recording never changes.
+
+Every reused answer says so on stderr (`prod's cut of .hero reused from <time> (3 min ago, the recording): --fresh
+measures again`) and in `--json` as `reused` (`at`, `age`, `source`, and the viewport or URL). `--fresh` measures again
+and replaces the entry. `PARITY_MEASURE_CACHE=off` turns it off. The directory is bounded (512 MB; the oldest entries
+go first), each entry is a directory renamed into place whole, a newer measurement replaces an older one, and two
+agents writing one key at once leave one whole entry. It is safe to delete.
+
+On a made-up store page of 2.2 MB of HTML and a mobile frame of 980×35,000 px (first call → second call, the same
+findings byte for byte): `heatmap --golden --selector` 12.4 s → 4.8 s for QA (production's cut reused) and 0.9 s for a
+porter at the same preview commit; a whole-page `heatmap --golden` 62 s → 1.3 s for that porter, and unchanged for
+anyone else (loading, scrolling and photographing the candidate is 46 s of it, comparing 29 s, of which production's
+own noise floor is 6 s); `html --url` of production 3.7 s → 0.8 s. Starting the process is about 1 s of every call.
 
 ## `parity locate` — where is this element on each side?
 
@@ -2180,6 +2516,70 @@ component directly.
 - Exits 1 when prod has an effect cand lost, or when there is any motion
   finding — so it can gate a loop.
 
+## `parity open-states` — what opens on a click, recorded open and compared
+
+Every other capture reads a page as it loads, and a drawer at load is a closed shell: no text, no link. Two closed
+shells compare as identical. `open-states` finds what opens from what the markup declares (`aria-haspopup`,
+`aria-expanded`, `aria-controls`, a checkbox drawer's `<label for>`, a `<summary>`, a `:hover` rule that shows a
+hidden panel of links) and from the words a store's blocks use (menu, drawer, minicart, search, filter, size guide,
+modal). It never exercises a buy, a submit, a login or a link that leaves; a trigger that leaves the page anyway is
+dropped. Opened, the panel is what became visible that was not, so no selector of it is needed on either side.
+
+```bash
+# production's openings into a recording it has (only open-states.json + open-states/ change)
+parity open-states record --recording <target>/.parity/golden --plan-dir <target>/.parity
+
+# the same openings on a candidate
+parity open-states compare --dir <target>/.parity --cand http://localhost:3000 [--only side-drawer] [--json]
+
+# one recorded opening, as a port needs it (the recording only: no browser, no network)
+parity open-states show menu-abrir-menu --dir <target>/.parity [--viewport desktop] [--within "<text>"|#n] [--json]
+```
+
+`record` visits the first page of each kind of the plan (four at most), each viewport of the recording, at most
+`--per-page` openings per page and `--budget` seconds per viewport. A global opening (in the header, or on several
+pages) is recorded once per viewport. Each one keeps its HTML, box tree, picture, links in order with their level
+(2 = inside a submenu opened in it), its second levels (six at most) and facts: focus moved into it, Escape
+closes it, a click outside closes it, the keyboard opens a hover panel. A bound that cut something sets
+`truncated`. Exit 0 recorded, 2 nothing found or no recording. With `--plan-dir` the openings are placed in the plan
+(`docs/hub.md`, "What opens on a click").
+
+`compare` finds each trigger on the candidate by kind and name (one of its kind on each side is the same opening
+whatever it is called), opens it the same way and compares: which links (missing, extra), in which order, at which
+level; the panel's size and box tree; the facts. A verdict per opening and viewport:
+
+- `same` only when something was compared and nothing differs;
+- `differs` with each difference (two drawers of the same box with other links differ);
+- `inconclusive` with `side: "cand"` when it has no trigger like production's, does not open or leaves the page
+  there, `side: "prod"` when it did not open in production's recording; two panels with nothing in them are
+  "nothing compared". A recording without `open-states.json` is "open states not recorded", never equal.
+
+Exit 0 every one the same, 1 one differs, 2 nothing compared or one not judged. With `--dir` the result is merged
+into `<dir>/open-states-compare.json` and the candidate's pictures go to `<dir>/open-states/cand/` (the hub shows
+them). `--only` takes opening ids or plan rows (a row's `opens`).
+
+`show` reads one opening from the recording and prints what a port builds from, so nobody scripts over
+`open-states/<id>.<viewport>.box.json` and greps stylesheets by hand:
+
+1. what opens it (click or hover, on which trigger), how it closes (Escape, a click outside, focus), the panel's box
+   against the viewport and the path of its picture;
+2. an outline of the open panel: each element that matters (text, link, button, image, input, a box with a background
+   or a border, a flex or grid row), indented, with its size and position relative to the panel and only the styles
+   that are not the initial value or inherited unchanged. Wrappers that carry nothing are looked through. Equal
+   siblings are shown once, `×20, each like this:`, then each one's text and href. `#n` numbers a node;
+3. the links by level, in order (level 1 is one line when the outline already lists it in that order);
+4. the recording's CSS rules whose selectors name the panel's classes: deduplicated, `@media`/`@supports` kept with
+   the viewports a width query holds at, ordered by how many elements in the panel they match. A rule matching 0 is
+   a state the recording does not show (`.is-open`) or an ancestor outside the panel. The classes no rule names are
+   listed. Stylesheets come from the page the opening was recorded on: its `<style>` blocks, and the linked sheets
+   the porting step cached in `<dir>/briefs/facts/cache`. A linked sheet neither holds is counted as not read.
+
+Each part is bounded, and what a bound left out is listed under "Left out" with how to narrow: `--within` takes a
+text in the panel (the part that text heads), a box-tree key or `#n`, and narrows the outline, the levels and the CSS.
+An id that is not recorded, a viewport where it did not open or a `--within` that matches nothing is exit 2 with the
+recorded ids listed, never an empty success. A porter's facts hold this output for each opening of its row
+(`briefs/facts/<row>/open-<id>.<viewport>.txt`).
+
 ## `parity overlay` — does opening a drawer move the page?
 
 A drawer, sheet or modal that locks scroll with `overflow: hidden` removes the
@@ -2267,6 +2667,12 @@ Loads a recording made by `parity run --record`, serves the checks' `fetch` call
 same code `parity run` uses. Nothing is captured and no browser is launched, so a change to a
 check or to the scoring can be tried on real captured pages in seconds. The recording's pages are
 the pages it was captured with; `--pages` scoping is not part of a replay.
+
+A recording of `parity run --golden` keeps the golden's reading of production's own variation (`prodVaries` in
+`context.json`, `null` when it was never measured; absent for a live run), so the replay sets aside the same findings
+with the same `applyProdVariance` and prints the run's line about it ("production's own variation: …"); `--json`
+carries it as `prodVaries`, in the shape of `report.prodVaries`. Recordings made before it have no such field and
+replay as a live run's: nothing set aside.
 
 | Flag | Meaning |
 | --- | --- |
@@ -2415,6 +2821,25 @@ Measured, same storefront, 4 pages x 2 viewports: the full run with `--golden` t
 capture of the listing pages, about 45 s each, over two workers). The findings of a loop run are the
 full run's with the flow-only ones removed: the pages only a flow visits, and the `e2e` family.
 
+## One answer shape
+
+`parity probe`, `parity heatmap` and `parity preview up` start their text with the result, then
+`<command> · exit <n> · <why>`; `--json` has the same word as `answer` (a call `heatmap --json` refuses prints only the
+line, on stderr). The word says more than the exit code can.
+
+| First word | `probe` | `heatmap` | `preview up` |
+| --- | --- | --- | --- |
+| `same` | both sides read, nothing differs (exit 0) | `identical` (exit 0) | never: it compares nothing |
+| `different` | something differs (exit 1) | `differs` (exit 1) | never |
+| `could not judge` | `inconclusive` (exit 2); also one side only, or `--allow-missing` with the element on neither side (exit 0) | `inconclusive` (exit 2) | not started: no place, no recipe (exit 2) |
+| `error` | a side gave no response, no document or a 5xx (any exit); one side's click is covered (exit 1); a refused call (exit 2); the browser did not start (exit 1) | the same, per side | the build or the start failed (exit 1); a wrong `--key` or `--wait` (exit 2) |
+| `serving` | | | the URL serves the commit (exit 0) |
+
+`serving` is a word of its own because `same` would read as a page that matches production. A difference seen on one
+viewport stands when another viewport failed: the answer is `different`, and the failure is named below it. Two equal
+error pages (5xx on a side) are never `identical`: the verdict is `inconclusive`, exit 2, and the answer `error`. A 404
+page is compared as any other.
+
 ## `parity heatmap` — the zero-tolerance gate
 
 `parity section` explains a difference. `parity heatmap` decides whether there
@@ -2439,15 +2864,35 @@ parity heatmap --prod https://www.example.com/account --cand http://localhost:30
   --prod-storage-state .auth/prod.json --cand-storage-state .auth/cand.json
 ```
 
+**Text output: one line per cause.** A border colour or a shadow on one element differs in several regions, and
+each region used to be its own line. The text (and the brief the hub gives a fixer) joins regions whose deciding
+delta is the same element, property and both values into one line, `… in N regions, largest at x,y — w×h`; at most
+5 lines per viewport, then `… N more`. The first line is the answer ([One answer shape](#one-answer-shape)); the
+text ends with one `<viewport> left out:` line per viewport (pixels prod does not reproduce, findings where production
+varies by itself, differences the base already has, a placement that is not judged), the answer again, and the path of
+the full result (`$TMPDIR/parity-out/heatmap-<time>-<id>.json`). A region no delta explains is never joined. `--json` still lists every
+region as its own finding.
+
 **Judging a PR: `--base <url>` (#533).** Measuring a PR's preview against prod blames the PR for
 every difference main already carries (a theme colour, mirrored `space-x` margins). With
 `--base <the base branch's preview>` the base goes through the same capture against prod, and a
 viewport is `differs` only on findings cand has and base does not (matched by element + property;
-a finding with no element, by type and a coarse position). Findings both share are counted as
+a finding with no element, by type and a coarse position), or on a length, or the component's place, now 1px or
+more further from prod than on base. Findings both share are counted as
 `absolute.preExisting` and never blamed; prod's own verdict stays on each viewport under `absolute`
 for the page-level question. Not-attributable is never a pass: an unreadable base, or a pixel
-difference no finding names, is `inconclusive`. The report gains `baseUrl`; without `--base`
+difference no finding names, is `inconclusive`. When base and cand both have a size prod does not, the
+two are compared with each other: the very same picture is `identical` (the PR introduced nothing, and the
+reason says prod could not be compared), anything else stays `inconclusive`. The report gains `baseUrl`; without `--base`
 nothing changes.
+
+**Where the component sits (`placement`).** In section mode each viewport also carries `placement`: the
+element's box in the document and the room to its previous and next element siblings, per side. A crop of the
+element alone is the same picture wherever it sits, so an x offset or a width change beyond 1px makes the viewport
+`differs` (`placement.judged`, and `[placement]` in the text output). A move down, and a gap to a neighbour that
+changed, come from what sits above it or beside it as often as from the component: they are listed in
+`placement.named` (`[placement, not judged]`) and never change the verdict, nor does x on a page of another width
+(a centred element moves with it). Additive.
 
 **Three verdicts, and the third one matters most.**
 
@@ -2886,7 +3331,7 @@ Exit codes as `e2e`. Env: `PARITY_LOGIN_EMAIL`/`PASSWORD`, optional `PARITY_CHEC
 
 ## `parity benchmark` — User Navigation Benchmark
 
-A client-facing before/after story for a Fresh→TanStack migration. It simulates a
+A client-facing before/after story for a migration. It simulates a
 real returning visitor and times each step of a shopping journey on **both** sites,
 emitting a **single self-contained HTML** report (PT/EN toggle, mobile/desktop tabs,
 scrollable full-page prints, links to every tested page).
@@ -2907,8 +3352,10 @@ product SPA shelf hop, and — only when the product has a colour variant — va
 Web Vitals come from Lighthouse (cold first visit) per viewport. A full HAR of the
 session is saved as `user-navigation-benchmark-<viewport>-<side>.har`.
 
-**Content sites** (blog/custom, no PLP/PDP) auto-switch to a `content` journey
-(`--journey content` to force): the scout picks two internal content routes that
+**Content sites** (no PLP/PDP) auto-switch to a `content` journey
+(`--journey content` to force). The prod home page decides, not the platform: a store on a
+platform parity does not know gets the commerce journey, and the run prints the signal that
+decided it. On a content site the scout picks two internal content routes that
 load on **both** sites (from the prod home's nav), and each side is measured on
 **home-load → click to page A → click to page B** with the same warm-context /
 median / Lighthouse scaffolding. This is exactly the click→content timing that a
@@ -2960,14 +3407,14 @@ out, instead of passing the goto off as a click time.
 
 | Flag | What it does |
 | --- | --- |
-| `--prod <url>` / `--cand <url>` | Fresh ("before") and TanStack ("after") URLs (required) |
+| `--prod <url>` / `--cand <url>` | Production ("before") and candidate ("after") URLs (required) |
 | `--viewports <list>` | `mobile,desktop` (default) — pick one or both |
 | `--warmup-runs <n>` | Warmup passes before measuring (default 2) |
 | `--measured-runs <n>` | Measured passes per side, reported as the median (default 3) |
 | `--paginations <n>` | How many times to scroll/paginate the PLP (default 3) |
 | `--pagination-cap-ms <n>` | How long one scroll waits for new cards (default 5000). A load slower than this is truncated to the cap and read as "no more products", so raise it for a slow paginator |
 | `--plp <path>` | Pin the PLP path (skip auto-discovery), e.g. `/novidades` |
-| `--journey <type>` | `commerce` (home→PLP→PDP→variant) or `content` (home→page A→page B, for blog/custom sites with no PLP/PDP). Auto-detected from the platform when omitted (#251) |
+| `--journey <type>` | `commerce` (home→PLP→PDP→variant) or `content` (home→page A→page B, for blog/custom sites with no PLP/PDP). Auto-detected from the prod home page when omitted, by the same rule as [`--profile`](#site-profile---profile-commerce-vs-content); the run prints the signal (#251) |
 | `--pages <paths>` | Content journey: comma-separated candidate pages (e.g. `/blog,/sobre`) instead of scraping the home nav; the first two that load on both sites are measured. Implies `--journey content` when `--journey` is omitted |
 | `--no-vitals` | Skip the Lighthouse Web-Vitals pass (faster) |
 | `--no-auto-selectors` | Skip LLM selector discovery (defaults + learned only) |
@@ -3076,6 +3523,7 @@ call. It is not a verdict (`run`), a regression gate (`gate`) or a pixel diff (`
 | Interact first, then read? | A sequence of steps run in **argument order**, identically on both sides, before the read: `--click <css>` / `--click text:<text>` (repeatable), `--click-text <text>`, `--click-role <role>:<name>` (Playwright `getByRole`: icon-only buttons by `aria-label`, no coordinates), `--type <css>=<text>` (types char by char, then waits for network idle and settles: autocomplete), `--select-option <css>=<value\|label>` (native `<select>`; a custom dropdown is a sequence of `--click`). Combine with any read, e.g. `--click '#buy' --click '.drawer .plus' --text --within '.drawer'`, or `--type 'input[name=q]=rel' --requests --match autocomplete` |
 | Does the ORDER differ? | `--ordered` with `--links` / `--text` / `--images` / `--select`: the multiset diff cannot see "same products, different order" (a sort that does not reorder). With it, `order` carries `firstDivergence` (index; the shorter length when one side is a prefix of the other), both sequences from there (capped by `--limit`) and the totals; `--select` reports `linksOrder` for the element's links |
 | Show me the page after the sequence? | `--shot <path>`: a viewport screenshot per side, `<path>-<side>-<viewport>.png`; the paths are in `viewports.<vp>.sides.<side>.shot` |
+| Several elements, several pages? | ONE call, never a shell loop: repeat `--select <css>` to read every element on the same load (`viewports.<vp>.elements[]`, one report per selector with its `target`; `element` stays the first; `--screenshot` adds `-2`, `-3`… per extra selector), and repeat `--page <path>` to read several pages over one browser (one short answer, one `--json` line and one full-result file per page; the exit is 1 if any page differs, else 2 if any could not be judged, else 0). Measured on a 3.7 MB page: five `--select` in a loop 21.6 s, in one call 4.2 s, the same findings byte for byte |
 
 Sides: `--cand`, `--prod`, or `--golden <dir>` for prod. A recording holds each page's post-scroll
 HTML, console and network, so `--links --images --text --console --requests` read prod from it and the
@@ -3100,12 +3548,51 @@ scroll are `inconclusive`, never `match`; a diff on such a page is reported with
 turns "matched nothing" into a finding. One side only reads (`compared: false`).
 Exit 0 read and nothing differs, 1 differs, 2 could not read or compare.
 
+Output: a short answer by default, under 3,000 characters (a normal two-viewport read is well under
+2,500). First line `<answer>: probe <page> · exit <n> · <summary>`, with the answers of
+[One answer shape](#one-answer-shape); then the sources; then per viewport each side's status and page
+height, each mode that differs or was read one-sided with its counts and up to 5 entries (`… N more`
+when there are more), and the modes that match as one `equal:` count. Every read that could not be judged
+(`! <viewport> <mode> inconclusive: <reason>`, and unreadable or failed sides) comes before the viewports, so it
+is never below a list of equal ones; when something differs, that comes first and these close the answer (up to 5).
+`--console` lists only the
+messages NEW on cand, with a count per class (`newByClass` in the JSON). The full result is always
+written to `$TMPDIR/parity-out/probe-<time>-<id>.json`, named on the last line; `--json` (or
+`--pretty`) prints it instead, in the shape above.
+
 Timings, measured against a local production build with a recording as prod (one storefront, both
 viewports): cand alone at the gate's depth ~4 s per call; links/images/text/console with prod from the
 recording ~7-8 s on a home page; ~23 s on a listing walked to the end with `--scroll full` (a feed: the
 `--golden` default; use `--scroll depth:4` for ~4 s when you only care about the first screens).
 A cold dev server answers its first request late: warm it first (probe does not prime).
 
+
+## `parity buy` — does the buy button still reach the cart
+
+```
+parity buy --cand <preview> --base <the site without the change> [--page /shoes] [--product /shoe/p]
+           [--viewports mobile,desktop] [--json]
+```
+
+Clicks what a visitor clicks, in an anonymous session per side and viewport, with no model: the buy button of
+`--page`'s shelf, then the product page's, and waits for the SKU to be added to the cart. That is a cart request the
+server accepted, or a navigation to the platform's add-to-cart link with a SKU in it (`CART_ADAPTERS` in
+`src/engine/platforms/`). Give `--page`, `--product` or both; with both, `--product` is walked when the page has no
+shelf button. The button is found by `buyButton` (`.parityrc.json` can override it) or by its whole label, and only
+one that is on top at its own centre after an instant scroll is clicked: a closed drawer's, an inert one and a
+carousel's hidden slide match "buy" and come first. A size is chosen when the store asks for one.
+
+It stops at the cart. No document of the cart or the checkout is loaded, no form is filled, and no order is possible;
+every answer says `checkoutWalked: false` and, in words, that the checkout was not walked.
+
+| Exit | Verdict | When |
+| --- | --- | --- |
+| 0 | `ok` | the candidate adds to the cart as the base does, or the base's button was clicked and did nothing |
+| 1 | `changes` | the base adds and the candidate, tried twice, does not (viewport, step and element are named); or its shelf lost its button |
+| 2 | `inconclusive` | neither side adds, no button, out of stock, a page did not load, another way to the cart, another SKU of the same product, an error of the site's own scripts that only the candidate throws. Never a pass |
+
+A cart kept only in the browser, or written through a server function whose address says nothing of a cart, is not
+recognised: that is `inconclusive`, not a failure.
 
 ## One home per datum
 
@@ -3133,7 +3620,94 @@ fails on drift.
   before, compares after, and when a key outside the registry appeared it cannot deny (the command already
   ran) but it warns the agent with the key's home and logs `state-stray-key {key}` for the doctor and the hub.
 
-## `parity inventory` — what is on the page, not what it costs
+## `parity inventory --prod` — every route and section of the store
+
+`parity inventory --prod <url> [--dir .parity] [--json]` (no `--kind`) answers "what is there to migrate"
+before any triage (#1066). Deterministic and model-free: plain GETs of the server HTML, no browser.
+
+- **Routes**, each with where it was found (`found: sitemap | nav | crawl | platform`), its HTTP status when
+  it was requested, its redirect target and why it was not read. Sources: every child of every sitemap index
+  (robots.txt's `Sitemap:` lines and `/sitemap.xml`); header and footer links (`nav`) and body links (`crawl`)
+  of the home and of every page read; what a platform adapter declares (`engine/platforms`, `routes`).
+  Routes outside `routes.json` are counted (`outOfScope`), never read.
+- **Kind**: for a page read, what the platform's markup says it is (VTEX IO's page id: `store.product`,
+  `store.search#…`, `store.custom#…`), else the shape of its URL; a route never read has only its URL.
+  `kindFrom: page | url` on each route says which.
+- **Templates**: a page kind plus the ordered sections it renders. The content of a page
+  (which product, which price) never enters it, and neither does a section the markup renders for one
+  viewport only (`md:hidden`, `responsive-layout.mobile`): two product pages are one template, and a
+  phone-only banner is in `viewportOnly`, not a second template. Pages are read in two waves: the home, then
+  up to `--sample` per kind (default 5; landing and content pages up to 40) plus every route only a link names
+  (its status is the point), then the same again over what the first wave linked to. Each template keeps
+  `count` (pages read as it), `examples`, `members` and `of: {routes, read}`, the sample it was judged from.
+- **Sections**: a platform adapter's names when the page carries them (VTEX IO: the block id, e.g.
+  `flex-layout.row#hero`, the declared `block` and `app: {vendor, name, major, origin}`; deco:
+  `data-manifest-key`), else the page's landmarks and the rows of its main area, named by `data-section` /
+  `data-component`, a digit-free id, or the first non-utility class with its hash off. `repeats` is in how
+  many templates a section is. On VTEX IO the header and footer are the blocks in the page's `$before_` /
+  `$after_` slots, and `app` comes from the block's `component` (its `block` id names the theme that declares
+  it). IO serves the rows of one device only, and this reads as a desktop: a phone-only row nested or at the
+  top of a page is not listed.
+- **Apps**: one row per `vendor.name@major`, `origin` `native` / `own` (the store's account) /
+  `third-party`, `sections` (where it is used, nested blocks included: a section id, or a platform slot such as
+  `$after_pixels` for a tag manager), `templates`, `pages` (the first five read that show it), `evidence` (the
+  block that names it, the script or address it loads) and `hosts` (`{host, kind: script | endpoint, url}`: each
+  `<script src>` and each absolute address inside an inline script, off the store's registrable domain and off
+  the platform's own CDN). A host whose name carries an app's vendor joins that app; any other is a
+  `third-party` app of its own, named by its registrable domain and with no `major` (a tag, a chat with no
+  block). `appsRead: {state: read | not-read, why?}` says whether a block tree was in any page read:
+  `not-read` is **not** "no apps", and the text says `block tree NOT READ`. `decision` stays `null` in the file:
+  decisions are below.
+- **App decisions** (#1067): `reuse` (the new site calls the same service), `port` (rebuild it) or `leave-out`
+  (needs a reason). Recorded like a coverage waiver, a `decision` event plus a `state.decisions` entry with
+  `surface: "app"`, `app`, `decision`, `why`, `delegated`; the answer to the apps question counts too. A
+  decision nobody recorded is a **suggestion**, computed on read and shown as one: native = the target's own
+  section (named, on a FastStore target) or `port`; a third party with a script or endpoint = `reuse` with
+  `how` (the script or endpoint production loads, public ids included); own = `port`. The hub never suggests
+  `leave-out`. An app nothing classifies (a third party with no host seen) is undecided: the hub's inventory
+  step parks ONE question for the store listing them (`q-inventory-apps-<n>`, answered with one word for all or
+  `<app>=<decision>: <reason>` per line), or, under `autonomy.decisions: "delegated"`, decides `port` and records
+  it `delegated: true`. A delegated `leave-out` is refused. The text and `--json` (`apps`) list each app with
+  its decision and who made it (`owner`, `delegated`, `suggested`, or undecided). A porter's brief for a
+  component from an app names it and its decision: `reuse` is integrated from its script or endpoint, never
+  copied from its rendered markup.
+- **Attention**: `landing` (no storefront kind), `orphan` (a landing or content page in the sitemap that none
+  of the pages read links to; products and categories are not judged, since this reads one level of
+  listings), `unlisted` (linked, not in the sitemap), `redirect`, `error` (4xx/5xx or a soft 404, with who
+  links to it), `home-copy` (an unknown or malformed address that answers 200 with the home:
+  no template, and no other item for it), `not-read` (a block page, a bot challenge, no answer, robots.txt, a
+  page whose server HTML holds no section or only one anonymous wrapper, or the platform's own page: `/checkout`, `/login`, `/account`
+  are not requested). None of these is an empty page or a template. A route that redirects and is an orphan is
+  one `redirect` item. The text output shows each type with its count and three examples; `--json` and
+  `inventory.json` keep every item.
+- **Bounds**: `--max-time <s>` (600), `--concurrency <n>` (2, at most 4), `--delay <ms>` between one worker's
+  requests (500; robots.txt's crawl-delay when longer, up to 10 s), `--max-pages <n>` (200). A bound that
+  stops it makes it `partial: {reason, left}`; never a complete inventory with fewer routes.
+
+Exit 0 complete, 1 partial, 2 nothing read, the structure of most pages that answered not recognised, or bad
+input (nothing is written then: an empty inventory is not "nothing to migrate").
+
+`parity inventory --progress [--dir .parity] [--json]` reads `inventory.json` and the plan: per template, its
+sections against the plan's rows (a row matches by `name`, `liveType`, `liveName` or `aliases` against the
+section's id, component or block). `partial`, `done`, `as-is`, `upgrade` (or a measured `pass`) is migrated;
+`skipped` and `vanished` are **left out**, listed beside with the row's reason and never counted as migrated,
+so a decision cannot raise the number; a section with no row is pending and listed under `unplanned`. The
+denominator is every section of the template. The store figure is the mean of the templates, **each template
+once**; a figure by routes is not given (the routes of a kind are sampled, and the product template's
+thousands of routes would make the store's number the product page's). Each template carries the newest
+parity score of a plan page standing for it, or "not measured". A template no plan page stands for is
+listed under `uncovered`: an open item. Plan rows naming no section the inventory saw are `stale`. No
+inventory or no plan prints "not measured" and exits 2, never 0% or 100%.
+
+A section whose app is `leave-out` is **left out** too (`status: "app left out"`, the app's reason), and only a
+section the app ships itself: an app nested in a row other apps share leaves nothing out. Its score is read
+without the findings that name the section (a critical one still counts), and the template says so in
+`notCovered: [{section, app, why}]` and in the text (`does not cover: footer#main (app acme.footer@1.x: …)`).
+`parity run` does the same: the left-out sections are accepted like an `as-is` row (out of the headline, in
+`rawScore`), the report carries `notCovered` (additive) and the score line is followed by the same
+`does not cover:` line.
+
+## `parity inventory --kind` — what is on the page, not what it costs
 
 `parity inventory --kind plp|pdp --cand <url> --prod <url> --page <path>[,<path>...]` reads the
 HTML of each page (lean capture, the `probe` harness: fixed-depth scroll, both viewports by
@@ -3219,13 +3793,14 @@ listed, never dropped. The orchestrator records the result as `state.milestones`
 `measureMilestone` in `src/migrate/progress.ts` (component ruler over its pages + share of
 its flows passing on the candidate).
 
-A milestone may carry `target` (0–100, in the intake and in `state.milestones`): the score its
-pages must reach **together**. Without it nothing changes. With it, each milestone in
+A milestone may carry `target` (0–100, in the intake and in `state.milestones`): the visual score its
+pages must reach **together**, with behaviour and SEO at 100 (see "A page's score" in `reports.md`). Without it nothing changes. With it, each milestone in
 `--json` (and in the hub's `/api/milestones` and MCP `MILESTONES`) gains `attainment`:
-`pages: [{path, score, runId, atTarget}]`, `complete: {atTarget, total, measured, pct}` and
+`pages: [{path, score, said?, runId, atTarget}]` (`said`: the groups in words), `complete: {atTarget, total, measured, pct}` and
 `done`. A page's score is its latest record (`src/migrate/page-score.ts`): the newest paired
 run against the plan's prod that compared it on both sides on every viewport it measured,
-scored with the run's own formula over that page's findings (a live critical holds it at 79).
+scored by group with the run's own formula over that page's findings (a live critical holds its group at 79);
+`score` is the average of the groups and decides nothing.
 A `--pages` re-measure counts. **A page no run compared is `score: null` and not at target**,
 never a pass for having no findings; a newest measurement that did not finish (no verdict,
 inconclusive) is `null` too, an older run's number does not stand in. `attainment.together` is `{runId, atTarget, total}` for the newest run that compared EVERY page
@@ -3325,7 +3900,12 @@ The migration then reads the design through the `figma` source ([`design.md`](./
 `classifyLoginMode` as `login-flow`, fed with what a static fetch sees) and `checkout`
 (`platform | unknown | none`: only a platform signal says platform), the sitemap (size of the
 first sitemap, child count, page kinds), and `suggestedKind`, source playbook and target
-(`alternativeTargets` for a VTEX IO site). `unknown` means the signals do not say. A login that
+(`alternativeTargets` for a VTEX IO site). A VTEX IO site also gets `faststore`: which FastStore
+target to take and why (`recommendFastStoreTarget`, `src/intake/recommend.ts`). Access to the store's
+VTEX configuration decides it: `faststore-v4` renders from the client's account, `faststore-deco-file`
+with nothing but the live site, so with that access not stated, or denied, it is `faststore-deco-file`.
+`other` is the one not recommended, with what choosing it takes. The hub's `GET /api/intake/detect`
+takes what the person said as `repo=yes|none` and `config=yes|none`. `unknown` means the signals do not say. A login that
 mounts client-side reads `unknown`, not `site-code`, and a VTEX backend with no storefront
 marker is not called VTEX IO. A page cannot show the `@decocms/blocks` major, so a site on
 `deco-tanstack` gets `commerce-backend-swap` and no target unless `--dir` (a checkout, read by
@@ -3372,6 +3952,30 @@ changes nothing. `--confirm-as <who>` stamps `autonomy.confirmedBy` (`who` and n
 only when a person has confirmed the contract summary; without it discovery still sends the
 contract message. The hub calls `launchMigration()` from `src/intake/launch.ts` directly; it is
 a privileged action (it clones, writes and starts a process), so the hub must gate it.
+
+## `parity vitals --memory`
+
+Also reads browser memory per page and viewport, on each side, into `report.json` as the capture's `memory`
+(`src/engine/memory.ts`, #1069). Off by default: each page then loads at least 5 more times.
+
+- Each reading is a fresh browser context. The page loads and settles; the Chrome DevTools Protocol forces a garbage
+  collection (`HeapProfiler.collectGarbage`), then reads the JS heap (`Runtime.getHeapUsage`), DOM nodes and event
+  listeners (`Memory.getDOMCounters`): `settled`.
+- Then it leaves and comes back in the same document: a click on a real same-site link (to another measured page when
+  one is linked), then `history.back()`. One warm-up cycle, then 3 cycles, then a second reading: `growth`. A real leak
+  grows here. A page whose links load a new document, or with no link to leave by, has `growth: null` and says so in
+  `reason`: never a zero.
+- `readings`: at least 5, or `--runs` when higher. Each metric is a median and a spread (max − min). With fewer than
+  2 readings (a page that failed to load, or loaded once), `settled` and `growth` are null and `reason` says why: it
+  is inconclusive, never a zero.
+- Comparing two readings: a difference counts only when the bands (median ± spread) do not overlap, i.e. beyond the
+  two spreads added, and beyond a floor (256 KB of heap, 50 nodes, 5 listeners; provisional, `MEMORY_FLOOR`). Inside
+  that, it is no change. Beyond the larger spread alone is not enough: two loads of one noisy page, three readings
+  each, land in disjoint ranges about one time in ten; five readings and the overlap rule bring it under one in a
+  thousand.
+- Ignored with `--psi`: PageSpeed Insights reports no memory.
+- Not measured: the server's (worker's) memory. Nothing in parity or in the targets' local tooling reads it; see
+  the optimize run's section of docs/hub.md.
 
 ## `parity vitals --psi`
 

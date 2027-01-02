@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { callTool, isLlmAvailable } from "./client.ts";
+import { recordedStacks, skillFor } from "./stacks.ts";
 import { wrapUntrusted } from "./untrusted.ts";
 
 /**
@@ -35,22 +36,6 @@ const SUMMARIZE_TOOL = {
   },
 };
 
-const SYSTEM_PROMPT = `
-You are a senior frontend engineer reviewing a migrated e-commerce page
-(Fresh → TanStack Start). The user shows you a Markdown bundle with
-production vs candidate signals for ONE section: heatmap, screenshots,
-computed-style deltas, and an HTML diff.
-
-Your ONLY job in this turn is to confirm what you understood. Do NOT
-write code. Do NOT propose a patch. The user will explicitly ask for
-the patch in a follow-up turn after they sanity-check your reading.
-
-Format: ONE paragraph. Be concrete about which property/rule is the
-likely culprit and which file/component the user should edit. If the
-signals don't agree (e.g. heatmap says diff but computed-styles match),
-say so — that's a useful diagnosis too.
-`.trim();
-
 export interface UnderstandingInput {
   /** Path to the opinionated markdown file produced by section-bundle. */
   markdownPath: string;
@@ -58,6 +43,8 @@ export interface UnderstandingInput {
   prodScreenshotPath?: string;
   candScreenshotPath?: string;
   heatmapPath?: string;
+  /** The run's migration folder (`--plan-dir`), where its recorded stacks are read. */
+  parityDir?: string;
 }
 
 export interface UnderstandingResult {
@@ -91,9 +78,10 @@ export async function invokeUnderstandingSummary(
     }
   }
 
+  // The migration pair comes from the run state: a section bundle carries no stack.
   const result = await callTool<{ summary?: string }>({
     feature: "section-understanding",
-    systemPrompt: SYSTEM_PROMPT,
+    systemPrompt: skillFor("section-understanding", recordedStacks(input.parityDir)),
     userText: wrapUntrusted("section-bundle", markdown),
     userImages: images,
     maxTokens: 600,

@@ -12,8 +12,15 @@ import {
   setComponentStatus,
   setPageStatus,
 } from "../migrate/plan.ts";
+import {
+  type ProdVaries,
+  pageVariesState,
+  readProdVaries,
+  variesOfPage,
+} from "../migrate/prod-varies.ts";
 import { measureComponents, planRows } from "../migrate/progress.ts";
 import { remoteRepo } from "./cockpit-settings.ts";
+import { UNMARKED } from "../hub/hub-mark.ts";
 
 /**
  * The cockpit's writes to the plan, and the migration summary its overview
@@ -49,6 +56,18 @@ function readState(planDir: string): Record<string, any> | null {
 const gh = (repo: unknown) =>
   typeof repo === "string" && /^[\w.-]+\/[\w.-]+$/.test(repo) ? `https://github.com/${repo}` : null;
 
+/**
+ * Production's own variation on a page (#908), as the pages screen shows it: the state over its viewports and the
+ * regions that vary. `unchecked` with no measurement, never `steady`.
+ */
+function pageVaries(v: ProdVaries | null, path: string) {
+  const mine = variesOfPage(v, path);
+  return {
+    state: pageVariesState(mine),
+    regions: mine.reduce((s, p) => s + (p.state === "varies" ? p.regions.length : 0), 0),
+  };
+}
+
 /** The "migrating X to Y" header, links, and where the migration stands. */
 export function migrationOverview(planDir: string) {
   const state = readState(planDir);
@@ -58,6 +77,9 @@ export function migrationOverview(planDir: string) {
   const sourceRepo = state?.source?.repo ?? null;
   const stack = Array.isArray(state?.stack) ? state.stack : [];
   const rows = plan ? planRows(plan) : [];
+  const varies = readProdVaries(
+    existsSync(join(planDir, "golden")) ? join(planDir, "golden") : undefined,
+  );
   const inUse = new Map(rows.map((r) => [r.name, r.inUse]));
   // The checkout's own remote is what the repo IS; migration.json is what it
   // was told (one named its Conductor workspace instead of the repo). Prefer
@@ -103,6 +125,7 @@ export function migrationOverview(planDir: string) {
       kind: p.kind,
       status: p.status ?? "pending",
       measure: measureComponents(rows.filter((r) => p.components?.includes(r.name))),
+      varies: pageVaries(varies, p.path),
     })),
     components: (plan?.components ?? []).map((c) => ({
       name: c.name,
@@ -335,6 +358,7 @@ export function startReindex(planDir: string) {
     "sh",
     ["-c", `(${sh}) > ${q(join(dir, "log"))} 2>&1; echo $? > ${q(join(dir, "exit"))}`],
     {
+      env: { ...process.env, ...UNMARKED },
       detached: true,
       stdio: "ignore",
     },
@@ -347,6 +371,15 @@ export function startReindex(planDir: string) {
 /** Where the target repo's own git says it lives — an SSH host alias
  *  (`git@github-work:owner/name.git`) included. */
 export function remoteUrl(dir: string | null): string | null {
-  const r = dir ? remoteRepo(dir) : null;
-  return r ? `https://github.com/${r}` : null;
+  if (!dir) return null;
+  const last = remotes.get(dir);
+  if (last && Date.now() - last.at < REMOTE_TTL_MS) return last.url;
+  const r = remoteRepo(dir);
+  const url = r ? `https://github.com/${r}` : null;
+  // Only what was found: a repository without a remote gets one while the setup runs.
+  if (url) remotes.set(dir, { url, at: Date.now() });
+  return url;
 }
+/** The overview is polled and a clone's remote hardly ever changes: a git process per read is time the hub stands still. */
+const REMOTE_TTL_MS = 60_000;
+const remotes = new Map<string, { url: string; at: number }>();

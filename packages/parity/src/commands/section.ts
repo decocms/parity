@@ -10,6 +10,14 @@ import { assembleSectionDiffBundle } from "../diff/section-bundle.ts";
 import { diffScreenshots } from "../diff/visual.ts";
 import { parseCookieFlags } from "../engine/ab-detect.ts";
 import { type ContextOptions, launchBrowser, newContext } from "../engine/browser.ts";
+import {
+  BrowserPathError,
+  type CaptureOptionSet,
+  captureOptionsLines,
+  captureOptionsRecord,
+  captureRules,
+  stoppedReadReason,
+} from "../engine/capture-options.ts";
 
 import { diffBoxTrees, formatBoxTreeDiff } from "../diff/box-tree.ts";
 import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
@@ -31,6 +39,8 @@ import { type LabelAliases, resolveAliases } from "../migrate/aliases.ts";
 import type { Viewport } from "../types/schema.ts";
 
 export interface SectionOptions {
+  /** `--block-writes` / `--keep-consent` / `--browser-path` (#1242), on both sides. */
+  capture?: CaptureOptionSet;
   /** Optional with `golden`: defaults to the recording's prod at --cand's path. */
   prod?: string;
   /**
@@ -146,7 +156,11 @@ export async function sectionCommand(input: SectionOptions): Promise<number> {
     return 2;
   }
   // The printers below read `input.prod`; with --golden it was not typed.
-  const opts: SectionOptions & { prod: string } = { ...input, prod: prodUrl };
+  const { capture, mismatch } = captureRules(input.capture, loaded?.meta.captureOptions, [
+    prodUrl,
+    input.cand,
+  ]);
+  const opts: SectionOptions & { prod: string } = { ...input, prod: prodUrl, capture };
   const candSelector = opts.candSelector?.trim() || opts.selector;
   // Default behaviour: if user passed NONE of the facet flags, enable all.
   // The bundle/heatmap/css-source/prompt/llm-summary flags are ADDITIVE — they
@@ -186,13 +200,14 @@ export async function sectionCommand(input: SectionOptions): Promise<number> {
   if (loaded) {
     const hit = goldenPage(loaded, page, viewport)?.cap;
     const geometry = want.screenshot || want.styles || want.boxTree || want.cssSource || want.prompt;
-    const why = geometry
+    const readLive = geometry
       ? "styles / screenshot / box tree / css-source read geometry, which a recording does not hold"
       : opts.prodStorageState || opts.prodCookies?.length
         ? "prod is read as a logged-in / pinned visitor, which the recording was not"
         : !hit?.html
           ? `the recording has no capture of ${page} at ${viewport}`
           : null;
+    const why = mismatch ?? readLive;
     if (why) console.error(chalk.dim(`  ${why}; reading prod live from ${prodUrl}`));
     else if (hit?.html) {
       console.error(chalk.dim(`  ${goldenNote(loaded)}`));
@@ -207,7 +222,25 @@ export async function sectionCommand(input: SectionOptions): Promise<number> {
     }
   }
 
-  const browser = await launchBrowser({ headless: true });
+  let browser: Awaited<ReturnType<typeof launchBrowser>>;
+  try {
+    browser = await launchBrowser({ headless: true, capture: opts.capture });
+  } catch (err) {
+    if (!(err instanceof BrowserPathError)) throw err;
+    // Nothing was compared, and no other browser is tried in its place.
+    if (opts.json)
+      console.log(
+        JSON.stringify({
+          prod: prodUrl,
+          cand: opts.cand,
+          selector: opts.selector,
+          error: err.message,
+          captureOptions: captureOptionsRecord(opts.capture, null),
+        }),
+      );
+    else console.error(chalk.red(`  ${err.message}`));
+    return 2;
+  }
   try {
     const [prodSide, candSide] = await Promise.all([
       prodFromGolden ??
@@ -268,9 +301,13 @@ export async function sectionCommand(input: SectionOptions): Promise<number> {
         markdownPath: bundlePaths.markdownPath,
         screenshotPaths,
         heatmapPath: heatmap?.wrote ? heatmapPath : undefined,
+        parityDir: opts.planDir ? resolve(opts.planDir) : undefined,
       });
     }
 
+    const captureRecord = captureOptionsRecord(opts.capture, browser);
+    // A request stopped that may have been a read can leave both sides equally empty: never a match.
+    const stoppedRead = verdict(prodSide, candSide) === 0 ? stoppedReadReason(captureRecord) : null;
     if (opts.json) {
       console.log(
         JSON.stringify({
@@ -288,9 +325,11 @@ export async function sectionCommand(input: SectionOptions): Promise<number> {
           boxTree: boxTree ?? null,
           bundle: bundlePaths,
           llmSummary,
+          ...(captureRecord ? { captureOptions: captureRecord } : {}),
+          ...(stoppedRead ? { inconclusive: stoppedRead } : {}),
         }),
       );
-      return verdict(prodSide, candSide);
+      return stoppedRead ? 2 : verdict(prodSide, candSide);
     }
     await printResults({ opts, viewport, candSelector, prodSide, candSide, screenshotPaths, want });
     if (boxTree) printBoxTree(boxTree);
@@ -306,7 +345,9 @@ export async function sectionCommand(input: SectionOptions): Promise<number> {
     if (heatmap) printHeatmap(heatmap, heatmapPath);
     if (bundlePaths) printBundlePaths(bundlePaths);
     if (llmSummary) printLlmSummary(llmSummary);
-    return verdict(prodSide, candSide);
+    for (const l of captureOptionsLines(captureRecord)) console.log(chalk.dim(`  ${l}`));
+    if (stoppedRead) console.log(chalk.yellow(`  inconclusive — ${stoppedRead}`));
+    return stoppedRead ? 2 : verdict(prodSide, candSide);
   } finally {
     await browser.close().catch(() => undefined);
   }
@@ -399,6 +440,7 @@ async function gatherSide(
       waitMs: opts.waitMs,
       dismissCookies: true,
       scroll: opts.wantScreenshot,
+      scrollUntilPast: opts.selector,
     });
     result.settle = settled.settle;
 
@@ -759,6 +801,7 @@ async function maybeRunLlmSummary(args: {
   markdownPath: string;
   screenshotPaths: { prod: string; cand: string };
   heatmapPath?: string;
+  parityDir?: string;
 }): Promise<string | null> {
   if (!isUnderstandingAvailable()) {
     console.warn(
@@ -773,6 +816,7 @@ async function maybeRunLlmSummary(args: {
     prodScreenshotPath: args.screenshotPaths.prod,
     candScreenshotPath: args.screenshotPaths.cand,
     heatmapPath: args.heatmapPath,
+    parityDir: args.parityDir,
   });
   return result?.summary ?? null;
 }

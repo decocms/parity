@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { type MigrationCard, ago, loadArchivedCount, loadMigrations, pendingTasks } from "../lib/hub.ts";
+import { PageScoreList } from "./hub-page-scores.tsx";
 import { Empty, StatusChip, StatusDot } from "./hub-parts.tsx";
 import { MachineChips } from "./hub-machine.tsx";
 import { RUN_TONE, S } from "../lib/strings.ts";
-import { isArchived } from "../lib/migrations.ts";
+import { cardWords, isArchived } from "../lib/migrations.ts";
+import { mayOperate } from "../lib/session.ts";
 import { scoreOf } from "../lib/verdict.ts";
 
 const TONE: Record<string, { label: string; cls: string; dot: string }> = {
@@ -35,12 +37,12 @@ function MiniStepper({ phases }: { phases: MigrationCard["phases"] }) {
 }
 
 function Card({ m, onPick }: { m: MigrationCard; onPick?: (id: string) => void }) {
-  const st = m.runState?.status ?? "no-events";
-  const tone = TONE[st] ?? TONE["no-events"]!;
-  const rec = scoreOf(m, m.scores.map((s) => s.score).filter((n): n is number => typeof n === "number"));
   const q = m.counts?.openQuestions ?? 0;
+  const w = cardWords(m);
+  const st = w.status;
+  const tone = w.waitingYou ? { ...TONE.paused!, label: S.home.waitingYou } : (TONE[st] ?? TONE["no-events"]!);
+  const rec = scoreOf(m, m.scores.map((s) => s.score).filter((n): n is number => typeof n === "number"));
   const t = pendingTasks(m.counts?.tasks);
-  const b = m.state?.budget;
   return (
     <a href={`/m/${m.id}/`} onClick={onPick ? (e) => { e.preventDefault(); onPick(m.id); } : undefined} className={`block rounded-xl border bg-card p-3 transition-colors hover:bg-accent/40 ${m.reachable ? tone.cls : "border-dashed border-border opacity-70"}`}>
       <div className="flex items-center gap-2">
@@ -52,21 +54,22 @@ function Card({ m, onPick }: { m: MigrationCard; onPick?: (id: string) => void }
       {m.reachable ? (
         <>
           <div className="mt-2 flex items-center gap-1.5">
-            <StatusChip tone={RUN_TONE[st] ?? "neutral"} dot={<StatusDot status={st} active={m.agents > 0} size="size-1.5" />}>{tone.label}</StatusChip>
+            <StatusChip tone={RUN_TONE[st] ?? "neutral"} dot={<StatusDot status={st} active={q === 0 && m.agents > 0} size="size-1.5" />}>{tone.label}</StatusChip>
             <span className="ml-auto text-xs text-muted-foreground">{S.home.ago(ago(m.runState?.lastEventAt))}</span>
           </div>
-          {m.runState?.reason && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{m.runState.reason}</p>}
+          {w.reason && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{w.reason}</p>}
           <div className="mt-2"><MiniStepper phases={m.phases} /></div>
           <div className="mt-2 flex items-end gap-3">
             <div className="text-xs">
-              <span className="font-semibold">{m.state?.phase ?? "—"}</span>
-              <span className="text-muted-foreground"> · round {m.state?.round ?? "—"}{b?.fixRounds ? ` · ${b.used ?? 0}/${b.fixRounds}` : ""}</span>
+              <span className="font-semibold">{w.phase}</span>
+              {w.round && <span className="text-muted-foreground"> · {w.round}</span>}
             </div>
             <div className="ml-auto flex items-baseline gap-1.5">
-              <span className="font-mono text-xl" title={rec?.runId ? S.verdict.scoreRun(rec.runId, rec.declared === true) : undefined}>{rec ? rec.value : "—"}</span>
+              {(rec || !m.pageScores?.length) && <span className="font-mono text-xl" title={rec?.runId ? S.verdict.scoreRun(rec.runId, rec.declared === true) : undefined}>{rec ? rec.value : "—"}</span>}
               {rec?.delta != null && <span className={`font-mono text-xs ${rec.delta >= 0 ? "text-tone-ok" : "text-tone-bad"}`}>{rec.delta >= 0 ? "+" : ""}{rec.delta}</span>}
             </div>
           </div>
+          {!rec && !!m.pageScores?.length && <PageScoreList rows={m.pageScores} />}
           {(q > 0 || t > 0 || m.agents > 0) && (
             <div className="mt-2 flex flex-wrap gap-1.5">
               {q > 0 && <Badge variant="warning" className="text-xs">{S.home.questions(q)}</Badge>}
@@ -109,14 +112,14 @@ export function HomeScreen({ initial, onPick }: { initial: MigrationCard[]; onPi
   }, [withArchived]);
   return (
     <div className="min-h-dvh bg-background text-foreground">
-      <header className="flex h-12 items-center gap-2 border-b border-border px-3 sm:px-4">
+      <header className="flex min-h-12 flex-wrap items-center gap-2 border-b border-border px-3 py-1.5 sm:h-12 sm:flex-nowrap sm:px-4 sm:py-0">
         <div className="size-5 rounded-md bg-brand" />
         <span className="font-semibold tracking-tight">parity</span>
         <span className="ml-2 text-xs text-muted-foreground">{S.home.migrations(list.length)}</span>
         <div className="ml-auto"><MachineChips /></div>
         <a href="/settings" className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold">{S.header.settings}</a>
-        <a href="/chat" className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold">{S.chat.link}</a>
-        <a href="/new" className="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground">{S.home.newRun}</a>
+        {mayOperate() && <a href="/chat" className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold">{S.chat.link}</a>}
+        {mayOperate() && <a href="/new" className="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground">{S.home.newRun}</a>}
       </header>
       <div className="mx-auto w-full max-w-6xl p-3 sm:p-4">
       {(nArchived ?? 0) > 0 && (

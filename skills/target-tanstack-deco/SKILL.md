@@ -68,6 +68,10 @@ Content that still carries `Lazy`/`SingleDeferred`/`Deferred` comes through `par
 <block> --into .` (it unwraps them, keeps the saved-block names, and prunes with `deco check --json`);
 do not unwrap by hand.
 
+**Two pages on one path: v8 serves the first, v7 served the last.** So a stale copy of a page can win
+its URL after the upgrade, with no error. `matchRoute` never throws on it; `deco check` reports the pair.
+Look at what production serves there, keep that page and remove or re-path the other.
+
 ### VTEX on v8
 
 - Pass an **explicit `sc`** (sales channel) on every VTEX call; never rely on the default.
@@ -133,7 +137,10 @@ legitimate exception.
 
 ## The bench harness route
 
-Add `/__parity/bench` once, so `parity bench` can mount a single component in
-isolation and compare it without the page as a confounder. Contract, guard and a
-reference implementation for this target:
+`/__parity/bench` lets `parity bench` mount a single component in isolation and
+compare it without the page as a confounder. The hub adds it once, on the batch's
+branch, before the first port (porting's bench step), and tells each porter its
+file as `bench_route`: a porter uses it and never writes it, or parallel ports
+conflict there. A repository that already has it is left alone. Contract, guard
+and a reference implementation for this target:
 `skills/knowledge/parity/bench-harness.md`.

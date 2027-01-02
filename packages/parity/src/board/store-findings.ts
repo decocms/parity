@@ -31,23 +31,32 @@ export interface SkippedFlow {
   reason: string;
 }
 
+/** A flow an off capability owns, as `flowsSkipped` lists it. */
+export const offFlowSkip = (flow: string, o: { capability: string; reason: string }): SkippedFlow => ({
+  flow,
+  reason: `capability ${o.capability} is off (${o.reason})`,
+});
+
 /**
  * Drop the store flows on a site with no commerce marker, and say which and why. A content portal
  * has no cart to fill: running the journey there produced a third of a sweep's cards as "not
  * applicable". The skip is RETURNED, not just dropped, so the report can carry it — a flow that did
- * not run must read as skipped, never as a pass. Pure, exported for the test.
+ * not run must read as skipped, never as a pass. `turnedOn` holds the flows a decision in
+ * capabilities.json asks for: that beats the profile, as it does in `run` and readiness.
+ * Pure, exported for the test.
  */
 export function splitFlowsByProfile(
   flows: string[],
   profile: SiteProfile,
   evidence = "no commerce backend or storefront platform signal in the home HTML",
+  turnedOn: ReadonlySet<string> = new Set(),
 ): { run: string[]; skipped: SkippedFlow[] } {
   if (profile !== "content") return { run: flows, skipped: [] };
   const run: string[] = [];
   const skipped: SkippedFlow[] = [];
   const reason = `site profile is content (${evidence}); no store to exercise`;
   for (const f of flows) {
-    if (STORE_FLOWS.has(f as FlowName)) skipped.push({ flow: f, reason });
+    if (STORE_FLOWS.has(f as FlowName) && !turnedOn.has(f)) skipped.push({ flow: f, reason });
     else run.push(f);
   }
   // The adversarial flow stays (search, newsletter and the malformed path apply anywhere) but its
@@ -127,13 +136,16 @@ export interface SkippedFinding {
  * finding. On a detected-content sweep the store flows never ran, so the only store findings left
  * are the ones that contradict the detection (an explicit `--flows`, the sweeper's own findings):
  * a headless store misread as content would lose exactly its broken add-to-cart card. Those are
- * filed, with `note` saying the site was detected as content. Pure, exported for the test.
+ * filed, with `note` saying the site was detected as content. A finding of a check or flow that
+ * capabilities.json turned ON (`turnedOn`) is kept whatever the kind: the run was told to measure it.
+ * Pure, exported for the test.
  */
 export function splitStoreFindings(
   issues: Issue[],
   site: SiteKind | null,
   /** The flag that overrides the kind on the command that files (`--profile`, or `--site` on `qa file`). */
   flagName = "--profile",
+  turnedOn: { checks: ReadonlySet<string>; flows: ReadonlySet<string> } = { checks: new Set(), flows: new Set() },
 ): { keep: Issue[]; skipped: SkippedFinding[]; note?: string } {
   if (site?.kind !== "content") return { keep: issues, skipped: [] };
   if (!isAnswer(site)) {
@@ -152,7 +164,9 @@ export function splitStoreFindings(
   const skipped: SkippedFinding[] = [];
   for (const i of issues) {
     const why = storeFindingReason(i);
-    if (!why) {
+    const asked =
+      turnedOn.checks.has(i.check) || (i.check === "sweep-flows" && turnedOn.flows.has(i.id.split(":")[1] ?? ""));
+    if (!why || asked) {
       keep.push(i);
       continue;
     }

@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { MachineChips } from "./hub-machine.tsx";
 import { Button } from "@ui/components/button.tsx";
 import type { ChatItem } from "../lib/hub.ts";
+import { adminSeed, asksAdminToken, hubFetch } from "../lib/session.ts";
 import { S } from "../lib/strings.ts";
-import { Said, Tools, turns } from "./hub-sessions.tsx";
+import { turns } from "../lib/chat.ts";
+import { Said, Tools } from "./hub-sessions.tsx";
 
 interface View {
   items: ChatItem[];
@@ -13,10 +15,12 @@ interface View {
 }
 
 // Unscoped on purpose: the general chat belongs to the hub, not to a migration.
-async function load(): Promise<View | null> {
+async function load(): Promise<View | string | null> {
   try {
-    const r = await fetch("/api/chat");
-    return r.ok ? ((await r.json()) as View) : null;
+    const r = await hubFetch("/api/chat");
+    if (r.ok) return (await r.json()) as View;
+    // Who may use it depends on the role and on how many organizations the hub serves: the hub says which.
+    return r.status === 403 ? (((await r.json()) as { error?: string }).error ?? null) : null;
   } catch {
     return null;
   }
@@ -24,7 +28,7 @@ async function load(): Promise<View | null> {
 
 async function post(text: string, admin: string): Promise<string | null> {
   try {
-    const r = await fetch("/api/chat", {
+    const r = await hubFetch("/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json", "x-parity-admin": admin },
       body: JSON.stringify({ text }),
@@ -57,8 +61,9 @@ export function GeneralChat() {
 /** The hub's own conversation, about every migration and none in particular. */
 export function GeneralChatPane() {
   const [view, setView] = useState<View | null | undefined>(undefined);
+  const [refused, setRefused] = useState<string | null>(null);
   const [text, setText] = useState("");
-  const [admin, setAdmin] = useState(() => sessionStorage.getItem(KEY) ?? "");
+  const [admin, setAdmin] = useState(() => adminSeed(sessionStorage.getItem(KEY) ?? ""));
   const [err, setErr] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const end = useRef<HTMLDivElement>(null);
@@ -68,7 +73,9 @@ export function GeneralChatPane() {
     let live = true;
     const go = async () => {
       const v = await load();
-      if (live) setView((p) => v ?? p ?? null);
+      if (!live) return;
+      setRefused(typeof v === "string" ? v : null);
+      setView((p) => (typeof v === "string" ? null : (v ?? p ?? null)));
     };
     void go();
     if (!running && !tick) return () => { live = false; };
@@ -84,7 +91,7 @@ export function GeneralChatPane() {
   const send = async () => {
     const t = text.trim();
     if (!t || running) return;
-    sessionStorage.setItem(KEY, admin);
+    if (asksAdminToken()) sessionStorage.setItem(KEY, admin);
     const e = await post(t, admin);
     setErr(e);
     if (e) return;
@@ -99,14 +106,14 @@ export function GeneralChatPane() {
         {view === undefined ? (
           <p className="text-sm text-muted-foreground">{S.sessions.chatLoading}</p>
         ) : view === null ? (
-          <p className="text-sm text-muted-foreground">{S.chat.failed}</p>
+          <p className="text-sm text-muted-foreground">{refused ?? S.chat.failed}</p>
         ) : !items.length ? (
           <p className="mx-auto max-w-3xl text-sm text-muted-foreground">{S.chat.empty}</p>
         ) : (
           <ol className="mx-auto max-w-3xl space-y-4">
             {turns(items).map((t, i, all) =>
               t.kind === "tools" ? (
-                <Tools key={t.items[0]?.id} items={t.items} live={running && i === all.length - 1} />
+                <Tools key={t.key} rows={t.rows} live={running && i === all.length - 1} running={running} />
               ) : (
                 <Said key={t.item.id} m={t.item} switched={t.switched} />
               ),
@@ -118,7 +125,7 @@ export function GeneralChatPane() {
         <div ref={end} />
       </div>
       <div className="mx-auto w-full max-w-3xl px-4 pb-4">
-        {view && !view.canSend ? (
+        {refused ? null : view && !view.canSend ? (
           <p className="text-xs text-muted-foreground">{S.chat.off}</p>
         ) : (
           <div className="rounded-2xl border border-border bg-card p-3 focus-within:border-foreground/30">
@@ -137,7 +144,7 @@ export function GeneralChatPane() {
               className="w-full resize-none bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
             <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
-              <input
+              {asksAdminToken() && <input
                 type="password"
                 value={admin}
                 onChange={(x) => setAdmin(x.target.value)}
@@ -145,7 +152,7 @@ export function GeneralChatPane() {
                 aria-label={S.chat.admin}
                 autoComplete="off"
                 className="w-40 rounded-md border border-border bg-transparent px-2 py-1 outline-none"
-              />
+              />}
               {err && <span className="truncate text-tone-bad">{err}</span>}
               <Button size="icon" className="ml-auto size-8 rounded-lg" disabled={!text.trim() || !admin || running} onClick={() => void send()} aria-label={S.sessions.send} title={S.sessions.send}>↑</Button>
             </div>

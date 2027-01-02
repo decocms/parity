@@ -7,9 +7,12 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
-import type { MigratedComponent, MigrationBundle } from "../types/migrate.ts";
+import { alive } from "../hub/dir-lock.ts";
+import type { MigratedComponent, MigrationBundle, SectionRendering } from "../types/migrate.ts";
+import { type DeclaredPlan, type PageCoverage, type PlanSection, declaredPlan } from "./declared-plan.ts";
 import type { DeferralReport } from "./deferred.ts";
 import { type ComponentMeasure, measureComponents, planRows } from "./progress.ts";
 import type { PlanDiscovery } from "./routes.ts";
@@ -179,6 +182,48 @@ export interface PlanPage {
   boardItemId?: string;
   /** A worker's lease on this page (see {@link claimRow}). Absent = nobody holds it. */
   claim?: PageClaim;
+  /**
+   * Set by the run loop when it wrote `done` because the page's loop reached its target: the measurement
+   * that showed it. Its presence is what makes the `done` automatic, so a later run that measures the page
+   * below `target` may reopen it; a `done` without it is a person's, and is only reported. `reopened`: the
+   * last time a later measurement did, with the status the row went back to.
+   */
+  closed?: PageClosed;
+  /**
+   * Every section the page declares, in page order, with what it is and the row that ports it (`declared-plan.ts`).
+   * Absent = the platform declares none, or the plan predates it.
+   */
+  sections?: PlanSection[];
+  /** How much of the page the rows hold (`pageCoverage`); null = nothing to divide; absent = not measured. */
+  coverage?: PageCoverage | null;
+  /**
+   * How links to this route navigate, decided once in the `nav-strategy` phase: a client-side transition or a
+   * full reload. Read by whoever writes a link to it. Absent = nobody decided, which is not `reload`.
+   */
+  navigation?: { mode: "spa" | "reload"; reason: string };
+}
+
+export interface PageClosed {
+  score: number;
+  target: number;
+  /** The run (`runs/<id>`) that measured `score`, and when it did. */
+  run: string;
+  measuredAt: string;
+  /** The page loop that stopped at target, and the run loop that wrote `done`. */
+  loop: string;
+  by: string;
+  at: string;
+  /** The status before `done`, which a reopen gives back. */
+  from: PageStatus;
+  /** `run`/`score`/`target`: the later measurement below target; `cards`: or the round's verification filed cards. */
+  reopened?: {
+    run?: string;
+    score?: number;
+    target?: number;
+    cards?: string[];
+    at: string;
+    to: PageStatus;
+  };
 }
 
 /**
@@ -191,6 +236,14 @@ export interface PageClaim {
   by: string;
   /** ISO time of the last claim or heartbeat. */
   heartbeatAt: string;
+  /**
+   * The holder's process, when it said: `host` it runs on, `pid` and `pst` (its start time, `startOf`). On that host
+   * the process says whether the claim is held, not the clock: a killed hub's page is free at once, and a laptop that
+   * slept for hours still holds its own.
+   */
+  host?: string;
+  pid?: number;
+  pst?: string;
 }
 
 /**
@@ -250,6 +303,12 @@ export interface PlanComponent {
   liveName?: string;
   /** Rows an earlier plan listed separately that a re-capture folded into this one. */
   foldedFrom?: string[];
+  /**
+   * The section keys (`site/sections/<Name>.tsx`) the content step's decofiles will name this component by, decided
+   * before porting from the same code (`migrate/vtex/decofile.ts`, `hub/section-keys.ts`). Empty = no section of the
+   * content maps it: it keeps its own name, and is an open item. Absent = not decided (any other target or source).
+   */
+  sectionKeys?: string[];
   /** Absent = the page stated it. `derived-from-file` = computed from `file`, unconfirmed until found on a page. */
   liveTypeSource?: "derived-from-file";
   /**
@@ -263,6 +322,22 @@ export interface PlanComponent {
    * (scroll/intersect); `fetched` = the capture requested it directly. Absent = in the first HTML.
    */
   deferred?: "rendered" | "fetched";
+  /**
+   * Where the section's content comes from on prod, read against the server's raw HTML response (unlike
+   * `deferred`, which is about the DOM at load). `mixed` = not the same everywhere it was captured, page by page
+   * in `pages`. Absent = never read, which is not `unknown` (read, and it could not be told).
+   */
+  rendering?: {
+    mode: SectionRendering | "mixed";
+    pages?: Record<string, SectionRendering | "mixed">;
+  };
+  /**
+   * The pieces of it the store declares (`declared-plan.ts`): a header's minicart and search, a product page's
+   * gallery and buy button. Ported with it, never rows of their own.
+   */
+  parts?: { role: string; id: string; selector?: string }[];
+  /** A declared section no element was found for on any page: a row with no selector, never an invented one. */
+  unmatched?: true;
   /** Inner structures folded into this component (a list, its slides) — parts of it, not rows of their own. */
   children?: { role: string; selector: string }[];
   /** How many more were folded than `children` lists. */
@@ -273,6 +348,14 @@ export interface PlanComponent {
    * page is `PlanPage.instances`.
    */
   pages?: number;
+  /**
+   * What opens from this row, recorded open (`open-states-plan.ts` states the rule): `panel` = this row IS what
+   * opens, and its capture at load is the closed shell; `part` = it opens from a trigger inside this row and is
+   * ported with it; `row` = a row made for an opening too big to be a part. Absent = none recorded.
+   */
+  opens?: { id: string; as: "panel" | "part" | "row" }[];
+  /** Its element at load has no text, link or image: it only shows after something opens it. */
+  closedEmpty?: true;
   /**
    * On how many pages of the whole site the background crawler (`parity site index`) found this
    * component. Measured, not decided: a re-crawl overwrites it. Absent = the crawler has not
@@ -415,6 +498,21 @@ export function buildMigrationPlan(input: {
     }
     return counts;
   });
+  const agreed = (seen: SectionRendering[]) =>
+    seen.every((m) => m === seen[0]) ? (seen[0] as SectionRendering) : ("mixed" as const);
+  const renderingOfRole = (k: string): Pick<PlanComponent, "rendering"> => {
+    const read = (cs: MigratedComponent[] = []) =>
+      cs.flatMap((c) => (key(c.role) === k && c.rendering ? [c.rendering] : []));
+    const seen = read(bundle.components);
+    if (!seen.length) return {};
+    const mode = agreed(seen);
+    if (mode !== "mixed") return { rendering: { mode } };
+    const pages = bundle.pages.flatMap((p) => {
+      const here = read(p.components);
+      return here.length ? [[p.path, agreed(here)] as const] : [];
+    });
+    return { rendering: { mode, pages: Object.fromEntries(pages) } };
+  };
   const pagesWith = (k: string) => perPage.filter((m) => m.has(k)).length;
   const srcByKey = new Map<string, SourceComponent>();
   for (const c of inventory.components) srcByKey.set(key(c.name), c);
@@ -462,6 +560,7 @@ export function buildMigrationPlan(input: {
       selector: lv?.selector ?? null,
       ...(c.aliases?.length ? { aliases: c.aliases } : {}),
       ...(lv?.extra ?? {}),
+      ...(lv ? renderingOfRole(k) : {}),
       ...(k !== sk && lv ? { liveName: lv.role } : {}),
       ...(lv?.extra.nameFrom === "manifest" && pagesWith(k) > 0 ? { pages: pagesWith(k) } : {}),
       reference: null,
@@ -480,13 +579,14 @@ export function buildMigrationPlan(input: {
       file: null,
       selector: c.selector,
       ...c.extra,
+      ...renderingOfRole(k),
       ...(c.extra.nameFrom === "manifest" && pagesWith(k) > 0 ? { pages: pagesWith(k) } : {}),
       reference: null,
       verified: null,
     });
   }
 
-  return {
+  const plan: MigrationPlan = {
     url: bundle.url,
     timestamp: bundle.timestamp,
     source: {
@@ -534,6 +634,49 @@ export function buildMigrationPlan(input: {
     })),
     components,
   };
+  const declared = bundle.pages.flatMap((p) =>
+    p.declared?.length ? [{ path: p.path, kind: p.kind, views: p.declared }] : [],
+  );
+  return declared.length ? withDeclared(plan, declaredPlan(declared)) : plan;
+}
+
+/**
+ * The plan with the declared pages' rows in place of the detector's (`declared-plan.ts`). A source row keeps its
+ * file and joins the declared row of its name; a detector row stays only while a page with no declared sections
+ * still lists it, and the detector's header and footer only while such a page exists.
+ */
+export function withDeclared(plan: MigrationPlan, dp: DeclaredPlan): MigrationPlan {
+  const paths = new Set(dp.pages.map((p) => p.path));
+  const others = plan.pages.filter((p) => !paths.has(p.path));
+  const used = new Set(others.flatMap((p) => p.components ?? []).map(key));
+  const rows = dp.rows.map((r) => {
+    const src = plan.components.find((c) => c.file && key(c.name) === key(r.name));
+    return src ? { ...r, origin: "both" as const, file: src.file } : r;
+  });
+  const taken = new Set(rows.map((r) => key(r.name)));
+  const kept = plan.components.filter(
+    (c) =>
+      !taken.has(key(c.name)) &&
+      (c.origin !== "live-only" ||
+        used.has(key(c.name)) ||
+        (c.scope === "global" && others.length > 0)),
+  );
+  return {
+    ...plan,
+    pages: plan.pages.map((p) => {
+      const d = dp.pages.find((x) => x.path === p.path);
+      if (!d) return p;
+      const { instances: _, ...rest } = p;
+      return {
+        ...rest,
+        components: d.components ?? [],
+        ...(d.instances ? { instances: d.instances } : {}),
+        sections: d.sections,
+        coverage: d.coverage,
+      };
+    }),
+    components: [...rows, ...kept],
+  };
 }
 
 /**
@@ -576,6 +719,11 @@ export function mergePlanDecisions(
     if (prev.reference) row.reference = prev.reference;
     if (prev.verified) row.verified = prev.verified;
     if (prev.provenance) row.provenance = prev.provenance;
+    // Measured, so the newest reading holds; a capture that did not read it does not erase the last one.
+    if (prev.rendering) row.rendering ??= prev.rendering;
+    // Recorded openings are placed again from the recording (`placeOpenings`); until then the last placing holds.
+    if (prev.opens) row.opens ??= prev.opens;
+    if (prev.closedEmpty) row.closedEmpty ??= prev.closedEmpty;
     if (prev.selectorPinned && prev.selector) {
       row.selector = prev.selector;
       row.selectorPinned = true;
@@ -647,6 +795,9 @@ export function mergePlanDecisions(
     // A live lease belongs to a worker mid-page; dropping it on a re-capture would let a second
     // worker claim the same row.
     if (prev?.claim) page.claim = prev.claim;
+    // What closed (or reopened) the page: without it a carried `done` reads as a person's and is never reopened.
+    if (prev?.closed) page.closed = prev.closed;
+    if (prev?.navigation) page.navigation = prev.navigation;
   }
 
   // Same rule for pages: a decided page the capture stopped sampling keeps its
@@ -656,7 +807,10 @@ export function mergePlanDecisions(
     if (freshPaths.has(prev.path)) continue;
     // A site-index row is the crawl's, not the capture's: it is kept even pending, or its board card
     // is orphaned and the next crawl adds it again.
-    if (prev.status === "pending" && prev.from !== "site-index") continue;
+    // A live lease and a reopen record are the run's, not the capture's: a reopened page is `pending` with its
+    // `closed`, and dropping either would let a second worker claim it or lose why it was reopened.
+    if (prev.status === "pending" && prev.from !== "site-index" && !prev.claim && !prev.closed)
+      continue;
     fresh.pages.push(prev);
     keptUncaptured.push(prev.path);
   }
@@ -682,7 +836,12 @@ export function loadPlan(dir: string): MigrationPlan | null {
 
 /** Write `migration-plan.json` to a run dir (the orchestrator updates it in-place). */
 export function savePlan(dir: string, plan: MigrationPlan): void {
-  writeFileSync(join(dir, PLAN_FILE), `${JSON.stringify(plan, null, 2)}\n`, "utf8");
+  // Through a rename, as `writeStateAtomic`: a process killed mid-write must leave the old plan, never half of one,
+  // which every reader takes for "no plan" and the page loop refuses to go on from.
+  const file = join(dir, PLAN_FILE);
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(plan, null, 2)}\n`, "utf8");
+  renameSync(tmp, file);
 }
 
 /**
@@ -832,7 +991,7 @@ export function setPageStatus(
  * Locate a page by path: exact first, then leniently (trailing slash / missing leading slash),
  * so `home`, `/home` and `/home/` all hit the same row. Shared by every page-scoped read.
  */
-function findPage(plan: MigrationPlan, path: string): PlanPage | null {
+export function findPage(plan: MigrationPlan, path: string): PlanPage | null {
   const norm = (p: string) => `/${p.trim().replace(/^\/+|\/+$/g, "")}` || "/";
   const target = norm(path);
   return (
@@ -893,6 +1052,8 @@ export const CLAIM_TTL_MS = 90_000;
 export const CLAIM_RENEW_MS = 15_000;
 
 export function isExpired(claim: PageClaim, now: number): boolean {
+  if (claim.host && claim.host === hostname() && Number(claim.pid) > 0)
+    return !alive(Number(claim.pid), claim.pst || undefined);
   return now - (Date.parse(claim.heartbeatAt) || 0) >= CLAIM_TTL_MS;
 }
 
@@ -907,6 +1068,7 @@ export function claimRow(
   path: string | undefined,
   by: string,
   now: number,
+  holder?: Pick<PageClaim, "host" | "pid" | "pst">,
 ): { page: PlanPage; token: string } | "held" | null {
   const free = (p: PlanPage) => !p.claim || isExpired(p.claim, now);
   const page =
@@ -918,7 +1080,7 @@ export function claimRow(
   if (!page) return null;
   if (!free(page)) return "held";
   const token = randomUUID();
-  page.claim = { token, by, heartbeatAt: new Date(now).toISOString() };
+  page.claim = { token, by, heartbeatAt: new Date(now).toISOString(), ...holder };
   return { page, token };
 }
 

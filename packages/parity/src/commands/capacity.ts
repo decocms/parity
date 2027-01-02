@@ -12,8 +12,8 @@ import { dirname, join, resolve } from "node:path";
 import chalk from "chalk";
 import { emitEvent } from "../events.ts";
 import { type StrayReport, fetchPrs, reapOrphans, strayReport } from "./capacity-strays.ts";
-import { reapWorktrees, readRound } from "./capacity-worktrees.ts";
 import { CAPACITY_DEFAULTS as D } from "./capacity-tolerances.ts";
+import { readRound, reapWorktrees } from "./capacity-worktrees.ts";
 
 /**
  * `parity capacity` — may ONE MORE heavy agent (dev server + headless Chromium
@@ -40,6 +40,8 @@ export interface CapacityInputs {
   swapUsedGB: number | null;
   swapTotalGB: number | null;
   freeDiskGB: number | null;
+  /** What the machine has, for a reader to say "15 GB free of 31": no term reads it. Absent from an older reading. */
+  totalGB?: number | null;
 }
 
 export interface CapacityParams {
@@ -54,7 +56,7 @@ export interface CapacityParams {
   maxParallel: number;
 }
 
-const defaultParams = (): CapacityParams => ({
+export const defaultParams = (): CapacityParams => ({
   perAgentGB: D.perAgentGB.value,
   reserveGB: D.reserveGB.value,
   perAgentCores: D.perAgentCores.value,
@@ -122,9 +124,11 @@ export function decideCapacity(
     inputs.swapUsedGB / inputs.swapTotalGB > p.swapThreshold &&
     // Swap used is sticky: Linux leaves cold pages there long after RAM frees up, so on its own
     // it capped a 12-core box with 12 GB available at 2 agents for a whole run. Swap only means
-    // pressure while available memory could not already fit every agent the ceiling allows.
+    // pressure while available memory could not already fit every agent the ceiling allows, or the usual five: a
+    // ceiling read from a big machine's size would call it pressure again with that same RAM free.
     (inputs.availableGB === null ||
-      inputs.availableGB < p.reserveGB + p.maxParallel * p.perAgentGB)
+      inputs.availableGB <
+        p.reserveGB + Math.min(p.maxParallel, D.maxParallel.value) * p.perAgentGB)
   ) {
     swapCap = p.swapCap;
   }
@@ -255,6 +259,7 @@ export interface Probe {
   cores(): number;
   loadavg(): number[];
   freemem(): number;
+  totalmem?(): number;
 }
 
 const realProbe: Probe = {
@@ -290,6 +295,7 @@ const realProbe: Probe = {
   cores: () => os.availableParallelism(),
   loadavg: () => os.loadavg(),
   freemem: () => os.freemem(),
+  totalmem: () => os.totalmem(),
 };
 
 const toGB = (b: number | null): number | null => (b === null ? null : b / GB);
@@ -298,6 +304,7 @@ export function measure(dir: string, probe: Probe = realProbe): CapacityInputs {
   let availableBytes: number | null = null;
   let swapUsed: number | null = null;
   let swapTotal: number | null = null;
+  let totalBytes: number | null = probe.totalmem?.() || null;
   if (probe.platform === "darwin") {
     const vm = probe.run("vm_stat", []);
     availableBytes = vm ? parseVmStat(vm) : null;
@@ -312,8 +319,10 @@ export function measure(dir: string, probe: Probe = realProbe): CapacityInputs {
         const t = probe.readFile(p)?.trim();
         return t && /^\d+$/.test(t) ? Number(t) : null; // "max" = no limit
       };
+      const limit = num("/sys/fs/cgroup/memory.max");
+      if (limit !== null && totalBytes !== null) totalBytes = Math.min(totalBytes, limit);
       const m = parseMeminfo(mi, {
-        limit: num("/sys/fs/cgroup/memory.max"),
+        limit,
         current: num("/sys/fs/cgroup/memory.current"),
       });
       availableBytes = m.availableBytes;
@@ -335,6 +344,7 @@ export function measure(dir: string, probe: Probe = realProbe): CapacityInputs {
     swapUsedGB: toGB(swapUsed),
     swapTotalGB: toGB(swapTotal),
     freeDiskGB: toGB(disk),
+    totalGB: toGB(totalBytes),
   };
 }
 

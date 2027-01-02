@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { loadMilestones } from "../commands/milestones.ts";
-import { type CapacityParams, type CapacityReport, decideCapacity, measure, paramsFromFlags } from "../commands/capacity.ts";
+import { type CapacityReport, decideCapacity, measure } from "../commands/capacity.ts";
 import { type MilestoneMeasure, measureMilestone } from "../migrate/progress.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { parseEvents } from "../timeline/compute.ts";
@@ -9,21 +9,16 @@ import { computeTime } from "../timeline/time.ts";
 import { type Estimate, estimateMilestone } from "./estimate.ts";
 import { memoizeBySignature } from "../server/hub-util.ts";
 import { readJson } from "./data.ts";
+import { type MachineState, agentsOnHub, hubLimits, machineState } from "./machines.ts";
 import { parseQueue } from "./queue.ts";
 import { queueOf } from "./queue-overlay.ts";
 import { readiness } from "./readiness.ts";
 
 const OPEN = new Set(["todo", "in_progress", "in_review", "deferred"]);
 
-/** What this machine can run at once, with the state's `budget.maxParallel` as the ceiling (`--max`). */
-export function capacityParams(maxParallel?: number): CapacityParams {
-  const p = paramsFromFlags(maxParallel ? { max: String(maxParallel) } : {});
-  if ("error" in p) throw new Error(p.error);
-  return p;
-}
-
+/** What this machine can take now, by its mode and its ceiling (`hubLimits`; `maxParallel` is the state's budget). */
 export function machineCapacity(dir: string, maxParallel?: number): CapacityReport {
-  return decideCapacity(measure(resolve(dir)), capacityParams(maxParallel));
+  return decideCapacity(measure(resolve(dir)), hubLimits(dir, maxParallel).params);
 }
 
 /**
@@ -39,6 +34,11 @@ export function milestonesReport(dir: string, o: { output?: string; outputIsDefa
   // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
   const state = readJson<Record<string, any>>(join(d, "migration.json"));
   const capacity = o.capacity ?? machineCapacity(d, state?.budget?.maxParallel);
+  // `slots` is what may START now: a full computer says 0, and its agents are who the work is divided by.
+  const atOnce = Math.min(
+    Math.max(capacity.slots, hubLimits(d, state?.budget?.maxParallel).max),
+    capacity.slots + agentsOnHub(d),
+  );
   const queue = parseQueue(queueOf(d, state));
   const evFile = join(d, "events.jsonl");
   const t = existsSync(evFile) ? computeTime(parseEvents(readFileSync(evFile, "utf8")).events) : null;
@@ -55,7 +55,9 @@ export function milestonesReport(dir: string, o: { output?: string; outputIsDefa
       // milestone clean over pages the CLI reports as never looked at.
       const r = readiness(d, { output: o.output, outputIsDefault: o.outputIsDefault, pages: m.resolved, flows: m.flows, unresolvedPages: m.missing });
       const flowsStatus = Object.fromEntries(r.items.filter((i) => m.flows.includes(i.id) && i.status !== "unknown").map((i) => [i.id, i.status === "pass"]));
-      const measure: MilestoneMeasure | null = plan ? measureMilestone(plan, m, flowsStatus) : null;
+      // A flow whose capability is off is not work this milestone still owes.
+      const owed = { ...m, flows: m.flows.filter((f) => !r.excluded?.some((x) => x.id === f)) };
+      const measure: MilestoneMeasure | null = plan ? measureMilestone(plan, owed, flowsStatus) : null;
       const seg = measure?.components.segments;
       // A card on a component the plan still counts is the same work; only component-less cards add to it.
       const cards = queue.filter((c) => OPEN.has(c.status) && c.page !== undefined && m.resolved.includes(c.page) && !c.component).length;
@@ -63,7 +65,7 @@ export function milestonesReport(dir: string, o: { output?: string; outputIsDefa
         remaining: { port: seg?.notStarted ?? 0, fix: (seg?.differs ?? 0) + cards, verify: seg?.unmeasured ?? 0 },
         work,
         rounds,
-        slots: capacity.slots,
+        slots: atOnce,
       });
       return {
         id: m.id,
@@ -82,7 +84,7 @@ export function milestonesReport(dir: string, o: { output?: string; outputIsDefa
           fail: r.items.filter((i) => i.status === "fail").length,
           unknown: r.items.filter((i) => i.status === "unknown").length,
           total: r.items.length,
-          // Additive, standalone QA only: the items the profile turned off are outside `total` and
+          // Additive: the items the QA profile or the capability registry turned off are outside `total` and
           // never a pass; the count is shown beside it so "3 de 3" is not read as the whole checklist.
           ...(r.excluded?.length ? { excluded: r.excluded.length } : {}),
         },
@@ -94,41 +96,24 @@ export function milestonesReport(dir: string, o: { output?: string; outputIsDefa
 
 /** How long a machine reading is reused: `measure()` shells out (`vm_stat`, `sysctl`) and every open screen polls. */
 const CAPACITY_TTL_MS = 10_000;
-const views = new Map<string, () => ReturnType<typeof readCapacityView>>();
+const views = new Map<string, () => MachineState>();
+
+const limitsFor = (dir: string) =>
+  hubLimits(dir, readJson<{ budget?: { maxParallel?: number } }>(join(dir, "migration.json"))?.budget?.maxParallel);
 
 /**
  * The slice of the capacity report the screens show. `inputs`, `terms` and `params` are what the
  * header's machine chips judge by: the SAME numbers `decideCapacity` used, so the screen can never
  * disagree with `parity capacity` about what counts as "short" (an unreadable input is `null`, never 0).
+ * No `dir`: the computer as a whole, not as one migration may use it.
+ * `limits`: its mode, its ceiling and the rule that holds it; a change of them is read at once, not after the TTL.
  */
-function readCapacityView(dir: string) {
-  // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
-  const state = readJson<Record<string, any>>(join(resolve(dir), "migration.json"));
-  const params = capacityParams(state?.budget?.maxParallel);
-  const c = decideCapacity(measure(resolve(dir)), params);
-  return {
-    slots: c.slots,
-    limitedBy: c.limitedBy,
-    unknown: c.unknown,
-    advice: c.advice,
-    inputs: c.inputs,
-    terms: c.terms,
-    params: {
-      reserveGB: params.reserveGB,
-      perAgentGB: params.perAgentGB,
-      reserveDiskGB: params.reserveDiskGB,
-      perAgentDiskGB: params.perAgentDiskGB,
-      swapThreshold: params.swapThreshold,
-      maxParallel: params.maxParallel,
-    },
-  };
-}
-
-export function capacityView(dir: string) {
-  const key = resolve(dir);
+export function capacityView(dir?: string) {
+  const key = dir ? resolve(dir) : "";
   let get = views.get(key);
   if (!get) {
-    get = memoizeBySignature(() => "", () => readCapacityView(key), CAPACITY_TTL_MS);
+    const limits = () => (key ? limitsFor(key) : hubLimits(undefined));
+    get = memoizeBySignature(() => JSON.stringify(limits()), () => machineState(limits(), measure(key || process.cwd())), CAPACITY_TTL_MS);
     views.set(key, get);
   }
   return get();

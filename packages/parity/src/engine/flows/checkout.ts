@@ -22,6 +22,7 @@
 
 import type { Page } from "playwright";
 import type { PageCapture, StepCapture } from "../../types/schema.ts";
+import { vtexSelectors } from "../platforms/vtex.ts";
 import { seedCartForInteractions } from "./cart-interactions.ts";
 import { extractCheckoutPanels } from "./checkout-panels.ts";
 import type { FlowContext, FlowResult } from "./shared.ts";
@@ -225,7 +226,11 @@ export async function flowCheckout(ctx: FlowContext): Promise<FlowResult> {
     // VTEX cart page (`/checkout/#/cart`) has a "Fechar pedido" button before identification.
     await clickIfVisible(
       page,
-      ["#cart-to-orderform", "a:has-text('Fechar pedido')", "button:has-text('Fechar pedido')"],
+      [
+        vtexSelectors.checkoutButton,
+        "a:has-text('Fechar pedido')",
+        "button:has-text('Fechar pedido')",
+      ],
       3_000,
     );
     await page.waitForTimeout(1_000);
@@ -243,8 +248,7 @@ export async function flowCheckout(ctx: FlowContext): Promise<FlowResult> {
       await record(
         {
           verdict: "inconclusive",
-          summary:
-            "Checkout: nem identificação nem perfil detectados — checkout não é o VTEX padrão?",
+          summary: "Checkout: nem identificação nem perfil detectados",
           url: page.url(),
         },
         t,
@@ -420,7 +424,7 @@ export async function flowCheckout(ctx: FlowContext): Promise<FlowResult> {
     const shippingOption = await waitVisible(
       page,
       [
-        ".vtex-omnishipping-1-x-leanShippingOption",
+        vtexSelectors.shippingOption,
         ".shp-option",
         "#shipping-option-delivery",
         "input[name='shipping-option']",

@@ -1,20 +1,27 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { type HubOverview, type MilestoneView, type MilestonesReport, type TimeReport, loadCapacity, loadMilestones, loadTime } from "../lib/hub.ts";
 import { REASON_LABEL, attainmentView, capacityText, estimateText, fmtDur, timelineSegments } from "../lib/time.ts";
 import { S } from "../lib/strings.ts";
-import { Section, SplitBar, StatusChip, Tip } from "./hub-parts.tsx";
+import { ReadFailed, Section, SplitBar, StatusChip, Tip } from "./hub-parts.tsx";
+
+/**
+ * Changes each time the MCP App's own polling lets the panels read; null in the browser. There a panel
+ * reads when it opens and on this, so a hidden view asks for nothing and no panel keeps a timer.
+ */
+export const HostReads = createContext<number | null>(null);
 
 /** Poll one read route; `undefined` until it first answers, `null` when it answered with nothing (a failed read, or a host that has no such route). */
 export function usePoll<T>(load: () => Promise<T | null>, key: unknown, everyMs = 30000): T | null | undefined {
   const [v, setV] = useState<T | null | undefined>(undefined);
+  const host = useContext(HostReads);
   useEffect(() => {
     let live = true;
     const go = () => void load().then((x) => live && setV(x));
     go();
-    const t = setInterval(go, everyMs);
+    const t = host === null ? setInterval(go, everyMs) : undefined;
     return () => { live = false; clearInterval(t); };
     // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is the refresh trigger, `load` is stable
-  }, [key]);
+  }, [key, host]);
   return v;
 }
 
@@ -26,7 +33,8 @@ const Stat = ({ label, value, sub }: { label: string; value: string; sub?: strin
   </div>
 );
 
-export function TimeBody({ t, hub }: { t: TimeReport | null; hub: HubOverview | null }) {
+export function TimeBody({ t, hub }: { t: TimeReport | null | undefined; hub: HubOverview | null }) {
+  if (t === null) return <ReadFailed />;
   if (!t) return <p className="text-sm text-muted-foreground">Lendo o tempo…</p>;
   if (t.noData) return <p className="text-sm text-muted-foreground">Sem dados de tempo: {t.reason}.</p>;
   const reasons = Object.entries(t.haltMs.byReason).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0));
@@ -69,7 +77,7 @@ export function TimeBody({ t, hub }: { t: TimeReport | null; hub: HubOverview | 
       </div>
       {t.rounds.length > 0 && (
         <div>
-          <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Horas por round</div>
+          <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Horas por rodada</div>
           <ul className="space-y-1">
             {t.rounds.map((r) => (
               <li key={r.round} className="grid grid-cols-[3.5rem_1fr_9rem] items-center gap-2 text-xs">
@@ -93,7 +101,7 @@ export function TimePanel({ hub }: { hub: HubOverview | null }) {
   const t = usePoll(loadTime, hub?.summaries.length);
   return (
     <Section title={S.section.time} right={t && !t.noData ? `${fmtDur(t.activeMs)} efetivas de ${fmtDur(t.wallMs)}` : undefined}>
-      <TimeBody t={t ?? null} hub={hub} />
+      <TimeBody t={t} hub={hub} />
     </Section>
   );
 }
@@ -139,7 +147,7 @@ export function MilestoneTiles({ data }: { data: MilestonesReport | null | undef
                     {m.readiness.unknown > 0 && mm.unknown(m.readiness.unknown)}
                   </dd>
                 )}
-                {/* Standalone QA: items the profile turned off are outside "N de M", said here so the count is not read as complete. */}
+                {/* Items the QA profile or a capability turned off are outside "N de M", said here so the count is not read as complete. */}
                 {(m.readiness.excluded ?? 0) > 0 && <dd className="text-muted-foreground">{mm.excluded(m.readiness.excluded ?? 0)}</dd>}
               </div>
               <div>
@@ -191,7 +199,11 @@ function TargetBlock({ a }: { a: NonNullable<MilestoneView["attainment"]> }) {
         <ul className="mt-1 grid grid-cols-1 gap-x-6 text-xs sm:grid-cols-2">
           {rows.map((r) => (
             <li key={r.path} className="flex items-center justify-between gap-2 border-b border-border/50 py-1" data-state={r.state}>
-              <span className="min-w-0 truncate font-mono">{r.path}</span>
+              <span className="min-w-0">
+                <span className="block truncate font-mono">{r.path}</span>
+                {r.said && <span className="block text-muted-foreground">{r.said}</span>}
+                {r.beforeRecording && <span className="block text-tone-warn">{mm.beforeRecording}</span>}
+              </span>
               <span className={`shrink-0 tabular-nums ${r.state === "below" ? "font-semibold text-tone-bad" : r.state === "unmeasured" ? "text-muted-foreground" : "text-tone-ok"}`}>{r.score === null ? mm.notMeasured : r.score}</span>
             </li>
           ))}
@@ -201,7 +213,7 @@ function TargetBlock({ a }: { a: NonNullable<MilestoneView["attainment"]> }) {
   );
 }
 
-/** The screen's one milestones poll: the verdict strip's ETA and the milestones panel read the same answer. */
+/** The screen's one milestones poll: the first screen's estimate and the milestones panel read the same answer. */
 export const useMilestones = (hub: HubOverview | null) => usePoll(loadMilestones, hub?.summaries.length);
 
 export function MilestonesPanel({ data: d }: { data: MilestonesReport | null | undefined }) {

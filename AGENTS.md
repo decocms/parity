@@ -51,12 +51,15 @@ packages/parity/src/
   cli.ts            commander wiring; every command is a file in commands/
   commands/         one file per CLI verb (run, capture, plan, section, vitals, cms…)
   engine/           browser, capture, flows/, selectors, normalize, verdict, lighthouse
-  checks/           51 checks — one file each, registered in checks/index.ts
+  checks/           53 checks — one file each, registered in checks/index.ts
   diff/             pairwise comparators (dom, visual, network, cache, vitals, sitemap…)
   audit/            single-site absolute checks (console, images, network, seo, vitals)
   migrate/          the capture: theme, assets, interactions, plan, sources/, targets/, vtex/
   extract/          lower-level single-snapshot component extraction
   llm/              providers + one file per LLM call site; models.ts holds the tiers
+                    (its prompt is in packages/parity/skills/<feature>/SKILL.md, never in src/)
+                    skill.ts loads them, and the prompts written for an agent (skills/cockpit-task,
+                    migration-prompt…): instructions in the file, measured data assembled in code
   report/           HTML + deck rendering, issue grouping, prompt builders
   learned/          learned-selectors lifecycle (origin, staleness, promotion)
   board/studio.ts   mirrors the per-page kanban into deco Studio's task board
@@ -95,6 +98,10 @@ root/
 - **To run parity against a local `vtex-cms` checkout**, `bun link` in that checkout,
   then `bun link @decocms/vtex-cms` in `packages/parity`. Otherwise parity runs the
   version pinned in `bun.lock`; `bun update @decocms/vtex-cms` moves it.
+- **What the npm package carries** is checked by `bun run --filter=./packages/parity pack-smoke`
+  (after building catalog and parity): it installs the tarball in an empty directory and loads every
+  agent, the playbooks and knowledge, the dispatch skill and policy. The build copies the root
+  `agents/` and `skills/` into `dist/agent-kit/`; edit them at the root.
 - **The plugin layer has no build step.** Agents/skills/commands are Markdown +
   YAML front-matter, read by Claude Code directly. Validate by reading, plus
   `bun run check-refs`.
@@ -178,6 +185,10 @@ root/
   hook enforces it during an active migration.
 - **Never load more than one skill reference per turn** in the orchestrator. Pass
   extra reference *paths* in the agent prompt instead.
+- A part of an agent file that applies only to some migrations is fenced
+  `<!-- when source=figma -->` … `<!-- /when -->` (keys `source`, `target`, `routes`): the hub
+  leaves it out of a dispatch where it does not apply (`src/hub/agent-brief.ts`). A command
+  named outside a fence is read on every turn of every task of that role.
 - When dispatching `porter` or `fixer`, always pass the **target repo's**
   `conventions.rules` + `gates`. Parity's conventions are not the target's.
 - **`source.snapshot` is written once and never overwritten.** It is the source

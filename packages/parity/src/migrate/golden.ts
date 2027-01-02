@@ -2,6 +2,7 @@ import { cpSync, existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { emitEvent } from "../events.ts";
 import { CONTEXT_FILE } from "../storage/capture-store.ts";
+import type { PageCapture } from "../types/schema.ts";
 import { writeStateAtomic } from "./state-file.ts";
 
 /** The one place the current prod recording lives, relative to `.parity/`. */
@@ -13,6 +14,42 @@ export interface GoldenPointer {
   prodUrl?: string;
   candUrl?: string;
   score?: number;
+  /** Pages it holds production of; absent on a pointer from before it was written, or a recording that cannot say. */
+  pages?: string[];
+  /**
+   * What the hub read, on one `page`, of an A/B test before it recorded: `parity ab-detect`'s verdict, or `pinned` by
+   * `.parityrc.json`. `cookie`: the name of the one that pinned a variant; a test without it = the recording varies.
+   */
+  ab?: { verdict: "ab-detected" | "possible" | "none" | "inconclusive" | "pinned"; page: string; cookie?: string };
+  /**
+   * When this recording took the place of another one; absent on the first. A page's reading taken before it was
+   * measured against the old recording (`beforeRecording` in `page-score.ts`), and says so until it is measured again.
+   */
+  replacedAt?: string;
+}
+
+type RecordedPage = Pick<PageCapture, "url" | "viewport" | "status" | "pass" | "pairKey" | "htmlSnapshotFailed">;
+
+/** The pages `--golden` can answer for: production loaded, at every viewport. Null = recorded before passes were. */
+export function goldenPages(ctx: { prodPages?: RecordedPage[]; viewports?: string[] }): string[] | null {
+  const visual = (ctx.prodPages ?? []).filter((p) => p.pass === "visual");
+  if (!visual.length) return null;
+  const keyOf = (p: RecordedPage) => p.pairKey ?? new URL(p.url).pathname;
+  const good = visual.filter((p) => p.status > 0 && p.status < 400 && !p.htmlSnapshotFailed);
+  return [...new Set(good.map(keyOf))].filter((k) =>
+    (ctx.viewports ?? []).every((v) => good.some((p) => keyOf(p) === k && p.viewport === v)),
+  );
+}
+
+/** `state.golden.replacedAt` in epoch ms: when the recording in use replaced another one. Null = it is the first. */
+export function goldenReplacedAtMs(
+  state: { golden?: { replacedAt?: unknown } } | null | undefined,
+): number | null {
+  const at =
+    typeof state?.golden?.replacedAt === "string"
+      ? Date.parse(state.golden.replacedAt)
+      : Number.NaN;
+  return Number.isFinite(at) ? at : null;
 }
 
 /** The recording's context.json when `dir` holds a usable one, else null. */
@@ -44,10 +81,33 @@ function recordedContext(dir: string): Partial<GoldenPointer> | null {
  * usable source it drops the stale `golden.next` (an older, abandoned attempt) and restores `golden.old`.
  * A source that is `golden.next` or `golden.old` is refused: it is the call's own staging area.
  */
+/**
+ * A replace killed between its two renames left `golden.old` and `golden.next` and no `golden`: every reader then
+ * sees no recording, measures live production, and the golden step records it again. Finish it when the new one is
+ * whole, else put the old one back. Called by the run's lease holder when it starts; the next `replaceGolden` would
+ * recover too, but only once something calls it.
+ */
+export function recoverGolden(parityDir: string): "finished" | "restored" | null {
+  const dest = resolve(parityDir, GOLDEN_DIR);
+  if (existsSync(dest)) return null;
+  try {
+    // A source that holds nothing is what makes `replaceGolden` finish from `golden.next`.
+    if (recordedContext(`${dest}.next`)) {
+      replaceGolden(parityDir, `${dest}.gone`);
+      return "finished";
+    }
+    if (recordedContext(`${dest}.old`)) {
+      renameSync(`${dest}.old`, dest);
+      return "restored";
+    }
+  } catch {}
+  return null;
+}
+
 export function replaceGolden(
   parityDir: string,
   from: string,
-  opts: { score?: number; rename?: typeof renameSync } = {},
+  opts: { score?: number; ab?: GoldenPointer["ab"]; rename?: typeof renameSync } = {},
 ): { pointer: GoldenPointer; replaced: string | null } {
   const swap = opts.rename ?? renameSync; // injectable so a test can make the second rename fail
   const src = resolve(from);
@@ -120,12 +180,17 @@ export function replaceGolden(
   }
   rmSync(old, { recursive: true, force: true });
 
+  const pages = goldenPages(ctx as Parameters<typeof goldenPages>[0]);
   const pointer: GoldenPointer = {
     path: GOLDEN_DIR,
     recordedAt: ctx.recordedAt as string,
     ...(ctx.prodUrl ? { prodUrl: ctx.prodUrl } : {}),
-    ...(ctx.candUrl ? { candUrl: ctx.candUrl } : {}),
+    // Production recorded against itself has no candidate, and `candidateOf` would read this one as it.
+    ...(ctx.candUrl && ctx.candUrl !== ctx.prodUrl ? { candUrl: ctx.candUrl } : {}),
     ...(opts.score !== undefined ? { score: opts.score } : {}),
+    ...(pages ? { pages } : {}),
+    ...(opts.ab ? { ab: opts.ab } : {}),
+    ...(replaced !== null ? { replacedAt: new Date().toISOString() } : {}),
   };
   if (state) {
     state.golden = pointer;

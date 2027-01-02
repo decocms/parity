@@ -1,9 +1,10 @@
 import { Badge } from "@ui/components/badge.tsx";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { type HubOverview, type LibComponent, type OwnerTask, addTask, ago, canShots, shotUrl } from "../lib/hub.ts";
 import { CardsList } from "./hub-loop.tsx";
-import { Section } from "./hub-parts.tsx";
+import { readOnly } from "../lib/session.ts";
+import { EmptyNote, ReadOnlyNote, Section } from "./hub-parts.tsx";
 
 /** received → queued / deferred(reason) → in-progress → done(PR). `sent` is only what the hub knows: nobody acknowledged it yet. */
 const FLOW = ["sent", "received", "queued", "in-progress", "done"] as const;
@@ -48,7 +49,7 @@ function NewTask({ library, pages, onCreated }: { library: LibComponent[]; pages
   const ctl = "h-8 min-w-0 rounded-lg border border-input bg-background px-2 text-xs";
   return (
     <div className="space-y-2">
-      <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="O que deve mudar? Vai para a caixa de entrada do run; o orquestrador decide quando." aria-label="Texto da tarefa" className="h-20 w-full resize-none rounded-lg border border-input bg-background p-2 text-sm outline-none focus:ring-2 focus:ring-ring/20" />
+      <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="O que deve mudar? Fica registrada nesta migração." aria-label="Texto da tarefa" className="h-20 w-full resize-none rounded-lg border border-input bg-background p-2 text-sm outline-none focus:ring-2 focus:ring-ring/20" />
       <div className="flex flex-wrap items-center gap-2">
         <select value={component} onChange={(e) => setComponent(e.target.value)} aria-label="Componente (opcional)" className={`${ctl} max-w-56`}>
           <option value="">Componente (opcional)</option>
@@ -67,6 +68,7 @@ function NewTask({ library, pages, onCreated }: { library: LibComponent[]; pages
 
 /** Owner tasks on top; below, what the agents are working on now, so the screen is never blank. */
 export function TasksScreen({ tasks, hub, library, pages, onCreated }: { tasks: OwnerTask[]; hub: HubOverview | null; library: LibComponent[]; pages: string[]; onCreated: () => void }) {
+  const notes = useContext(EmptyNote);
   const cur = hub?.loop?.current;
   const round = hub?.loop?.rounds.find((r) => r.round === cur?.round);
   const open = (round?.cards ?? []).filter((c) => c.status !== "done" && c.status !== "deferred");
@@ -74,7 +76,7 @@ export function TasksScreen({ tasks, hub, library, pages, onCreated }: { tasks: 
     <div className="mx-auto grid w-full max-w-6xl gap-4 p-3 sm:p-4 lg:grid-cols-2 lg:items-start">
       <div className="space-y-4">
         <Section title="Suas tarefas">
-          <NewTask library={library} pages={pages} onCreated={onCreated} />
+          {readOnly() ? <ReadOnlyNote /> : <NewTask library={library} pages={pages} onCreated={onCreated} />}
         </Section>
         {tasks.length > 0 ? (
           <ul className="space-y-2">
@@ -88,7 +90,7 @@ export function TasksScreen({ tasks, hub, library, pages, onCreated }: { tasks: 
                   <span className="ml-auto text-xs text-muted-foreground">{ago(t.ts)} ago · {t.via}</span>
                 </div>
                 <p className="mt-1.5 text-sm">{t.text}</p>
-                {t.reason && <p className="mt-0.5 text-xs text-muted-foreground">{t.status}: {t.reason}{t.round ? ` (round ${t.round})` : ""}</p>}
+                {t.reason && <p className="mt-0.5 text-xs text-muted-foreground">{t.status}: {t.reason}{t.round ? ` (rodada ${t.round})` : ""}</p>}
                 {t.selector && <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground" title={t.selector}>{t.side} · {t.viewport} · {t.selector}</p>}
                 {t.screenshot && canShots() && <a href={shotUrl(t.screenshot)} target="_blank" rel="noreferrer"><img src={shotUrl(t.screenshot)} alt="" className="mt-2 max-h-28 rounded-md border border-border" /></a>}
                 <div className="mt-2"><Timeline status={t.status} /></div>
@@ -96,16 +98,16 @@ export function TasksScreen({ tasks, hub, library, pages, onCreated }: { tasks: 
             ))}
           </ul>
         ) : (
-          <p className="px-1 text-sm text-muted-foreground">Nenhuma tarefa sua ainda. Escreva acima, ou use o lado a lado para apontar um elemento.</p>
+          notes.tasks ?? <p className="px-1 text-sm text-muted-foreground">Nenhuma tarefa sua ainda.</p>
         )}
       </div>
-      <Section title="O que os agentes estão fazendo" right={cur ? `round ${cur.round}` : undefined}>
+      <Section title="O que os agentes estão fazendo" right={cur ? `rodada ${cur.round}` : undefined}>
         {hub?.agents.length ? (
           <ul className="mb-3 space-y-1 text-sm">
             {hub.agents.map((a) => <li key={a.startedAt + a.agent} className="flex gap-2"><span className="font-mono text-xs text-muted-foreground">{a.agent.replace(/^parity:/, "")}</span><span className="min-w-0 truncate" title={a.task}>{a.task}</span></li>)}
           </ul>
         ) : null}
-        {open.length ? <div className="text-xs"><CardsList cards={open} round={cur?.round ?? 0} /></div> : <p className="py-4 text-center text-sm text-muted-foreground">{hub ? "Nenhum card aberto neste round." : "Lendo o run…"}</p>}
+        {open.length ? <div className="text-xs"><CardsList cards={open} round={cur?.round ?? 0} /></div> : (hub && notes.openCards) || <p className="py-4 text-center text-sm text-muted-foreground">{hub ? "Nenhum card aberto nesta rodada." : "Lendo o run…"}</p>}
       </Section>
     </div>
   );

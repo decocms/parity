@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseRobots } from "../../src/diff/robots.ts";
+import { siteProfileWithEvidence } from "../../src/learned/platform.ts";
 
 const fetchText = vi.fn<(page: unknown, url: string) => Promise<string | null>>();
 vi.mock("../../src/migrate/browser-fetch.ts", () => ({
@@ -12,7 +13,6 @@ const {
   extractSameOriginLinks,
   groupTemplates,
   isDisallowedByRobots,
-  siteProfileWithEvidence,
   templateOf,
 } = await import("../../src/migrate/routes.ts");
 
@@ -178,11 +178,11 @@ describe("discoverRoutesFromLinks — no sitemap", () => {
 
 describe("decidePageKind", () => {
   it("content profile: a blog listing and an about page are NOT a plp, and the decision says why", () => {
-    for (const path of ["/blog", "/sobre", "/vestidos"]) {
+    for (const path of ["/blog", "/sobre", "/lookbook", "/vestidos"]) {
       const d = decidePageKind(path, "content", "no commerce signal");
       expect(d.kind).toBe("other");
     }
-    expect(decidePageKind("/blog", "content", "no commerce signal").evidence).toMatch(
+    expect(decidePageKind("/lookbook", "content", "no commerce signal").evidence).toMatch(
       /reads as plp.*profile is content.*no commerce signal/,
     );
     // a slug ending in digits reads as a pdp by shape; same rule
@@ -209,16 +209,16 @@ describe("decidePageKind", () => {
 
 describe("siteProfileWithEvidence", () => {
   it("a htmx/deco page with no commerce backend is content; a vtex asset host makes it commerce", () => {
-    const content = siteProfileWithEvidence(
-      "https://blog.example/",
-      `<html><body hx-boost="true"><script src="/live/invoke"></script><p>hi</p></body></html>`,
-    );
+    const content = siteProfileWithEvidence({
+      url: "https://blog.example/",
+      html: `<html><body hx-boost="true"><script src="/live/invoke"></script><p>hi</p></body></html>`,
+    });
     expect(content.profile).toBe("content");
     expect(content.evidence).toMatch(/no commerce/);
-    const commerce = siteProfileWithEvidence(
-      "https://shop.example/",
-      `<html><body><img src="https://store.vtexassets.com/arquivos/x.png"></body></html>`,
-    );
+    const commerce = siteProfileWithEvidence({
+      url: "https://shop.example/",
+      html: `<html><body><img src="https://store.vtexassets.com/arquivos/x.png"></body></html>`,
+    });
     expect(commerce.profile).toBe("commerce");
     expect(commerce.evidence).toMatch(/vtex/);
   });

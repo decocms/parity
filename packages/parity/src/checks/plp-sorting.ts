@@ -6,10 +6,11 @@ import { sortRootCauseOf } from "./lib/plp-controls.ts";
 import {
   discoverSortQueries,
   extractOrderedProductHrefs,
+  noProductLinksWhy,
   sortOrderChanged,
 } from "./lib/plp-sort-order.ts";
 import { probeTimeoutMs } from "./lib/probe-timeout.ts";
-import { resolvePlpUrl } from "./plp-pagination.ts";
+import { resolvePlpPair } from "./plp-pagination.ts";
 
 /**
  * PLP sort parity — fetch-based, no Playwright (mirrors `plp-pagination.ts`).
@@ -48,8 +49,7 @@ export async function plpSorting(ctx: CheckContext): Promise<CheckResult> {
   const start = Date.now();
   const issues: Issue[] = [];
 
-  const prodPlp = await resolvePlpUrl(ctx.prodFlows, ctx.prodPages, ctx.scope);
-  const candPlp = await resolvePlpUrl(ctx.candFlows, ctx.candPages, ctx.scope);
+  const { prodPlp, candPlp } = await resolvePlpPair(ctx);
 
   if (!prodPlp && !candPlp) {
     return {
@@ -110,13 +110,15 @@ export async function plpSorting(ctx: CheckContext): Promise<CheckResult> {
     // sort option, which is a defect whatever prod does. How sure it is depends on what was tried:
     // an option read from the page's OWN sort control is what the site advertises, so ignoring it
     // is medium; only guessed conventions (`?sort=price-asc`) could be a param this site never
-    // had, so that is low. Never higher: prod could not confirm it sorts server-side at all.
+    // had, so that says nothing about cand and is inconclusive: nothing to fix, no points to lose.
+    // Never higher than medium: prod could not confirm it sorts server-side at all.
     const own = c.tried.some((q) => c.fromPage.has(q));
     issues.push({
       ...common,
       id: "plp-sorting:cand-no-reorder",
       rootCause: sortRootCause(candPlp),
       severity: own ? "medium" : "low",
+      ...(own ? {} : { inconclusive: true }),
       summary: `cand returns the same order for every sort option tried (${c.tried.join(", ")}); prod could not be judged from server HTML (${p.why})`,
       details: `PLP: ${candPlp}. ${own ? "The options come from the candidate's own sort control." : "The options are guessed conventions; the site's own sort control exposed none."} Prod's listing renders client-side, so its sort cannot be read here: confirm by hand that the sort works on the candidate in a browser.`,
     });
@@ -193,7 +195,7 @@ async function judgeSide(plp: string): Promise<SideVerdict> {
   if (base.hrefs.length === 0)
     return {
       kind: "unjudged",
-      why: "no product links in the fetched HTML (listing is client-rendered)",
+      why: noProductLinksWhy(base.html),
     };
 
   const fromPage = new Set(discoverSortQueries(base.html, plp));

@@ -12,7 +12,7 @@
 import type { MigrationEvent } from "../events.ts";
 import { openHalts } from "../halts.ts";
 import { type Run, pairRuns } from "../timeline/compute.ts";
-import { type LostCause, NOISE_TYPES, liveRule, lostCause, runState } from "./data.ts";
+import { type LostCause, NOISE_TYPES, liveRule, lostCause, runState, withJoined } from "./data.ts";
 import { type Unpublished, type UnpublishedRead, belongsTo } from "./unpublished.ts";
 
 export const ROLES = [
@@ -39,10 +39,22 @@ export interface SessionEntry {
   component?: string;
   card?: string;
   round?: number;
+  /** The joined computer it runs on, by the name its person gave; absent = the hub's own. */
+  machine?: string;
   startedAt: string;
   stoppedAt?: string;
   ageMin: number;
   ok?: boolean;
+  /** Someone stopped it (a pause, the hub closing): not a failure, and its task runs again. */
+  aborted?: true;
+  /**
+   * Orchestrator only: the hub's own code runs this migration's loop (`run-loop-start`), so the entry is the migration
+   * itself, not an agent anyone can talk to. Its task is then empty: the screen says the current step, in the overview's
+   * words, not "phase: reconcile".
+   */
+  loop?: boolean;
+  /** A stop that failed: why, as the stop event said it. What stopped the work, as opposed to what it went around. */
+  reason?: string;
   /** `lost` only: the halt that explains it. Absent when nothing recorded why: then it stays "perdido". */
   halt?: LostCause;
   /** Not running: worktrees it worked in (matched by its card/component) that hold work no remote has. */
@@ -109,32 +121,52 @@ const roleOf = (agent: string): Role => {
 };
 
 export function sessionsView(
-  events: MigrationEvent[],
+  log: MigrationEvent[],
   now = Date.now(),
   read: UnpublishedRead = { items: [], readAt: null },
 ): SessionsView {
   const unpublished = read.items;
+  const events = withJoined(log);
+  const handed = new Map(log.flatMap((e) => (e.type === "worker-task-start" ? [[str(e.id), str(e.name)]] : [])));
   const { runs } = pairRuns(events);
   const live = liveRule(events, now);
   const status = runState(events, now).status;
   const entries: SessionEntry[] = [];
+  // Each time parsed once, not once per run: runs × events parses were most of this view (#872).
+  const times = events.map((e) => Date.parse(e.ts));
+
+  const newest = new Map(
+    unpublished.map((w) => [
+      w,
+      runs.reduce<(typeof runs)[number] | undefined>(
+        (a, r) => (belongsTo(w, r) && (!a || r.startMs >= a.startMs) ? r : a),
+        undefined,
+      ),
+    ]),
+  );
 
   for (const r of runs.slice(-MAX_RUNS)) {
     const end = r.stopMs ?? now;
     const ids = new Set([r.id, r.agentId].filter(Boolean));
-    // ponytail: non-lifecycle events are attributed by agent name inside the run's window, so two
-    // concurrent agents of one type share them; key on a dispatch id once events carry one.
-    const mine = events.filter((e) => {
+    const mine = events.filter((e, k) => {
       if (ids.has(str(e.id)) || ids.has(str(e.agentId))) return true;
+      // An event that names its dispatch (a hub dispatch's commands, its approvals) is that dispatch's and nobody
+      // else's. One that does not (older logs, the plugin's hooks) falls back to agent name inside the run's
+      // window, which two concurrent agents of one type share.
+      const d = str(e.dispatchId);
+      if (d) return ids.has(d);
       if (LIFECYCLE.has(e.type) || e.agent !== r.agent) return false;
-      const t = Date.parse(e.ts);
+      const t = times[k] as number;
       return t >= r.startMs && t <= end;
     });
     const stop = [...mine].reverse().find((e) => e.type === "agent-stop");
     const state = r.stopMs !== undefined ? "finished" : live(r as Run) ? "running" : "lost";
     const halt = state === "lost" ? lostCause(events, r) : undefined;
     // A running agent's uncommitted work is just work in progress; only one that stopped has left it behind.
-    const left = state === "running" ? [] : unpublished.filter((w) => belongsTo(w, r));
+    // A slot's worktree is used by one agent after the other: what is in it now is the newest one's, and every
+    // earlier run of it said "19 files not committed" while the next one worked.
+    const left =
+      state === "running" ? [] : unpublished.filter((w) => newest.get(w) === r);
     entries.push({
       key: r.key,
       agent: r.agent,
@@ -147,22 +179,30 @@ export function sessionsView(
       component: r.component,
       card: r.card,
       round: r.round,
+      ...(handed.get(r.id) ? { machine: handed.get(r.id) } : {}),
       startedAt: iso(r.startMs),
       stoppedAt: r.stopMs !== undefined ? iso(r.stopMs) : undefined,
       ageMin: Math.max(0, Math.round((now - r.startMs) / 60000)),
       ok: r.ok,
+      ...(stop?.status === "aborted" ? { aborted: true as const } : {}),
+      ...(r.ok === false && str(stop?.reason) ? { reason: str(stop?.reason) } : {}),
       transcript: str(stop?.agentTranscript),
       timeline: mine.slice(-TIMELINE),
     });
   }
 
-  const main = events.filter((e) => typeof e.agent !== "string" && !SYSTEM.has(e.type));
+  // A command a dispatched agent ran writes no `agent`; its `dispatchId` says it was not the orchestrator.
+  const dispatches = new Set(runs.flatMap((r) => (r.id ? [r.id] : [])));
+  const main = events.filter(
+    (e) => typeof e.agent !== "string" && !dispatches.has(str(e.dispatchId) ?? "") && !SYSTEM.has(e.type),
+  );
   const own = main.filter((e) => !NOISE_TYPES.has(e.type));
   const hidden: Record<string, number> = {};
   for (const e of main) if (NOISE_TYPES.has(e.type)) hidden[e.type] = (hidden[e.type] ?? 0) + 1;
   if (main.length) {
     const first = (own[0] ?? main[0]) as MigrationEvent;
     const phase = str([...own].reverse().find((e) => e.type === "phase-change")?.phase);
+    const loop = events.some((e) => e.type === "run-loop-start");
     const startMs = Date.parse(first.ts);
     entries.push({
       key: "orchestrator",
@@ -174,7 +214,8 @@ export function sessionsView(
           : status === "paused"
             ? "halted"
             : "finished",
-      task: phase ? `phase: ${phase}` : "",
+      task: phase && !loop ? `phase: ${phase}` : "",
+      ...(loop ? { loop } : {}),
       // PreToolUse runs in the dispatching session, so each agent-start names the orchestrator's file.
       transcript: str(
         [...events].reverse().find((e) => e.type === "agent-start" && str(e.transcript))

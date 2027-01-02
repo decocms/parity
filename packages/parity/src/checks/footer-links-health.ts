@@ -1,9 +1,9 @@
 import { allLinksOutOfScope, scopeHrefs } from "./lib/route-scope.ts";
-import * as cheerio from "cheerio";
+import { loadHtml } from "../diff/load-html.ts";
 import { politeFetch } from "../engine/noise.ts";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
-import { probeTimeoutMs } from "./lib/probe-timeout.ts";
+import { confirmBroken, probeTimeoutMs } from "./lib/probe-timeout.ts";
 import { captureKey } from "./lib/pairing.ts";
 import { TOLERANCES } from "./tolerances.ts";
 
@@ -79,7 +79,10 @@ export async function footerLinksHealth(ctx: CheckContext): Promise<CheckResult>
 
     for (const [path, candR] of candByPath) {
       const prodR = prodByPath.get(path);
-      const candBroken = candR.status >= 400 || candR.status === 0;
+      const status = await confirmBroken(candR.url, candR.status);
+      const candBroken = status >= 400 || status === 0;
+      // The footer repeats on every page: filed under the home alone, so one dead link costs one page.
+      const on = { page: captureKey(candHome!), waitsFor: path, rootCause: `link:${path}` };
       const prodOk = prodR && prodR.status >= 200 && prodR.status < 400;
       if (candBroken && prodOk) {
         issues.push({
@@ -87,7 +90,8 @@ export async function footerLinksHealth(ctx: CheckContext): Promise<CheckResult>
           severity: "critical",
           category: "functional",
           check: "footer-links-health",
-          summary: `Link de footer "${path}" retornou HTTP ${candR.status} em cand (prod retornou ${prodR.status})`,
+          ...on,
+          summary: `Link de footer "${path}" retornou HTTP ${status} em cand (prod retornou ${prodR.status})`,
         });
       } else if (candBroken && !prodR) {
         issues.push({
@@ -95,7 +99,8 @@ export async function footerLinksHealth(ctx: CheckContext): Promise<CheckResult>
           severity: "medium",
           category: "functional",
           check: "footer-links-health",
-          summary: `Link de footer "${path}" só existe em cand e retornou HTTP ${candR.status}`,
+          ...on,
+          summary: `Link de footer "${path}" só existe em cand e retornou HTTP ${status}`,
         });
       }
     }
@@ -147,7 +152,7 @@ export function extractFooterLinks(
 ): string[] {
   const out: string[] = [];
   try {
-    const $ = cheerio.load(page.html ?? "");
+    const $ = loadHtml(page.html ?? "");
     const baseHost = (() => {
       try {
         return new URL(page.url).host;
