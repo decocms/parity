@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **A cookie banner is out of the recording of production.** The pictures of `parity run` never accepted one, only
+  `parity heatmap` did. They now do, after the first-visit probes, on both sides. "Aceitar e fechar" and its like in
+  Portuguese, Spanish and English are found in a link or an input too, and in a notice that names only the privacy policy;
+  "Fechar pedido", "Aceitar oferta" and a cart's "Fechar" are not clicked. A recording made before keeps its banner, and so
+  does the candidate measured against it.
+* **The sitemap waits for the pages not migrated yet.** Production's addresses missing on the candidate do not count while
+  their page is `pending`, by the rule of the links: they are named with their number, never as a pass. One that belongs to
+  no such page counts, and the final verification counts them all.
+* **A page production has and the plan lacks is added to the plan.** A header or footer link that answers 404 on the
+  candidate became a card, and nobody built the page. The run now adds it as `pending`, inside `routes.json`, and works it;
+  rows already there, `skipped` included, are not touched.
 * **Every Claude account shows its own limits.** Only the one in use did. Each subscription of the organization now shows its
   week and its 5-hour session as Anthropic measures them, with when each resets, read when the screen opens.
 * **The hub lends its Claude account to the computers that work for it, again.** As the plugin's hub did: a joined computer

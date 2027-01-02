@@ -482,6 +482,9 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
   if (audited.reason) rec.unfiled.push({ what: "plan audit", reason: String(audited.reason) });
 
   // ---- 3. readiness of the scope ---------------------------------------------------------------------
+  const runs = discoverRuns(dir, output);
+  const reportOf = (id: string | undefined) =>
+    readJson<Json>(runs.find((x) => x.id === id)?.reportPath ?? "");
   const ready = await step("readiness", async () => {
     const r = (deps.readiness ?? readiness)(dir, {
       output,
@@ -511,12 +514,19 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
     ...((ready.failing as string[] | undefined) ?? []),
     ...(!m && rec.waiting ? ["waiting-links"] : []),
   ];
+  // Production's sitemap addresses the closing run left waiting (`seo:sitemap-waiting`): none may wait for a page this
+  // verification closes, so here they count.
+  const late = (
+    (reportOf(rec.runId)?.seo?.sitemap?.waiting ?? []) as Array<{ page: string; urls: number }>
+  ).filter((w) => !m || rec.pages.some((p) => normPath(p) === normPath(w.page)));
+  if (late.length) {
+    rec.failing.push("sitemap");
+    const reason = `production's addresses missing for pages never built: ${late.map((w) => `${w.page} (${w.urls})`).join(", ")}`;
+    rec.unfiled.push({ what: "sitemap", reason });
+  }
   rec.unmeasured.push(...((ready.unknown as Said[] | undefined) ?? []));
 
   // ---- 4. perf regression, against the last recorded closing run ------------------------------------
-  const runs = discoverRuns(dir, output);
-  const reportOf = (id: string | undefined) =>
-    readJson<Json>(runs.find((x) => x.id === id)?.reportPath ?? "");
   // Against one that judged perf: beside a run that did not, every finding would read as new.
   const before = (readEvents(dir) as Ev[])
     .filter(

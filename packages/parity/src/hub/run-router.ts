@@ -467,7 +467,7 @@ const BY_HAND: Record<string, { file: string; todo: string; next: string[]; issu
  * The phases of the fix loop, which this router runs page by page. The verification sources an older plugin
  * saved as phases fold into it (SKILL.md, "Resuming a run saved in an old phase").
  */
-const LOOP_PHASES = [
+export const LOOP_PHASES = [
   "triage",
   "fix",
   "parity",

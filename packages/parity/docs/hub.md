@@ -1082,6 +1082,13 @@ The control is in the web app only; the MCP app has no admin to send.
 
 ### Owner tasks in a run the hub drives
 
+**A page the plan lacks.** When a measurement shows a link of the header or the footer that opens in production and
+answers 404 or 410 on the candidate, and no page of the plan is that path, the run loop adds it as `pending`
+(`src/hub/missing-pages.ts`, event `plan-page-added`) and works it like any other; its link waits for it meanwhile. No
+question is asked: the contract's scope is `routes.json`, and a path outside it is not added. A page already in the plan,
+`skipped` included, is left as it is. Not added either: a product when the plan has a product page, a sign-in page with
+the login off, a file. The card of the link, when there is one, stays.
+
 A task sent from Tarefas, Lado a lado, `TASK_ADD` or `parity task add` is taken by the run loop at a round boundary:
 every page of the round closed, before its verification, or between the go-live's steps (`owner-tasks`,
 `src/hub/owner-tasks.ts`). No model is asked. A comment, a message and a budget line are not tasks. An optimize run has
