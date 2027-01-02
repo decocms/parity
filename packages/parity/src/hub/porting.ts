@@ -70,7 +70,13 @@ import { portingGit } from "./porting-git.ts";
 import { type PortingInput, batchOf, loadPorting, runsOf, targetFile } from "./porting-input.ts";
 import { MAX_REVIEWS, type PortingDecision, routePorting } from "./porting-router.ts";
 import { ghCall } from "./pr-state.ts";
-import { keyOfTask, localPreviewOff, reservePreview, stopPreview } from "./preview-run.ts";
+import {
+  keyOfTask,
+  localPreviewOff,
+  previewPlaceFree,
+  reservePreview,
+  stopPreview,
+} from "./preview-run.ts";
 import { redactSecrets } from "./redact.ts";
 import { assignSectionKeys, folded, portedBy } from "./section-keys.ts";
 import { captureOf, selfCheckBrief } from "./self-check.ts";
@@ -186,6 +192,9 @@ export async function runPorting(
   const load = (): PortingInput => {
     const hubAdmits = deps.admits ?? (() => room(dir));
     const s = loadPorting(dir, hubAdmits);
+    // The same test as the one that reserves the preview in `port`.
+    if (selfCheckOn(s.state) && !localPreviewOff(s.state) && !goldenPending(dir))
+      s.previewRoom = () => previewPlaceFree(dir);
     const more = deps.worker.elsewhere?.("porter");
     if (!more) return s;
     const live = s.runs.filter((r) => r.outcome === undefined).length;

@@ -99,6 +99,11 @@ export interface PortingState {
   maxParallel: number;
   /** Has the machine room for one more agent beside those of this porting? The first never asks. Asked only when it matters: the answer costs a few processes. */
   admits: () => boolean;
+  /**
+   * Is a preview's place free for one more porter (`previewPlaceFree`)? Absent = its porters get no preview. Asked
+   * before the dispatch, so a porter never sits in its seat waiting for a place only another seated porter frees.
+   */
+  previewRoom?: () => boolean;
   /** Across components, since the owner last allowed more. */
   limits: PortLimits;
   /** The contract's `budget.tokens`, over the whole migration. `limit` null = none is set. */
@@ -312,6 +317,8 @@ export function routePorting(s: PortingState): PortingDecision {
     // Never for the first (as in `router.ts`): nothing of ours would end and free the machine, so it would wait forever.
     if (running.length && !s.admits())
       return wait("machine", "the machine has no room for one more agent");
+    if (running.length && s.previewRoom && !s.previewRoom())
+      return wait("machine", "every preview's place is held by a task at work");
     const attempt = pick.failed.length + pick.conflicts + 1;
     return { do: "port", component: pick.c.name, attempt, slot };
   }

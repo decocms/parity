@@ -86,6 +86,23 @@ describe("what may run beside what", () => {
     expect(routePorting(state({ ...full, runs: [ran("A")] }))).toMatchObject({ for: "machine" });
   });
 
+  it("no preview's place holds a second porter before its dispatch, never the first, and never a landing", () => {
+    const held = { components: [comp("A"), comp("B")], previewRoom: () => false };
+    expect(routePorting(state({ ...held, runs: [] }))).toMatchObject({ do: "port" });
+    expect(routePorting(state({ ...held, runs: [ran("A")] }))).toMatchObject({
+      do: "wait",
+      for: "machine",
+      reason: expect.stringMatching(/preview/),
+    });
+    const landing = [ran("A", "ok")];
+    expect(routePorting(state({ ...held, runs: landing }))).toMatchObject({ do: "land" });
+    // A run whose porters get no preview does not ask.
+    expect(routePorting(state({ components: held.components, runs: [ran("A")] }))).toMatchObject({
+      do: "port",
+      component: "B",
+    });
+  });
+
   it("a component keeps its checkout, and waits for it", () => {
     const all = [comp("A"), comp("B")];
     expect(next(all, [ran("A", "failed"), ran("B")])).toMatchObject({ do: "wait" });
