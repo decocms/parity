@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Record production again, from the hub.** When the recording in use is wrong (a cookie banner over the page) or the
+  store changed, an admin clicks **Gravar a loja atual de novo**. Before the click it says what happens: a new recording
+  is made beside the one in use, which is replaced only when the new one ends with at least the same pages; every page
+  is measured again; no component is ported again and no decision is lost. It also says how long the last recording
+  took. With a run going it is taken at the round's end, where no agent is at work. A recording that fails or has fewer
+  pages leaves the old one, with the reason on the screen. Until a page is measured again its score says it is from the
+  previous recording, and a page already ready becomes work again only if its new reading is below target.
+
 * **`parity open-states show <id>`: one recorded opening, as a port needs it.** A porter of a side menu read the
   recording's box tree and HTML with its own scripts and grepped every stylesheet for the classes it saw. This prints it
   once, from the recording alone: what opens and closes it, the panel against the viewport, an outline with sizes and

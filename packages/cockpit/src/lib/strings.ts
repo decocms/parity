@@ -1112,6 +1112,30 @@ export const DRIFT = {
   inconclusive: (why: string) => `não deu para saber: ${why}`,
 } as const;
 
+/**
+ * "Gravar a loja atual de novo" (#1236, `hub-golden-again.tsx`). Outside `S` for the same reason as `DRIFT`. What it
+ * does and what it does not is said before the click: a person reads "gravar de novo" as "start over".
+ */
+export const GOLDEN_AGAIN = {
+  title: "Gravar a loja atual de novo",
+  what: "Quando a gravação em uso está errada (um aviso de cookies cobrindo a página) ou a loja mudou.",
+  does: "Grava de novo as páginas da loja atual ao lado da gravação em uso, que só é trocada quando a nova termina com pelo menos as mesmas páginas. Depois, toda página é medida de novo contra a nova gravação; uma página pronta só volta a ser trabalho se a nova nota ficar abaixo da meta.",
+  doesNot: "Nenhum componente é portado de novo e nenhuma decisão se perde.",
+  took: (d: string, ago: string) => `A última gravação levou ${d} (terminou ${ago}).`,
+  tookUnknown: "Não há registro de quanto a última gravação levou.",
+  none: "A loja atual ainda não foi gravada: a primeira gravação é feita no preparo da migração.",
+  go: "Gravar de novo",
+  state: {
+    running: "gravando a loja atual…",
+    waiting: "aguardando o fim da rodada: o loop grava no limite dela, sem agente trabalhando",
+    pending: "pedido guardado; nenhum loop roda: clique de novo para gravar agora",
+  } as Record<string, string>,
+  recorded: (at: string, pages: number) => `nova gravação em uso (de ${at}, ${pages} página${pages === 1 ? "" : "s"})`,
+  opened: "as páginas estão sendo medidas de novo",
+  next: "a próxima rodada mede as páginas de novo",
+  kept: (why: string) => `a gravação anterior continua em uso: ${why}`,
+} as const;
+
 const count = (one: string, many: string) => (n: number) => `${n} ${n === 1 ? one : many}`;
 /** The second line of a setup step (`step-line.ts`). Outside `S` for the same reason as `DRIFT`. */
 export const STEP = {
