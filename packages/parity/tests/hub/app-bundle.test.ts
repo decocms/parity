@@ -52,6 +52,12 @@ describe("ui://parity/hub resource", () => {
     expect(Buffer.byteLength(html)).toBeLessThan(710_000);
   });
 
+  it("carries none of the web hub's plan board (#908): App.tsx hands it in, the host keeps its own board", () => {
+    // Strings of `lib/plan-board.ts` only: the bundle has no room for it, and a host cannot read its route anyway.
+    expect(html).not.toContain("QA valida depois que os componentes");
+    expect(html).not.toContain("view=board");
+  });
+
   it("carries the style of every class its components name", async () => {
     // Tailwind itself, as the build resolves it, told to look at the files the App imports and at no others.
     const at = (from: string, name: string) => createRequire(from).resolve(name);
@@ -238,6 +244,24 @@ describe("the App in a host", () => {
       expect((await calls()).find((c) => c.name === "RUN_OVERVIEW")?.arguments).toEqual({
         migration: "acme",
       });
+    } finally {
+      await browser.close();
+    }
+  }, 60_000);
+
+  it("says where the migration is of a hub with no such field: the pages in hand, and no count", async () => {
+    const loop = {
+      ...{ setup: { done: true, phases: [] }, budget: 10, finished: false, current: null },
+      rounds: [],
+    };
+    const state = { phase: "fix", round: 3, currentPages: ["/", "/shoes"] };
+    const { browser, view } = await open({ ...good, RUN_OVERVIEW: { ...overview, state, loop } });
+    try {
+      await view.getByRole("button", { name: "Rodadas" }).click();
+      await view.getByText(S.where.old).waitFor();
+      expect(await view.getByText("Agora: /, /shoes").count()).toBe(1);
+      await view.getByRole("button", { name: S.where.details }).click();
+      await view.getByRole("button", { name: S.where.hideDetails }).waitFor();
     } finally {
       await browser.close();
     }

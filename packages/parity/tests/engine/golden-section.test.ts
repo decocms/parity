@@ -100,6 +100,43 @@ describe("prod's side of one component, cut from the recording", () => {
     });
   });
 
+  const fixed = (rect: [number, number, number, number], over: object = {}) => ({
+    ...{ position: "fixed", visibility: "visible", opacity: 1, backgroundColor: "rgba(19, 20, 23, 0.9)" },
+    ...{ hasBackgroundImage: false, borderBottomWidth: 0, landmark: { tag: "section", role: "", label: "Cookies" } },
+    ...{ rect: { x: rect[0], y: rect[1], width: rect[2], height: rect[3] } },
+    ...over,
+  });
+  const coveredOf = (elements: object[], nodes = NODES, sel = ".hero") => {
+    const g = golden();
+    g.cap.fixedElements = { viewportWidth: 100, viewportHeight: 120, truncated: false, elements } as never;
+    const p: CaptureResult = { ...probe, boxTree: { found: true, nodes, truncated: false } };
+    const got = goldenSection(g, p, sel, paths());
+    if ("why" in got) throw new Error(got.why);
+    return got.capture.covered;
+  };
+  it("names what floated over it, in the crop's own px, and only what was painted there", () => {
+    expect(coveredOf([fixed([0, 90, 100, 30])])).toEqual([
+      { x: 0, y: 30, width: 80, height: 10, name: 'section "Cookies"' },
+    ]);
+    const unseen = [
+      fixed([0, 110, 100, 10]),
+      fixed([0, 0, 100, 120], { backgroundColor: "rgba(0, 0, 0, 0)" }),
+      fixed([0, 0, 100, 120], { opacity: 0 }),
+      fixed([0, 0, 100, 120], { visibility: "hidden" }),
+      fixed([0, 0, 100, 120], { position: "sticky" }),
+    ];
+    expect(coveredOf(unseen)).toBeUndefined();
+  });
+  it("a component that is itself fixed, or inside something fixed, is not covered by itself", () => {
+    for (const key of ["body>main[0]>section[0]", "body>main[0]"])
+      expect(
+        coveredOf(
+          [fixed([10, 60, 80, 40])],
+          NODES.map((n) => (n.key === key ? { ...n, styles: { position: "fixed" } } : n)),
+        ),
+      ).toBeUndefined();
+  });
+
   // Each of these would otherwise compare the candidate against some other element, and answer clean about it.
   it("says why, and cuts nothing, when it cannot be sure which element the selector names", () => {
     const why = (g: GoldenPage, sel: string, p: CaptureResult = probe) => {

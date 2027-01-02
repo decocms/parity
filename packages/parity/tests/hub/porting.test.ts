@@ -28,6 +28,48 @@ const answer = (id: string, a: string) =>
   expect(answerQuestion(s.dir, id, a, { by: "owner" }).ok).toBe(true);
 const DONE = { Header: "done", Hero: "done", Card: "done", Shelf: "done" };
 
+describe("the picture at the end of a port", () => {
+  const shotsOf = (id: unknown) => s.events("component-shot").filter((e) => e.id === id);
+  const ports = () => s.ends("port");
+
+  it("each port that committed leaves its component's picture, both viewports, at its commit", async () => {
+    s.only("Hero");
+    await s.run(({ cwd, file, component }) => {
+      commit(cwd, { [file]: `export const x = "${component}";\n` });
+      return 'PARITY_RESULT: {"ok": true, "provenance": "built", "component": {"selector": "[data-section=hero]", "page": "/"}}';
+    });
+    expect(ports()).toHaveLength(1);
+    const port = ports()[0] as Record<string, unknown>;
+    const cand = shotsOf(port.id).filter((e) => e.side === "cand");
+    expect(cand.map((e) => e.viewport)).toEqual(["mobile", "desktop"]);
+    for (const e of cand) {
+      expect(e).toMatchObject({
+        agent: "porter",
+        component: "Hero",
+        attempt: 1,
+        target: "component",
+      });
+      expect(git(s.remote, "cat-file", "-t", String(e.sha))).toBe("commit");
+      expect(existsSync(join(s.dir, String(e.file)))).toBe(true);
+    }
+    // What the porter named, and production's selector from the plan.
+    expect(s.shots[0]).toMatchObject({
+      said: { selector: "[data-section=hero]", page: "/" },
+      prodSelector: ".Hero",
+    });
+  });
+
+  it("a port that committed nothing says so, and photographs nothing", async () => {
+    s.only("Hero");
+    await s.run(() => OK);
+    const ids = new Set(ports().map((e) => e.id));
+    expect(ids.size).toBeGreaterThan(0);
+    const shots = s.events("component-shot").filter((e) => ids.has(e.id));
+    expect(shots.length).toBe(ids.size * 2);
+    for (const e of shots) expect(e).toMatchObject({ side: "cand", why: "no-commit" });
+  });
+});
+
 describe("a page from zero", () => {
   it("ports the shared one first, then the imported before its importer, and opens one PR", async () => {
     const out = await s.run(async (o) => {
@@ -51,6 +93,11 @@ describe("a page from zero", () => {
     expect(s.prs[0]?.branch).toBe(s.batch());
     expect(open().map((q) => q.blocks)).toEqual(["porting: merge PR 1"]);
 
+    // One of its branches is gone already: the others still go with it, in one push.
+    const mine = git(s.remote, "branch", "--list", "--format=%(refname)", "parity/*Hero*", "parity/*hero*").split("\n");
+    expect(mine.length).toBeGreaterThan(0);
+    for (const ref of mine) git(s.remote, "update-ref", "-d", ref);
+    expect(git(s.remote, "branch", "--list", "parity/*").split("\n").length).toBeGreaterThan(2);
     // Merged on GitHub: the next start says so, answers its own question and stops.
     (s.prs[0] as { state: string }).state = "merged";
     expect(await s.run(good)).toMatchObject({ end: "stop", why: "ported", questions: [] });
@@ -142,6 +189,21 @@ describe("a page from zero", () => {
       expect(s.seen.filter((x) => x.component === "Card")).toHaveLength(1);
       const [first, second] = s.events("port-start").filter((e) => e.step === "review");
       expect(first?.sha).not.toBe(second?.sha);
+      expect(merged).toHaveLength(1);
+    });
+
+    it("a fix in another of its files lands: the component's own file is there from the first time", async () => {
+      s.only("Hero");
+      const reviews = agents([REFUSE("src/sections/Hero.tsx"), APPROVE]);
+      const elsewhere: Porter = (o) =>
+        /What came back/.test(o.prompt)
+          ? commit(o.cwd, { "src/lib/reviews.ts": "export const sc = 1;\n" })
+          : reviews(o);
+      const out = await s.run(elsewhere, { merger: merger() });
+      expect(out).toMatchObject({ end: "stop", why: "ported" });
+      expect(reviewed()).toEqual(["rejected", "ok"]);
+      expect(s.ends("land").map((e) => e.outcome)).toEqual(["ok", "ok"]);
+      expect(s.seen.filter((x) => x.component === "Hero")).toHaveLength(2);
       expect(merged).toHaveLength(1);
     });
 
@@ -237,6 +299,23 @@ describe("a page from zero", () => {
     expect(line).toContain("https://acme.vtexcommercestable.com.br/api/checkout/pub/orderForm");
     expect(line).toContain("Open, not to be built: login");
     expect(s.seen[0]?.prompt).toContain("target_file: src/components/sections/Hero.tsx");
+  });
+
+  it("tells a porter of a live-only run where its content goes, and that the hub writes the pages", async () => {
+    s.cleanup();
+    s = store({
+      source: { prodUrl: "https://shop.example.com", kind: "live-only", confirmed: "live-only" },
+    });
+    s.only("Hero");
+    const file = join(s.dir, "migration-plan.json");
+    const plan = JSON.parse(readFileSync(file, "utf8"));
+    plan.pages.push({ path: "/about", kind: "other", components: ["Hero"] });
+    s.put("migration-plan.json", { ...plan, target: { name: "faststore-deco-file" } });
+    await s.run(good);
+    const line = /^content_block: (.*)$/m.exec(s.seen[0]?.prompt ?? "")?.[1] ?? "";
+    expect(line).toContain(".deco/blocks/Hero.json; for a page whose content differs");
+    expect(line).toContain("/ = home, /about = about");
+    expect(line).toContain("Never create or edit a pages-*.json");
   });
 
   it("false positive: a porter with the source's repository gets no commerce line", async () => {

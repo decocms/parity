@@ -7,8 +7,267 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+* **Every Claude account shows its own limits.** Only the one in use did. Each subscription of the organization now shows its
+  week and its 5-hour session as Anthropic measures them, with when each resets, read when the screen opens.
+* **The hub lends its Claude account to the computers that work for it, again.** As the plugin's hub did: a joined computer
+  needs no Claude login. Each agent task carries the account the hub chose for it, and a limit met there takes that
+  account out for every machine. Only for the operator's own organization and the machines registered for it.
+* **An organization's Claude accounts take turns, each within its own rules.** What the plugin's hub had for its pool works
+  for the accounts that run migrations: a share of the 5-hour session and of the week, the hours it may work, pause, and
+  the agents and models it is kept for. The share is judged by Anthropic's own reading of the account. At a usage limit
+  the work goes on with the next account after a minute instead of waiting for the reset.
+* **A page's score is three: visual, behaviour and SEO, each with its own target.** One average held a broken link to the
+  same 95 as a font, and did not say where to act. `parity.target` is now the visual target; behaviour and SEO need 100. A
+  page is ready when every group reaches its own, in the page loop, milestones, the closing verification and readiness, all
+  by one function; a group nothing judged is "não medido" and never ready. Analytics, third parties, web vitals, cache and
+  network volume are in no page's score. The screens show the average with the three beside it, and the triager is told each
+  finding's group. Old reports and states are read as they are. Pages closed by the old average can come back to work.
+* **`parity preview up` waits for its place by itself.** With the machine full it waits up to `--wait` seconds (60 by
+  default), says so on one line and, with no place at the end, exits 2 with what to do. Agents wrote that loop by hand in
+  some 150 commands of one run. `--no-wait` answers at once.
+* **A page's score counts only its own links.** A link that fails because its page is still `pending` in the plan waits for
+  that page: it is out of the score, gets no card, and is named in the report, the hub and the triager's brief. It counts as
+  soon as the page is built, and in the final verification nothing waits. Dead header and footer links now cost the home,
+  which they never did, and one that leads to a page the plan lacks is named as missing from the plan.
+* **New check `link-destination`: a link that opens the wrong page.** Links are paired by name with production's, and a
+  different destination is a defect whatever the state of the page. It also files header and footer links that are gone.
+
+* **"Onde a migração está" says where the migration is.** Its ten bars were the ceiling of fix rounds and read as "3 of 10
+  done". It now shows the big step, each group of pages with how many are ready, what is being done on every page in hand
+  (score, problems solved) and what comes next; with nothing in hand, why, or that no record says. `GET /api/hub` and
+  `RUN_OVERVIEW` carry it as `where`.
+* **The hub works up to three pages side by side.** One page at a time left most of the run's agents idle while a single
+  fix went on. The next page now starts while the run has an agent free. The limit of agents holds over every page,
+  merges and measurements go one at a time, no merge changes the candidate another page is being read on, and a phase, a
+  verification or a question waits until no page is in hand. The overview names every page being worked.
+
+### Fixed
+
+* **A task you send becomes work in a run the hub conducts.** It was only recorded. At the end of the round it is now a
+  high-priority card on its page, with your text, selector, viewport and screenshot; an agent does it, and the reviewer and
+  QA hold it to what you asked. One with no page the run can work comes back `deferred`, with what to do.
+* **Raising the fix-round budget takes effect at once.** In such a run nobody applied it. It now lets go of the pages and of
+  the round's verification that stopped for want of rounds.
+* **A paused run with questions open can be resumed.** The overview only offered the answers, though the questions were of
+  some pages and the rest could go on.
+* **The hub signs in with a Claude account for the organization's migrations again.** The list that runs the migrations
+  only took a pasted token; signing in and taking this computer's login had stayed with the machine's accounts, which run
+  none. Both are in "Adicionar credencial" for the operator's own organization. Other organizations still use API keys.
+* **`heatmap --selector --golden` no longer charges a component for what floated over it.** A cookie notice or a buy bar
+  fixed to the screen is in production's recorded frame, drawn over the component, and no fix could reproduce it: a card
+  came back twice and stopped for a person. Those areas are left out, named in the reason, and the candidate is photographed
+  without its own. A difference beside them still fails; a clean rest is `inconclusive` when much was hidden.
+* **Five findings that were the check's own, not the page's, cost nothing now.** They held good pages under 100. More links or
+  buttons than production is recorded, and only what is missing counts; on a local candidate, widgets that scripts add to
+  `<body>` after load (accessibility bar, cookie notice) are set apart and named; a banner count of 0 on a page too long to
+  read to the end is not a count; a sort option we guessed that changes nothing is not judged without production; a console
+  error production logs too, or a message of the browser itself, is reported only.
+* **`parity heatmap` says its verdict and what differs first**, and the verdict again last: the text was cut with `head`
+  or `tail`, and the verdict was only at the end. Nothing left the output; `--json` is the same.
+* **`parity tools` no longer counts an answer as a failure.** `probe`, `heatmap` and the other comparisons exit 1 when they
+  find a difference and 2 when they cannot judge: both have their own count now (`differs`, `inconclusive`), and failures
+  that share nothing but the exit code are not grouped as one cause.
+* **The command policy reads `cd "$TMPDIR"` and a loop over literal words.** Every value is checked as if it were written
+  out; what cannot be proven is refused as before, now with the accepted form. A command that gives `$TMPDIR` another
+  value, or goes through a link that leads out of it, was let through and is refused.
+* **`out=$(parity preview up …)` is no longer refused as a server.**
+* **A task's own preview no longer needs room twice.** One that runs is refreshed on a full machine (its old server goes
+  first), and one that is slow to answer under load is reused, not built again.
+* **QA answers when only the heights differ.** Two images of different sizes never compare, so a PR whose findings were
+  all measured as fixed got `inconclusive` twice and the run asked a person. QA now measures the positions on prod, on the
+  base and on the PR, and refuses only what moved further from prod.
+* **One unknown word no longer loses a whole triage.** An agent that named an evidence's kind its own way ("log") had its
+  file refused, every finding in it lost, and the run stopped with a question. The kind is now read from the path.
+
+* **Checks no longer charge the candidate for what they could not read.** Each of these is now said as inconclusive, and the
+  real defect beside it is still found. `html-structural-diff`: more `<script>` tags (they count the bundler, not the page).
+  `banner-aspect-ratio`: no banner recognised on a side that plainly has large images. `meta-seo-parity`: a JSON-LD type
+  that only prod's tag manager writes. `plp-pagination`: a candidate judged against a prod that did not answer.
+* **`html-structural-diff` names the inputs, buttons and forms behind its count**, with the container each one is in.
+* **A listing missing on the candidate is one finding**, not one per `?page=N` and one more from the header link.
+* **`link-target-content` no longer counts the shapes of an inlined SVG sprite as cards.**
+* **`picture-missing-dims` compares with every `<img>` of prod that has no dimensions**, not only those in a `<picture>`,
+  and files under the `path::viewport` page like the other checks (the ids are the same).
+* **A page is triaged on the measurement in hand.** A triage that had started before it still counted, and its drafts were
+  held as already fixed: a real page kept its score for three rounds while fixes merged. The triage, its review and the
+  filing now each start after what they answer for.
+* **A merged card no longer hides what it did not fix.** `migration.json` says `todo` of every card, so the triager left
+  new findings to cards that had merged. It and its reviewer are now told where each card stands, and file them again.
+* **A check's count with no names becomes a card.** "3 of 8 missing" was held because it names no element; the card is
+  now to find which ones and restore them.
+* **What the triager leaves out is said.** Nobody read its `deferred` and `blocked`. Each filing now emits
+  `findings-left-out` with what is new, and a linked page that answers 404 and is not in the plan becomes a card.
+* **The hub runs the review its own merge asks for.** A content card's route has none, so the merge was refused ("there is no
+  review verdict") and a person was asked to do it. What the merge requires is now part of every route it will merge.
+* **The fix rounds are each page's.** The number was compared with the run's round, which grows with every page: on a
+  site of 42 pages and 10 rounds, the first pages spent it and the others stopped with defects found and nobody to fix them.
+* **A page that waits for an older question no longer asks a second one.** Run again for another page's answer, it ended on
+  questions asked before, and the run read that as "stopped with no question" and asked a person to look at the log.
+* **A step a person did by hand no longer stops the hub's merge.** Its verdict named no commit, so the merge was refused and
+  asked for again. The question now records the commit it is about.
+* **The overview no longer says "Nada precisa de você agora" before it has read the questions.** While the page loaded,
+  a run with eight open ones read as quiet, and one deep in its pages as still being prepared.
+* **A fix of a label or a head tag is not refused for how the section already looked.** One content card in the PR held
+  all of it to production pixel by pixel, so three SEO fixes were sent back for a font the base branch had too.
+* **A card's PR that conflicts goes back to its writer, not to a person.** Two fixes beside each other touch the same
+  file, and the second asked somebody to resolve it. Now the fixer takes in what was merged and every gate judges again.
+* **A merged batch's branches are deleted in one push.** They went one by one, some 40 of them at two seconds each, and
+  nothing else of the run moved meanwhile.
+* **A step that ended hours ago no longer reads "na fila".** The screens hold the newest 3000 events; in a long run the
+  records of the first steps had left that window, and the overview listed the whole setup as still to come.
+* **A joined computer keeps being given ports as a migration goes on.** Every port measured into one folder, which went
+  along with each task: some dozens of components later it was over what a task may carry.
+* **The pages of a store with no repository are composed from the components that were ported.** On a real run 26 of 42
+  pages had no file, and two ports of one page both wrote it: 7 of 9 conflicts. Now a porter saves only its section's
+  content, and the content step puts the sections on each page in the plan's order. It never changes what a page
+  already has; what it cannot place is an open item.
+* **A joined computer's agent gets every file its brief names.** One named in a list (`- <path>: what it holds`) was
+  left behind with nothing said, so a porter there rebuilt by hand the facts the hub had made for it.
+* **A component that conflicted no longer stops the others while it waits.** Its own checkout was another agent's, and
+  until that one ended nothing landed and no agent started: on a real run, two to four at work with room for seven.
+* **A migration with a total in dollars is not stopped by a second limit nobody set.** Porting had its own (US$ 80, 2400
+  turns, 60 agents) and asked at it with the contract's total half spent. Now it applies only where there is no total,
+  or where `budget.porting` says so.
+* **An agent a pause stopped reads "interrompido", not "falhou".** Its task runs again by itself, and the sessions list
+  showed it in red like one that broke.
+* **A fix the reviewer asked for lands when it is in another of the component's files.** The landing wanted the
+  component's own file in every port's commits, so a one-line fix beside it was refused and the porter paid again.
+* **A page is done at 95 when nobody recorded another score.** No form and no contract ever wrote `parity.target`, so a
+  run stopped at its first page to ask for it. The contract now shows the number.
+* **A migration whose contract keeps its cards off Studio files them without it.** `parity qa file` always asked for a
+  Studio login, so the navigation step, the round's verification and the hunt failed on a hub with none, with the
+  findings in hand. They now go to the migration's own queue, and the JSON says `board: "queue"`.
+* **A route no page links to asks nobody how it navigates.** On a real run 13 of 42 routes had no link on the pages
+  opened, and the run waited for a person who had nothing to answer from. They load as any address does, with that
+  reason on their row. An answer to the question that is left also resumes the run.
+* **The navigation step serves the candidate it needs.** It runs before the first page, and nothing had served the
+  migration branch yet: with no deploy of its own, a run stopped there with a question nobody could answer.
+* **Agents start while a finished component lands.** The checks of one landing held every new agent, and with a joined
+  computer busy they first waited for it: 5 minutes on a real run with two slots empty. A run
+  with a ceiling of one still goes strictly in turn.
+* **The hub answers while agents run.** Each screen read started `ps` and `git`, and every start stopped the whole hub:
+  43% of its time on a real run, with pages that took up to 9 s. What they answer is now kept while it cannot change.
+* **An agent on a joined computer is on the screen while it works.** Its events come back with its result, so the
+  sessions and "Agentes agora" left it out until it ended. It is now listed with the computer it runs on.
+* **The machine's limit and the forecast count the agents that run.** With six of six running, the settings said "6 de
+  1 tarefa" and the overview forecast the rest "1 agente por vez", up to 27 hours.
+* **An agent that reported is not held by a command it forgot.** Its session stayed open until the last background
+  command ended, up to 30 minutes, and the component waited to land. The hub now closes it 30 s after the report.
+* **Side menus, the minicart and filters are ported side by side.** What only opens on a click was held to the rule of
+  the header and the footer, one at a time with nothing beside it, so a computer with room for five agents ran one.
+* **Uncommitted files are the newest agent's, not every agent's.** The sessions screen repeated "19 arquivos não
+  commitados" on each finished agent of a shared worktree while the next one worked there, and counted the empty files
+  the agent's sandbox leaves.
+* **On a Linux machine the porter tests its work again.** Claude Code's isolation there leaves `.git/worktrees` and
+  `node_modules/.bin` read-only and ends every server with its command, so `parity preview up` failed and each port was
+  handed over unmeasured. The hub now installs the packages before the agent starts, and `parity preview up` asks the
+  hub to build and serve the commit. The empty files that isolation leaves (`package-lock.json`, `.yarnrc`) no longer
+  reach a commit, and a file lock held on one side of it is no longer taken by the other.
+
 ### Added
 
+* **The hub tests the buy button of a PR itself.** Every PR that touched a shelf or a product page waited for a person
+  to click through it. The `checkout-test` step now runs the new `parity buy` on the PR's preview and on the candidate
+  without it, on mobile and desktop, up to the cart: a PR that still adds the product passes, one that stopped goes
+  back to its writer with the button's name, and what it cannot judge (out of stock, no button, both fail) is still
+  asked, with what was seen. It never opens the checkout, and its answer says so.
+* **A card says when its author did not test it, and shows a side menu open.** A component handed over without a
+  measurement has a warning on its card and in its history. What only shows after a click (a side menu, the minicart)
+  is photographed open on both sides: production's picture from the recording, the new site's from the same click.
+
+* **What is recorded of the current store, while it is recorded.** The overview shows "Loja atual: N de M páginas
+  gravadas" (the recording's row in the setup links to it): a small picture per page, desktop or phone, in the order
+  they arrive, and the pages not recorded yet. A click opens the page with its picture and the sections the plan found
+  on it, in order, each with its capture and "aparece em 12 páginas": what will be migrated. It reads the installed
+  recording afterwards, and says when there is nothing yet and why. File names only, no capture JSON parsed; pictures
+  are made small by a streaming PNG reader, one at a time, never a whole 20,000 px page decoded or sent
+  (`GET /m/<id>/api/recorded`, `/page`, `/shot`, `/section`; see "Production, recorded once" in docs/hub.md).
+* **What opens on a click is captured open, ported and compared.** A side menu, the minicart, the search panel, a
+  mega menu, filters on a phone, a size guide and a modal were captured closed: an empty shell with no text and no
+  link, and two closed shells compared as identical, so a ported side menu very different from the store's passed
+  every check. `parity open-states record` opens each one in production once per viewport (found from what the
+  markup declares and the store's own words; never a buy, a submit, a login or a link that leaves) and writes its
+  HTML, box tree, picture, links in order, second levels and how it closes into the recording; the hub's golden
+  step does it, and adds only that to a recording made before. The plan places each opening by a stated rule (the
+  row that is the panel; a row of its own when it covers 40% of the viewport or holds 20 links; else part of the
+  row that holds its trigger) and marks a row empty at load; the porter's capture carries the open state beside the
+  closed one. `parity open-states compare` opens the same trigger on the candidate and compares contents, order,
+  levels, box tree and close behaviour: inconclusive naming the side when it does not open on one, never equal when
+  nothing was compared. The self check, QA and the page's gate use it (the gate blocks only an opening that was the
+  same at its baseline), and the overview shows "O que abre com um clique" with the counts, the pictures closed and
+  open, and what differs in plain words.
+* **"Ferramentas dos agentes" opens on what the agents actually ran.** Each line of the panel (a parity command, a
+  kind of hand work, a source of the text they read) opens on its newest calls: which agent, on which component, when,
+  the first lines of the command (secrets redacted), and a link to that call in Sessões. Hand work is now named by what
+  the script did: reading production (HTML, CSS, JS, images), measuring, or a script whose code was not read; writing
+  the target's own file with `cat > src/…` is no longer counted as a hand-made script, and a `--help` read is not a use
+  of the command. "Tarefa" replaces "despacho", and the count of commands nobody called is shown only once enough runs
+  back it. `parity tools` and its `--json` still print no command text. The pane that opens a call in Sessões is
+  titled "O passo deste link", true from Aprovações and from this panel.
+
+* **A porter starts with the facts it used to rebuild by hand.** Two porters of one store spent about half of their
+  turns on throwaway scripts that rebuilt the same things. The hub now makes them by code before the porter starts and
+  names them in its brief under "Read these first": the component's markup at mobile AND desktop as a readable tree,
+  production's CSS cut to its classes per media query with its `@font-face`, its links and labels as data, its images'
+  intrinsic sizes, and where the store's published JS handles its form. From the recording when it holds the page,
+  otherwise from the capture, and each file says which; stylesheets and scripts are downloaded once per migration and
+  shared by every component. Bounded in bytes, count and time; a fact that could not be made says why (an unreachable
+  stylesheet is named). On a large VTEX IO store, a carousel's 22,761 linked rules come down to 108 (11 KB), made in
+  one second. See "Facts made before the porter starts" in
+  docs/migrate.md.
+
+* **The hub shows the spend against the run's ceiling, and an admin changes it there.** The overview and Uso de LLM
+  say what the migration spent of `budget.maxUsd` at list price, a floor as a floor, running agents apart, an
+  unreadable log as unreadable. "Mudar o teto" writes a new one before the run stops at it, and closes the question
+  when it already had. Uso de LLM also names the organization's Claude credential that runs the migration, instead of
+  saying the hub has no account.
+* **The plan of a VTEX IO store is made of the sections it declares.** A large store was planned from the HTML of
+  its pages: 23 rows, nine of them one header menu under other names, the product page with no gallery, price or buy
+  button, while the inventory had read the store's own block tree. The capture now reads each page's declared
+  sections and finds each one's element (the render runtime's wrapper, the block's `blockClass`, the header and
+  footer by order); the plan gets one row per port (same component, and for a layout block the same structure of
+  what it holds, whatever the store named it), the header and footer one row each with their declared pieces, and
+  every section listed on its page with what it is (visual, hidden, head tag, tracker, unmatched). On the real store:
+  75 rows from 146 declared sections, every one matched on both viewports. A deco page and a store with no declared
+  sections are planned as before.
+* **The plan is judged before anyone ports.** Each page records how much of it the rows hold (declared sections, and
+  the share of its height per viewport). A page under 80% of its sections or 75% of its height stops the plan step
+  with a question that names the pages and what is missing: redo the plan, continue as it is, or stop. The hub's
+  overview shows the same judgement under "O plano".
+* **`parity plan redo` and "Refazer o plano".** The rows of a running migration's plan are rebuilt from what is on
+  disk (the recording of production, or a capture that read the declared sections), merged into the plan on record:
+  what was ported or decided stays, pages keep their status and navigation, a guessed row nobody ported is folded
+  into its section's row or left as `vanished` with its reason. What it would change is shown first; the hub's
+  control is admin only and refused while agents work. Written from the recording, each row's capture is recorded at
+  every viewport there, desktop included.
+* **"Ver e testar": a finished component alive on the new site.** On Componentes and the board's card, a component
+  with something built opens a full-screen view of the new site running at its commit (its own port branch before it
+  lands, the batch's, then the migration's), interactive, beside the current store's through the hub's proxy or its
+  recorded picture, at 390, 768, 1440 or any width, alone, side by side or overlaid. It is mounted by the target's
+  bench route when it answers, fed the CMS block the port wrote, else shown on its page, walked to and outlined, and
+  said so. One preview per migration: the build's step and time are shown, two people on one commit share it, it stops
+  five minutes after the last look, asks `parity capacity`, waits for room when asked, and an agent that needs the room
+  takes it back, said on screen. "Tem um problema" becomes the card's comment in the inbox with width and commit;
+  "Está certo" approves nothing. Framed sandboxed on the panes' own origin only; its doors are admin-only.
+* **The board shows the whole plan.** The browser hub's Quadro listed only the one component an agent was on, so a
+  plan that mapped 200 tasks read as one. It now lists every step the run will take, in its order, from the routers'
+  own code: setup, each component, the batch's review and merge, install and build, each page's measurement, QA, fixes
+  and close, and go-live. "A fazer" is in the run's order with "próximo" on what the router runs next; a waiting card
+  says what it waits for, a landed component what it misses, and each says which agent will do it. Grouped by page or
+  by kind, filtered by kind of task, a count per lane and the tail collapsed. While porting runs, the overview says
+  how many components are written and which one is being written now. The MCP App keeps its board. See "Board" in
+  docs/hub.md.
+* **The picture of each agent task's component, on its card.** When a porter or a fixer ends with a commit, the hub
+  photographs the component on the new site at that commit (mobile and desktop) beside production's from the
+  recording, keeps every attempt under `.parity/hub-shots/` with a `component-shot` event, and says why when there is
+  no picture. The agent names its root in `PARITY_RESULT` (`component: {selector, page}`); without it the hub looks
+  for it by name, then photographs the whole page and says so. The board's card shows the pair with a mobile/desktop
+  switch, when, which agent and attempt, click to enlarge and the earlier attempts; the agent's session shows it too;
+  "Fotografar agora" (admin) takes it for a component that landed before. The card's history now reads in plain
+  Portuguese (raw lines under "Detalhes técnicos"), its status is "Em andamento" while an agent works, and Páginas /
+  Tipo are left out when nothing is recorded.
 * **`parity probe` answers several questions in one call.** `--select` and `--page` repeat: every selector is read
   on the same load, and several pages share one browser. Agents looped the command over selectors, paying a process,
   a browser and a page load each (five selectors: 21.6 s in a loop, 4.2 s in one call, the same findings).
@@ -133,8 +392,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A paused step is no failure.** A pause by a person, or the hub stopping, ended the running step as failed ("exit
+  null"): after one real failure and one pause the run asked "failed 2 times in a row", and the step said "o processo
+  do parity caiu". The run loop now writes `run-step-paused` after such a try's end, for every step it starts; the
+  router does not count it toward two in a row, and the setup says "a 1ª foi pausada após 10 min".
+* **Joining a second computer, said for a person.** The join commands name the migration that is running, not the
+  first of the list; a computer's "visto" is "há 3 min", not a UTC date; a refused `parity worker join` adds the usual
+  causes and the way out under the hub's unchanged refusal; and a joined computer with no task says when the reason is
+  that the current steps run on the hub's computer ("a preparação roda no computador do hub"), read from the log, not
+  the phase, while the hub's own says what it works on.
+
+* **What the first resume of a large store showed.** A header or footer only one page has is that page's row: it was
+  planned as the store's shell, ported alone before everything else, and named like the real one on the board (a
+  second one now reads "Cabeçalho 2"). The overview's "N of M written" line no longer stays behind after the last
+  event before a long wait. A gate that cannot run because the machine lacks a program (`yarn`) says so in the
+  question, instead of only under the technical details.
 * **The recording says when it is checking.** Its screen stood at "captura 167 de 168" for the minutes the checks took,
   which read as stuck. The step now turns to "conferindo as fotos: 12 de 57 verificações" at once.
+* **A joined computer's late answer is always on record.** One that woke after its lease ended, and answered while it
+  was joining again, sent the answer with no id: the hub refused it unread and the migration's log did not say so.
 * **Resuming a migration in the hub, said for a person.** "Tentar de novo" (and "Já fiz", "Já fiz o merge",
   "Entendi", "Aceitar a rodada e seguir") on the question a run stopped on now starts the run again, by the same route
   and checks as "Retomar", for someone who may start it; a refused start is said on the card, and no start happens
@@ -150,6 +426,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **The preview of a deco Next target whose build generates its content first.** The template's build script is
   `yarn generate && next build --webpack`, and the hub only accepted a script that starts with `next build`. Every
   preview was refused, so the agents that port and fix never saw, measured or photographed their own component.
+* **A joined computer gets the work of a large store (#1071).** A page's brief carries the store's capture, which is
+  80 MB on a store with 42 templates, over the 64 MB a task could take: every task stayed on the hub's own computer. The
+  cap is 256 MB. And its copy of the recording is no longer thrown away, about once in six, for the padding that Linux's
+  `tar` leaves unread.
 * **The recording of a large store is no longer killed at 30 minutes.** `parity run` was given time for its pages, but
   the hub's own process limit stayed at 30 minutes and stopped it with everything captured, on each try. Both now
   follow the pages asked for, for every `parity run` the hub starts, and a step that ran out of time says so instead of

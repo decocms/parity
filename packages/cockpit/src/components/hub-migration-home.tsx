@@ -293,6 +293,7 @@ function StateCard({
   rounds,
   onRefresh,
   lineOf,
+  porting,
 }: {
   home: HomeState;
   ctl: RunControl;
@@ -300,6 +301,7 @@ function StateCard({
   rounds: { used: number; total: number } | null;
   onRefresh: () => void;
   lineOf?: LineOf;
+  porting?: ReactNode;
 }) {
   const [more, setMore] = useState(false);
   const [budget, setBudget] = useState(false);
@@ -339,6 +341,7 @@ function StateCard({
           <h2 className="text-xl font-semibold leading-tight tracking-tight sm:text-2xl">
             {home.title}
           </h2>
+          {porting}
           {home.lines.map((l) => (
             <p key={l} className="mt-1.5 text-sm text-muted-foreground">
               {l}
@@ -520,6 +523,7 @@ function Progress({
                     <span className="block text-xs font-normal text-muted-foreground sm:hidden">
                       {r.next}
                     </span>
+                    {r.said && <span className="block text-xs font-normal text-muted-foreground">{r.said}</span>}
                     {/* A score that left a section out says which, on the row the score is read on. */}
                     {r.notCovered.length > 0 && (
                       <span className="block text-xs font-normal text-tone-warn">
@@ -548,17 +552,19 @@ function Progress({
 
 function Now({ hub, events }: { hub: HubOverview; events: HubEvent[] | null }) {
   const workers = runningWorkers(events);
-  const page = hub.state?.currentPage;
+  const pages = hub.state?.currentPages?.length
+    ? hub.state.currentPages
+    : [hub.state?.currentPage].filter((p) => !!p);
   const card = hub.agents.find((a) => a.component)?.component;
   if (!hub.agents.length && !workers.length) return null;
   return (
     <Section title={M.now}>
-      {(page || card) && (
+      {(pages.length > 0 || card) && (
         <dl className="mb-3 flex flex-wrap gap-x-6 gap-y-1 text-sm">
-          {page && (
+          {pages.length > 0 && (
             <div>
-              <dt className="inline text-muted-foreground">{M.page}: </dt>
-              <dd className="inline font-medium">{page}</dd>
+              <dt className="inline text-muted-foreground">{pages.length > 1 ? M.pagesNow : M.page}: </dt>
+              <dd className="inline font-medium">{pages.join(", ")}</dd>
             </div>
           )}
           {card && (
@@ -828,7 +834,7 @@ function DetailsBody({
       )}
       {!lean && comps.length > 0 && (
         <Section title={S.section.compOverTime}>
-          <ComponentsChart series={series} total={comps.length} measure={measure} />
+          <ComponentsChart series={series} total={measure.total} measure={measure} />
         </Section>
       )}
       {(hub.summaries.length > 0 || hub.optimizeStop) && (
@@ -900,7 +906,10 @@ export function MigrationHome({
   measure,
   lineOf,
   open,
+  porting,
 }: {
+  /** While porting runs, how many components are done and which is written now: from the web app only (plan-board.tsx). */
+  porting?: ReactNode;
   home: HomeState;
   ctl: RunControl;
   hub: HubOverview | null;
@@ -939,6 +948,7 @@ export function MigrationHome({
         }
         onRefresh={refresh}
         lineOf={lineOf}
+        porting={porting}
       />
       {hub && (
         <>

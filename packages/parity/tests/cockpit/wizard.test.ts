@@ -238,7 +238,7 @@ describe("what stops Start, said on the button", () => {
 describe("the summary above the button", () => {
   it("says the whole run in one or two sentences, the missing code in words", () => {
     expect(summary(io(), "FastStore v4")).toBe(
-      "VTEX IO para FastStore v4, igual ao atual, em repositório novo. Sem código-fonte: usamos o site no ar. Até 10 rodadas de correção, o número de agentes que o computador aguentar, sem pedir confirmação a cada passo.",
+      "VTEX IO para FastStore v4, igual ao atual, em repositório novo. Sem código-fonte: usamos o site no ar. Até 10 rodadas de correção por página, o número de agentes que o computador aguentar, sem pedir confirmação a cada passo.",
     );
   });
   it("counts the adjustments, names an existing repo and branch, and a supervised run", () => {

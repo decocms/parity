@@ -18,6 +18,7 @@ import { runConventions } from "./conventions.ts";
 import { readEvents, readJson } from "./data.ts";
 import { runDiscovery } from "./discovery.ts";
 import { runDriftNow } from "./drift-now.ts";
+import { runOwnerTasks } from "./owner-tasks.ts";
 import { runFrameworkUpgrade } from "./framework-upgrade.ts";
 import { PERF_BRANCH, runPerfOptimization } from "./go-live-perf.ts";
 import { runGoLiveSources } from "./go-live-sources.ts";
@@ -41,7 +42,7 @@ import { type PortingOutcome, runPortingIn } from "./porting.ts";
 import { verifyRound } from "./round-hunt.ts";
 import { verifyKey } from "./round-verify.ts";
 import type { RunLoopDeps } from "./run-loop.ts";
-import { GITHUB_BLOCKS, type RunStep, STEP_ENDS, type StepId } from "./run-router.ts";
+import { ENDS, GITHUB_BLOCKS, type RunStep, STEP_ENDS, type StepId } from "./run-router.ts";
 import { runScaffold } from "./scaffold.ts";
 import { runTargetRepo, targetPreflight } from "./target-repo.ts";
 import { runTemplateBootstrap } from "./template-bootstrap.ts";
@@ -56,22 +57,6 @@ export interface RunAccess {
   git?: () => GitAccess;
   approvals?: ApprovalVerifier;
 }
-
-/**
- * The events a step ends a try with. The verification and the go-live write their own shapes (their `-start` is no
- * end); the router reads a wait for those from the open question itself (`run-router.ts`, `github`).
- */
-const ENDS: Record<Exclude<RunStep, "porting">, readonly string[]> = {
-  ...(Object.fromEntries(Object.entries(STEP_ENDS).map(([k, v]) => [k, [v.event]])) as Record<
-    StepId,
-    string[]
-  >),
-  verification: ["verify-round-end"],
-  "go-live-sources": ["golive-sources-end", "golive-sources-error"],
-  "drift-now": ["drift-now-end"],
-  "perf-optimization": ["perf-opt-end"],
-  "go-live": ["golive-end"],
-};
 
 /** A step's `git` and `gh`, each said while it runs, by its first words: the rest is flags and checkout paths. */
 const saidRun: typeof runProcess = (argv, o) => {
@@ -301,6 +286,10 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
       "drift-now": (signal) =>
         guarded("drift-now", () =>
           runDriftNow({ dir, signal }, { parity: parityProcess(dir, a.credential) }),
+        ),
+      "owner-tasks": (signal) =>
+        guarded("owner-tasks", () =>
+          runOwnerTasks({ dir, signal }, { parity: parityProcess(dir, a.credential) }),
         ),
       "perf-optimization": (signal) =>
         guarded(

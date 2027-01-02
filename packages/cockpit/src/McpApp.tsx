@@ -20,6 +20,7 @@ import { WhereSection } from "./components/hub-verdict.tsx";
 import { QuestionCard } from "./components/hub-waiting.tsx";
 import { TasksScreen } from "./components/hub-tasks.tsx";
 import { type AppTarget, FAILED, LOADING, appTarget, readsOf } from "./lib/app-screens.ts";
+import { eventWindow } from "../../parity/src/hub/event-window.ts";
 import { S } from "./lib/strings.ts";
 import {
   type EventCursor,
@@ -208,8 +209,8 @@ function Run({ bridge, host, onContext, onBack, onRefused }: HostProps & { onBac
       setBeat((n) => n + 1);
       if (r) {
         cursor.current = r.cursor;
-        if (r.replace) setEvents(r.items.slice(-4000));
-        else if (r.items.length) setEvents((prev) => [...prev, ...r.items].slice(-4000));
+        if (r.replace) setEvents(eventWindow(r.items, 4000));
+        else if (r.items.length) setEvents((prev) => eventWindow([...prev, ...r.items], 4000));
       }
       if (!r || r.replace || r.items.length || held.current.stale || Date.now() - viewsAt >= 30_000) {
         viewsAt = Date.now();

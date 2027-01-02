@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentKitRoot } from "../../src/agent-kit.ts";
 import { agentsCommand } from "../../src/commands/agents.ts";
 import { cacheEnv, dispatch, loadAgent, stopDispatches } from "../../src/hub/dispatch.ts";
+import { askPreview } from "../../src/hub/preview-ask.ts";
 import { readSteps } from "../../src/steps/ledger.ts";
 import { INIT, SESSION, SUCCESS, failure, fakeSdk, git, rig, success } from "./dispatch.rig.ts";
 
@@ -114,6 +115,54 @@ describe("what the SDK is given", () => {
     expect(env).not.toHaveProperty("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB");
     expect(env).toMatchObject(relay().env);
     expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
+  });
+  it("answers the agent's `parity preview up` from outside its shell, for its own task's preview only", async () => {
+    const key = `task:${r.branch}`;
+    const rec = (k: string) => ({
+      key: k,
+      kind: "task",
+      branch: "x",
+      port: 1,
+      url: "http://127.0.0.1:1",
+    });
+    writeFileSync(
+      join(r.dir, "previews.json"),
+      JSON.stringify({ previews: [rec(key), rec("task:fix/other")] }),
+    );
+    writeFileSync(join(r.dir, "migration.json"), "{}");
+    const sha = git(r.work, "rev-parse", "HEAD");
+    const got: unknown[] = [];
+    const sdk = fakeSdk([INIT, success()]);
+    const query = sdk.deps.sdk?.query as (a: unknown) => unknown;
+    const at = (a: unknown) =>
+      String((a as { options: { env: Record<string, string> } }).options.env.PARITY_PREVIEW_ASK);
+    const stream = (a: unknown) => {
+      const inner = query(a) as AsyncIterable<unknown>;
+      return {
+        close() {},
+        async *[Symbol.asyncIterator]() {
+          for (const k of [key, "task:fix/other", "nope"])
+            got.push(await askPreview(at(a), { key: k, sha }, 20));
+          yield* inner;
+        },
+      };
+    };
+    const out = await dispatch(r.input(), {
+      ...sdk.deps,
+      sdk: { ...sdk.deps.sdk, query: stream } as never,
+    });
+    expect(out.status).toBe("done");
+    expect(got).toHaveLength(3);
+    // Its own reaches `ensurePreview`, which here has no target to serve; the others never do.
+    expect(got[0]).toEqual({ refused: expect.stringMatching(/no registered target/) });
+    expect(got.slice(1)).toEqual([
+      { refused: "task:fix/other is not the preview of this task" },
+      { refused: "nope is not the preview of this task" },
+    ]);
+    // Behind the model relay there is no such shell: the container serves its own.
+    const relayed = fakeSdk([INIT, success()]);
+    await dispatch(r.input({ modelRelay: true }), relayed.deps);
+    expect(relayed.seen[0]?.options.env).not.toHaveProperty("PARITY_PREVIEW_ASK");
   });
   it("installs an organization's agent into its migration's cache, wherever it was started from, and yarn 1 apart (#909)", async () => {
     const keys = Object.keys(cacheEnv("/x"));
@@ -354,6 +403,30 @@ describe("how a dispatch ends", () => {
     );
     expect(out).toMatchObject({ status: "failed", reason: expect.stringMatching(/timeout/) });
   });
+  it("an agent that reported is not held by a command it left running; one that did not is waited for", async () => {
+    r = rig();
+    const report = success({ result: 'Done.\nPARITY_RESULT: {"ok": true}' });
+    const held = fakeSdk(async function* () {
+      yield INIT;
+      yield report;
+      await never();
+    });
+    const out = await dispatch(r.input(), { ...held.deps, reportedGraceMs: 20 });
+    expect(out).toMatchObject({ status: "done", ok: true });
+    expect(held.closed()).toBe(1);
+
+    // It waits for its own build: the command ends, past the grace, and brings the turn with the report.
+    const waiting = fakeSdk(async function* () {
+      yield INIT;
+      yield success({ result: "The build runs; I report when it ends." });
+      await new Promise((ok) => setTimeout(ok, 80));
+      yield report;
+    });
+    expect(await dispatch(r.input(), { ...waiting.deps, reportedGraceMs: 20 })).toMatchObject({
+      ...{ status: "done", ok: true },
+    });
+  });
+
   it("a signal that is already aborted starts nothing", async () => {
     const sdk = fakeSdk([success()]);
     const out = await dispatch(r.input({ signal: AbortSignal.abort("no") }), sdk.deps);
@@ -606,6 +679,42 @@ describe("an organization's credential", () => {
     expect(out).toMatchObject({ status: "failed", reason: "no key for this organization" });
     expect(sdk.seen).toHaveLength(0);
     expect(pool).not.toHaveBeenCalled();
+  });
+  it("none able to work now is a limit to wait for, not a failure", async () => {
+    const earliestAt = new Date(Date.now() + 3_600_000).toISOString();
+    const sdk = fakeSdk([INIT, success()]);
+    const out = await dispatch(
+      r.input({ credential: () => ({ error: "resting", earliestAt }) }),
+      sdk.deps,
+    );
+    expect(out).toMatchObject({ status: "limited", limit: "usage", resetAt: earliestAt });
+    expect(sdk.seen).toHaveLength(0);
+  });
+  it("at its limit the next account goes on in a minute and nothing halts; with no other, the run waits for it", async () => {
+    const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+    const limit = {
+      ...{ type: "rate_limit_event", session_id: SESSION, uuid: "u" },
+      rate_limit_info: { status: "rejected", resetsAt },
+    };
+    const run = (labels: string[]) => {
+      const rested: Array<string | undefined> = [];
+      const credential = () => ({
+        label: labels[rested.length] ?? labels[0] ?? "",
+        env: { CLAUDE_CODE_OAUTH_TOKEN: "x" },
+        limited: (at?: string) => void rested.push(at),
+      });
+      const sdk = fakeSdk([INIT, limit, failure("error_during_execution")] as never);
+      return dispatch(r.input({ credential }), sdk.deps).then((out) => ({ out, rested }));
+    };
+    const reset = new Date(resetsAt * 1000).toISOString();
+    const two = await run(["a", "b"]);
+    expect(two.rested).toEqual([reset]);
+    expect(two.out).toMatchObject({ status: "limited", limit: "usage" });
+    expect(Date.parse(two.out.resetAt ?? "") - Date.now()).toBeLessThan(61_000);
+    expect(r.events("halt-start")).toHaveLength(0);
+    const one = await run(["a"]);
+    expect(one.out.resetAt).toBe(reset);
+    expect(r.events("halt-start")).toHaveLength(1);
   });
 });
 

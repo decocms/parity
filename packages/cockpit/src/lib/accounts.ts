@@ -48,6 +48,8 @@ export interface OrgCredentialText {
   /** What the tool needs besides the secret; the hub validates it. */
   fields: Array<{ key: string; label: string; placeholder: string }>;
   note?: string;
+  /** Signing in with a Claude account is offered too. Only the operator's own organization: the server refuses the others. */
+  login?: true;
 }
 export const ORG_CLAUDE: OrgCredentialText = {
   base: "/api/org-accounts",
@@ -65,6 +67,7 @@ export const ORG_CLAUDE: OrgCredentialText = {
 export const OWN_CLAUDE: OrgCredentialText = {
   ...ORG_CLAUDE,
   unit: "credencial",
+  login: true,
   placeholder: "sk-ant-oat01-… ou sk-ant-api03-…",
   hint: "Assinatura: rode `claude setup-token` em qualquer computador e cole o token. Ou cole uma API key, cobrada por uso.",
   note: "Assinatura só nesta organização, a de quem opera o hub. As outras usam API key.",
@@ -277,30 +280,36 @@ export function dayPreset(days: number[]): string {
 export const isSubscriptionSource = (s: AccountView["source"]) => s === "token" || s === "login" || s === "import";
 
 /** Why the hub passes over an organization's credential, in the order the server asks (`credential()`, hub-accounts.ts). */
-export type SkipReason = "refused" | "expired" | "subscription";
+export type SkipReason = "refused" | "expired" | "subscription" | "parked" | "limited" | "outside-window" | "cap-5h" | "cap-week";
 export const SKIP_TEXT: Record<SkipReason, string> = {
   refused: "recusada pela Anthropic na última verificação",
   expired: "expirou",
   subscription: "é uma assinatura, e esta organização só usa API key",
+  parked: "pausada",
+  limited: "chegou ao limite",
+  "outside-window": "fora do horário dela",
+  "cap-5h": "chegou à parte das 5 horas que você liberou",
+  "cap-week": "chegou à parte da semana que você liberou",
 };
 
 /**
  * Which of an organization's Claude credentials its migrations spend now, read off the view the way the server picks
  * (`credential()` in src/server/hub-accounts.ts): the first in the list's order that was not refused, has not expired,
- * and is not a subscription where the organization may not use one. One nobody checked is used, as there. The list
- * comes in the server's order, so the order is not redone here.
+ * is not a subscription where the organization may not use one, and that its own rules (`blocked`, decided there) let
+ * work now. One with its own hours goes before the others. One nobody checked is used, as there.
  */
 export function orgInUse(
-  view: { accounts: Array<Pick<AccountView, "label" | "live" | "expiresAt" | "source">>; subscription?: boolean },
+  view: { accounts: Array<Pick<AccountView, "label" | "live" | "expiresAt" | "source" | "window" | "blocked">>; subscription?: boolean },
   now = Date.now(),
 ): { current: string | null; next: string | null; skipped: Array<{ label: string; why: SkipReason }> } {
   const skipped: Array<{ label: string; why: SkipReason }> = [];
   const usable: string[] = [];
-  for (const a of view.accounts) {
+  for (const a of [...view.accounts].sort((x, y) => Number(!x.window) - Number(!y.window))) {
     if (a.live?.invalid) skipped.push({ label: a.label, why: "refused" });
     else if (Date.parse(a.expiresAt ?? "") <= now) skipped.push({ label: a.label, why: "expired" });
     // The server reads the token's prefix; the view says how it came in, and only these are a subscription.
     else if (isSubscriptionSource(a.source) && !view.subscription) skipped.push({ label: a.label, why: "subscription" });
+    else if (a.blocked) skipped.push({ label: a.label, why: a.blocked as SkipReason });
     else usable.push(a.label);
   }
   return { current: usable[0] ?? null, next: usable[1] ?? null, skipped };

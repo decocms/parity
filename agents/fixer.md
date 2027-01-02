@@ -97,7 +97,18 @@ The card's `Como verificar` / regression test is the check you run before the PR
    moves the card after the gates. For a GitHub issue, the body starts `Closes #<n>`.
 
 End your reply with one prefixed line:
-`PARITY_RESULT: {"refsUsed": ["<path|library>"], "ok": true, "pr_url": "...", "branch": "<branch_prefix>/<n>-<slug>", "base": "<base_branch>", "files_changed": ["..."], "gates": "pass|fail", "selfCheck": {"measured": true, "verdict": "identical|differs|inconclusive", "corrections": 0, "remaining": ["<difference left, and why>"], "pages": [{"path": "/", "loads": true}]}}`
+`PARITY_RESULT: {"refsUsed": ["<path|library>"], "ok": true, "pr_url": "...", "branch": "<branch_prefix>/<n>-<slug>", "base": "<base_branch>", "files_changed": ["..."], "gates": "pass|fail", "component": {"selector": "<your component's root on your side>", "page": "<a path that renders it>"}, "selfCheck": {"measured": true, "verdict": "identical|differs|inconclusive", "corrections": 0, "remaining": ["<difference left, and why>"], "pages": [{"path": "/", "loads": true}]}}`
+
+The defect is not there, or the card is wrong: change nothing, open no PR, and end with
+`"ok": true, "pr_url": null, "files_changed": []` and what you checked in `signal`. QA then looks at
+the page itself, and closes the card or sends it back to you with what it saw.
+
+`component` is what the hub photographs when your task ends: your component's root
+element on your side (one element, e.g. `[data-section="acme-header"]`) and a page
+that renders it (the bench route `/__parity/bench?...` when no page does yet). The
+hub takes the picture at your commit, mobile and desktop, beside production's from
+the recording, and keeps it on the card. Leave it out and it looks for the
+component by name, then photographs the whole page and says it was not found.
 
 ## Measure with `parity probe`, not with your own script
 
@@ -143,7 +154,8 @@ never called a parity command; fix agents were 47% of the run's tokens.
 When the brief has a `## Self check` section, start from the findings that sent this card back
 ("What came back from the last attempt"), not from a new search. After building and committing, run
 exactly what it gives: `parity preview up` (it serves your HEAD, built for production, at `cand_url`; do not
-start a server of your own for it), then `parity heatmap --golden … --selector …` on your own
+start a server of your own for it, and do not loop on it: with the machine full it waits for a place
+by itself, and exit 2 = nothing is served, with what to do), then `parity heatmap --golden … --selector …` on your own
 component at mobile and desktop, then a load check of each page the component is on. The heatmap's
 findings are your work list (element, property, production's value → yours) and `[placement]` is
 your component's own box against production's.

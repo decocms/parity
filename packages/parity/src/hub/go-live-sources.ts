@@ -621,7 +621,7 @@ export async function fileFindings(
   x: {
     dir: string;
     round: number;
-    source: GoLiveSource | "nav-strategy";
+    source: GoLiveSource | "nav-strategy" | "owner";
     /** Under `qa/`: where the findings are kept, for the agent that fixes them. */
     folder: string;
     issues: Issue[];

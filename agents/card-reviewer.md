@@ -62,7 +62,9 @@ fixed right the first time.
    - **Real defect, from a shopper's or the store's point of view?** Not parity measuring itself
      (timeouts, selectors not found), not taste, not slowness alone.
    - **Exact evidence:** the failing URL / request / value / selector is in the body, not just a
-     symptom. A screenshot that renders (an `https://` image), when the bug is visual.
+     symptom. A screenshot that renders (an `https://` image), when the bug is visual. A check's own
+     finding with a count and no names ("3 of 8 landmarks missing") is measured evidence: the card is
+     "find which ones and restore them". Pass it, or rewrite it so; never hold it for the missing name.
    - **Esperado** in one measurable line.
    - **A regression test that checks what is painted**, not DOM order or hidden text (see the
      rubric). A test that would pass with the wrong thing on screen is a rewrite.

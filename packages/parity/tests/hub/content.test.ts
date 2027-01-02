@@ -947,6 +947,185 @@ describe("a live-only VTEX IO store into decofiles (faststore-deco-file)", () =>
     expect(statuses()).toEqual(["code", "code", "code", "skipped"]);
   });
 
+  describe("components ported under their own names: the hub composes the pages", () => {
+    const row = (name: string, over: Record<string, unknown> = {}) => ({
+      ...{ name, role: name, scope: "page", status: "done", file: null, selector: null },
+      ...over,
+    });
+    const page = (path: string, kind: string, components: string[], status = "pending") => ({
+      ...{ path, kind, components, status },
+    });
+    const SAMPLE = { __resolveType: "page", name: "Sample", path: "/", sections: [{ title: "x" }] };
+    /** The migration branch: the template's sample home, then what the porters left. */
+    function ported(files: Record<string, unknown> = {}, liveKind?: string) {
+      live(liveKind);
+      put(join(r.work, ".deco/blocks/pages-home.json"), SAMPLE);
+      git(r.work, "add", "-A");
+      git(r.work, "commit", "-qm", "the template's sample");
+      emitEvent(r.dir, "template-end", {
+        status: "bootstrapped",
+        commit: git(r.work, "rev-parse", "HEAD").trim(),
+      });
+      const keys = ["Hero", "FaqList", "Promo"].map((n) => `"site/sections/${n}.tsx"`);
+      put(
+        join(r.work, ".deco/index.ts"),
+        `export default {\n${keys.map((k) => `  ${k}: section(${k}),\n`).join("")}}\n`,
+      );
+      put(join(r.work, ".deco/blocks/Hero.json"), { __resolveType: "site/sections/Hero.tsx" });
+      for (const [f, v] of Object.entries(files)) put(join(r.work, ".deco/blocks", f), v);
+      git(r.work, "add", "-A");
+      git(r.work, "commit", "-qm", "ports");
+      git(r.work, "push", "-q", "origin", "trunk");
+    }
+    const plan = (pages: unknown[], components: unknown[]) =>
+      put(join(r.dir, "migration-plan.json"), {
+        ...json("migration-plan.json"),
+        pages,
+        components,
+      });
+    const types = (f: string) =>
+      JSON.parse(remoteFile(`.deco/blocks/${f}.json`)).sections.map(
+        (s: { __resolveType: string }) => s.__resolveType,
+      );
+    const items = () =>
+      json("content-open.json").items as Array<{ page: string; at: string; what: string }>;
+
+    it("writes each page in the plan's order, over the template's sample, and a second run commits nothing", async () => {
+      ported({ "Hero-about.json": { __resolveType: "site/sections/Hero.tsx" } });
+      emitEvent(r.dir, "port-end", {
+        ...{ id: "l1", step: "land", outcome: "ok", component: "questions" },
+        file: "src/components/sections/FaqList.tsx",
+      });
+      plan(
+        [
+          page("/", "home", ["header", "hero", "cart", "questions", "promo", "later"]),
+          page("/about", "other", ["hero"]),
+          page("/shoe/p", "pdp", ["promo"]),
+          page("/hat/p", "pdp", ["promo", "hero"]),
+          page("/empty", "other", ["later"]),
+        ],
+        [
+          row("header", { scope: "global" }),
+          row("cart", { opens: [{ id: "c", as: "row" }] }),
+          ...["hero", "questions", "promo"].map((n) => row(n)),
+          row("later", { status: "pending" }),
+        ],
+      );
+      expect(await run2(cms())).toMatchObject({
+        status: "written",
+        written: ["/", "/about", "/shoe/p", "/hat/p"],
+        unsourced: ["/empty"],
+      });
+      expect(JSON.parse(remoteFile(".deco/blocks/pages-home.json"))).toMatchObject({
+        ...{ __resolveType: "page", name: "Acme", path: "/" },
+        seo: { __resolveType: "site/sections/Seo.ts", title: "Acme" },
+      });
+      // The saved block, the landed file's name, the section alone.
+      expect(types("pages-home")).toEqual([
+        ...["Hero", "site/sections/FaqList.tsx", "site/sections/Promo.tsx"],
+      ]);
+      expect(types("pages-about")).toEqual(["Hero-about"]);
+      expect(JSON.parse(remoteFile(".deco/blocks/pages-slug-p.json")).path).toBe("/:slug/p");
+      expect(types("pages-slug-p")).toEqual(["site/sections/Promo.tsx"]);
+      const alone = (i: { what: string }) => i.what.startsWith("the page names it with no content");
+      // No saved content: said, or the section shows its defaults and nobody knows why.
+      const bare = [
+        ["/", "component questions"],
+        ["/", "component promo"],
+        ["/shoe/p", "component promo"],
+      ];
+      const said = () => items().filter((i) => alone(i) && i.page !== "/hat/p");
+      expect(said().map((i) => [i.page, i.at])).toEqual(bare);
+      expect(
+        items()
+          .filter((i) => i.page && !alone(i))
+          .map((i) => [i.page, i.at]),
+      ).toEqual([
+        ["/", "component later"],
+        ["/hat/p", "component hero"],
+        ["/empty", "component later"],
+      ]);
+      const head = git(r.remote, "rev-parse", "trunk");
+      expect(await run2(cms())).toMatchObject({ status: "written", commit: null });
+      expect(git(r.remote, "rev-parse", "trunk")).toBe(head);
+      expect(said().map((i) => [i.page, i.at])).toEqual(bare);
+    });
+
+    it("only inserts into a page that exists: what it has stays as it is, in its order", async () => {
+      const inline = { __resolveType: "site/sections/Promo.tsx", text: "kept" };
+      const other = { __resolveType: "site/sections/Other.tsx" };
+      const mine = {
+        ...{ __resolveType: "page", name: "Ours", path: "/about", extra: 1 },
+        sections: [{ __resolveType: "Hero" }, other, inline],
+      };
+      ported({ "pages-Who-we-are.json": mine });
+      plan(
+        [page("/about", "other", ["hero", "faq-list", "promo"])],
+        [...["hero", "faq-list", "promo"].map((n) => row(n))],
+      );
+      expect(await run2(cms())).toMatchObject({ status: "written", written: ["/about"] });
+      expect(JSON.parse(remoteFile(".deco/blocks/pages-Who-we-are.json"))).toEqual({
+        ...mine,
+        sections: [
+          ...[{ __resolveType: "Hero" }, { __resolveType: "site/sections/FaqList.tsx" }],
+          ...[other, inline],
+        ],
+      });
+      expect(git(r.remote, "ls-tree", "--name-only", "trunk", ".deco/blocks/")).not.toContain(
+        "pages-about",
+      );
+    });
+
+    it("completes a closed page a later slice ported a section of, and leaves a complete one alone", async () => {
+      const about = (path: string) => ({
+        ...{ __resolveType: "page", name: path, path },
+        sections: [{ __resolveType: "Hero" }],
+      });
+      ported({ "pages-a.json": about("/a"), "pages-b.json": about("/b") });
+      put(join(r.dir, "content-open.json"), {
+        items: [{ page: "/a", at: "component promo", what: "it is pending" }],
+      });
+      plan(
+        [
+          page("/a", "other", ["hero", "promo"], "done"),
+          page("/b", "other", ["hero", "promo"], "done"),
+        ],
+        [row("hero"), row("promo")],
+      );
+      expect(await run2(cms())).toMatchObject({ status: "written" });
+      expect(types("pages-a")).toEqual(["Hero", "site/sections/Promo.tsx"]);
+      // Somebody took it out after the page was closed.
+      expect(types("pages-b")).toEqual(["Hero"]);
+    });
+
+    it("no component ported is unsourced with why, never an empty page", async () => {
+      ported();
+      plan([page("/", "home", ["hero"])], [row("hero", { status: "pending" })]);
+      const head = git(r.remote, "rev-parse", "trunk");
+      expect(await run2(cms())).toMatchObject({
+        status: "unsourced",
+        reason: expect.stringContaining("no page could be composed"),
+      });
+      expect(git(r.remote, "rev-parse", "trunk")).toBe(head);
+      expect(JSON.parse(remoteFile(".deco/blocks/pages-home.json"))).toEqual(SAMPLE);
+      expect(items().filter((i) => i.page === "/")).toHaveLength(1);
+    });
+
+    it("false positive: with section keys decided before porting, the capture still writes the pages", async () => {
+      ported();
+      plan(
+        [page("/", "home", ["hero"])],
+        [row("hero", { sectionKeys: ["site/sections/BannerCarousel.tsx"] })],
+      );
+      expect(await run2(cms())).toMatchObject({ status: "written", written: ["/"] });
+      expect(types("pages-home")).toEqual([
+        "site/sections/BannerCarousel.tsx",
+        "site/sections/RichText.tsx",
+        "site/sections/ProductShelf.tsx",
+      ]);
+    });
+  });
+
   it("with a source repository, the decofile target is still skipped: its decofiles move with the code", async () => {
     live();
     setState({

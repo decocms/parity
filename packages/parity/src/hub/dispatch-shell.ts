@@ -21,9 +21,25 @@ export interface ShellCommand {
   stdin?: Word;
 }
 
-export function parseShell(src: string): ShellCommand[] {
+/**
+ * Variables whose value the caller knows. Given it, a plain `$NAME` or `${NAME}` of one leaves the word as it is
+ * (not `dynamic`) with a mark in its place, `MARK` around the index in `used`: what it can hold there. The parser
+ * adds the variable of a `for … in` over literal words, and only between that loop's `do` and the first `done`:
+ * before, after, or in a loop that never ran, it holds something else.
+ */
+export interface KnownVars {
+  vars: ReadonlyMap<string, string[]>;
+  used: Array<{ name: string; values: string[] }>;
+}
+export const MARK = /\uE000(\d+)\uE001/;
+/** A word the shell leaves as it is when it stands unquoted, and no option. */
+const PLAIN = /^(?!-)[\w./@%+,:-]+$/;
+export const isPlain = (text: string) => PLAIN.test(text);
+
+export function parseShell(src: string, known?: KnownVars): ShellCommand[] {
   const out: ShellCommand[] = [];
   let i = 0;
+  let vars = known?.vars ?? new Map<string, string[]>();
 
   /** From an opening `"` (already consumed) to the closing one. */
   const quoted = (w: Word): void => {
@@ -45,6 +61,15 @@ export function parseShell(src: string): ShellCommand[] {
 
   /** At a `$` or a backtick: the word becomes dynamic, and a command inside is parsed too. */
   const expansion = (w: Word): void => {
+    // Not `$x:h` and `$x[1]`: zsh takes them as part of the expansion.
+    const plain = known && /^\$(?:([A-Za-z_]\w*)(?![\w:[])|\{([A-Za-z_]\w*)\})/.exec(src.slice(i));
+    const name = plain?.[1] ?? plain?.[2] ?? "";
+    const values = vars.get(name);
+    if (known && plain && values) {
+      w.text += `\uE000${known.used.push({ name, values }) - 1}\uE001`;
+      i += plain[0].length;
+      return;
+    }
     if (src[i] === "`") {
       const end = /(?<!\\)`/g;
       end.lastIndex = i + 1;
@@ -72,12 +97,26 @@ export function parseShell(src: string): ShellCommand[] {
     const heredocs: Array<{ cmd: ShellCommand; end: string; quoted: boolean; tabs: boolean }> = [];
     let heredocTabs = false;
     let wasQuoted = false;
+    const outside = vars;
+    /** Only keywords so far, unquoted: where the shell still takes `for` and `do` for keywords too. */
+    let lead = true;
+    let header = -1;
+    /** The variable of a `for` just read, until its `do`. */
+    let loop: [string, string[]] | undefined;
+    const keyword = (text: string) => {
+      if (text === "done") vars = outside;
+      lead &&= !wasQuoted;
+      if (lead && text === "for") header = cmd.words.length;
+      if (lead && text === "do" && loop) vars = new Map(vars).set(...loop);
+      lead &&= /^(do|then|else|\{)$/.test(text);
+    };
     const open = (): Word => {
       word ??= { text: "", dynamic: false };
       return word;
     };
     const endWord = () => {
       if (!word) return;
+      if (target === null) keyword(word.text);
       if (target === "write") cmd.writes.push(word);
       else if (target === "read") cmd.reads.push(word);
       else if (target === "stdin") cmd.stdin = word;
@@ -98,6 +137,16 @@ export function parseShell(src: string): ShellCommand[] {
         heredocs.some((h) => h.cmd === cmd)
       )
         out.push(cmd);
+      if (cmd.words.length) {
+        const [name, , ...values] = header < 0 ? [] : cmd.words.slice(header + 1);
+        const literal = values.length > 0 && values.every((v) => !v.dynamic && isPlain(v.text));
+        loop =
+          name && literal && cmd.words[header + 2]?.text === "in"
+            ? [name.text, values.map((v) => v.text)]
+            : undefined;
+      }
+      lead = true;
+      header = -1;
       cmd = { words: [], writes: [], reads: [] };
     };
     while (i < src.length) {
@@ -144,6 +193,7 @@ export function parseShell(src: string): ShellCommand[] {
         i = nl < 0 ? src.length : nl;
       } else if (c === ")" && close) {
         endCommand();
+        vars = outside;
         i++;
         return;
       } else if (c === "(") {
@@ -152,11 +202,13 @@ export function parseShell(src: string): ShellCommand[] {
         list(")");
       } else if (c === "&" && src[i + 1] === ">") {
         endWord();
+        lead = false;
         i += src[i + 2] === ">" ? 3 : 2;
         target = "write";
       } else if (c === ">" || c === "<") {
         if (word && /^\d+$/.test((word as Word).text)) word = null; // `2>`
         endWord();
+        lead = false;
         const op = /^(?:<<<|<<-|<<|<&|<>|<|>>|>&|>\||>)/.exec(src.slice(i))?.[0] as string;
         i += op.length;
         if (src[i] === "(" && op.length === 1) {

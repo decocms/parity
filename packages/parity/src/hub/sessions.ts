@@ -12,7 +12,7 @@
 import type { MigrationEvent } from "../events.ts";
 import { openHalts } from "../halts.ts";
 import { type Run, pairRuns } from "../timeline/compute.ts";
-import { type LostCause, NOISE_TYPES, liveRule, lostCause, runState } from "./data.ts";
+import { type LostCause, NOISE_TYPES, liveRule, lostCause, runState, withJoined } from "./data.ts";
 import { type Unpublished, type UnpublishedRead, belongsTo } from "./unpublished.ts";
 
 export const ROLES = [
@@ -39,10 +39,14 @@ export interface SessionEntry {
   component?: string;
   card?: string;
   round?: number;
+  /** The joined computer it runs on, by the name its person gave; absent = the hub's own. */
+  machine?: string;
   startedAt: string;
   stoppedAt?: string;
   ageMin: number;
   ok?: boolean;
+  /** Someone stopped it (a pause, the hub closing): not a failure, and its task runs again. */
+  aborted?: true;
   /**
    * Orchestrator only: the hub's own code runs this migration's loop (`run-loop-start`), so the entry is the migration
    * itself, not an agent anyone can talk to. Its task is then empty: the screen says the current step, in the overview's
@@ -117,17 +121,29 @@ const roleOf = (agent: string): Role => {
 };
 
 export function sessionsView(
-  events: MigrationEvent[],
+  log: MigrationEvent[],
   now = Date.now(),
   read: UnpublishedRead = { items: [], readAt: null },
 ): SessionsView {
   const unpublished = read.items;
+  const events = withJoined(log);
+  const handed = new Map(log.flatMap((e) => (e.type === "worker-task-start" ? [[str(e.id), str(e.name)]] : [])));
   const { runs } = pairRuns(events);
   const live = liveRule(events, now);
   const status = runState(events, now).status;
   const entries: SessionEntry[] = [];
   // Each time parsed once, not once per run: runs × events parses were most of this view (#872).
   const times = events.map((e) => Date.parse(e.ts));
+
+  const newest = new Map(
+    unpublished.map((w) => [
+      w,
+      runs.reduce<(typeof runs)[number] | undefined>(
+        (a, r) => (belongsTo(w, r) && (!a || r.startMs >= a.startMs) ? r : a),
+        undefined,
+      ),
+    ]),
+  );
 
   for (const r of runs.slice(-MAX_RUNS)) {
     const end = r.stopMs ?? now;
@@ -147,7 +163,10 @@ export function sessionsView(
     const state = r.stopMs !== undefined ? "finished" : live(r as Run) ? "running" : "lost";
     const halt = state === "lost" ? lostCause(events, r) : undefined;
     // A running agent's uncommitted work is just work in progress; only one that stopped has left it behind.
-    const left = state === "running" ? [] : unpublished.filter((w) => belongsTo(w, r));
+    // A slot's worktree is used by one agent after the other: what is in it now is the newest one's, and every
+    // earlier run of it said "19 files not committed" while the next one worked.
+    const left =
+      state === "running" ? [] : unpublished.filter((w) => newest.get(w) === r);
     entries.push({
       key: r.key,
       agent: r.agent,
@@ -160,10 +179,12 @@ export function sessionsView(
       component: r.component,
       card: r.card,
       round: r.round,
+      ...(handed.get(r.id) ? { machine: handed.get(r.id) } : {}),
       startedAt: iso(r.startMs),
       stoppedAt: r.stopMs !== undefined ? iso(r.stopMs) : undefined,
       ageMin: Math.max(0, Math.round((now - r.startMs) / 60000)),
       ok: r.ok,
+      ...(stop?.status === "aborted" ? { aborted: true as const } : {}),
       ...(r.ok === false && str(stop?.reason) ? { reason: str(stop?.reason) } : {}),
       transcript: str(stop?.agentTranscript),
       timeline: mine.slice(-TIMELINE),

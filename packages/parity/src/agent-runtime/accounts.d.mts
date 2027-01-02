@@ -68,7 +68,13 @@ export function tierOf(model: unknown): string | null;
 export function allowedFor(account: AccountMeta, request?: { role?: string; model?: string }): "role" | "model" | null;
 export function usageByAccount(lines: unknown[], now: number): { by: UsageRows; unattributed: number };
 export function estimate(o: { type: string; meta: PoolMeta | null; rows?: Array<{ ts: number; tokens: number }>; limitedUntil?: number; now: number }): Estimate;
-export function whyNot(o: { label: string; meta: PoolMeta | null; limits: Limits; now: number; request?: { role?: string; model?: string }; rows?: Array<{ ts: number; tokens: number }> }): string | null;
+export function whyNot(o: { label: string; meta: PoolMeta | null; limits: Limits; now: number; request?: { role?: string; model?: string }; rows?: Array<{ ts: number; tokens: number }>; live?: LiveShare | null }): string | null;
+/** What Anthropic said at the last check: the share (0-1) of each window the whole account has used. */
+export interface LiveShare {
+  h5: { pct: number; resetAt: string | null } | null;
+  d7: { pct: number; resetAt: string | null } | null;
+}
+export function backAt(o: { label: string; reason: string | null; meta: PoolMeta | null; limits: Limits; now: number; live?: LiveShare | null }): number;
 export function selectAccount(o: {
   labels: string[];
   limits: Limits;

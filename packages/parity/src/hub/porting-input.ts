@@ -32,14 +32,22 @@ import type {
   PortRun,
   PortingState,
 } from "./porting-router.ts";
+import { ceilingOf } from "./run-ceiling.ts";
 import { folded } from "./section-keys.ts";
-import { slicesOf, toPort } from "./slices.ts";
+import { goesAlone, slicesOf, toPort } from "./slices.ts";
 
 /**
  * PROVISIONAL, like `AGENT_LIMITS`: a guess for a home and a product page (about 20 components), not a
- * measurement. `state.budget.porting` replaces any of the three.
+ * measurement. `state.budget.porting` replaces any of the three. Under the contract's own total (`budget.maxUsd`) none
+ * applies by itself: the owner already said how much, every dispatch is held against it, and a second limit nobody
+ * set stopped a real run with the money half spent.
  */
 const PORTING_LIMITS: PortLimits = { usd: 80, turns: 2_400, dispatches: 60 };
+const NO_LIMITS: PortLimits = {
+  usd: Number.POSITIVE_INFINITY,
+  turns: Number.POSITIVE_INFINITY,
+  dispatches: Number.POSITIVE_INFINITY,
+};
 /** A file graph this large is an app, not a component: the porter gets this much and follows the rest itself. */
 const MAX_FILES = 200;
 
@@ -127,6 +135,8 @@ function unknownSource(
       ? undefined
       : `its source file ${c.file} is not in the source repo`;
   if (c.reference?.designNode || c.reference?.url) return undefined;
+  // What only shows when opened (a side menu) is nowhere on the page as it loads: its open recording is its source.
+  if (c.opens?.length) return undefined;
   // Read off the page and not found in a repo is a component whose source nobody knows, unless the owner
   // settled that the page is the source, or the plan says that a third party's app renders it.
   if (c.selector && (live || c.origin === "live-only")) return undefined;
@@ -261,13 +271,14 @@ export function loadPorting(dirIn: string, admits: () => boolean): PortingInput 
   const counted = num(events.filter((e) => e.type === "budget-usage").at(-1)?.used) ?? 0;
   const { maxBudgetUsd = 0, maxTurns = 0 } = AGENT_LIMITS.porter ?? {};
   const own = state.budget?.porting ?? {};
+  const preset = ceilingOf(state)?.usd ? NO_LIMITS : PORTING_LIMITS;
   return {
     ...{ plan, state, sourceDir, missing, scope, admits },
     components: rows.map((c): PortComponent => {
       const todo = toPort(c) && !withOther.has(c.name);
       return {
         name: c.name,
-        global: c.scope === "global",
+        global: goesAlone(c),
         todo,
         files: c.file && sourceDir ? sourceClosure(sourceDir, c.file) : [],
         unknown: todo ? unknownSource(c, sourceDir, live) : undefined,
@@ -280,9 +291,9 @@ export function loadPorting(dirIn: string, admits: () => boolean): PortingInput 
     review: "repo" in mergeScope(state, events),
     maxParallel: hubLimits(dir, num(state.budget?.maxParallel) ?? undefined).max,
     limits: {
-      usd: num(own.usd) ?? PORTING_LIMITS.usd,
-      turns: num(own.turns) ?? PORTING_LIMITS.turns,
-      dispatches: num(own.dispatches) ?? PORTING_LIMITS.dispatches,
+      usd: num(own.usd) ?? preset.usd,
+      turns: num(own.turns) ?? preset.turns,
+      dispatches: num(own.dispatches) ?? preset.dispatches,
     },
     // The event is the timeline's reading, with the sessions; the ledger is newer. Neither may hide the other.
     tokens: {

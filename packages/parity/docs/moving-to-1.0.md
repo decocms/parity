@@ -160,7 +160,7 @@ Sign-in with deco Studio, Slack notices and running behind a public address are 
 | --- | --- |
 | Merged an approved PR by itself | Merge it yourself when the hub asks. A contract confirmed in the hub can let the hub merge (the form's *O hub mergeia sozinho…* option). |
 | Landed a stack of PRs (`stack-review`) | The hub parks it: review and land the stack by hand, then answer its question `done`. |
-| An agent signed in, checked out, and ran the break-it probes | The round's closing `parity run` walks the login and checkout flows where they are in scope and credentials are set, and places no order. The probes, and a card that asks for a login or a checkout test, wait for a person's answer. |
+| An agent signed in, checked out, and ran the break-it probes | The round's closing `parity run` walks the login and checkout flows where they are in scope and credentials are set, and places no order. A card's checkout test is walked by the hub up to the cart. The probes, a card that asks for a login test, and a checkout test the hub could not judge wait for a person's answer. |
 | Kept running when the machine or the hub restarted (tmux) | Press **Retomar** after a restart. |
 | A terminal you could type into mid-run | Answer the hub's questions, or use the board. |
 | `rounds/handover.md` read at resume | The hub goes on from `migration.json`, the plan and the event log. Read the handover yourself if it says something the record does not. |

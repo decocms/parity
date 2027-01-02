@@ -8,7 +8,8 @@ description: What the hub adds to the prompt of an agent it dispatches.
 
 You are already in your own git worktree, `{{root}}`{{onBranch}}. This replaces any step above that creates a worktree or a branch: stay on this one.
 - {{push}} Never merge.
-- Write inside the worktree. Temporary files go under `$TMPDIR`.
+- Write inside the worktree. Temporary files go under `$TMPDIR`: write `> $TMPDIR/<file>`, or `cd "$TMPDIR"` once. In a loop, write the values out (`for u in a b; do … "$u.webp"`): a path only the shell knows is refused.
+- The store's packages are already installed in the worktree. On Linux your shell cannot write `node_modules/.bin` or `.git/worktrees`, and a server you start ends with its command: do not install again or copy the repository elsewhere for it. Run the gates here; `parity preview up` builds and serves outside your shell, and installs what your commit's `package.json` added. It also waits for a place when the machine is full: run it once, with no loop or `sleep` around it.
 - Write commands out in full. One the policy cannot read (a program name in a variable, a script piped into a shell) is refused.
 - When a tool call is refused, the reason is the answer. Do not look for another way to the same action: say in your reply what you needed.
 - Optional, and only when it is already true: when you left a `parity` command your task names, you may add `"toolsSkipped": [{"tool": "<command>", "why": "not-needed|did-not-know-how|too-slow|failed|output-unusable|wrong-tool", "instead": "<what you used, or nothing>", "text": "<one line>"}]` to your `PARITY_RESULT`. `not-needed` is a good answer. Never run a tool, or spend a turn, for this field.
@@ -54,14 +55,43 @@ Code collected the diff, the file list and the measurements below at the head yo
 <!-- part: card-pack-back -->
 Your last attempt was refused at {{head}}. Its diff and the measurements of that head are below. Start from them and from what came back above. Do not start a new search.
 
+<!-- part: not-there -->
+## Is this defect there?
+
+The agent sent to fix this card changed nothing: there is no PR and no diff. Judge one thing only, on the candidate as it is now: whether the defect the card describes happens.
+- Reproduce it the way a visitor meets it, in both viewports: open the page, do what the card says, and look at what happens. Code that could cause it is not proof that it happens.
+- `"approved": true` means you tried and it does not happen. `"approved": false` means it happens: put what you did and what you saw in `blockers`, for the agent that goes back to fix it.
+- Another difference on the page is not this card's. Do not refuse for it: name it in your reply.
+- You could not open the page or do the steps: that is `inconclusive`, never an approval.
+
+<!-- part: owner-request -->
+## The owner asked for this
+
+A card with `"from": "owner"` is a request of the migration's owner, not a measured difference. Its `details`, in the findings file, have the request in the owner's words and the place the owner pointed at: the selector, the side, the viewport, the screenshot.
+- The request is what the card is held to. Where it departs from production, the request wins in that place; everything else is still held to production.
+- To fix it: do what was asked, no more. When the candidate already is as asked, change nothing and say so.
+- To judge it: look at that place on the candidate, in the viewport named (both when none is), and say what you saw there. A heatmap, a gate or a score that passes says nothing about the request. Refuse when what was asked is not there, and name what is missing.
+- You cannot tell what was asked, or could not see the place: that is `inconclusive`, never an approval.
+
 <!-- part: measured-page -->
-Page {{page}} is at {{score}}, and that is the score held against the target {{target}}. The one in `run` is the whole run's: both are right.
+Page {{page}} is judged in three groups, each with its own target: `visual` (how it looks), `behaviour` (what works) and `seo`. Every group has to reach its own. Below target: {{below}}. Their average is {{score}}: it only shows progress. The score in `run` is the whole run's: both are right.
 
 <!-- part: measured-triage -->
-It is all here: there is no command to run for it. Every issue in `issues_of_this_page` costs the page score, in any stage: file a finding with the issue's id in its `details`, or say in `deferred` why not.
+It is all here: there is no command to run for it. Every issue in `issues_of_this_page` costs the score of its `group`, in any stage: file a finding with the issue's id in its `details`, or say in `deferred` why not. An issue with `missingFromPlan` is a link to a page the plan does not have: file it on this page, and name that path in `details` as missing from the plan.
+
+<!-- part: cards-now -->
+## Where each card stands
+
+This list is right, and `status` in `migration.json` is not: a merge is recorded elsewhere. Only a card that is not `done` covers a finding. A `done` card covers nothing that the measurement above still shows: the measurement was taken after the merge. File that finding again with the same `id` (the hub makes it a new card, `<id>@r<round>`), and say in `details` what the last fix left. Never defer it to the `done` card, and never hold it as already fixed because of that card.
 
 <!-- part: measured-set-aside -->
 {{count}} finding(s) of this page lie wholly inside regions where production differs from itself, so the run set them aside: they are listed in `set_aside_production_varies`, not in `issues_of_this_page`, and do not cost the score. Do not file a finding for them. When one does not look like production's own variation to you, name its id in `deferred` with what you saw.
+
+<!-- part: measured-waiting -->
+{{count}} link(s) of this page fail because they lead to a page the plan still has as `pending`. They are listed in `waiting_for_other_pages` with the page each one waits for, not in `issues_of_this_page`, and do not cost the score. Do not file a finding for them: each one counts by itself as soon as its page is built. A link that leads to the wrong place is never one of them: it is in `issues_of_this_page`, and is filed like any other defect.
+
+<!-- part: measured-go-live -->
+{{count}} finding(s) of this page are about analytics, third parties, web vitals, cache or network volume. They are listed in `judged_at_go_live`, not in `issues_of_this_page`: a local candidate cannot show them fixed, and they are in no group of this page. Do not file a finding for them.
 
 <!-- part: production-varies -->
 ## Production varies by itself on this page
@@ -81,6 +111,7 @@ It is all here: there is no command to run for it. Every issue in `issues_of_thi
 ## Which gate counts
 
 The hub builds this pull request and runs `parity gate` on it itself, and that run is what counts. Yours, on a site you serve yourself, is there to catch a regression early.
+- The hub records the baseline the gate compares with. Do not run it with `--update-baseline`: your change is not merged, and the other cards of this page would be judged against it.
 - When yours blocks, look for the same reason on `{{base}}` without your change, built and served the same way. If it is there too, it comes from how the site is served, not from your fix: commit, push, open the pull request, and put the gate's reason and what you saw on `{{base}}` in `notes`.
 - A reason that only your change has still blocks: fix it or revert.
 - To see `{{base}}` you need no second worktree: commit your work, `git switch --detach origin/{{base}}`, build and serve, then go back to your branch.

@@ -11,17 +11,22 @@ import { findGate, recorded } from "../commands/route.ts";
 import { oneLine } from "../commands/summary.ts";
 import type { MigrationEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
-import { issuesOn, pageScoresOfRecord, setAsideOn } from "../migrate/page-score.ts";
+import { groupOfFinding } from "../checks/modules.ts";
+import { type PageGroup, targetScoreOf } from "../migrate/milestones.ts";
+import { issuesOn, pageScoresOfRecord, planRowOf, setAsideOn, waitingOn } from "../migrate/page-score.ts";
 import { loadPlan } from "../migrate/plan.ts";
+import { getTarget } from "../migrate/targets/index.ts";
 import { type Question, readQuestions } from "../questions.ts";
 import { groupIssues } from "../report/group-issues.ts";
 import { resolveCapabilities } from "../scope/capabilities.ts";
 import { resolveRoutesScope } from "../scope/routes.ts";
 import { discoverRuns } from "../storage/fs.ts";
 import { pairRuns } from "../timeline/compute.ts";
+import { FLOOR, mergeScope } from "./auto-merge.ts";
 import { defaultOutput, liveRule, readEvents, readJson } from "./data.ts";
 import { hubLimits } from "./machines.ts";
 import { machineCapacity } from "./milestones.ts";
+import { issuesFile } from "./page-loop-steps.ts";
 import { queueOf } from "./queue-overlay.ts";
 import { parseQueueItem, prNumbers } from "./queue.ts";
 import type { RouterCard, RouterResults, RouterRun, RouterState } from "./router.ts";
@@ -53,9 +58,17 @@ const byPerson = (answer = "") =>
  * `own` are the events two of those commands write themselves. Inside a pair they are its verdict and
  * not a second run; a pair that has none did not get to one, whatever its exit code was.
  */
-function stepsOf(events: MigrationEvent[], own: RouterRun[]): RouterRun[] {
+function stepsOf(dir: string, events: MigrationEvent[], own: RouterRun[]): RouterRun[] {
   const seqOf = (r: RouterRun) => Number(r.id.split("-").at(-1));
   const taken = new Set<string>();
+  // Two pages can file at once: each filing names the file it read, and a page has its own.
+  const fileOf = new Map(
+    events.flatMap((e) => (e.type === "findings-filed" ? [[Number(e.seq), e.file]] : [])),
+  );
+  const filesOf = (r: RouterRun, page: unknown) => {
+    const file = fileOf.get(seqOf(r));
+    return !file || typeof page !== "string" || file === issuesFile(dir, page, r.round ?? 0);
+  };
   const steps = events.flatMap((s): RouterRun[] => {
     if (s.type !== "step-start") return [];
     const stop = events.find((e) => e.type === "step-stop" && e.id === s.id);
@@ -68,7 +81,9 @@ function stepsOf(events: MigrationEvent[], own: RouterRun[]): RouterRun[] {
         !taken.has(r.id) &&
         seqOf(r) > Number(s.seq) &&
         seqOf(r) < Number(stop?.seq ?? Number.POSITIVE_INFINITY) &&
-        (step === "route-check" ? r.cards.some((c) => cards.includes(c)) : r.round === round),
+        (step === "route-check"
+          ? r.cards.some((c) => cards.includes(c))
+          : r.round === round && filesOf(r, s.page)),
     );
     if (said) taken.add(said.id);
     // Stopped by us, not by its own work: it is not an attempt.
@@ -96,6 +111,7 @@ const WRITES_OWN = new Set(["route-check", "file-findings"]);
 
 /** What the log says ran: agents from start/stop, commands from theirs, and the steps a person did. */
 function runsOf(
+  dir: string,
   events: MigrationEvent[],
   cards: RouterCard[],
   questions: Question[],
@@ -114,6 +130,7 @@ function runsOf(
   );
   const alive = liveRule(events, now);
   const verdicts = events.filter((e) => e.type === "review-verdict");
+  const unchanged = new Set(events.flatMap((e) => (e.type === "no-change" ? [e.id] : [])));
   const agents = pairRuns(events)
     .runs.filter((r) => !paused.has(r.id))
     .map((r): RouterRun => {
@@ -154,6 +171,7 @@ function runsOf(
         ...(outcome === "changes" && Array.isArray(v?.keys) && v.keys.length
           ? { findings: v.keys.map(String) }
           : {}),
+        ...(r.id && unchanged.has(r.id) ? { noChange: true } : {}),
       };
     });
   const own = events.flatMap((e): RouterRun[] => {
@@ -202,7 +220,7 @@ function runsOf(
       },
     ];
   });
-  return [...agents, ...stepsOf(events, own), ...people];
+  return [...agents, ...stepsOf(dir, events, own), ...people];
 }
 
 export interface LoadOptions {
@@ -213,14 +231,14 @@ export interface LoadOptions {
   /** Injected by tests; read from the machine otherwise. */
   capacity?: CapacityReport;
   /**
-   * What the caller has in flight. The log learns of a task only when it really begins (a worktree is
-   * made first), and another process's newer session makes a live one look lost: for these ids the
-   * caller's word wins over the log's.
+   * What the page loops of this process have in flight, the caller's and the others'. The log learns of a
+   * task only when it really begins (a worktree is made first), and another process's newer session makes a
+   * live one look lost: for these ids the caller's word wins over the log's.
    */
   inFlight?: RouterRun[];
 }
 
-/** The score a page must reach: its milestone's (the active one first), else the contract's. */
+/** The visual score a page must reach (`belowTarget` has the other groups'): its milestone's (the active one first), else the contract's. */
 export function targetOf(
   milestones: ReturnType<typeof loadMilestones>["milestones"],
   // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
@@ -232,7 +250,7 @@ export function targetOf(
   );
   const milestone = gated.find((m) => m.id === state.activeMilestone) ?? gated[0];
   // A milestone target that is not a score is the owner's typo to fix, not a gate to fall back from.
-  return milestone ? (milestone.attainment?.target ?? null) : num(state.parity?.target);
+  return milestone ? (milestone.attainment?.target ?? null) : targetScoreOf(state);
 }
 
 /** Throws when the migration, its plan or the page cannot be read: an unreadable state is not an empty one. */
@@ -255,9 +273,22 @@ export function loadRouterInput(
   const questions = readQuestions(dir);
   const inFlight = o.inFlight ?? [];
   const repo = typeof state.target?.repo === "string" ? state.target.repo : undefined;
+  const platform = state.target?.platform ?? state.platform ?? state.target?.name;
+  const target = typeof platform === "string" ? getTarget(platform) : undefined;
   const cards = queueOf(dir, state).flatMap((raw): RouterCard[] => {
-    const c = parseQueueItem(raw);
-    if (!c) return [];
+    const read = parseQueueItem(raw);
+    if (!read) return [];
+    // A target with no CMS keeps its content in the repository: a `cms-writer` has nowhere to write, and the card
+    // would wait for a person. It is a change like any other, with a PR and the gates of one.
+    const c =
+      target && !target.cms && read.route
+        ? {
+            ...read,
+            route: read.route.map((s) =>
+              s.step === "cms-writer" ? { ...s, step: "fixer", agent: "fixer" } : s,
+            ),
+          }
+        : read;
     const { mergedAt, prState } = raw as { mergedAt?: unknown; prState?: unknown };
     // Several PRs on one card: a step is resolved only when every one of them says so.
     const gates = prNumbers(c.pr, repo).map((n) => findGate(state, String(n)) ?? {});
@@ -288,17 +319,35 @@ export function loadRouterInput(
   const measured = () => {
     const report = readJson(ran?.reportPath ?? "") ?? {};
     const setAside = setAsideOn(report, row.path);
-    const aside = new Set(setAside);
-    const issues = groupIssues(issuesOn(report, row.path).filter((i) => !aside.has(i.id))).map(
+    // A link to a page not migrated yet is not work on this one: no card, and out of the score by the same rule.
+    const waiting = waitingOn(report, row.path, plan).map((i) => ({
+      id: i.id,
+      waitsFor: i.waitsFor as string,
+    }));
+    const aside = new Set([...setAside, ...waiting.map((w) => w.id)]);
+    const mine = issuesOn(report, row.path).filter((i) => !aside.has(i.id));
+    // Not work of a page's loop: no target of the page moves with them, and a local candidate cannot show them fixed.
+    const goLive = mine.filter((i) => groupOfFinding(i) === "goLive" && !i.inconclusive).map((i) => i.id);
+    const issues = groupIssues(mine.filter((i) => groupOfFinding(i) !== "goLive")).map(
       ({ sample }) => ({
         id: sample.id,
+        group: groupOfFinding(sample) as PageGroup,
         summary: oneLine(sample.summary),
+        // No page's loop will ever build it: the plan lacks the page, or the link is wrong.
+        ...(sample.waitsFor && !planRowOf(plan, sample.waitsFor)
+          ? { missingFromPlan: sample.waitsFor }
+          : {}),
         cards: rows.flatMap(([id, text]) =>
           text?.includes(JSON.stringify(sample.id).slice(1, -1)) ? [id as string] : [],
         ),
       }),
     );
-    return { issues, ...(setAside.length ? { setAside } : {}) };
+    return {
+      issues,
+      ...(setAside.length ? { setAside } : {}),
+      ...(waiting.length ? { waiting } : {}),
+      ...(goLive.length ? { goLive } : {}),
+    };
   };
   const stated = num(state.budget?.maxParallel) ?? undefined;
 
@@ -315,12 +364,13 @@ export function loadRouterInput(
       confirmed: state.autonomy?.mode === "autonomous" && !!state.autonomy.confirmedAt,
       delegated: state.autonomy?.decisions === "delegated",
       stackPrs: state.budget?.stackPrs === true,
+      mergeFloor: "repo" in mergeScope(state, events) ? FLOOR : [],
       fixMode: state.qa?.fixMode ?? "plugin",
       optimizeRound: num(state.perf?.optimizeRound),
       plan,
       cards,
       runs: [
-        ...runsOf(events, cards, questions, repo, o.now).filter(
+        ...runsOf(dir, events, cards, questions, repo, o.now).filter(
           (r) => !inFlight.some((f) => f.id === r.id),
         ),
         ...inFlight.map((r) => ({ ...r, own: true })),
@@ -335,7 +385,11 @@ export function loadRouterInput(
       // A run with no readable time cannot be placed before or after a fix, so it proves nothing.
       reading:
         read?.runId && at !== undefined
-          ? { score: read.score, runId: read.runId, atMs: at, ...measured() }
+          ? {
+              ...{ score: read.score, groups: read.groups, runId: read.runId, atMs: at },
+              ...(read.left ? { left: read.left } : {}),
+              ...measured(),
+            }
           : null,
       stagnation: stagnation(events),
       capacity: o.capacity ?? machineCapacity(dir, stated),

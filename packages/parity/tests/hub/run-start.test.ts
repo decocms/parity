@@ -209,8 +209,8 @@ describe("an answer that tells the run to go on", () => {
   };
 
   it("starts a run that ended waiting on it, for retry and the answers that mean the same", () => {
-    const goes = ["retry", "Retry", "done", "merged", "seen", "advance"];
-    expect(goes.length).toBe(6);
+    const goes = ["retry", "Retry", "done", "merged", "seen", "advance", "spa", "reload"];
+    expect(goes.length).toBe(8);
     goes.forEach((a, i) => {
       expect(ask(`q-${i}`).ok).toBe(true);
       ended({ end: "waiting", why: "answer", reason: "a person" });

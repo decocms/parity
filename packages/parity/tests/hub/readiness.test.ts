@@ -5,6 +5,7 @@ import { readiness, readinessExit } from "../../src/hub/readiness.ts";
 import { coverageWaivers, loadCoverage, waiveCoverage } from "../../src/migrate/coverage.ts";
 import { hubTools } from "../../src/hub/tools.ts";
 import { requestBudget } from "../../src/hub/data.ts";
+import { JUDGED } from "../helpers/page-groups.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const json = (p: string, v: unknown) => {
@@ -28,7 +29,7 @@ const run = (dir: string, id: string, over: Record<string, unknown> = {}) =>
     flows: ["login"],
     viewports: ["desktop"],
     verdict: { status: "pass", score: 98 },
-    checks: [{ name: "web-vitals", status: "pass", issues: [] }],
+    checks: [...JUDGED, { name: "web-vitals", status: "pass", issues: [] }],
     flowCaptures: LOGIN_OK,
     ...over,
   });
@@ -218,6 +219,19 @@ describe("readiness", () => {
     expect(readinessExit(readiness(dir, { cutover: true }))).toBe(2);
   });
 
+  it("a page with a group under its target fails the score item, whatever the site's own number is", () => {
+    // An old state: only the one number, which is the visual target.
+    json(join(dir, "migration.json"), { parity: { target: 95 }, queue: [] });
+    json(join(dir, "migration-plan.json"), { components: [], pages: [{ path: "/", kind: "home" }] });
+    const score = () => readiness(dir).items.find((i) => i.id === "score");
+    run(dir, "2026-01-02", { flowCaptures: both("/") });
+    expect(score()).toMatchObject({ status: "pass" });
+    const seo = { id: "m", page: "/::desktop", severity: "low", category: "seo", check: "meta-seo-parity", summary: "x" };
+    run(dir, "2026-01-03", { flowCaptures: both("/"), issues: [seo] });
+    expect(score()).toMatchObject({ status: "fail" });
+    expect(score()?.detail).toMatch(/1 página\(s\) abaixo da meta: \/ \(Visual 100 · Funcionamento 100 · SEO 9\d de 100\)/);
+  });
+
   it("undecided legacy candidates and open questions fail", () => {
     json(join(dir, "migration.json"), { parity: { target: 97 }, queue: [] });
     json(join(dir, "migration-plan.json"), { components: [{ name: "Old", status: "pending" }], pages: [] });
@@ -335,14 +349,18 @@ describe("budget request", () => {
   });
   afterEach(() => tmp.cleanup());
 
-  it("writes the contract's inbox line and the event", () => {
+  it("applies the new total at once, and writes the contract's inbox line and the event", () => {
     const r = requestBudget(dir, 14, "mais dois ciclos de perf", "hub");
     expect(r.ok).toBe(true);
     const line = JSON.parse(readFileSync(join(dir, "inbox.jsonl"), "utf8").trim());
     expect(line).toMatchObject({ kind: "budget", fixRounds: 14, reason: "mais dois ciclos de perf", from: "owner", via: "hub" });
     expect(typeof line.text).toBe("string"); // inbox readers drop a line with no text
-    const ev = JSON.parse(readFileSync(join(dir, "events.jsonl"), "utf8").trim());
-    expect(ev).toMatchObject({ type: "budget-request", fixRounds: 14, from: "owner", via: "hub" });
+    const events = readFileSync(join(dir, "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(events).toMatchObject([
+      { type: "budget-request", fixRounds: 14, from: "owner", via: "hub" },
+      { type: "state-set", key: "budget", by: "owner" },
+    ]);
+    expect(JSON.parse(readFileSync(join(dir, "migration.json"), "utf8")).budget).toEqual({ fixRounds: 14, used: 10 });
   });
 
   it("refuses a total that is not above the current budget", () => {

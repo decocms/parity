@@ -23,8 +23,9 @@ const ROUTER = `<a href="/elsewhere">away</a><script>
 /**
  * Real Chromium, real CDP, pages served here. `/leak` behaves like a client-side route that subscribes on mount and
  * never unsubscribes: each return to it (a `popstate` back to its path) retains a few MB, 200 nodes and 20 listeners.
- * `/noisy-a` and `/noisy-b` are the same page: each load keeps a random amount of heap (up to about 0.7 MB, more
- * than `MEMORY_FLOOR.heap`, so the spread has to carry it), and nothing grows on return.
+ * `/noisy-a` and `/noisy-b` are the same page: each load keeps another amount of heap (up to about 0.7 MB, more
+ * than `MEMORY_FLOOR.heap`, so the spread has to carry it), and nothing grows on return. The amounts are the same few
+ * for both, each starting at another one: drawn at random, a lopsided draw failed CI on a change that touched none of it.
  */
 const LEAK = `<script>
   window.kept = [];
@@ -38,8 +39,9 @@ const LEAK = `<script>
   addEventListener("popstate", (e) => { if (e.state && location.pathname === "/leak") mount(); });
   mount();
 </script><p>leak</p>${ROUTER}`;
-const NOISY = `<script>
-  window.kept = Array.from({ length: Math.floor(Math.random() * 40000) }, (_, i) => ({ i }));
+const NOISE = [4_000, 36_000, 12_000, 28_000, 20_000];
+const noisy = (load: number) => `<script>
+  window.kept = Array.from({ length: ${NOISE[load % NOISE.length]} }, (_, i) => ({ i }));
   addEventListener("popstate", () => {});
 </script><p>noisy</p>${ROUTER}`;
 
@@ -47,12 +49,14 @@ let server: Server;
 let base = "";
 let browser: Browser;
 let flaky = 0;
+const loads = { a: 0, b: 2 };
 
 beforeAll(async () => {
   server = createServer((req, res) => {
     res.setHeader("content-type", "text/html");
     if (req.url === "/leak") return res.end(LEAK);
-    if (req.url?.startsWith("/noisy")) return res.end(NOISY);
+    if (req.url === "/noisy-a") return res.end(noisy(loads.a++));
+    if (req.url === "/noisy-b") return res.end(noisy(loads.b++));
     if (req.url === "/multi") return res.end('<a href="/elsewhere">away</a>');
     if (req.url === "/elsewhere") return res.end("<p>elsewhere</p>");
     if (req.url === "/alone") return res.end("<p>no link</p>");

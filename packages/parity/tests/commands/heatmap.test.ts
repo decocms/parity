@@ -8,6 +8,7 @@ import {
   EXIT_DIFFERS,
   EXIT_IDENTICAL,
   EXIT_INCONCLUSIVE,
+  type HeatmapReport,
   type HeatmapSide,
   type HeatmapViewportResult,
   type HorizontalOverflow,
@@ -20,6 +21,7 @@ import {
   judgeHorizontalOverflow,
   judgePair,
   parseViewports,
+  reportLines,
   sameAsBase,
   samePicture,
 } from "../../src/commands/heatmap.ts";
@@ -291,6 +293,38 @@ describe("judgePair", () => {
     // The default 50px hotspot floor would have hidden this one; the gate and
     // the hotspot list have to agree or the comment contradicts the verdict.
     expect(r.hotspots.length).toBe(1);
+  });
+
+  describe("what floated over production's page in the recording", () => {
+    // A 400px-tall component with a notice drawn over its foot, as a recorded cookie notice is.
+    const judge = (height: number, patch: { x: number; y: number; w: number; h: number }, cand = false) => {
+      for (const p of [paths.prod, paths.prodRepeat]) makePngWithPatch(p, 100, 400, [200, 200, 200], patch);
+      if (cand) makePngWithOnePixelOff(paths.cand, 100, 400, [200, 200, 200]);
+      else makePng(paths.cand, 100, 400, [200, 200, 200]);
+      return judgePair({
+        spec: SPEC,
+        paths,
+        prod: side({ screenshot: paths.prod }),
+        cand: side({ screenshot: paths.cand }),
+        prodRepeatScreenshot: paths.prodRepeat,
+        covered: [{ x: 0, y: 400 - height, width: 100, height, name: 'section "We use cookies"' }],
+      });
+    };
+    it("FALSE POSITIVE: a cookie notice over the component is not the component's difference", () => {
+      const r = judge(40, { x: 0, y: 360, w: 100, h: 40 });
+      expect([r.verdict, r.diffPixels]).toEqual(["identical", 0]);
+      expect(r.reason).toMatch(/13\.0% of it is under .*We use cookies.* not compared/);
+    });
+    it("a difference beside it still fails", () => {
+      const r = judge(40, { x: 0, y: 360, w: 100, h: 40 }, true);
+      expect([r.verdict, r.diffPixels]).toEqual(["differs", 1]);
+      expect(r.reason).toContain("We use cookies");
+    });
+    it("a clean rest is not a pass when much of the component was hidden", () => {
+      const r = judge(200, { x: 0, y: 200, w: 100, h: 200 });
+      expect(r.verdict).toBe("inconclusive");
+      expect(r.reason).toMatch(/the rest is identical, but 53\.0%/);
+    });
   });
 
   it("different dimensions are inconclusive, NOT a pass by cropping", () => {
@@ -855,5 +889,57 @@ describe("samePicture: a page that was already another size than prod", () => {
     const unread = { size: { prod: null, cand: null, matched: false } };
     expect((await sameAsBase(side(at("a"), unread), side(at("b"), unread), all)).same).toBe(false);
     expect(asked).toBe(3 + refused.length);
+  });
+});
+
+describe("the text report", () => {
+  const finding = (i: number) => ({ type: "geometry", summary: `.item-${i} height 10px → 12px` });
+  const viewport = (label: string) =>
+    result({
+      label,
+      verdict: "differs",
+      reason: "412 pixels differ",
+      maskedCoverage: 0.02,
+      heatmapPath: `/out/${label}.png`,
+      findings: Array.from({ length: 7 }, (_, i) => finding(i)) as never,
+      placement: { judged: ["x 10 → 20"], named: ["y 1 → 2"] } as never,
+      prod: { ...result({}).prod, horizontalOverflow: { px: 9 } as never },
+    });
+  const report = {
+    verdict: "differs",
+    reason: "2 of 2 viewports",
+    mode: "section",
+    prodUrl: "https://www.example.com/",
+    candUrl: "https://cand.example.com/",
+    viewports: [viewport("mobile"), viewport("desktop")],
+  } as HeatmapReport;
+
+  it("has the verdict and every viewport's differences in its first 20 lines, and the verdict last", () => {
+    const lines = reportLines(report);
+    const head = lines.slice(0, 20).join("\n");
+    expect(lines[1]).toContain("differs");
+    expect(lines.at(-1)).toBe(lines[1]);
+    for (const label of ["mobile", "desktop"]) expect(head).toContain(label);
+    expect(head.match(/\.item-4 height/g)).toHaveLength(2);
+    expect(head.match(/\[placement\] x 10/g)).toHaveLength(2);
+    // What only explains it still gets said, after.
+    const all = lines.join("\n");
+    for (const said of [
+      "2.0% of the frame excluded",
+      "prod overflows sideways by 9px",
+      "2 more finding(s)",
+      "[placement, not judged] y 1",
+      "/out/desktop.png",
+      "prod: https://www.example.com/",
+      "cand: https://cand.example.com/",
+    ])
+      expect(all).toContain(said);
+  });
+
+  it("an inconclusive one never opens as anything else", () => {
+    const v = result({ verdict: "inconclusive", reason: "nothing to compare" });
+    const lines = reportLines({ ...report, verdict: "inconclusive", reason: "x", viewports: [v] });
+    expect(lines[1]).toContain("inconclusive");
+    expect(lines.join("\n")).not.toMatch(/differs|identical/);
   });
 });

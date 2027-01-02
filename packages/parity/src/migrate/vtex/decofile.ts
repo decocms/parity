@@ -112,8 +112,25 @@ export function pageSlug(path: string): string {
 }
 
 /** The path the page answers: a product page is the template every product URL takes, not the one product seen. */
-const routeOf = (p: LivePage) =>
+export const routeOf = (p: { path: string; kind: string }) =>
   p.kind === "pdp" ? "/:slug/p" : p.kind === "search" ? "/s" : p.path;
+
+/** One page's decofile, as the target's catch-all route reads it. */
+export const pageDecofile = (
+  route: string,
+  head: LivePage["head"],
+  sections: Array<{ __resolveType: string }>,
+) => ({
+  __resolveType: "page",
+  name: head?.title ?? route,
+  path: route,
+  seo: compact({
+    __resolveType: "site/sections/Seo.ts",
+    title: head?.title,
+    description: head?.description,
+  }),
+  sections,
+});
 
 export function buildDecofiles(input: {
   pages: LivePage[];
@@ -378,17 +395,7 @@ export function buildDecofiles(input: {
         `a listing at ${page.path}: every other category path needs a page of its own or a route pattern`,
       );
     const file = `${PAGES_DIR}/pages-${pageSlug(route)}.json`;
-    files[file] = {
-      __resolveType: "page",
-      name: page.head?.title ?? route,
-      path: route,
-      seo: compact({
-        __resolveType: "site/sections/Seo.ts",
-        title: page.head?.title,
-        description: page.head?.description,
-      }),
-      sections,
-    };
+    files[file] = pageDecofile(route, page.head, sections);
     pages.push({ path: page.path, file, sections: sections.map((s) => s.__resolveType) });
   }
   return {

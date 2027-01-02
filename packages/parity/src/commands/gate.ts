@@ -25,6 +25,13 @@ import { loadGolden } from "../engine/golden.ts";
 import { emitEvent } from "../events.ts";
 import { loadParityIgnore } from "../ignore/parser.ts";
 import { emitMeasure } from "../measure-event.ts";
+import { compareOpenStates } from "../migrate/open-states-compare.ts";
+import {
+  judgeOpenGate,
+  openingsOfPages,
+  readOpenBaseline,
+  writeOpenBaseline,
+} from "../migrate/open-states-gate.ts";
 import type { ConsoleEntry, PageCapture, Viewport } from "../types/schema.ts";
 import { Viewport as ViewportSchema } from "../types/schema.ts";
 import { isLocalhost } from "../util/localhost.ts";
@@ -1170,6 +1177,8 @@ export interface GateFlags {
 /** Injectable seam: tests replace the browser. */
 export interface GateDeps {
   capture: typeof captureGate;
+  /** Opens the page's openings on the candidate; absent = `compareOpenStates`. */
+  openStates?: typeof compareOpenStates;
 }
 
 function fail(flags: GateFlags, code: string, message: string): number {
@@ -1275,6 +1284,21 @@ async function gateCommandInner(flags: GateFlags, deps: GateDeps, meta: GateMeta
 
   const cap = await deps.capture(flags.cand, paths, viewports).catch((err: Error) => err);
   if (cap instanceof Error) return fail(flags, "capture_failed", cap.message);
+  // What opens on these pages (a drawer captured closed is a shell on both sides): opened on the candidate and
+  // compared with the recording's open state. Only openings placed on a row of these pages: a page with none pays nothing.
+  const ids = flags.golden ? openingsOfPages(dir, paths) : [];
+  let openFailed = "";
+  const opened = ids.length
+    ? await (deps.openStates ?? compareOpenStates)({
+        recordingDir: flags.golden as string,
+        cand: flags.cand,
+        ids,
+        viewports,
+      }).catch((err: Error) => {
+        openFailed = `openings: not compared (${err.message.split("\n")[0]})`;
+        return null;
+      })
+    : null;
 
   if (flags.updateBaseline) {
     const why = updateRefusal(cap.observations);
@@ -1289,6 +1313,7 @@ async function gateCommandInner(flags: GateFlags, deps: GateDeps, meta: GateMeta
     }
     const entries = Object.fromEntries(cap.observations.map((o) => [o.key, o.entry as GateEntry]));
     const file = writeBaseline(dir, flags.cand, entries, baseline);
+    if (opened?.results.length) writeOpenBaseline(dir, flags.cand, opened);
     meta.baseline = "recorded";
     // A baseline can record a page that is already broken; say so rather than bless it quietly.
     const broken = cap.observations.filter(
@@ -1327,16 +1352,28 @@ async function gateCommandInner(flags: GateFlags, deps: GateDeps, meta: GateMeta
     goldenHtml: html,
     goldenContent: content,
   });
+  const open = opened ? judgeOpenGate(opened, readOpenBaseline(dir)) : null;
+  // An opening that was the same as production's at the baseline and is not now is a regression like a page's.
+  if (open?.regressed.length) {
+    report.exit = 1;
+    report.summary += `; ${open.line}`;
+  }
   const full = {
     exit: report.exit,
     summary: report.summary,
     counts: report.counts,
+    ...(open ? { openStates: open } : {}),
+    ...(openFailed ? { openStatesFailed: openFailed } : {}),
     cells: report.cells,
     degraded: cap.degraded,
     timing: { primeMs: cap.primeMs, captureMs: cap.captureMs },
   };
   const written = writeFull("gate", full);
   if (flags.json) console.log(JSON.stringify(full));
-  else console.log(gateBrief(report, written, cap));
+  else {
+    console.log(gateBrief(report, written, cap));
+    if (open && !open.regressed.length) console.log(`  ${open.line}`);
+    if (openFailed) console.log(`  ${openFailed}`);
+  }
   return report.exit;
 }

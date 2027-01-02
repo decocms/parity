@@ -6,8 +6,9 @@
  * (the door a remote worker's task goes through, whose `dispatch()` runs on another machine) and in the run router,
  * before it routes anything. At the ceiling nothing new starts, what runs finishes, and the run parks ONE question
  * (`CEILING_BLOCKS`). Its answer is the new ceiling in dollars, which this module writes and the run goes on from where
- * it stood. Nobody else's answer raises it: answering is the owner's (`dispatch-policy.ts`, "owner-only"), and so is
- * writing `budget.maxUsd` (`commands/state.ts`). The contract's `decisions: "delegated"` does not decide this one.
+ * it stood. An admin may also change it in the hub at any time (`setCeiling`). Nobody else raises it: answering is the
+ * owner's (`dispatch-policy.ts`, "owner-only"), and so is writing `budget.maxUsd` (`commands/state.ts`). The contract's
+ * `decisions: "delegated"` does not decide this one.
  *
  * What is counted is not a second accounting: the model's cost is `costOf` (`timeline/cost.ts`) over the usage
  * ledger, at list price. Then, as porting's `spentOf` does, a dispatch nobody can price counts at its own ceiling
@@ -16,6 +17,7 @@
  * under the ceiling. A cost nobody can price and no ceiling bounds is said as unknown, and the total as a floor.
  * Machine time is not in it: its price is the operator's own estimate, and may be unset.
  */
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { MigrationEvent } from "../events.ts";
 import { emitEvent } from "../events.ts";
@@ -31,8 +33,11 @@ import {
 } from "../questions.ts";
 import type { Prices } from "../timeline/compute.ts";
 import { costOf } from "../timeline/cost.ts";
-import { readJson, readJsonl } from "./data.ts";
+import { amountOf } from "./amount.ts";
+import { readEventsOrThrow, readJson, readJsonl } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
+
+export { amountOf };
 
 // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
 type Json = Record<string, any>;
@@ -165,19 +170,6 @@ export function spendWords(s: CeilingSpend): string {
   return `${parts.join("; ")}.${unknown ? " Part of the cost is unknown: these figures are a floor, not the total." : ""}`;
 }
 
-/** The owner's answer as a new ceiling in dollars, or null. `80`, `$80`, `US$ 80,50`, `80 usd`. `1.000` is refused: one, or a thousand? */
-export function amountOf(answer: unknown): number | null {
-  const t = String(answer ?? "")
-    .trim()
-    .toLowerCase()
-    .replace(/^(us\$|\$)\s*/, "")
-    .replace(/\s*(usd|dollars?)$/, "")
-    .replace(",", ".");
-  if (!/^\d+(\.\d{1,2})?$/.test(t)) return null;
-  const n = Number(t);
-  return Number.isFinite(n) && n > 0 ? n : null;
-}
-
 export interface CeilingRead {
   limitUsd: number;
   invalid?: unknown;
@@ -262,22 +254,96 @@ function applyAnswer(dir: string, state: Json | null, now?: () => Date): Json | 
   withWriteLock(dir, () => {
     // Read again under the lock: two processes reading the same answer write it once.
     if (applied(readEvents(dir))) return;
-    const s = readJson<Json>(join(dir, "migration.json"));
-    if (!s) return;
-    const from = s.budget?.maxUsd;
-    s.budget = { ...s.budget, maxUsd: amount };
-    writeStateAtomic(dir, s);
-    emitEvent(dir, "run-ceiling-set", {
-      question: q.id,
-      maxUsd: amount,
-      from: from ?? null,
-      by: q.by,
-      at: (now?.() ?? new Date()).toISOString(),
-    });
-    emitEvent(dir, "state-set", { key: "budget", by: "owner", question: q.id });
-    next = s;
+    next = writeCeiling(dir, amount, q.by, { question: q.id, now });
   });
   return next;
+}
+
+/** The one write of `budget.maxUsd` in a run. The caller holds the write lock. Null = no state to write in. */
+function writeCeiling(
+  dir: string,
+  amount: number,
+  by: string | undefined,
+  o: { question?: string; now?: () => Date } = {},
+): Json | null {
+  const s = readJson<Json>(join(dir, "migration.json"));
+  if (!s) return null;
+  const from = s.budget?.maxUsd;
+  s.budget = { ...s.budget, maxUsd: amount };
+  writeStateAtomic(dir, s);
+  emitEvent(dir, "run-ceiling-set", {
+    question: o.question,
+    maxUsd: amount,
+    from: from ?? null,
+    by,
+    at: (o.now?.() ?? new Date()).toISOString(),
+  });
+  emitEvent(dir, "state-set", { key: "budget", by: "owner", question: o.question });
+  return s;
+}
+
+/** What a screen shows. `unreadable`: the ceiling or the spend could not be read, which is never "none" nor zero. */
+export type CeilingView =
+  | { unreadable: string }
+  | { limitUsd: number | null; invalid?: unknown; reached: boolean; spend: CeilingSpend };
+
+/**
+ * The ceiling and the spend for a screen, with or without a ceiling. A pure read, unlike `readCeiling`: looking at a
+ * page applies no answer and closes no question. It parses both logs: not for a route polled every second.
+ */
+export function ceilingView(dirIn: string): CeilingView {
+  const dir = resolve(dirIn);
+  const stateFile = join(dir, "migration.json");
+  const usageFile = join(dir, "llm-usage.jsonl");
+  const state = readJson<Json>(stateFile);
+  if (!state && existsSync(stateFile)) return { unreadable: "migration.json" };
+  let events: MigrationEvent[];
+  let written = 0;
+  try {
+    events = readEventsOrThrow(dir);
+    if (existsSync(usageFile))
+      written = readFileSync(usageFile, "utf8")
+        .split("\n")
+        .filter((l) => l.trim()).length;
+  } catch {
+    return { unreadable: "events.jsonl or llm-usage.jsonl" };
+  }
+  const usage = readJsonl<Partial<UsageLine>>(usageFile);
+  if (written && !usage.length) return { unreadable: "llm-usage.jsonl" };
+  const limit = ceilingOf(state);
+  const spend = ceilingSpend(events, usage, {
+    prices: readPrices() ?? undefined,
+    reserved: RESERVED.get(dir),
+  });
+  // A line nobody can parse may be a cost: what is left is a floor.
+  if (usage.length < written) spend.floor = true;
+  return {
+    limitUsd: limit?.usd ?? null,
+    ...(limit?.invalid !== undefined ? { invalid: limit.invalid } : {}),
+    reached: !!limit && spend.committedUsd >= limit.usd,
+    spend,
+  };
+}
+
+/**
+ * The ceiling changed in the hub by an admin (`by`). One below what is spent is accepted: the run stops and asks. The
+ * open question is settled only when the spend was read and is under it. Null = no state to write in.
+ */
+export function setCeiling(
+  dirIn: string,
+  amount: number,
+  by: string,
+): { from: unknown; view: CeilingView } | null {
+  const dir = resolve(dirIn);
+  const before = readJson<Json>(join(dir, "migration.json"));
+  if (!before) return null;
+  // An answer given before this change and not applied yet would be written over it at the run's next step.
+  const from = (applyAnswer(dir, before) ?? before).budget?.maxUsd ?? null;
+  if (!withWriteLock(dir, () => writeCeiling(dir, amount, by))) return null;
+  const view = ceilingView(dir);
+  if (!("unreadable" in view) && !view.reached)
+    settle(dir, `the ceiling was set to ${usd(amount)} in the hub, above what is spent`);
+  return { from, view };
 }
 
 /** The open ceiling question, answered for the run when the ceiling no longer holds. */

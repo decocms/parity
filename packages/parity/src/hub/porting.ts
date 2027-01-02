@@ -27,6 +27,7 @@ import {
   leftOutAppOf,
 } from "../migrate/app-decisions.ts";
 import { loadInventory } from "../migrate/inventory.ts";
+import { openStatesFact } from "../migrate/open-states-plan.ts";
 import {
   type MigrationPlan,
   type PlanComponent,
@@ -38,13 +39,15 @@ import {
 } from "../migrate/plan.ts";
 import { type SourceProject, findTokenFiles } from "../migrate/sources/project.ts";
 import { getTarget } from "../migrate/targets/index.ts";
-import { registeredSections, sectionName } from "../migrate/vtex/decofile.ts";
+import { pageSlug, registeredSections, routeOf, sectionName } from "../migrate/vtex/decofile.ts";
 import { commerceBrief, vtexAccountOf } from "../migrate/vtex/public-commerce.ts";
 import { type ParkInput, answerQuestion, parkQuestion, readQuestions } from "../questions.ts";
 import { openSteps } from "../steps/ledger.ts";
 import type { MigrationBundle } from "../types/migrate.ts";
 import { type Merger, ghMerger, hubMerge } from "./auto-merge.ts";
+import { recordComponentShots, saidComponent } from "./component-shot.ts";
 import { bindWorker } from "./container-worker.ts";
+import { sectionBase } from "./content-compose.ts";
 import { contractGate } from "./contract.ts";
 import { readEvents, readJson } from "./data.ts";
 import { claimLock, newRec, releaseLock, withWriteLock } from "./dir-lock.ts";
@@ -62,6 +65,7 @@ import {
   selfCheckOn,
 } from "./page-loop-steps.ts";
 import type { PageLoopOutcome } from "./page-loop.ts";
+import { type PortFacts, factsLines, portFacts } from "./port-facts.ts";
 import { portingGit } from "./porting-git.ts";
 import { type PortingInput, batchOf, loadPorting, runsOf, targetFile } from "./porting-input.ts";
 import { MAX_REVIEWS, type PortingDecision, routePorting } from "./porting-router.ts";
@@ -77,8 +81,8 @@ import {
   type TaskResult,
   type Worker,
   type WorkerTask,
+  componentBranch,
   lendTo,
-  slugOf,
 } from "./worker.ts";
 
 /** Every one throws when GitHub does not answer: that is not "no PR". */
@@ -97,6 +101,8 @@ export interface PortingDeps {
   merger?: Merger;
   /** The clone of the target that the worker's checkouts belong to. */
   repoDir: string;
+  /** The picture of each port's component at its commit (`component-shot.ts`); injected by tests. */
+  shots?: typeof recordComponentShots;
   /** The rest is injected by tests. */
   admits?: () => boolean;
   pollMs?: number;
@@ -229,7 +235,6 @@ export async function runPorting(
     if (!sha) throw new Error("the target's base branch is not on the remote");
     return sha;
   };
-  const componentBranch = (b: { branch: string }, name: string) => `${b.branch}-${slugOf(name)}`;
   /** Where `port` did its work: under the batch it started on, which is not the open one after a merge. */
   const branchOfPort = (port: string, name: string, b: { branch: string }) => {
     const events = readEvents(dir);
@@ -281,8 +286,7 @@ export async function runPorting(
     if (q) answerQuestion(dir, q.id, "merged", { by: "porting", note: "GitHub says it is merged" });
     // Everything on them is in the PR. A branch that stays costs nothing but a longer list.
     const done = b.landed.filter((c) => !again.includes(c));
-    for (const branch of [checkBranch(b), ...done.map((c) => componentBranch(b, c))])
-      await g.push("", branch).catch(() => {});
+    await g.remove([checkBranch(b), ...done.map((c) => componentBranch(b, c))]).catch(() => {});
   }
 
   async function openPr(s: PortingInput): Promise<void> {
@@ -405,7 +409,11 @@ export async function runPorting(
     const b = await batch();
     const branch = componentBranch(b, d.component);
     // Made here and not by the worker, which starts a new branch at the target's base.
-    if (!(await g.remote(branch))) await g.push(b.sha, branch);
+    let from = await g.remote(branch);
+    if (!from) {
+      await g.push(b.sha, branch);
+      from = b.sha;
+    }
     // Its own preview, reserved and not built: the porter serves each of its commits there (`parity preview up`).
     // None when nothing can serve it, or when the run measures ports without the self check (`selfCheck: false`).
     // Nor while production is being recorded: the check waits for the recording, and a preview would build for nothing.
@@ -415,12 +423,14 @@ export async function runPorting(
     const prompt = porterPrompt(dir, deps.repoDir, s, {
       ...{ ...d, branch, batch: b.branch },
       preview: preview && { url: preview.url, key },
+      facts: await factsFor(dir, s, d.component),
     });
     const about = { batch: b.id, step: "port", component: d.component, slot: d.slot };
     const limits = AGENT_LIMITS.porter as { maxTurns: number; maxBudgetUsd: number };
     start(about, async (id) => {
+      let out: TaskResult | undefined;
       try {
-        const out = await lend(
+        out = await lend(
           {
             ...{ id, isolation: `port-slot-${d.slot}`, branch, write: true },
             job: {
@@ -435,8 +445,24 @@ export async function runPorting(
           selfCheck: selfCheckOf(resultOf(out.text), on),
         };
       } finally {
+        // Its picture, before its preview goes: a person sees what it made, whatever it reported.
+        const shot = out && !signal.aborted;
+        if (shot) {
+          const tip = await g.tip(branch).catch(() => null);
+          await (deps.shots ?? recordComponentShots)(
+            dir,
+            {
+              ...{ id, agent: "porter", component: d.component, attempt: d.attempt, branch },
+              sha: tip && tip !== from ? tip : null,
+              said: saidComponent(resultOf(out?.text)),
+              prodSelector: s.plan.components.find((c) => c.name === d.component)?.selector,
+              pages: pagesOf(s, [d.component]),
+            },
+            { repoDir: deps.repoDir, signal },
+          );
+        }
         // Ended or parked, the task's preview goes: the batch is measured after its merge, not here.
-        if (preview) await stopPreview(dir, key).catch(() => false);
+        if (preview || shot) await stopPreview(dir, key).catch(() => false);
       }
     });
   }
@@ -588,7 +614,15 @@ export async function runPorting(
       ...(o.generate ? [printFiles(o.generate.files, nonce)] : []),
     ].join("\n");
     const r = await lend({
-      ...{ id, isolation: "port-check", branch: o.branch, write: false, step: "gate", sha: o.sha },
+      ...{
+        id,
+        isolation: "port-check",
+        branch: o.branch,
+        write: false,
+        now: true,
+        step: "gate",
+        sha: o.sha,
+      },
       job: { setup: [o.pm, "install"], argv: ["sh", "-c", script] },
     });
     if (r.status !== "done") return { error: r.reason ?? r.status };
@@ -693,6 +727,10 @@ export async function runPorting(
         ...{ batch: b.sha, branch: branchOfPort(d.port, d.component, b), port: d.port },
         component: d.component,
         file: targetFile(deps.repoDir, s.plan.target.name ?? s.state.target?.platform ?? null, row),
+        again: s.runs.some(
+          (r) =>
+            r.step === "land" && r.outcome === "ok" && key(r.component ?? "") === key(d.component),
+        ),
         files: declared && {
           registries: declared.registries,
           generated: declared.generated?.files ?? [],
@@ -1233,6 +1271,8 @@ export function porterPrompt(
     batch: string;
     /** Its own preview (`preview-run.ts`); absent = nothing serves one, or the run measures without the self check. */
     preview?: { url: string; key: string };
+    /** The files made for it (`port-facts.ts`): absent = not made for this prompt. */
+    facts?: PortFacts;
   },
 ): string {
   const { plan, state, sourceDir } = s;
@@ -1277,6 +1317,7 @@ export function porterPrompt(
     branch: d.branch,
     batch_branch: d.batch,
     ...sectionFacts(dir, plan, row),
+    content_block: contentBlock(state, target, row, targetFile(targetDir, target, row), pages),
     // The app it comes from (#1067): a reused third party is integrated, never rebuilt from its markup.
     app: appFacts(dir, row, captured?.file),
     cand_url: d.preview?.url,
@@ -1284,6 +1325,8 @@ export function porterPrompt(
     golden_dir: goldenDir(dir, paths),
     // Where production differs from itself on the page it is measured on (#908).
     production_varies: varies?.fact,
+    // What opens from it (a drawer, a minicart): captured closed it is a shell, so the open capture rides beside it.
+    open_states: openStatesFact(row),
   };
   const before = refusals(s, d.component);
   return [
@@ -1293,6 +1336,7 @@ export function porterPrompt(
     `Why now: it is pending in the plan. Attempt ${d.attempt}.`,
     ...(references.length ? [`References: ${references.join(", ")}`] : []),
     ...Object.entries(facts).flatMap(([k, v]) => (v ? [`${k}: ${v}`] : [])),
+    ...(d.facts ? factsLines(d.facts) : []),
     ...(detail?.propsBlock ? ["", "Its props in the source:", detail.propsBlock] : []),
     ...(before.length
       ? ["", "What came back from the last attempts:", ...before.map((r) => `- ${r.reason}`)]
@@ -1309,11 +1353,36 @@ export function porterPrompt(
       ...{ agent: "porter", on: selfCheckOn(state), preview: d.preview, planDir: dir },
       ...{ goldenDir: goldenDir(dir, paths), prodUrl: state.source?.prodUrl ?? plan.url },
       recording: goldenPending(dir),
-      ...{ component: row.name, selector: row.selector },
+      ...{ component: row.name, selector: row.selector, opens: row.opens?.length },
       pages: pages.map((p) => ({ path: p.path, kind: p.kind })),
       interactions: captured?.interactions,
     }),
   ].join("\n");
+}
+
+/**
+ * The facts of a component's port (`port-facts.ts`), from the same page, recording and capture its brief names.
+ * Made before the porter starts, so the minutes it used to spend rebuilding them are spent once, here, by code.
+ */
+async function factsFor(
+  dir: string,
+  s: PortingInput,
+  component: string,
+): Promise<PortFacts | undefined> {
+  const row = s.plan.components.find((c) => c.name === component);
+  if (!row) return undefined;
+  const names = [row.name, ...(row.liveName ? [row.liveName] : [])];
+  const page = s.plan.pages.find((p) =>
+    p.components?.some((c) => names.some((n) => key(n) === key(c))),
+  )?.path;
+  return portFacts({
+    ...{ dir, component: row.name, selector: row.selector ?? undefined, page },
+    ...{
+      captureFile: captureOf(dir, row)?.file,
+      goldenDir: page ? goldenDir(dir, [page]) : undefined,
+    },
+    prodUrl: s.state.source?.prodUrl ?? s.plan.url,
+  });
 }
 
 /**
@@ -1345,6 +1414,29 @@ function sectionFacts(
       ? { also_ports: `${also.join(", ")}: the same section key, ported once, here` }
       : {}),
   };
+}
+
+/**
+ * Where a port of a live-only run saves its content, when the hub composes the pages from it (`content-compose.ts`):
+ * the block's name, and the slug of each page it is on, so that both sides spell them the same. Undefined elsewhere,
+ * and where the section keys were decided: there the content step writes the content itself.
+ */
+function contentBlock(
+  state: Json,
+  target: string | null,
+  row: PlanComponent,
+  file: string | null,
+  pages: Array<{ path: string; kind: string }>,
+): string | undefined {
+  if (state.source?.confirmed !== "live-only" || row.sectionKeys || !file) return undefined;
+  if (!target || getTarget(target)?.liveContent !== "decofiles") return undefined;
+  const name = `.deco/blocks/${sectionBase(file)}`;
+  const slugs = [...new Set(pages.map((p) => `${routeOf(p)} = ${pageSlug(routeOf(p))}`))];
+  const other =
+    row.scope !== "global" && slugs.length > 1
+      ? `; for a page whose content differs from it, ${name}-<page slug>.json (page slugs: ${slugs.join(", ")})`
+      : "";
+  return `${name}.json${other}. Never create or edit a pages-*.json: the hub composes the pages from these`;
 }
 
 /** Every name a row is known by, to find its section in the inventory. */

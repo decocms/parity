@@ -21,8 +21,10 @@ import { type SiteDirectory, fleetDirectoryFromEnv, searchSites, webDirectory } 
 import { runPageLoopIn } from "../commands/loop-page.ts";
 import { readToolUsage } from "../commands/tools.ts";
 import { runRunLoop } from "../hub/run-loop.ts";
+import { hubOnlyNow } from "../hub/hub-only.ts";
 import { type JoinBoard, joinBoard } from "../hub/joined-workers.ts";
 import { runSteps } from "../hub/run-steps.ts";
+import { loadPlanBoard } from "../hub/plan-board.ts";
 import { runStartRefusal, runView } from "../hub/run-start.ts";
 import { workerKind, workerRefusal } from "../hub/container-worker.ts";
 import { type ApprovalSeal, createApprovalSeal } from "../hub/approval-seal.ts";
@@ -62,6 +64,7 @@ import { type Given, SETTING_KEYS, type SettingKey, createSettings } from "./hub
 import { readQuestions } from "../questions.ts";
 import { intakeApi } from "./intake-routes.ts";
 import { DENIED_TEXT, type Person, type SignInOptions, createSignIn, secureOrigin } from "./hub-sign-in.ts";
+import { liveStopAll } from "../hub/component-live.ts";
 import { compareAddress, createCompare } from "./hub-compare.ts";
 import { LOCAL_ADMIN_PATH, canSignInLocally, createLocalAdmin } from "./hub-local-admin.ts";
 import { HUB_COOKIE, cookieOf, isLoopback, readBody, safeEq, send, sendJson, sha } from "./hub-util.ts";
@@ -918,7 +921,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     // screens believed they were the only one and dropped every way back to the others.
     if (/^(?:\/m\/[^/]+)?\/api\/migrations$/.test(path) && req.method === "GET") return sendJson(res, 200, await cards(view, url.searchParams.get("archived") === "1"));
     // Every migration this request may see, added up (`parity tools` over several dirs): with sign-in, only the active organization's.
-    if (path === "/api/tools/all" && req.method === "GET") return sendJson(res, 200, readToolUsage(view.local.map((s) => ({ dir: s.dir, id: s.id }))));
+    if (path === "/api/tools/all" && req.method === "GET") return sendJson(res, 200, readToolUsage(view.local.map((s) => ({ dir: s.dir, id: s.id })), { samples: true }));
     // How many are kept off the list, so the home can say they did not vanish.
     if (/^(?:\/m\/[^/]+)?\/api\/migrations\/archived$/.test(path) && req.method === "GET") return sendJson(res, 200, { count: view.archived.length });
     // The settings page: hub-wide, and reachable from inside a migration's scope (its attention bar asks).
@@ -981,7 +984,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       if (req.method !== "GET") return sendJson(res, 405, { error: "GET only" }, { allow: "GET" });
       const site = url.searchParams.get("url");
       if (site === null) return sendJson(res, 200, { origin: compare.origin(mig) });
-      const to = compare.enter(req, mig, site, url.searchParams.get("viewport"));
+      const to = compare.enter(req, mig, site, url.searchParams.get("viewport"), url.searchParams.get("scrollTo"));
       if (!to) return sendJson(res, 401, { error: DENIED_TEXT.ended, code: "ended" });
       return void res.writeHead(302, { location: to, "cache-control": "no-store", "referrer-policy": "no-referrer" }).end();
     }
@@ -991,7 +994,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       if (src) return sendJson(res, 200, machinesView(src.dir));
     }
     if (rest === "/api/loop/page") return pageLoopRoute(req, res, mig);
-    if (rest === "/api/loop/run") return runLoopRoute(req, res, mig, null);
+    if (rest === "/api/loop/run") return runLoopRoute(req, res, mig, null, url);
     if (rest === "/api/loop/run/start") return runLoopRoute(req, res, mig, "start");
     if (rest === "/api/loop/run/pause") return runLoopRoute(req, res, mig, "pause");
     if (rest === "/api/measure-now" || rest.startsWith("/api/measure-now/")) return measureRoute(req, res, mig, rest);
@@ -1053,11 +1056,19 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
    * loses nothing: the loop is not started again by itself, and the screens say it is paused.
    */
   const runs = new Map<string, AbortController>();
-  async function runLoopRoute(req: IncomingMessage, res: ServerResponse, mig: Migration, action: "start" | "pause" | null) {
+  async function runLoopRoute(req: IncomingMessage, res: ServerResponse, mig: Migration, action: "start" | "pause" | null, url?: URL) {
     const src = viewOf(req).local.find((s) => s.id === mig.id);
     if (action === null) {
       if (req.method !== "GET") return sendJson(res, 405, { error: "GET only" }, { allow: "GET" });
       if (!src) return sendJson(res, 409, { error: "the run loop runs only on a migration on this machine" });
+      // `?view=board`: the whole plan as the board's cards, in the run's order (`hub/plan-board.ts`). A read of the
+      // record this loop reads, under this route so the MCP bundle, which lists every read, grows by nothing.
+      if (url?.searchParams.get("view") === "board")
+        try {
+          return sendJson(res, 200, loadPlanBoard(resolve(src.dir)));
+        } catch (e) {
+          return sendJson(res, 500, { error: (e as Error).message });
+        }
       return sendJson(res, 200, { ...runView(resolve(src.dir)), inHub: runs.has(resolve(src.dir)) });
     }
     if (req.method !== "POST") return sendJson(res, 405, { error: "POST only" }, { allow: "POST" });
@@ -1313,7 +1324,50 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   if (shared) console.error(`hub: ${shared}`);
   const logins = opts.logins ?? createLogins();
   /** The account fields a sign-in carries from its start to its end (the token comes from the CLI). */
-  const pendingLogin = new Map<string, unknown>();
+  /** `org`: whose sign-in it is, so one started for an organization ends in it; none = the operator's own accounts. */
+  const pendingLogin = new Map<string, { fields: unknown; org?: string }>();
+  /** "Entrar com a conta", for the operator's accounts and for the operator's own organization alike: start, paste the code, give up. */
+  async function loginRoute(
+    req: IncomingMessage,
+    res: ServerResponse,
+    id: string | undefined,
+    store: Pick<typeof accounts, "precheck" | "addLoggedIn">,
+    view: () => object,
+    org?: string,
+  ) {
+    let body: unknown = {};
+    if (req.method !== "DELETE") {
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        return sendJson(res, 400, { error: "the body must be JSON" });
+      }
+    }
+    // Start: check the name first, so nobody signs in to Anthropic only to be told it is taken.
+    if (!id) {
+      const why = store.precheck((body as { label?: unknown } | null)?.label);
+      if (why) return sendJson(res, 400, { error: why });
+      const s = await logins.start();
+      if ("error" in s) return sendJson(res, 502, { error: s.error });
+      pendingLogin.clear();
+      pendingLogin.set(s.id, { fields: body, org });
+      return sendJson(res, 200, { login: s });
+    }
+    const pending = pendingLogin.get(id);
+    if (pending && pending.org !== org) return sendJson(res, 404, { error: "not found" });
+    if (req.method === "DELETE") {
+      logins.cancel(id);
+      pendingLogin.delete(id);
+      return sendJson(res, 200, { ok: true });
+    }
+    const code = (body as { code?: unknown } | null)?.code;
+    if (typeof code !== "string") return sendJson(res, 400, { error: "code: o código que a página da Anthropic mostrou" });
+    const got = await logins.finish(id, code);
+    pendingLogin.delete(id);
+    if ("error" in got) return sendJson(res, 400, { error: got.error });
+    const r = store.addLoggedIn(pending?.fields, got.token);
+    return sendJson(res, r.status, r.status === 200 ? { ...view(), ...r.body } : r.body);
+  }
   const accountsMachineCredential = (req: IncomingMessage) => {
     const m = /^Bearer (.+)$/i.exec(req.headers.authorization ?? "");
     return m?.[1]?.trim();
@@ -1345,8 +1399,9 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
 
   /** The hub's own computer, and the joined ones beside it (`others`): of one migration, or of all. */
   const machinesView = (dir?: string) => ({
-    ...capacityView(dir ?? process.cwd()),
-    running: agentsOnHub(),
+    ...capacityView(dir),
+    // Of the same scope as its maximum, which for one migration already leaves out what the others run.
+    running: agentsOnHub(dir),
     others: board.machines(dir),
   });
 
@@ -1356,7 +1411,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (!src) return sendJson(res, 404, { error: "a joined worker works on a migration on this machine" });
     if (rest === "/api/workers") {
       if (req.method !== "GET") return sendJson(res, 405, { error: "GET only" }, { allow: "GET" });
-      return sendJson(res, 200, { ...board.view(src.dir), canRemove: isAdmin(req) });
+      return sendJson(res, 200, { ...board.view(src.dir), hubOnly: hubOnlyNow(src.dir), canRemove: isAdmin(req) });
     }
     if (req.method !== "POST") return sendJson(res, 405, { error: "POST only" }, { allow: "POST" });
     if (!isAdmin(req)) return sendJson(res, 403, { error: "só administradores fazem isto: sua conta acompanha a migração" });
@@ -1385,6 +1440,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (!allowed.includes(req.method ?? "")) return sendJson(res, 405, { error: "method not allowed" });
     if (!adminOn(req)) return sendJson(res, 403, { error: "changing the accounts is off: give the hub an admin token (--admin-token, PARITY_HUB_ADMIN_TOKEN or adminToken in hub-settings.json)" });
     if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to change the accounts (x-parity-admin)" });
+    if (kind === "login") return loginRoute(req, res, id, accounts, view);
     let body: unknown = {};
     if (req.method !== "DELETE") {
       try {
@@ -1395,31 +1451,6 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     }
     if (kind === "probe") {
       const r = await accounts.probe(id as string);
-      return sendJson(res, r.status, r.status === 200 ? { ...view(), ...r.body } : r.body);
-    }
-    if (kind === "login") {
-      // Start: check the name first, so nobody signs in to Anthropic only to be told it is taken.
-      if (!id) {
-        const why = accounts.precheck((body as { label?: unknown } | null)?.label);
-        if (why) return sendJson(res, 400, { error: why });
-        const s = await logins.start();
-        if ("error" in s) return sendJson(res, 502, { error: s.error });
-        pendingLogin.clear();
-        pendingLogin.set(s.id, body);
-        return sendJson(res, 200, { login: s });
-      }
-      if (req.method === "DELETE") {
-        logins.cancel(id);
-        pendingLogin.delete(id);
-        return sendJson(res, 200, { ok: true });
-      }
-      const code = (body as { code?: unknown } | null)?.code;
-      if (typeof code !== "string") return sendJson(res, 400, { error: "code: o código que a página da Anthropic mostrou" });
-      const got = await logins.finish(id, code);
-      const fields = pendingLogin.get(id);
-      pendingLogin.delete(id);
-      if ("error" in got) return sendJson(res, 400, { error: got.error });
-      const r = accounts.addLoggedIn(fields, got.token);
       return sendJson(res, r.status, r.status === 200 ? { ...view(), ...r.body } : r.body);
     }
     // With sign-in every migration has an organization, and a machine without one joins none of them (workerDoor). The
@@ -1449,11 +1480,16 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const view = () => ({ ...store.view().body, canWrite: Boolean(isAdmin(req) && store.dir), ...(!tool && org === opts.subscriptionOrg ? { subscription: true } : {}) });
     if (req.method === "GET" && !kind) return sendJson(res, 200, view());
     if (!isAdmin(req)) return sendJson(res, 403, { error: "só administradores fazem isto: sua conta acompanha a migração" });
-    if (!tool && (kind === "login" || kind === "import")) return sendJson(res, 403, { error: SUBSCRIPTION_REFUSED });
-    const allowed = !kind ? "POST" : kind === "accounts" && id ? "DELETE" : kind === "probe" && id ? "POST" : null;
-    if (req.method !== allowed) return sendJson(res, 405, { error: "method not allowed" });
+    if (!tool && kind === "login" && org === opts.subscriptionOrg) {
+      if (req.method !== "POST" && !(id && req.method === "DELETE")) return sendJson(res, 405, { error: "method not allowed" });
+      return loginRoute(req, res, id, store, view, org);
+    }
+    const subscription = org === opts.subscriptionOrg;
+    if (!tool && !subscription && (kind === "login" || kind === "import")) return sendJson(res, 403, { error: SUBSCRIPTION_REFUSED });
+    const allowed = !kind || (!tool && kind === "import" && !id) ? ["POST"] : kind === "accounts" && id ? (tool ? ["DELETE"] : ["DELETE", "PUT"]) : kind === "probe" && id ? ["POST"] : [];
+    if (!allowed.includes(req.method ?? "")) return sendJson(res, 405, { error: "method not allowed" });
     let r: ReturnType<typeof store.view>;
-    if (kind === "accounts") r = store.removeAccount(id as string);
+    if (req.method === "DELETE") r = store.removeAccount(id as string);
     else if (kind === "probe") r = await store.probe(id as string);
     else {
       let body: unknown;
@@ -1462,7 +1498,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       } catch {
         return sendJson(res, 400, { error: "the body must be JSON" });
       }
-      r = store.addAccount(body);
+      r = kind === "import" ? store.importLocal(body) : kind === "accounts" ? store.patchAccount(id as string, body) : store.addAccount(body);
     }
     return sendJson(res, r.status, r.status === 200 ? { ...view(), ...r.body } : r.body);
   }
@@ -1838,7 +1874,9 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
         for (const r of runs.values()) r.abort(new Error("the hub stopped"));
         signIn?.close();
         server.closeAllConnections();
-        server.close(() => done());
+        // The live previews a person opened are this process's; nobody else would stop them. Awaited: the
+        // process exits right after, and a record left behind would point at a checkout nobody removes.
+        server.close(() => void liveStopAll().finally(done));
       }),
   };
 }

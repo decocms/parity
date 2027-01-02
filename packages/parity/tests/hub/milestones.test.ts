@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type CapacityInputs, decideCapacity } from "../../src/commands/capacity.ts";
+import { countOnHub, hubLimits, setMachineRules } from "../../src/hub/machines.ts";
 import { hubTools } from "../../src/hub/tools.ts";
 import { capacityView, milestonesReport } from "../../src/hub/milestones.ts";
 import { startHub } from "../../src/server/hub.ts";
@@ -58,6 +59,27 @@ describe("milestonesReport", () => {
     writeFileSync(join(tmp.path, "events.jsonl"), events(runs));
     return milestonesReport(tmp.path, { capacity: decideCapacity(roomy) });
   };
+
+  it("divides the work by the agents that run too, and a full computer's limit is not what is left of it", () => {
+    setMachineRules(JSON.stringify({ hub: { mode: "dedicated", max: 4 } }));
+    for (let i = 0; i < 4; i++) countOnHub(tmp.path, 1);
+    try {
+      writeFileSync(join(tmp.path, "events.jsonl"), events(12));
+      const full = { ...decideCapacity(roomy), slots: 0, admit: false };
+      const m = milestonesReport(tmp.path, { capacity: full }).milestones[0];
+      expect(m?.estimate).toMatchObject({ status: "range", slots: 4 });
+      // One that ended frees a slot: still four at once, never five.
+      const one = milestonesReport(tmp.path, { capacity: { ...full, slots: 1 } }).milestones[0];
+      expect(one?.estimate).toMatchObject({ slots: 4 });
+      expect(capacityView().limits.max).toBe(4);
+      expect(capacityView(tmp.path).limits.max).toBe(4);
+      // Another migration gets what is left.
+      expect(hubLimits(join(tmp.path, "other")).max).toBe(1);
+    } finally {
+      for (let i = 0; i < 4; i++) countOnHub(tmp.path, -1);
+      setMachineRules(undefined);
+    }
+  });
 
   it("resolves the default milestone with progress, readiness, missing kinds and active badge", () => {
     const r = report(0);

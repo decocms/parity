@@ -43,6 +43,7 @@ import { sourceModes } from "./nav-source.ts";
 import type { Json } from "./page-loop-record.ts";
 import { candidateOf } from "./page-loop-steps.ts";
 import type { PageLoopDeps } from "./page-loop.ts";
+import { ensureBranchPreview } from "./preview-run.ts";
 import { queueOf } from "./queue-overlay.ts";
 import { awaitsSlice, slicesOf } from "./slices.ts";
 import { said, tools } from "./target-repo.ts";
@@ -103,6 +104,8 @@ export type NavStrategyOutcome =
 export interface NavStrategyDeps extends ConventionsDeps {
   /** `parity <args>`: `parityProcess(dir)` in the hub, a script in tests. */
   parity: PageLoopDeps["parity"];
+  /** Serves the migration branch when no candidate is recorded. Default: `ensureBranchPreview`. */
+  serve?: typeof ensureBranchPreview;
 }
 
 export async function runNavStrategy(
@@ -121,7 +124,7 @@ export async function runNavStrategy(
 
   const gate = contractGate(dir);
   if (gate) return failed(`nav-strategy did not start: ${gate}`);
-  const state = readJson<Json>(join(dir, "migration.json"));
+  let state = readJson<Json>(join(dir, "migration.json"));
   if (!state) return failed(`cannot read ${join(dir, "migration.json")}`);
   const scope = resolveRoutesScope(dir);
   if (scope.state === "invalid") return failed(`routes.json is invalid: ${scope.reason}`);
@@ -158,9 +161,19 @@ export async function runNavStrategy(
       "target.repo, target.dir and target.branch are not all recorded: repo-setup records them",
     );
   // Before the dispatch, not after it: without it the cards cannot be filed, and the answer would be lost.
-  const cand = candidateOf(state);
-  if (!cand)
-    return failed("no candidate URL is recorded (parity.preview), and a card names its site");
+  // This is the first step that needs the candidate: with nothing deploying the target, the hub serves the branch here
+  // as it does for the pages (`served` in run-loop.ts).
+  let cand = candidateOf(state);
+  if (!cand) {
+    const got = await (deps.serve ?? ensureBranchPreview)(dir, { repoDir: t.dir, signal });
+    if (!("url" in got))
+      return failed(
+        `no candidate URL is recorded (parity.preview), and a card names its site. The hub could not serve the migration branch itself: ${"failed" in got ? got.failed : got.refused}`,
+      );
+    emitEvent(dir, "candidate-recorded", { url: got.url, sha: got.sha, by: "hub-preview" });
+    state = readJson<Json>(join(dir, "migration.json")) ?? state;
+    cand = got.url;
+  }
 
   let settled: Answer["routes"] | null = null;
   if (keep && prodUrl) {

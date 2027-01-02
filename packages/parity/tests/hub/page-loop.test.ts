@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -9,13 +10,13 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { routeCheckCommand } from "../../src/commands/route.ts";
 import { readJsonl } from "../../src/hub/data.ts";
 import { dispatch } from "../../src/hub/dispatch.ts";
 import { setGates } from "../../src/hub/page-loop-record.ts";
-import { planStep, promptFor } from "../../src/hub/page-loop-steps.ts";
+import { issuesFile, planStep, promptFor } from "../../src/hub/page-loop-steps.ts";
 import { type PageLoopDeps, github, nameOf, runPageLoop } from "../../src/hub/page-loop.ts";
 import { setGhRunner } from "../../src/hub/pr-state.ts";
 import { route } from "../../src/hub/router.ts";
@@ -53,6 +54,71 @@ const loop = (over: Partial<PageLoopDeps> = {}, signal?: AbortSignal, page = "/"
   runPageLoop({ dir: s.dir, page, signal }, { ...s.deps, ...over });
 const short = (ds: string[]) => ds.map((d) => d.replace(/^(dispatch|run) /, ""));
 
+describe("the picture at the end of a fix", () => {
+  const isFixer = (e: { type: string }) =>
+    String((e as Record<string, unknown>).agent)
+      .split(":")
+      .pop() === "fixer";
+  const fixers = () => s.events("agent-start").filter(isFixer);
+  const shotsOf = (id: unknown) => s.events("component-shot").filter((e) => e.id === id);
+
+  it("a fixer that committed leaves its component's picture, on the deploy of its commit", async () => {
+    s = site();
+    s.scores.splice(0, 1, 71, 100);
+    // The hub's clone of the target is the directory `.parity` is in.
+    const root = join(s.dir, "..");
+    git(root, "init", "-q");
+    git(root, "remote", "add", "origin", s.remote);
+    const asked: string[] = [];
+    s.github.preview = async (sha) => {
+      asked.push(sha);
+      return { url: "https://pr-7.example.com" };
+    };
+    s.agents.fixer = [
+      () => {
+        const branch = String(s.tasks.at(-1)?.branch);
+        git(s.work, "checkout", "-q", "-B", branch);
+        writeFileSync(join(s.work, "shelf.txt"), "fixed\n");
+        git(s.work, "add", "-A");
+        git(s.work, "commit", "-qm", "fix");
+        git(s.work, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+        return 'PARITY_RESULT: {"ok": true, "component": {"selector": ".acme-shelf"}}';
+      },
+    ];
+    await loop();
+    expect(fixers().length).toBeGreaterThan(0);
+    const cand = shotsOf(fixers()[0]?.id).filter((e) => e.side === "cand");
+    expect(cand.map((e) => e.viewport)).toEqual(["mobile", "desktop"]);
+    for (const e of cand) {
+      expect(e).toMatchObject({ agent: "fixer", component: "Shelf", target: "component" });
+      expect(git(s.remote, "cat-file", "-t", String(e.sha))).toBe("commit");
+    }
+    expect(asked).toContain(cand[0]?.sha);
+    expect(s.shots[0]).toMatchObject({ said: { selector: ".acme-shelf" }, prodSelector: ".shelf" });
+  });
+
+  it("a fixer that committed nothing says so, and photographs nothing", async () => {
+    s = site();
+    s.scores.splice(0, 1, 71, 100);
+    await loop();
+    expect(fixers().length).toBeGreaterThan(0);
+    for (const f of fixers()) {
+      const shots = shotsOf(f.id);
+      expect(shots).toHaveLength(2);
+      for (const e of shots) expect(e).toMatchObject({ side: "cand", why: "no-commit" });
+    }
+  });
+
+  it("no other agent is photographed", async () => {
+    s = site();
+    s.scores.splice(0, 1, 71, 100);
+    await loop();
+    const others = s.events("agent-start").filter((e) => !isFixer(e));
+    expect(others.length).toBeGreaterThan(0);
+    for (const o of others) expect(shotsOf(o.id)).toEqual([]);
+  });
+});
+
 describe("replay", () => {
   const same = (out: { decisions: string[] }) => {
     const again = [...asked].map((line) => {
@@ -83,6 +149,8 @@ describe("replay", () => {
     // The hub does not merge: it asks, and leaves.
     expect(out).toMatchObject({ end: "waiting", why: "answer", questions: ["q-router-1"] });
     expect(readQuestions(s.dir)[0]).toMatchObject({ step: "merge", cards: ["shelf-order"] });
+    // Its end names the question: a later loop of the page may end on this same one.
+    expect(s.events("page-loop-end").at(-1)?.questions).toEqual(["q-router-1"]);
 
     s.github.merged();
     expect(answerQuestion(s.dir, "q-router-1", "done", { by: "user" }).ok).toBe(true);
@@ -121,6 +189,72 @@ describe("replay", () => {
     const rework = s.tasks.filter((t) => t.write)[1];
     expect(rework?.branch).toBe("parity/x");
     expect(rework?.job).toMatchObject({ prompt: expect.stringContaining("sort by price") });
+  });
+});
+
+describe("what the gate compares with", () => {
+  const taken = () => s.called.filter((a) => a[0] === "gate" && a.includes("--update-baseline"));
+
+  it("is recorded by the hub from the candidate, before the page's first change", async () => {
+    s = site({ queue: [card("C-1", { route: LIGHT })] });
+    s.commands.baseline = [
+      () => {
+        expect(s.tasks).toEqual([]);
+        s.put("gate-baseline.json", { entries: { "/::mobile": {}, "/::desktop": {} } });
+        return { exit: 0 };
+      },
+    ];
+    await loop();
+    expect(taken()).toHaveLength(1);
+    expect(taken()[0]).toEqual(
+      expect.arrayContaining(["--cand", "https://cand.example.com", "--pages", "/"]),
+    );
+    expect(s.called.filter((a) => a[0] === "gate" && !taken().includes(a))).toHaveLength(1);
+  });
+
+  it("is taken again with a measurement: that is the page after what merged", async () => {
+    s = site();
+    s.scores.splice(0, 1, 100);
+    s.put("gate-baseline.json", { entries: { "/::mobile": {} } });
+    await loop();
+    expect(taken()).toHaveLength(1);
+  });
+});
+
+describe("a card whose defect is not there", () => {
+  const NOTHING =
+    'PARITY_RESULT: {"ok": true, "pr_url": null, "files_changed": [], "signal": "the link is client-side already"}';
+
+  it("is closed by QA on the candidate itself, with no PR and no question", async () => {
+    s = site({ queue: [card("C-1")] });
+    s.scores.splice(0, 1, 100);
+    s.github.find = async () => null;
+    s.agents.fixer = [() => NOTHING];
+    const out = await loop();
+    expect(short(out.decisions)).toEqual([
+      "fixer [C-1] r0 #1",
+      "qa [C-1] r0 #1",
+      "not-reproduced [C-1] r0 #1",
+      "measure [] r0 #1",
+    ]);
+    expect(out).toMatchObject({ end: "stop", why: "target" });
+    expect(readQuestions(s.dir)).toEqual([]);
+    const qa = s.tasks.find((t) => "agent" in t.job && t.job.agent === "qa");
+    const prompt = qa && "prompt" in qa.job ? qa.job.prompt : "";
+    expect(prompt).toContain("cand_url: https://cand.example.com");
+    expect(prompt).toContain("## Is this defect there?");
+    // The author's own reading is not handed to the judge.
+    expect(prompt).not.toContain("client-side already");
+    const { cards } = JSON.parse(readFileSync(join(s.dir, "queue-sync.json"), "utf8"));
+    expect(cards["C-1"]).toMatchObject({ status: "done", note: expect.stringContaining("QA") });
+  });
+
+  it("a reply that lists no files at all is not one of these", async () => {
+    s = site({ queue: [card("C-1")] });
+    s.github.find = async () => null;
+    const out = await loop();
+    expect(short(out.decisions).slice(0, 2)).toEqual(["fixer [C-1] r0 #1", "fixer [C-1] r0 #2"]);
+    expect(s.events("no-change")).toEqual([]);
   });
 });
 
@@ -237,13 +371,42 @@ describe("a PR merged by a person while its fixer works", () => {
   });
 });
 
+describe("how the buy path is walked for a card", () => {
+  const plan = (page: string, over: object = {}, pages = ["/", "/shoes", "/shoe/p", "/boot/p"]) =>
+    planStep(
+      { do: "run", step: "checkout-test", page, round: 0 } as never,
+      {
+        ...{ dir: "/x/.parity", state: { parity: { preview: "http://main.localhost:1" } } },
+        ...{ preview: "http://pr.localhost:1", rows: [], cards: [], pr: 7 },
+        plan: {
+          url: "https://example.com",
+          pages: pages.map((path) => ({ path, kind: path.endsWith("/p") ? "pdp" : "other" })),
+        },
+        ...over,
+      } as never,
+    ) as { parity?: string[][]; person?: string };
+  const sides = "buy --cand http://pr.localhost:1 --base http://main.localhost:1";
+
+  it("a product page is walked itself, another page by its shelf with the plan's product to fall back on", () => {
+    expect(plan("/boot/p").parity?.[0]?.join(" ")).toBe(`${sides} --product /boot/p --json`);
+    expect(plan("/shoes").parity?.[0]?.join(" ")).toBe(`${sides} --page /shoes --product /shoe/p --json`);
+    expect(plan("/", {}, ["/"]).parity?.[0]?.join(" ")).toBe(`${sides} --page / --json`);
+    expect(JSON.stringify(plan("/"))).not.toContain("https://example.com");
+  });
+
+  it("with no preview, or nothing to compare it with, a person does it", () => {
+    expect(plan("/", { preview: null }).person).toMatch(/no deploy of the current head of PR 7/);
+    expect(plan("/", { state: {} }).person).toMatch(/no candidate to compare with/);
+  });
+});
+
 describe("what the deterministic step holds a card to", () => {
-  const argv = (kinds: Array<string | undefined>, state: object) => {
+  const argv = (kinds: Array<string | undefined>, state: object, id?: string) => {
     const d = { do: "run", step: "deterministic", page: "/", round: 0 } as never;
     const x = {
       ...{ dir: "/x/.parity", state, preview: "http://pr.localhost:1", rows: [] },
       plan: { url: "https://example.com", components: [{ name: "Footer", selector: "footer" }] },
-      cards: kinds.map((kind) => ({ component: "Footer", kind })),
+      cards: kinds.map((kind) => ({ component: "Footer", kind, ...(id ? { id } : {}) })),
     } as never;
     return (planStep(d, x) as { parity: string[][] }).parity[0]?.join(" ");
   };
@@ -252,6 +415,9 @@ describe("what the deterministic step holds a card to", () => {
   it("a card about logic answers for what its PR added over the base branch, not for what was there", () => {
     for (const kinds of [["logic"], ["perf"], ["logic", "sensitive"]])
       expect(argv(kinds, main)).toContain("--base http://main.localhost:1/ --selector footer");
+    // A missing accessible name in the same PR as the head tags: the section's fonts are not what it is about.
+    expect(argv(["logic", "content"], main, "triage:content:/:name")).toContain("--base");
+    expect(argv(["logic", "content"], main, "triage:visual:/:order")).not.toContain("--base");
     // No base to read: production alone, which only refuses more.
     expect(argv(["logic"], {})).not.toContain("--base");
   });
@@ -608,12 +774,68 @@ describe("what an agent is told", () => {
     expect(existsSync(join(output, "runs", id, "report.json"))).toBe(true);
     const [brief = ""] = briefs("triager");
     expect(brief).toContain(A11Y.id);
-    expect(brief).toMatch(/Page \/ is at \d+, and that is the score held against the target 97\./);
+    expect(brief).toMatch(/Below target: visual \d+ of 97\. Their average is \d+/);
     expect(brief).toContain('"score":98');
     expect(brief).not.toContain("parity summary");
     // The page's text cannot close its frame, and a long one does not fill the brief.
     expect(brief.match(/<\/untrusted-data nonce=[0-9a-f]/g)).toHaveLength(1);
     expect(brief.length).toBeLessThan(12_000);
+  });
+
+  it("the triager and its reviewer are told a merged card is done, whatever migration.json says", async () => {
+    landmark([A11Y], {
+      queue: [card("nav"), card("later", { status: "deferred", reason: "the owner's" })],
+    });
+    s.put("queue-sync.json", {
+      cards: { nav: { pr: "7", status: "done", mergedAt: "2026-01-02T00:00:00.000Z" } },
+    });
+    await loop();
+    for (const agent of ["triager", "card-reviewer"]) {
+      const [brief = ""] = briefs(agent);
+      expect(brief).toMatch(/^- \{"id":"nav",.*"status":"done","mergedAt":"2026-01-02/m);
+      expect(brief).toMatch(/^- \{"id":"later",.*"status":"deferred"\}$/m);
+      expect(brief).toContain("covers nothing that the measurement above still shows");
+    }
+  });
+
+  it("a triage from before the measurement is done again, and its files hold nothing back", async () => {
+    s = site();
+    const at = { agent: "parity:triager", id: "old", page: "/", round: 0 };
+    s.put("events.jsonl", { ts: "2026-01-02T00:00:00.000Z", type: "agent-start", ...at });
+    appendFileSync(
+      join(s.dir, "events.jsonl"),
+      `\n${JSON.stringify({ ts: "2026-01-02T00:01:00.000Z", type: "agent-stop", ...at, ok: true })}\n`,
+    );
+    const old = dirname(relative(s.dir, issuesFile(s.dir, "/", 0)));
+    s.put(`${old}/card-review.json`, {
+      issues: [],
+      hold: [{ id: "shelf-order", reason: "already fixed" }],
+    });
+    s.github.find = async () => null;
+    const out = await loop();
+    expect(short(out.decisions).slice(0, 5)).toEqual([
+      ...["measure [] r0 #1", "triager [] r0 #1", "card-reviewer [] r0 #1"],
+      ...["file-findings [] r0 #1", "fixer [shelf-order] r0 #1"],
+    ]);
+  });
+
+  it("what the triager leaves out is said once, over two rounds that both leave it", async () => {
+    landmark();
+    s.agents.triager = [
+      (i) => {
+        const at = /^issues_path: (.*)$/m.exec(i.prompt)?.[1] ?? "";
+        writeFileSync(at, '{ "issues": [] }');
+        return 'PARITY_RESULT: {"count": 0, "deferred": ["/p: the price is missing"]}';
+      },
+    ];
+    const out = await loop();
+    expect(short(out.decisions).filter((d) => d.startsWith("file-findings"))).toHaveLength(2);
+    expect(s.events("findings-left-out")).toMatchObject([
+      {
+        ...{ page: "/", round: 0, count: 1 },
+        items: [{ kind: "deferred", page: "/p", reason: "/p: the price is missing" }],
+      },
+    ]);
   });
 
   it("the triager is told the target platform the contract recorded, not the deco default", async () => {
@@ -831,7 +1053,7 @@ describe("how it ends", () => {
     const over = await loop();
     expect(over).toMatchObject({ end: "stop", why: "owner", decisions: [], questions: [] });
     expect(over.reason).toMatch(
-      /95 was not reached.*shelf-order \(q-router-2 was answered "as-is"\)/,
+      /target was not reached: the page is at visual \d+ of 9\d.*shelf-order \(q-router-2 was answered "as-is"\)/,
     );
   });
 
@@ -1161,6 +1383,94 @@ describe("the hub's own merge (#1078)", () => {
       "build",
       "route-check",
     ]);
+  });
+
+  it("sends a PR that conflicts back to its writer, judges the new head, and asks nobody", async () => {
+    s = site({ ...hubMerges, queue: [card("C-1")] });
+    s.scores.splice(0, 1, 100);
+    const { m, merged } = merger();
+    let reads = 0;
+    const out = await loop({
+      merger: { ...m, read: async (r, n) => ({ ...(await m.read(r, n)), mergeable: ++reads > 1 }) },
+    });
+    const steps = ["build", "reviewer", "qa", "route-check", "merge"].map((x) => `${x} [C-1] r0 #1`);
+    expect(short(out.decisions)).toEqual([
+      "fixer [C-1] r0 #1",
+      ...steps,
+      "fixer [C-1] r0 #1",
+      ...steps,
+      "measure [] r0 #1",
+    ]);
+    expect(merged).toHaveLength(1);
+    expect(readQuestions(s.dir).filter((q) => q.step === "merge")).toEqual([]);
+    const stop = readJsonl<{ type: string; [k: string]: unknown }>(join(s.dir, "events.jsonl")).find(
+      (e) => e.type === "step-stop" && e.step === "merge",
+    );
+    expect(stop).toMatchObject({ outcome: "changes", reason: expect.stringMatching(/conflicts with trunk.*Merge origin\//) });
+  });
+
+  const buyRoute = () => {
+    const c = card("C-1");
+    s = site({
+      ...hubMerges,
+      queue: [{ ...c, route: [...c.route, { step: "checkout-test", agent: "person" }] }],
+    });
+    s.scores.splice(0, 1, 100);
+  };
+  const askedFor = (step: string) => readQuestions(s.dir).filter((x) => x.step === step);
+
+  it("walks the buy path itself on the PR's preview against the base, merges, and asks nobody", async () => {
+    buyRoute();
+    const reason = "The checkout itself was not walked: this stops at the cart. mobile: SKU 12";
+    s.commands.buy = [() => ({ exit: 0, out: JSON.stringify({ verdict: "ok", reason }) })];
+    const { m, merged } = merger();
+    expect(await loop({ merger: m })).toMatchObject({ end: "stop", why: "target" });
+    expect(s.called.filter((a) => a[0] === "buy")).toEqual([
+      [
+        ...["buy", "--cand", "https://pr-7.example.com", "--base", "https://cand.example.com"],
+        ...["--page", "/", "--json"],
+      ],
+    ]);
+    expect(merged).toEqual([["acme/store", 7, SHA]]);
+    expect(readQuestions(s.dir)).toEqual([]);
+    const stop = s.events("step-stop").find((e) => e.step === "checkout-test");
+    expect(stop).toMatchObject({ outcome: "ok", reason });
+  });
+
+  it("sends a PR that no longer adds to the cart back to its writer, with the element", async () => {
+    buyRoute();
+    const reason = 'mobile: product page /p, <button.buy> "Comprar": the click does nothing';
+    s.commands.buy = [
+      () => ({ exit: 1, out: JSON.stringify({ verdict: "changes", reason }) }),
+      () => ({ exit: 0, out: '{"reason":"x"}' }),
+    ];
+    const { m, merged } = merger();
+    const out = await loop({ merger: m });
+    expect(short(out.decisions).filter((d) => d.startsWith("fixer"))).toHaveLength(2);
+    const again = s.tasks.filter((t) => t.write)[1];
+    expect(again?.job).toMatchObject({ prompt: expect.stringContaining(reason) });
+    expect(merged).toHaveLength(1);
+    expect(askedFor("checkout-test")).toEqual([]);
+  });
+
+  it.each([
+    ["it could not tell", { exit: 2, out: '{"verdict":"inconclusive","reason":"mobile: page says esgotado"}' }, /esgotado/],
+    ["it broke", { exit: null, out: "no browser" }, /no browser/],
+  ])("asks a person once when %s, and merges on their answer: the question names the commit", async (_, got, saw) => {
+    buyRoute();
+    s.commands.buy = [() => got];
+    const { m, merged } = merger();
+    expect(await loop({ merger: m })).toMatchObject({ end: "waiting", why: "answer" });
+    const q = askedFor("checkout-test");
+    expect(q).toHaveLength(1);
+    expect(q[0]?.sha).toBe(SHA);
+    expect(q[0]?.question).toMatch(saw);
+    expect(merged).toEqual([]);
+    answerQuestion(s.dir, q[0]?.id as string, "done", { by: "user" });
+    expect(await loop({ merger: m })).toMatchObject({ end: "stop", why: "target" });
+    expect(merged).toEqual([["acme/store", 7, SHA]]);
+    expect(s.called.filter((a) => a[0] === "buy")).toHaveLength(1);
+    expect(askedFor("merge")).toEqual([]);
   });
 
   it("asks a person, with the reason, when the head moved after the review", async () => {

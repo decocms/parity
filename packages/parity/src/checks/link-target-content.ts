@@ -7,7 +7,7 @@ import { extractFooterLinks } from "./footer-links-health.ts";
 import { unitCounts } from "./lib/counts.ts";
 import { asDevServerInconclusive, isCandDevServer } from "./lib/dev-server.ts";
 import { navLinks } from "./nav-links-health.ts";
-import { urlPageKey } from "./lib/pairing.ts";
+import { captureKey, urlPageKey } from "./lib/pairing.ts";
 import { probeTimeoutMs } from "./lib/probe-timeout.ts";
 import { TOLERANCES } from "./tolerances.ts";
 
@@ -31,7 +31,9 @@ export interface TargetMeasure {
  */
 export function measureTarget(html: string): TargetMeasure {
   const $ = loadHtml(html);
-  $("script,style,noscript,template,header,footer,nav,[role=navigation],[role=banner],[role=contentinfo]").remove();
+  // `svg`: the shapes of a drawing are same-shaped siblings too. An inlined icon sprite (89 `<g>`) read
+  // as 89 cards, and a candidate that ships its icons another way as a listing that lost them.
+  $("script,style,noscript,template,svg,header,footer,nav,[role=navigation],[role=banner],[role=contentinfo]").remove();
   const main = $("main,[role=main]").first();
   const scope = main.length ? main : $("body");
   const textChars = scope.text().replace(/\s+/g, " ").trim().length;
@@ -182,6 +184,8 @@ export async function linkTargetContent(ctx: CheckContext): Promise<CheckResult>
         category: "functional",
         check: name,
         page: key,
+        linkedFrom: captureKey(candHome),
+        waitsFor: path,
         summary: `Link de ${source} "${path}" abre mas perdeu o conteúdo em cand: ${lost.join("; ")}`,
         details: `Prod ${prodUrl}\nCand ${candUrl}\nA queda é maior que ${T.dropRatio.value * 100}%. O status é 200 nos dois lados: só o conteúdo mostra o defeito.`,
         suggestedFix: "Conferir o loader/fonte de dados da página (lista truncada, paginação sem carregar mais, resposta vazia da API).",

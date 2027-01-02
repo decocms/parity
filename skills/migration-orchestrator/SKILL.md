@@ -228,7 +228,7 @@ never into a second one.
 | Scope | stage, page order, merge vs stack, who fixes (`qa.fixMode`) | `stage`, `budget.stackPrs`, `qa.fixMode` |
 | Routes | the fixed list of production paths the migration owns, when it covers only part of a domain (a blog under one path of a store). Default: none (no file) | `.parity/routes.json` via `parity routes set --by discovery` — a file of its own, never `migration.json` |
 | Done means | `parity.target`, no `benchmark` regression, `qa-sweep` run, `source-drift` reconciled (all sources of the pre-go-live verification; `parity readiness` passes) | `autonomy.contract.doneWhen`, `parity.target` |
-| Budgets | fix rounds, tokens (`budget.tokens`, optional: the run total `parity budget` measures; 80% warns, 100% stops the loop and parks), parallelism, PR size. Only the owner raises them: you never raise `budget.fixRounds` or `budget.tokens` yourself, delegated or not. An inbox item `{kind:"budget", fixRounds:N}` is applied through runner (`budget-change` event, `task-status` done); N at or below the rounds already used is refused with a note | `budget.*` |
+| Budgets | fix rounds, tokens (`budget.tokens`, optional: the run total `parity budget` measures; 80% warns, 100% stops the loop and parks), parallelism, PR size. Only the owner raises them: you never raise `budget.fixRounds` or `budget.tokens` yourself, delegated or not. An inbox item `{kind:"budget", fixRounds:N}` is usually in the state already (the hub writes it); if not, it is applied through runner (`budget-change` event, `task-status` done); N at or below the rounds already used is refused with a note | `budget.*` |
 | Measured at | which URL is the candidate (dev server, PR preview, production) and which is prod | `autonomy.contract.measuredAt`, `source.prodUrl` |
 | Out of bounds | what no agent touches, beyond the standing guardrails | `autonomy.contract.outOfBounds` |
 | Authorised actions | outward-facing actions the user pre-approves BY NAME, e.g. `create-repo:owner/name (private)`, `create-site:<slug>` | `autonomy.authorized` |
@@ -577,6 +577,7 @@ SSE). Two producers fill it:
   `parity event <type> --dir <target>/.parity --data '<json>'`
   - `phase-change` when `phase` changes — `--data '{"phase":"porting","page":"/"}'`.
   - `score` once a parity score is known — `--data '{"page":"/","score":78,"trend":"+4"}'`.
+    Add `"groups":{"visual":85,"behaviour":100,"seo":92}` when known: a rise in any of them counts as progress.
   - `decision` when you accept a page or turn a client note into a plan change —
     `--data '{"page":"/","text":"accepted as-is: hover differs, within budget"}'`.
 

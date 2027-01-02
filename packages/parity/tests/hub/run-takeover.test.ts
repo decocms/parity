@@ -16,7 +16,12 @@ import { setGates } from "../../src/hub/page-loop-record.ts";
 import { runPageLoop } from "../../src/hub/page-loop.ts";
 import { type RunLoopDeps, runRunLoop } from "../../src/hub/run-loop.ts";
 import { runLease } from "../../src/hub/run-router-input.ts";
-import { answerQuestion, parkQuestion, readQuestionLines, readQuestions } from "../../src/questions.ts";
+import {
+  answerQuestion,
+  parkQuestion,
+  readQuestionLines,
+  readQuestions,
+} from "../../src/questions.ts";
 import { site } from "./page-loop.rig.ts";
 import { good, store } from "./porting.rig.ts";
 
@@ -166,12 +171,15 @@ function pluginSite(over: object, pages = ["/"]) {
   emitEvent(s.dir, "inventory-end", { status: "complete", reason: "the fixture's" });
   return s;
 }
-const loop = (
+const loop = async (
   dir: string,
   deps: Partial<RunLoopDeps> & { steps?: RunLoopDeps["steps"] },
   s?: ReturnType<typeof site>,
-) =>
-  runRunLoop(
+) => {
+  // What the plugin left was written before the hub starts, in a clock that counts milliseconds: on a fast machine
+  // both fall in one, and a question of the plugin's reads as the hub's own.
+  await new Promise((next) => setTimeout(next, 5));
+  return runRunLoop(
     { dir },
     {
       page: (page, signal) =>
@@ -183,6 +191,7 @@ const loop = (
       steps: deps.steps ?? {},
     },
   );
+};
 
 describe("taking over a run the plugin started", () => {
   it("holds every point, each by one test", () => {
@@ -750,7 +759,11 @@ describe("taking over a run the plugin started", () => {
       expect(out.reason).toContain("1 line");
       expect(page).not.toHaveBeenCalled();
       // It parses, and names no question: nobody would see it either.
-      for (const line of ['{"question":"ok?","status":"open"}', '{"id":7,"question":"x"}', "null"]) {
+      for (const line of [
+        '{"question":"ok?","status":"open"}',
+        '{"id":7,"question":"x"}',
+        "null",
+      ]) {
         writeFileSync(join(s.dir, "questions.jsonl"), `${line}\r\n\r\n\n`);
         expect(readQuestionLines(s.dir), line).toEqual({ questions: [], torn: 1 });
       }

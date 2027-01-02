@@ -106,6 +106,27 @@ describe("the triager's brief, which decides what becomes a card (#908)", () => 
     expect(p).toContain("## Production varies by itself on this page");
   });
 
+  it("a link that waits for another page is not to be carded; a wrong destination stays on the list", () => {
+    const wrong = { id: "link-destination:wrong:nav:sale", summary: "should go to /sale", cards: [] };
+    const waiting = [{ id: "nav:broken:/shoes", waitsFor: "/shoes" }];
+    const p = triage({ issues: [wrong], waiting, waitingCount: 1 });
+    expect(p).toContain("1 link(s) of this page fail because they lead to a page the plan still has");
+    expect(p).toContain(`waiting_for_other_pages: ${JSON.stringify(waiting)}`);
+    expect(p).toContain(`issues_of_this_page: ${JSON.stringify([wrong])}`);
+    expect(triage({ issues: [wrong] })).not.toContain("waiting_for_other_pages");
+  });
+
+  it("names the groups below target and each issue's own; go-live findings are told apart, not dropped", () => {
+    const seo = { id: "meta:title:/", group: "seo", summary: "title differs", cards: [] };
+    const below = [{ group: "seo", score: 92, target: 100 }];
+    const p = triage({ issues: [seo], below, goLive: ["vitals:lcp:/"], goLiveCount: 1 });
+    expect(p).toContain("Below target: seo 92 of 100");
+    expect(p).toContain(`issues_of_this_page: ${JSON.stringify([seo])}`);
+    expect(p).toContain("1 finding(s) of this page are about analytics");
+    expect(p).toContain('judged_at_go_live: ["vitals:lcp:/"]');
+    expect(triage({ issues: [seo], below })).not.toContain("judged_at_go_live");
+  });
+
   it("real defect: with nothing set aside it says nothing of it, and every listed issue stays the triage's", () => {
     const live = { id: "visual:heatmap:/::desktop:1", summary: "[size] banner height", cards: [] };
     const p = triage({ issues: [live] });

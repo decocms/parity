@@ -3,11 +3,13 @@ import { dirname, join } from "node:path";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { decideCapacity } from "../../src/commands/capacity.ts";
 import { emitEvent } from "../../src/events.ts";
+import { type ComponentShotTask, recordComponentShots } from "../../src/hub/component-shot.ts";
 import { type DispatchInput, dispatch } from "../../src/hub/dispatch.ts";
 import type { GitHub, PageLoopDeps } from "../../src/hub/page-loop.ts";
 import { loadRouterInput } from "../../src/hub/router-input.ts";
 import type { TaskResult, Worker, WorkerTask } from "../../src/hub/worker.ts";
 import { INIT, fakeSdk, git, rig, success } from "./dispatch.rig.ts";
+import { JUDGED } from "../helpers/page-groups.ts";
 
 const steps = (...s: string[]) => s.map((step) => ({ step }));
 export const LOGIC = steps("fixer", "build", "reviewer", "qa", "merge");
@@ -97,7 +99,7 @@ export function site(state: object = {}, pages = ["/"]) {
     put(`runs/r-${++runs}/report.json`, {
       ...{ timestamp: new Date().toISOString(), viewports: ["mobile"], issues: found ?? eight },
       ...{ prodUrl: "https://shop.example.com", candUrl: "https://cand.example.com" },
-      ...{ flowCaptures: [side("prod"), side("cand")], verdict: { status, score } },
+      ...{ flowCaptures: [side("prod"), side("cand")], verdict: { status, score }, checks: JUDGED },
     });
   };
   type Reply = { exit: number | null; out?: string };
@@ -128,6 +130,8 @@ export function site(state: object = {}, pages = ["/"]) {
       (args) => ({ exit: 0, out: JSON.stringify({ run: args[1], score: 98, top: [] }, null, 2) }),
     ],
     gate: [() => ({ exit: 0 })],
+    // `gate --update-baseline`: the hub's own, so a scripted gate is not used up by it.
+    baseline: [() => ({ exit: 0 })],
     heatmap: [() => ({ exit: 0 })],
     budget: [() => ({ exit: 0 })],
     build: [() => ({ exit: 0 })],
@@ -176,13 +180,29 @@ export function site(state: object = {}, pages = ["/"]) {
       put("queue-sync.json", { cards });
     },
   };
+  /** Each fixer's picture, as the hub asked for it: the real record, with a preview and a browser that are scripted. */
+  const shots: ComponentShotTask[] = [];
   const deps: PageLoopDeps = {
     worker,
     github,
     pollMs: 5,
+    // What the loop hands it (a deployed run's `ensure`) is kept: only the disk and the browser are scripted.
+    shots: (dir, t, given) => {
+      shots.push(t);
+      return recordComponentShots(dir, t, {
+        ensure: async (_, o) => ({ url: "http://127.0.0.1:1/", sha: o.sha, log: "", reused: true }),
+        ...given,
+        freeBytes: () => 2 ** 40,
+        shoot: async () => ({ jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), target: "component" }),
+      });
+    },
     parity: async (args) => {
       called.push(args);
-      const name = commands[args[0] ?? ""] ? args[0] : args.slice(0, 2).join(" ");
+      const name = args.includes("--update-baseline")
+        ? "baseline"
+        : commands[args[0] ?? ""]
+          ? args[0]
+          : args.slice(0, 2).join(" ");
       const got = next(commands[name ?? ""] ?? [])(args);
       return { exit: got.exit, out: got.out ?? "{}" };
     },
@@ -190,6 +210,6 @@ export function site(state: object = {}, pages = ["/"]) {
   };
   return {
     git: (...args: string[]) => git(r.work, ...args),
-    ...{ ...r, put, agents, commands, scores, report, tasks, called, github, deps },
+    ...{ ...r, put, agents, commands, scores, report, tasks, called, github, deps, shots },
   };
 }

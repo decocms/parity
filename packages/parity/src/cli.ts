@@ -19,7 +19,7 @@ import { cacheGapCommand } from "./commands/cache-gap.ts";
 import { cacheCommand } from "./commands/cache.ts";
 import { browserServeCommand } from "./commands/browser.ts";
 import { capacityCommand } from "./commands/capacity.ts";
-import { previewDown, previewList, previewUp } from "./commands/preview.ts";
+import { WAIT_S, previewDown, previewList, previewUp } from "./commands/preview.ts";
 import { checkCommand } from "./commands/check.ts";
 import { cockpitCommand } from "./commands/cockpit.ts";
 import { hubCommand } from "./commands/hub.ts";
@@ -126,6 +126,7 @@ import {
   planNotesCommand,
   planPageCommand,
   planReconcileCommand,
+  planRedoCommand,
   planAddComponentCommand,
   planAddPageCommand,
   planSetPageStatusCommand,
@@ -147,11 +148,13 @@ import { qaMilestoneCommand } from "./qa/milestone.ts";
 import { QA_PROFILE_IDS } from "./qa/profiles.ts";
 import { replayCommand } from "./commands/replay.ts";
 import { reportCommand } from "./commands/report.ts";
+import { buyCommand } from "./commands/buy.ts";
 import { rerenderCommand } from "./commands/rerender.ts";
 import { runCommand } from "./commands/run.ts";
 import { sectionCommand } from "./commands/section.ts";
 import { serveCommand } from "./commands/serve.ts";
 import { statesCommand } from "./commands/states.ts";
+import { openStatesCompareCommand, openStatesRecordCommand } from "./commands/open-states.ts";
 import { stressCommand } from "./commands/stress.ts";
 import {
   studioCommentCommand,
@@ -873,6 +876,18 @@ program
             report: opts.report,
           }),
         );
+      }),
+  )
+  .addCommand(
+    new Command("redo")
+      .description(
+        "Rebuild the plan's rows from the sections the store declares (VTEX IO's block tree), read from the recording of production or a capture that read them: no visit to the store. MERGES into the plan on record: decided rows (done, as-is, upgrade, verified, notes) and pages (status, navigation) stay; a guessed row nobody ported is folded into the section that holds it, or left as vanished with its reason. Dry-run unless --apply; refused while an agent holds a page.",
+      )
+      .option("--apply", "Write the redone plan; default only prints what it would change", false)
+      .option("--dir <path>", "Directory holding migration-plan.json", ".parity")
+      .option("--json", "Print the result as JSON", false)
+      .action((opts) => {
+        process.exit(planRedoCommand(opts.dir, { apply: Boolean(opts.apply), json: Boolean(opts.json) }));
       }),
   )
   .addCommand(
@@ -1698,7 +1713,7 @@ program
   .addCommand(
     new Command("run")
       .description(
-        "The hub's loop for the WHOLE migration, experimental: pages in milestone order, each through the page loop, and around them the phases. A phase the hub has no code for yet is parked as a question for a person, never skipped. Alone it only prints what the run router would do next. With --run it does it, with every cost of `loop page --run`, one page at a time. Merging stays with a person. Exits 0 stopped with the migration done (or only looked), 1 ended before it (the reason is printed), 2 could not run.",
+        "The hub's loop for the WHOLE migration, experimental: pages in milestone order, each through the page loop, and around them the phases. A phase the hub has no code for yet is parked as a question for a person, never skipped. Alone it only prints what the run router would do next. With --run it does it, with every cost of `loop page --run`, up to three pages side by side while the run has agents free. Merging stays with a person. Exits 0 stopped with the migration done (or only looked), 1 ended before it (the reason is printed), 2 could not run.",
       )
       .option("--dir <dir>", "The target's .parity/ directory", ".parity")
       .option("--run", "Start the loop. Costs money.", false)
@@ -3460,11 +3475,17 @@ const preview = program
 preview
   .command("up")
   .description(
-    "Build and serve the reserved preview --key at a commit (default: HEAD of the current directory, which must be a worktree of the target's clone). Exits 0 served (prints the URL and the commit), 1 its install, build or start failed (prints the log's end), 2 not started (unknown key, no recipe for the target, no room on the machine).",
+    "Build and serve the reserved preview --key at a commit (default: HEAD of the current directory, which must be a worktree of the target's clone). Already up at that commit = answered at once. With no place on the machine it waits for one by itself, up to --wait seconds, and says so: do not write a loop around it. Exits 0 served (prints the URL and the commit), 1 its install, build or start failed (prints the log's end), 2 not started (unknown key, no recipe for the target, no place within the wait).",
   )
   .requiredOption("--dir <path>", "The migration's .parity directory")
   .requiredOption("--key <key>", "The preview's key, as the brief names it")
   .option("--sha <sha>", "The commit to serve; default HEAD of the current directory")
+  .option(
+    "--wait <seconds>",
+    "How long to wait for a place when the machine is full. The default leaves a build its time within an agent's 120 s shell limit",
+    String(WAIT_S),
+  )
+  .option("--no-wait", "Answer at once when there is no place")
   .option("--json", "One JSON line", false)
   .action(async (opts) => process.exit(await previewUp(opts)));
 preview
@@ -3896,6 +3917,43 @@ program
   });
 
 program
+  .command("open-states")
+  .description(
+    "What opens on a click or a hover (a side menu, the minicart, the search panel, a mega menu, filters, a size guide, a modal): found from what the markup declares, opened, and read open. `record` writes production's openings into a recording it has; `compare` opens the same ones on a candidate and compares contents, levels, box tree and how they close.",
+  )
+  .addCommand(
+    new Command("record")
+      .description(
+        "Open production's openings and write them into the recording (open-states.json + open-states/), each once per viewport: HTML, box tree, picture, links in order, second levels, and whether Escape or a click outside closes it. Never submits, buys, logs in or leaves the page. Only that file changes: the recording's pages are not recorded again. Exit 0 recorded, 2 nothing found or no recording.",
+      )
+      .requiredOption("--recording <dir>", "The recording (<target>/.parity/golden)")
+      .option("--plan-dir <dir>", "<target>/.parity: its plan names the kinds of page, so each kind is visited once")
+      .option("--pages <list>", "Pages to visit instead (comma-separated paths)")
+      .option("--viewports <list>", "Viewports (default: the recording's)")
+      .option("--per-page <n>", "Openings per page at most", "8")
+      .option("--budget <s>", "Seconds per viewport at most", "150")
+      .option("--json", "One line of JSON", false)
+      .action(async (opts) => {
+        process.exit(await openStatesRecordCommand(opts));
+      }),
+  )
+  .addCommand(
+    new Command("compare")
+      .description(
+        "Open each recorded opening on the candidate (its trigger found by kind and name) and compare it with production's: which links, in which order, at which level; the panel's box tree; whether Escape or a click outside closes it. Inconclusive, naming the side, when it does not open on one; never equal when nothing was compared. With --dir the result is kept for the hub (open-states-compare.json). Exit 0 all the same, 1 one differs, 2 nothing compared or one not judged.",
+      )
+      .requiredOption("--cand <url>", "Candidate origin")
+      .option("--dir <dir>", "<target>/.parity (its golden/ is the recording)")
+      .option("--recording <dir>", "A recording elsewhere")
+      .option("--only <list>", "Opening ids or plan rows, comma-separated")
+      .option("--viewports <list>", "Viewports (default: the recording's)")
+      .option("--json", "One line of JSON", false)
+      .action(async (opts) => {
+        process.exit(await openStatesCompareCommand(opts));
+      }),
+  );
+
+program
   .command("overlay")
   .description(
     "Does opening an overlay move the page? For each trigger: read the <html> box width and a header anchor's x at rest, click the trigger, wait for the overlay, read again, close it (Escape or --close), read again. Any delta is an `overlay-layout-shift` — a scroll lock that removes the scrollbar without compensating. Exit 0 clean, 1 shift, 2 inconclusive (trigger matched nothing, overlay never opened/closed, or no scrollbar to remove).",
@@ -3955,7 +4013,7 @@ qa.addCommand(
     .option("--json", "Emit JSON (dry run includes each card's body)", false)
     .option(
       "--dir <dir>",
-      "The migration's .parity/ directory: a real filing records a `findings-filed` event there",
+      "The migration's .parity/ directory: a real filing records a `findings-filed` event there. When its contract keeps the cards off Studio (`board.destination` is not studio) nothing is sent, and the findings are counted against its own queue",
     )
     .option("--round <n>", "Round the findings belong to, carried on the event", (v) =>
       Number.parseInt(v, 10),
@@ -4172,6 +4230,21 @@ qa.addCommand(
       process.exit(qaProfilesCommand({ md: opts.md, json: opts.json }));
     }),
 );
+
+program
+  .command("buy")
+  .description(
+    "Does the buy button still put the product in the cart? On each viewport and in an anonymous session, click the buy button a visitor can really reach (hidden, covered, inert and disabled ones are skipped) on --page's shelf and then on the product page, and watch for the cart request or the add-to-cart navigation, on --cand and on --base. It stops at the cart: no cart or checkout document is ever loaded, no form is filled, no order is possible, and every answer says so. No model. Exits 0 when the candidate adds to the cart as the base does, 1 when the base does and the candidate does not, 2 when it could not tell (no buy button, out of stock, the base fails too, a page did not load): never a pass.",
+  )
+  .requiredOption("--cand <url>", "The site to judge (a PR's preview)")
+  .requiredOption("--base <url>", "The same site without the change")
+  .option("--page <path>", "A page with a shelf: its buy button is clicked first")
+  .option("--product <path>", "The product page to buy on; with --page, used when that page has no shelf")
+  .option("--viewports <list>", "mobile,tablet,desktop", "mobile,desktop")
+  .option("--json", "Print the full result as one-line JSON", false)
+  .action(async (opts) => {
+    process.exit(await buyCommand(opts));
+  });
 
 program
   .command("rerender")

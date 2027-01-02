@@ -10,7 +10,6 @@ import { SEGMENTS } from "../lib/progress.ts";
 import type { ComponentMeasure, HubEvent, HubOverview, UsageSummary, AgentsReport } from "../lib/hub.ts";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { Empty, Section, SplitBar, Tip, useFresh } from "./hub-parts.tsx";
-import { ToolsPanel } from "./hub-tools.tsx";
 import { S, eventWord } from "../lib/strings.ts";
 import { eventLine, shownLine } from "../lib/activity.ts";
 import { type Bucket, componentSeries } from "../lib/component-series.ts";
@@ -85,7 +84,8 @@ function TokenBars({ days }: { days: UsageSummary["days"] }) {
 }
 
 /** System > Usage: the CLI's LLM ledger, totals over the daily bars and the per-feature table. */
-export function UsageScreen({ usage, agents }: { usage: UsageSummary | null; agents?: AgentsReport | null }) {
+/** @param tools the "Ferramentas dos agentes" panel, handed in by the web app: imported here, it would be in the MCP App's graph. */
+export function UsageScreen({ usage, agents, tools }: { usage: UsageSummary | null; agents?: AgentsReport | null; tools?: React.ReactNode }) {
   const none = !usage?.calls;
   return (
     <div className="mx-auto w-full max-w-5xl space-y-4 p-4 lg:p-6">
@@ -123,7 +123,7 @@ export function UsageScreen({ usage, agents }: { usage: UsageSummary | null; age
         <TokenBars days={usage?.days ?? []} />
       </Section>
       {agents?.agents.length ? <AgentsTable agents={agents} /> : null}
-      <ToolsPanel />
+      {tools}
       {([[S.usage.byRound, usage?.byRound.map((r) => ({ key: r.round, label: S.usage.round(r.round), ...r })) ?? []]] as const).map(([title, rows]) =>
         rows.length ? (
           <Section key={title} title={title}>

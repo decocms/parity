@@ -32,16 +32,25 @@ import { skillPart } from "../llm/skill.ts";
 import { type ModelTokens, appendAgentUsage, priceLines, sinceResume } from "../llm/usage.ts";
 import { capabilitiesOff, offMessage, offOwner } from "../scope/capabilities.ts";
 import { resolveRoutesScope } from "../scope/routes.ts";
-import type { OrgCredential, OrgTools } from "../server/hub-accounts.ts";
+import type { AccountRequest, OrgCredential, OrgTools } from "../server/hub-accounts.ts";
 import { openSteps } from "../steps/ledger.ts";
 import { namedCommands } from "../timeline/shell-usage.ts";
 import { serversOf } from "./agent-grants.ts";
 import type { ApprovalVerifier } from "./approval-seal.ts";
 import { readJsonl } from "./data.ts";
 import { type ApprovalAnswer, askOwner } from "./dispatch-approval.ts";
-import { type RepoFacts, type Wip, repoFacts, saveWip, targetBranch } from "./dispatch-git.ts";
+import {
+  type RepoFacts,
+  type Wip,
+  repoFacts,
+  saveWip,
+  sweepBoxFiles,
+  targetBranch,
+} from "./dispatch-git.ts";
 import { LAYER, type Policy, type Verdict, judge } from "./dispatch-policy.ts";
 import { dispatchTools } from "./dispatch-tools.ts";
+import { PREVIEW_ASK, type PreviewAsk, answerPreviewAsks } from "./preview-ask.ts";
+import type { PreviewAnswer } from "./preview-run.ts";
 import { admitDispatch, releaseDispatch } from "./run-ceiling.ts";
 
 export interface DispatchInput {
@@ -77,7 +86,7 @@ export interface DispatchInput {
    * The Claude credential of the migration's organization, asked for at each start (`orgAccess`). Given, it is
    * the only one: its error ends the dispatch, and neither the hub's pool nor this process's own login is used.
    */
-  credential?: () => OrgCredential;
+  credential?: (request?: AccountRequest) => OrgCredential;
   /**
    * The credential is a token of the hub's model relay for this one task (`model-relay.ts`), set only by a container
    * worker's entry. The model's key never reached this process, so the agent's shell has nothing to hide, and the
@@ -144,6 +153,8 @@ export interface DispatchDeps {
   agentsDir?: string;
   /** How long an aborted query may take to end before it is left behind. */
   abortGraceMs?: number;
+  /** How long an agent that gave its `PARITY_RESULT` may keep its query open before it is closed. */
+  reportedGraceMs?: number;
 }
 
 // ---- the agent's definition -----------------------------------------------------------------------
@@ -275,6 +286,7 @@ function agentEnv(
     // What the agent's commands write to events.jsonl carries it (`emitEvent`), so the Sessions view can tell two
     // agents of one type apart. After `input.env`: the hub names the dispatch, not its caller.
     PARITY_DISPATCH_ID: id,
+    ...(input.modelRelay ? {} : { [PREVIEW_ASK]: join(scratch, "preview") }),
     // `gh` would read the machine's login from its own directory: this one has none.
     ...(tools ? { ...tools, GH_CONFIG_DIR: join(scratch, "gh") } : {}),
   };
@@ -458,7 +470,9 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
     stepsLost: 0,
   };
   let label: string | undefined;
+  let onward: string | undefined;
   let hide = hider([]);
+  let endAsks = () => {};
   try {
     emitEvent(dir, "agent-start", {
       agent,
@@ -475,13 +489,15 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
       // (`parity tools`): the brief is not kept anywhere else, and the agent file changes between versions.
       expects: { agent: namedCommands(def.prompt), brief: namedCommands(input.prompt) },
     });
-    const own = input.credential?.();
+    const own = input.credential?.({ role: input.agent, model });
     const tools = input.tools?.(input.agent);
     const missing = [own, tools].flatMap((c) => (c && "error" in c ? [c.error] : []));
     const given = tools && "env" in tools ? tools : undefined;
     hide = hider(Object.values(given?.secrets ?? {}));
     const account = missing.length
-      ? { refused: missing.join("; "), unreachable: true as const }
+      ? own && "error" in own && own.earliestAt && missing.length === 1
+        ? { refused: own.error, earliestAt: own.earliestAt } // only resting: a limit to wait for, not a failure
+        : { refused: missing.join("; "), unreachable: true as const }
       : own && "env" in own
         ? { env: own.env } // no label: the pool is not told about an account that is not its own
         : await leaseCredential(model, input.agent);
@@ -496,6 +512,10 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
         };
     } else {
       label = account && "label" in account ? account.label : undefined;
+      if (!input.modelRelay)
+        endAsks = answerPreviewAsks(join(scratch, "preview"), (ask) =>
+          servePreview(dir, repo, ask, controller.signal),
+        );
       try {
         await consume(
           input,
@@ -512,6 +532,17 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
       }
       out = { ...out, ...outcome(heard, controller.signal) };
     }
+    if (out.limit === "usage" && own && "env" in own && own.limited) {
+      own.limited(out.resetAt);
+      const next = input.credential?.({ role: input.agent, model });
+      if (next && "env" in next && next.label !== own.label) {
+        // Another account can go on: the work waits a minute, not for this account's reset.
+        onward = next.label;
+        out.reason = `${out.reason}; "${own.label}" rests until ${out.resetAt ?? "it is tried again"} and the work goes on with "${next.label}"`;
+        out.resetAt = new Date(Date.now() + 60_000).toISOString();
+      } else if (next && "error" in next && next.earliestAt) out.resetAt = next.earliestAt;
+    }
+    await sweepBoxFiles(repo.root);
     if (out.status !== "done")
       out.wip = await saveWip(
         repo,
@@ -579,7 +610,7 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
         keys: verdict.keys,
         id,
       });
-    if (out.limit === "usage")
+    if (out.limit === "usage" && !onward)
       startHalt(dir, "usage-limit", {
         detail: `dispatch ${id}`,
         resetAt: out.resetAt ? Date.parse(out.resetAt) : undefined,
@@ -589,10 +620,29 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
   } catch (e) {
     console.error(`[dispatch] ${id}: its end was not fully recorded: ${(e as Error).message}`);
   } finally {
+    endAsks();
     rmSync(scratch, { recursive: true, force: true });
     out.stepsLost = (await steps.close()).lost;
   }
   return out;
+}
+
+/** What an agent may have the hub serve (`preview-ask.ts`): a commit of its own clone, as its own task's preview. */
+async function servePreview(
+  dir: string,
+  repo: RepoFacts,
+  ask: PreviewAsk,
+  signal: AbortSignal,
+): Promise<PreviewAnswer> {
+  // Loaded when asked: `preview-run.ts` imports the worker, which imports this file.
+  const { ensurePreview, keyOfTask, readPreviews } = await import("./preview-run.ts");
+  const rec = readPreviews(dir).find((p) => p.key === ask.key);
+  if (!rec || !repo.branch || rec.key !== keyOfTask(repo.branch))
+    return { refused: `${ask.key} is not the preview of this task` };
+  return ensurePreview(dir, {
+    ...{ key: rec.key, kind: rec.kind, branch: rec.branch, sha: ask.sha },
+    ...{ repoDir: repo.root, signal },
+  });
 }
 
 async function consume(
@@ -842,6 +892,8 @@ async function consume(
 
   // An abort that the query ignores must not hold the shutdown: past the grace it is left behind.
   let grace: NodeJS.Timeout | undefined;
+  let leftover: NodeJS.Timeout | undefined;
+  let reported = false;
   const hung = new Promise<never>((_, reject) => {
     controller.signal.addEventListener(
       "abort",
@@ -858,11 +910,22 @@ async function consume(
   try {
     const messages = stream[Symbol.asyncIterator]();
     for (;;) {
-      const next = await Promise.race([messages.next(), hung]);
-      if (next.done) break;
+      // The query stays open while a command the agent left in the background runs, up to its 30-minute limit, and
+      // the landing waits. One that reported is done. One that did not may be waiting for that command: it is left.
+      const said = reported
+        ? new Promise<null>((ok) => {
+            leftover = setTimeout(() => ok(null), deps.reportedGraceMs ?? 30_000);
+          })
+        : hung;
+      const next = await Promise.race([messages.next(), hung, said]);
+      clearTimeout(leftover);
+      if (!next || next.done) break;
       const message = o.hide(next.value);
       steps.message(message);
       listen(message, heard);
+      // Any word from the model after it reopens the question: a command that ended brought another turn.
+      if (message.type === "result") reported = "ok" in parityResult(heard.text);
+      else if (message.type === "assistant") reported = false;
       if (message.type === "system" && message.subtype === "init")
         for (const name of Object.keys(servers)) {
           // `pending`: it did not answer within the wait. It may still come, and that is not known here.
@@ -876,6 +939,7 @@ async function consume(
     throw new Error(`${(e as Error).message}${tail ? ` — ${tail}` : ""}`);
   } finally {
     clearTimeout(grace);
+    clearTimeout(leftover);
     stream.close?.();
   }
 }

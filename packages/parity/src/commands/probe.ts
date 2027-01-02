@@ -832,7 +832,11 @@ export async function probeCommand(
   const pages = input.pages?.length ? input.pages : [input.page ?? "/"];
   // One browser for every page: launched by the first page that needs one, closed once at the end.
   let browser: Promise<LiveArgs["browser"]> | undefined;
-  const shared: ProbeDeps = { ...deps, launch: () => (browser ??= deps.launch()) };
+  const launch = () => {
+    browser ??= deps.launch();
+    return browser;
+  };
+  const shared: ProbeDeps = { ...deps, launch };
   const exits: number[] = [];
   try {
     for (const page of pages) {

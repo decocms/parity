@@ -17,6 +17,7 @@ import { type CapacityReport, capacityExitCode } from "../commands/capacity.ts";
 import type { Stagnation } from "../commands/loop.ts";
 import { planBatches } from "../commands/route-batch.ts";
 import { normPath } from "../migrate/coverage.ts";
+import { type GroupScores, type PageGroup, belowTarget, gapsText } from "../migrate/milestones.ts";
 import { type MigrationPlan, isExpired, key, pagePlan } from "../migrate/plan.ts";
 import type { ParkInput, Question } from "../questions.ts";
 import {
@@ -47,10 +48,19 @@ const MAX_CARDS_PER_ROUND = 5;
 const MAX_NAMED = 5;
 const MAX_LISTED = 20;
 
+/** Closes a card whose defect neither its writer nor QA found. Nothing merges, so the candidate did not change. */
+export const NOT_THERE = "not-reproduced";
 /** The steps that produce the change; every other step of a route judges it. */
 export const WRITERS = new Set(["fixer", "fallbacker", "perf-optimizer", "cms-writer", "porter"]);
 /** Route steps an agent does; the rest are commands the hub runs itself. */
 const JUDGE_AGENTS = new Set(["reviewer", "qa", "security"]);
+/**
+ * What reads the candidate itself, which a merge replaces under it. QA does when it judges a page, not a card's PR;
+ * the last two read it as the base of a PR.
+ */
+const READS_CANDIDATE = new Set(
+  "measure triager card-reviewer qa deterministic checkout-test".split(" "),
+);
 /** The full chain for a card with no route: "a default for missing data, not a classification". */
 const DEFAULT_ROUTE = ["fixer", "build", "reviewer", "qa", "merge"];
 /** Cheap before expensive, for the steps a `route-check` adds (it reports a set, not an order). */
@@ -92,8 +102,10 @@ export interface RouterRun {
    * Absent = free text, which cannot be told apart from the refusal before it.
    */
   findings?: string[];
+  /** A writer's only: it ended well having changed nothing, because it found no defect. Its word, until QA looks. */
+  noChange?: boolean;
   /**
-   * Started by the loop that asks, in this process, and not ended: running by construction. No age makes it a ghost,
+   * Started by a page loop of this process, and not ended: running by construction. No age makes it a ghost,
    * or a laptop that slept past `AGENT_STALE_MS` with a fixer open would start a second one on the same card.
    */
   own?: boolean;
@@ -118,13 +130,15 @@ export interface RouterState {
   fixRounds: number | null;
   tokenLimit: number | null;
   maxParallel: number;
-  /** The score this page must reach: its milestone's, else the contract's. */
+  /** The visual score this page must reach: its milestone's, else the contract's. The other groups: `groupTargets`. */
   target: number | null;
   /** `autonomy.confirmedAt` is set on an autonomous contract. */
   confirmed: boolean;
   /** `autonomy.decisions: "delegated"`. */
   delegated: boolean;
   stackPrs: boolean;
+  /** What the hub's own merge requires of every PR, whatever its route (`auto-merge.ts`); absent or empty = a person merges. */
+  mergeFloor?: string[][];
   fixMode: string;
   optimizeRound: number | null;
   plan: MigrationPlan;
@@ -145,13 +159,30 @@ export interface RouterState {
 export interface RouterResults {
   /** The newest run that compared the page. `score: null` = it gave no usable verdict. */
   reading: {
+    /** The average of `groups`: said, never compared with a target (`belowTarget` is). */
     score: number | null;
+    groups: GroupScores;
     runId: string;
     atMs: number;
-    /** What it lists for the page, worst first, one per root cause. `cards`: those whose finding names it. */
-    issues?: Array<{ id: string; summary: string; cards: string[] }>;
+    /** The flow checks a run with no flow could not run (`PageReading.left`): the closing verification's. */
+    left?: string[];
+    /**
+     * What it lists for the page, worst first, one per root cause, with the group each one costs. `cards`: those whose
+     * finding names it.
+     */
+    issues?: Array<{
+      id: string;
+      group: PageGroup;
+      summary: string;
+      cards: string[];
+      missingFromPlan?: string;
+    }>;
+    /** Ids of its `goLive` findings: in no page's score, so no work of this loop, and not in `issues`. */
+    goLive?: string[];
     /** Ids of the page's findings the run set aside as production's own variation (#908): not in `issues`. */
     setAside?: string[];
+    /** Links to pages the plan has as `pending`: out of the score and not in `issues` (`page-score.ts`, `waitingOn`). */
+    waiting?: Array<{ id: string; waitsFor: string }>;
   } | null;
   stagnation: Stagnation;
   capacity: CapacityReport;
@@ -278,6 +309,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
     fixRounds: state.fixRounds,
     target: state.target,
     score: reading?.score ?? null,
+    groups: reading?.groups ?? null,
     runId: reading?.runId ?? null,
     tokens,
     running: live.map((r) => r.id),
@@ -434,9 +466,16 @@ export function route(state: RouterState, results: RouterResults): Decision {
   const defer = (c: QueueCard, reason: string) =>
     deferred.push({ kind: "card", id: idOf(c), reason });
   const blocksOf = (c: QueueCard) => `card ${idOf(c)}`;
-  // A reopened card starts over: what ran before its merge is about the previous fix.
+  // A reopened card starts over: what ran before its merge, or before it was closed as not there, is about the
+  // previous finding.
   const sinceOf = (c: RouterCard) =>
-    latest([c.status === "done" ? undefined : c.mergedAtMs, retriedAt(blocksOf(c))]);
+    latest([
+      c.status === "done" ? undefined : c.mergedAtMs,
+      ...runs
+        .filter((r) => r.step === NOT_THERE && r.outcome === "ok" && r.cards.includes(idOf(c)))
+        .map((r) => r.stopMs),
+      retriedAt(blocksOf(c)),
+    ]);
   const runsOf = (c: RouterCard) =>
     runs.filter((r) => r.cards.includes(idOf(c)) && r.startMs >= sinceOf(c));
   const routeOf = (cards: RouterCard[]) => {
@@ -457,8 +496,15 @@ export function route(state: RouterState, results: RouterResults): Decision {
     const w = runsOf(c).filter((r) => WRITERS.has(r.step) && r.outcome !== undefined);
     return !w.length || w.some((r) => r.outcome === "ok" || r.outcome === "unreported");
   };
+  // No PR because there was nothing to fix. Not a failed attempt, and not an answer either: QA settles it.
+  const claimOf = (c: RouterCard) => {
+    const w = runsOf(c).filter((r) => WRITERS.has(r.step) && r.outcome === "ok");
+    return !hasPr(c) && w.at(-1)?.noChange ? w.at(-1) : undefined;
+  };
   const written = (c: RouterCard) =>
-    (hasPr(c) && delivered(c)) || (writerOf([c]) === "cms-writer" && cmsWrite(c) !== undefined);
+    (hasPr(c) && delivered(c)) ||
+    (writerOf([c]) === "cms-writer" && cmsWrite(c) !== undefined) ||
+    claimOf(c) !== undefined;
 
   const disabled = (agent: string): string | undefined => {
     if (state.capabilities.state === "invalid") return undefined; // refused above
@@ -660,8 +706,16 @@ export function route(state: RouterState, results: RouterResults): Decision {
     const reworked =
       runs.filter((r) => WRITERS.has(r.step) && carried.some((c) => r.cards.includes(idOf(c))))
         .length > 1;
-    const steps = routeOf(carried).filter((s) => !WRITERS.has(s) && s !== "merge");
-    const added = after.flatMap((r) => (r.step === "route-check" ? (r.missing ?? []) : []));
+    const claim = claimOf(lead);
+    // With no diff there is nothing to build, review or measure: only whether the defect is there.
+    const steps = claim ? ["qa"] : routeOf(carried).filter((s) => !WRITERS.has(s) && s !== "merge");
+    // A light route (a content card's) has no review, and the hub merges nothing without one: what its merge will
+    // ask for is run here, or the run would stop to ask a person for a step an agent does.
+    const owed = claim || pr === undefined ? [] : (state.mergeFloor ?? []);
+    const added = [
+      ...after.flatMap((r) => (r.step === "route-check" ? (r.missing ?? []) : [])),
+      ...owed.flatMap((any) => (any.some((s) => steps.includes(s)) ? [] : any.slice(0, 1))),
+    ];
     for (const s of sorted(
       [...new Set(added)],
       (x) => (ADDED_ORDER.indexOf(x) + ADDED_ORDER.length + 1) % (ADDED_ORDER.length + 1),
@@ -674,7 +728,9 @@ export function route(state: RouterState, results: RouterResults): Decision {
       const tries = after.filter((r) => r.step === step);
       const last = tries.at(-1);
       if (
-        last ? last.outcome === "ok" : !reworked && cards.every((c) => c.recorded.includes(step))
+        last
+          ? last.outcome === "ok"
+          : !claim && !reworked && cards.every((c) => c.recorded.includes(step))
       ) {
         passedAt = Math.max(passedAt, last?.stopMs ?? NEVER);
         continue;
@@ -721,9 +777,26 @@ export function route(state: RouterState, results: RouterResults): Decision {
       const w = work(cards, [...refs, ...tries.map((r) => `dispatch:${r.id}`)], tries.length + 1);
       const reason = tries.length
         ? `${step} gave no verdict (${last?.outcome ?? "lost"})`
-        : `${step} is next on the route`;
-      if (!JUDGE_AGENTS.has(step)) return { do: "run", step, ...w, reason, facts: { step } };
-      return admitted(step) ? { do: "dispatch", agent: step, ...w, reason, facts: { step } } : null;
+        : claim
+          ? `${claim.step} changed nothing: QA says whether the defect is there`
+          : `${step} is next on the route`;
+      const facts = { step, ...(claim ? { noChange: claim.id } : {}) };
+      if (!JUDGE_AGENTS.has(step)) return { do: "run", step, ...w, reason, facts };
+      return admitted(step) ? { do: "dispatch", agent: step, ...w, reason, facts } : null;
+    }
+    if (claim) {
+      const closes = after.filter((r) => r.step === NOT_THERE);
+      if (closes.length >= MAX_ATTEMPTS)
+        return giveUp(cards, `it could not be closed in ${closes.length} attempts`, {
+          step: NOT_THERE,
+        });
+      return {
+        do: "run",
+        step: NOT_THERE,
+        ...work(cards, [`dispatch:${claim.id}`], closes.length + 1),
+        reason: "its writer found nothing to fix, and QA did not find the defect either",
+        facts: {},
+      };
     }
     if (pr === undefined) return null; // a CMS write: nothing to merge
 
@@ -745,6 +818,26 @@ export function route(state: RouterState, results: RouterResults): Decision {
       };
     }
     const merges = after.filter((r) => r.step === "merge");
+    const conflict = merges.at(-1);
+    if (conflict?.outcome === "changes") {
+      // Its writer takes in what was merged meanwhile; every gate then judges the new head.
+      const no = own.filter((r) => r.step === "merge" && r.outcome === "changes").length;
+      const died = after.filter(
+        (r) => WRITERS.has(r.step) && r.startMs >= (conflict.stopMs ?? NEVER),
+      );
+      if (no > MAX_ATTEMPTS || died.length >= MAX_ATTEMPTS)
+        return giveUp(cards, `PR ${pr} conflicted with the base branch ${no} times`, {
+          step: "merge",
+          pr,
+        });
+      return write(
+        cards,
+        [...refs, `dispatch:${conflict.id}`, ...died.map((r) => `dispatch:${r.id}`)],
+        died.length + 1,
+        "its PR conflicts with what was merged meanwhile",
+        { step: "merge", verdict: conflict.id, cycles: no },
+      );
+    }
     if (merges.length >= MAX_ATTEMPTS)
       return giveUp(cards, `the merge of PR ${pr} was refused ${merges.length} times`, {
         step: "merge",
@@ -753,6 +846,22 @@ export function route(state: RouterState, results: RouterResults): Decision {
     const merging = live.find((r) => r.step === "merge");
     if (merging) {
       holds.push({ for: "agents", on: [merging.id], reason: "one merge at a time" });
+      return null;
+    }
+    // Pages are worked side by side: this merge would change the candidate another page is being read on. Only what
+    // this process runs: a killed hub's measurement has no end until its page's next loop, which this one may precede.
+    const reader = live.find(
+      (r) =>
+        r.own &&
+        !liveHere.includes(r) &&
+        READS_CANDIDATE.has(r.step) &&
+        !(r.step === "qa" && r.cards.length),
+    );
+    if (reader) {
+      holds.push({
+        ...{ for: "agents", on: [reader.id] },
+        reason: `${reader.step} reads the candidate for ${reader.page}, and a merge would change it`,
+      });
       return null;
     }
     return {
@@ -767,7 +876,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
   // Work that already has a change goes first: it is the closest to done.
   const units = new Map<string, RouterCard[]>();
   for (const c of open.filter(written)) {
-    const unit = hasPr(c) ? `pr:${c.pr}` : `cms:${cmsWrite(c)?.id}`;
+    const unit = hasPr(c) ? `pr:${c.pr}` : `run:${(claimOf(c) ?? cmsWrite(c))?.id}`;
     units.set(unit, [...(units.get(unit) ?? []), c]);
   }
   for (const cards of units.values()) {
@@ -776,8 +885,34 @@ export function route(state: RouterState, results: RouterResults): Decision {
     if (step) return say(step);
   }
 
+  /**
+   * A component shown on several pages is one file: each page's triage files its defect, and two fixers would pay for
+   * it twice and conflict. `write` holds the second while the first fixer runs; this, while its PR is open. What that
+   * PR fixed, the second writer then says and QA confirms (`NOT_THERE`). Never behind a card that itself waits for a
+   * person: that could last for days.
+   */
+  const fixedElsewhere = (c: RouterCard) =>
+    component(c.component) &&
+    state.cards.find(
+      (x) =>
+        x.page !== undefined &&
+        x.page !== c.page &&
+        key(x.component ?? "") === key(c.component ?? "") &&
+        hasPr(x) &&
+        !merged(x) &&
+        !heldBack(x) &&
+        delivered(x),
+    );
+  // This page's: the round is the whole run's, and the cards of a page worked beside it are not this page's five.
   const startedNow = new Set(
-    runs.filter((r) => WRITERS.has(r.step) && r.round === round).flatMap((r) => r.cards),
+    runs
+      .filter(
+        (r) =>
+          WRITERS.has(r.step) &&
+          r.round === round &&
+          (onPage(r) || r.cards.some((id) => cardsHere.has(id))),
+      )
+      .flatMap((r) => r.cards),
   );
   let waiting = 0;
   let room = MAX_CARDS_PER_ROUND - startedNow.size;
@@ -791,7 +926,17 @@ export function route(state: RouterState, results: RouterResults): Decision {
           dispatches: tries.map((r) => r.id),
         }),
       );
-    if (!startedNow.has(idOf(c)) && room-- <= 0) {
+    const other = tries.length ? undefined : fixedElsewhere(c);
+    if (other) {
+      holds.push({
+        for: "agents",
+        on: [`pr:${other.pr}`],
+        reason: `${c.component} is being fixed by card ${idOf(other)} of ${other.page}`,
+      });
+      continue;
+    }
+    // The owner's task is no finding of a triage: the cap does not hold it, or a page at its target would close on it.
+    if (!startedNow.has(idOf(c)) && c.from !== "owner" && room-- <= 0) {
       waiting++;
       defer(c, `over the ${MAX_CARDS_PER_ROUND} cards of round ${round}: it goes in the next one`);
     } else ready.push({ ...c, status: "todo" });
@@ -829,7 +974,17 @@ export function route(state: RouterState, results: RouterResults): Decision {
   // ---- nothing left to fix: measure, then judge ----------------------------------------------
   const inTriage = (step: string) => runs.filter((r) => r.step === step && onPage(r));
   const filed = inTriage("file-findings").filter((r) => r.outcome === "ok");
+  // `budget.fixRounds` is each page's. The round on record is the whole run's and only grows: read as the budget, the
+  // first pages would spend it, and the rest of the site would stop with its defects found and nobody sent to fix them.
+  const spentRounds = new Set(filed.map((r) => r.round)).size;
   if (liveHere.length) return waitForRuns("work on the page is in flight");
+  /** Another page's `step`, in flight in this process: what is read of the candidate now waits for its end. */
+  const behind = (step: string, reason: string) => {
+    const r = live.find((x) => x.own && x.step === step);
+    return r ? say({ do: "wait", for: "agents", on: [r.id], reason, facts: {} }) : null;
+  };
+  const merging = behind("merge", "another page's merge is changing the candidate");
+  if (merging) return merging;
 
   // A step a person has to carry out (a merge): the change is not in the candidate yet, so a
   // measurement now would find the same defects and spend a round on them.
@@ -863,11 +1018,12 @@ export function route(state: RouterState, results: RouterResults): Decision {
   // again would pay for the same answer. Cards with no room this round are the exception: they need the next one.
   const left = mine.filter((c) => !merged(c));
   const parked = left.flatMap((c) => openOn(c) ?? []);
+  const below = belowTarget(reading, state.target as number);
   const asTriaged =
     !waiting &&
     reading &&
     reading.atMs >= candidateAt &&
-    (reading.score ?? NEVER) < (state.target as number) &&
+    below.length > 0 &&
     latest(filed.map((r) => r.startMs)) > candidateAt;
   if (asTriaged && parked.length) {
     const on = [...new Set(parked.map((q) => q.id))];
@@ -896,7 +1052,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
   // Nobody is left to ask about a card. Either the cards are the whole story, and the page stays as it is, or
   // something was never put on one: that gets one more triage, and then a person.
   if (asTriaged && reading.score !== null && left.every(heldBack)) {
-    const short = `the target ${state.target} was not reached: the page is at ${reading.score}`;
+    const short = `the target was not reached: the page is at ${gapsText(below)}`;
     if (left.length && !(empty && bare.length)) {
       const decided = left.map((c) => `${idOf(c)} (${heldBack(c)})`).join(", ");
       return say({
@@ -910,7 +1066,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
     const blocks = `page ${page}: empty triage of round ${lastFiled?.round}`;
     if (empty && empties.length >= MAX_ATTEMPTS && retriedAt(blocks) === NEVER) {
       const why = `${short}, and ${empties.length} triages of the unchanged page filed no card`;
-      const spent = (lastFiled.round ?? round) + 1 >= (state.fixRounds as number);
+      const spent = spentRounds >= (state.fixRounds as number);
       return ask(
         "page-empty-triage",
         blocks,
@@ -923,7 +1079,12 @@ export function route(state: RouterState, results: RouterResults): Decision {
   }
   const changedAt = latest([candidateAt, ...filed.map((r) => r.stopMs)]);
   const fresh = reading && reading.atMs >= changedAt ? reading : null;
-  if (fresh?.score == null) {
+  // A group nothing judged is measured again like a page nothing judged, and after two tries a person is asked: never
+  // a pass, and never a wait with no end. One with defects of its own beside it goes to triage first.
+  const unread = fresh ? below.filter((g) => g.score === null) : [];
+  if (fresh?.score == null || (unread.length > 0 && unread.length === below.length)) {
+    const nothing =
+      fresh?.score == null ? "nothing" : `no ${unread.map((g) => g.group).join(" or ")}`;
     const blocks = `page ${page}: measurement`;
     const since = Math.max(changedAt, retriedAt(blocks));
     const tries = runs.filter((r) => r.step === "measure" && onPage(r) && r.startMs >= since);
@@ -933,18 +1094,21 @@ export function route(state: RouterState, results: RouterResults): Decision {
       return ask(
         "page-nothing-measured",
         blocks,
-        `${n} measurements of ${page} measured nothing. Fix the candidate or the instrument, then retry?`,
-        `${n} measurements in a row measured nothing`,
+        `${n} measurements of ${page} measured ${nothing}. Fix the candidate or the instrument, then retry?`,
+        `${n} measurements in a row measured ${nothing}`,
         "nothing-measured",
         extra,
         { count: n },
       );
+    // One at a time: two would load the one candidate server, and each would read the other's slowness.
+    const measuring = behind("measure", "another page is being measured");
+    if (measuring) return measuring;
     return say({
       do: "run",
       step: "measure",
       ...work([], [`plan:${page}`], n + 1),
       reason: n
-        ? "the last measurement measured nothing"
+        ? `the last measurement measured ${nothing}`
         : reading
           ? "the page changed after its last measurement"
           : "the page was never measured",
@@ -1018,29 +1182,43 @@ export function route(state: RouterState, results: RouterResults): Decision {
               : "no recorded verdict",
         });
   };
-  // The plugin's arithmetic: `round < budget.fixRounds` is what lets another triage start.
-  const next = filed.some((r) => r.round === round) ? round + 1 : round;
-  const another = next < fixRounds && stagnation.verdict !== "stagnant";
+  // A triage of this measurement that began ends in its own round: a page worked beside this one can move the run's
+  // round meanwhile, and the triage would be paid for again.
+  const begun = inTriage("triager")
+    .filter((r) => r.outcome === "ok" && r.startMs >= fresh.atMs)
+    .at(-1)?.round;
+  const next =
+    begun !== undefined && !filed.some((r) => r.round === begun)
+      ? begun
+      : filed.some((r) => r.round === round)
+        ? round + 1
+        : round;
+  const another = spentRounds < fixRounds && stagnation.verdict !== "stagnant";
   // At target with cards the round had no room for: they get their round while there is one.
-  if (fresh.score >= target && !(waiting && another)) {
+  if (!below.length && !(waiting && another)) {
     const owed = pageQa();
     if (owed) return owed;
     leftOpen();
     return say({
       do: "stop",
       why: "target",
-      reason: `${fresh.score} reaches the target ${target}`,
-      facts: { pageReady: sheet.ready, waiting },
+      // The loop walks no flow: what only a flow judges is left to the closing verification, and said to be.
+      reason: `every group reaches its target (visual ${fresh.groups.visual} of ${target}, behaviour and seo 100)${fresh.left?.length ? `; no flow ran here, so the closing verification still has to judge ${fresh.left.join(", ")}` : ""}`,
+      facts: {
+        pageReady: sheet.ready,
+        waiting,
+        ...(fresh.left?.length ? { left: fresh.left } : {}),
+      },
     });
   }
-  if (next >= fixRounds) {
+  if (spentRounds >= fixRounds) {
     leftOpen();
-    const why = `the ${fixRounds} fix rounds are spent and the page is at ${fresh.score}`;
+    const why = `the ${fixRounds} fix rounds are spent and the page is at ${gapsText(below) || "its target"}`;
     if (state.delegated) return say({ do: "stop", why: "budget", reason: why, facts: { next } });
     return ask(
       "page-fix-rounds",
       `page ${page}: budget.fixRounds ${fixRounds}`,
-      `${why}, below ${target}. Raise the budget or accept it?`,
+      `${why}. Raise the budget or accept it?`,
       why,
       "budget",
       { next },
@@ -1055,7 +1233,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
     return ask(
       "page-stagnant",
       stuck,
-      `${stagnation.reason}. ${page} is at ${fresh.score}, below ${target}. Go on or stop here?`,
+      `${stagnation.reason}. ${page} is at ${gapsText(below) || "its target"}. Go on or stop here?`,
       stagnation.reason,
       "stagnant",
       extra,
@@ -1064,9 +1242,18 @@ export function route(state: RouterState, results: RouterResults): Decision {
 
   // ---- triage --------------------------------------------------------------------------------
   const triage = `page ${page}: triage of round ${next}`;
+  // Each step answers for what was there when it started: a triage from before this measurement read an older page,
+  // and its drafts are held as already fixed. So does a review of drafts that were written again after it.
+  let after = fresh.atMs;
   for (const step of TRIAGE_STEPS) {
-    const tries = inTriage(step).filter((r) => r.round === next && r.startMs >= retriedAt(triage));
-    if (tries.some((r) => r.outcome === "ok")) continue;
+    const all = inTriage(step).filter((r) => r.round === next && r.startMs >= retriedAt(triage));
+    const done = all.filter((r) => r.outcome === "ok" && r.startMs >= after).at(-1);
+    if (done) {
+      after = done.stopMs ?? done.startMs;
+      continue;
+    }
+    // One that ended well on an older page is no failed attempt: it counts neither way.
+    const tries = all.filter((r) => r.outcome !== "ok");
     if (tries.length >= MAX_ATTEMPTS)
       return ask(
         "page-step-silent",
@@ -1085,17 +1272,25 @@ export function route(state: RouterState, results: RouterResults): Decision {
       ),
       round: next,
     };
-    const reason =
-      fresh.score < target
-        ? `${fresh.score} is below the target ${target}${empty ? `, and the last triage of this same page filed no card, with ${bare.length} measured issue(s) on none` : ""}`
-        : `${waiting} cards had no room in round ${round}`;
+    const reason = below.length
+      ? `below target: ${gapsText(below)}${empty ? `, and the last triage of this same page filed no card, with ${bare.length} measured issue(s) on none` : ""}`
+      : `${waiting} cards had no room in round ${round}`;
     const issues = bare.slice(0, MAX_LISTED);
     const extra = {
       next,
       stagnation: stagnation.verdict,
       issues,
+      below,
+      ...(fresh.goLive?.length
+        ? { goLive: fresh.goLive.slice(0, MAX_LISTED), goLiveCount: fresh.goLive.length }
+        : {}),
+      // The round's files are still the older triage's: its drafts, and the review that held them.
+      ...(step === "triager" && all.at(-1)?.outcome === "ok" ? { startsOver: true } : {}),
       ...(fresh.setAside?.length
         ? { setAside: fresh.setAside.slice(0, MAX_LISTED), setAsideCount: fresh.setAside.length }
+        : {}),
+      ...(fresh.waiting?.length
+        ? { waiting: fresh.waiting.slice(0, MAX_LISTED), waitingCount: fresh.waiting.length }
         : {}),
     };
     if (step === "file-findings") return say({ do: "run", step, ...w, reason, facts: extra });

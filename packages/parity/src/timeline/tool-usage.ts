@@ -4,8 +4,10 @@
  * (`steps/ledger.ts`), the dispatches and the hub's own steps in `events.jsonl` — so no second store exists.
  *
  * The rules it keeps:
- *  - Names and counts only. No command text, URL, path or output leaves the ledger: a target ("the same page
- *    fetched by two agents") is compared inside, and reported as a count and a short hash.
+ *  - Names and counts, and behind each line a few samples of the calls it counts (`CallSample`): who ran it, on
+ *    which component, when, the first lines of the command, secrets redacted, and the call's id to open it in the
+ *    session. A count nobody can open was the owner's question ("do we know what they did in those scripts?"). No
+ *    output leaves the ledger, and a target ("the same page fetched by two agents") is a count and a short hash.
  *  - A ledger that was not read, or lost steps, is said with its count: its calls are not zero, they are unknown.
  *  - "Not used" is never "unused" without saying over how much: a command never seen says over how many
  *    dispatches, migrations and phases, and under a floor says there were not enough runs to tell.
@@ -20,6 +22,7 @@ import type { ToolSkipped } from "../agent-runtime/parity-result.mjs";
 import type { MigrationEvent } from "../events.ts";
 import { fingerprint } from "../feedback.ts";
 import { readEvents } from "../hub/data.ts";
+import { redactSecrets } from "../hub/redact.ts";
 import { WRITERS } from "../hub/router.ts";
 import { capabilitiesOff } from "../scope/capabilities.ts";
 import { type Step, readWholeSteps } from "../steps/ledger.ts";
@@ -58,6 +61,38 @@ const CAPABILITY_OF: Record<string, string> = {
   cms: "cms-content",
 };
 
+/**
+ * The commands whose exit code is their answer: 1 = it found what it looks for (a difference, a regression, a gap),
+ * 2 = it could not judge. Read as failures, the command that works best looked like the one that fails most. Each is
+ * what its own description in `cli.ts` says; a command that is not here fails with any code but 0.
+ */
+export const EXIT_ANSWERS = new Set([
+  ...[
+    "probe",
+    "heatmap",
+    "section",
+    "html",
+    "gate",
+    "run",
+    "bench",
+    "plan audit",
+    "open-states compare",
+  ],
+  ...[
+    "overlay",
+    "buy",
+    "locate",
+    "replay",
+    "variance",
+    "ab-detect",
+    "design diff",
+    "design changes",
+  ],
+  ...["coverage", "readiness", "drift", "deps", "route check", "css-modules"],
+]);
+/** It exited 1 because it broke: bad arguments (commander) or an exception nobody caught. */
+const BROKE = /^(?:error: |[A-Z]?\w*Error: )/m;
+
 /** The parity command that answers the same question as a kind of hand work, when one does. */
 const ANSWERED_BY: Partial<Record<HandKind, string>> = {
   fetch: "html",
@@ -73,6 +108,31 @@ export type SkipReason =
   | "said-no-reason"
   | "not-said";
 
+/** One call behind a line, to open it: the hub links `task` + `call` to that moment of the session. */
+export interface CallSample {
+  /** The dispatch id: the session's key in the hub. */
+  task: string;
+  agent: string;
+  /** The component, card or page the task was about, when its start says. */
+  subject?: string;
+  at: string;
+  /** The first lines of the command (or the tool's file), cut and with secrets redacted. */
+  text: string;
+  /** The tool call's id in the session's transcript. */
+  call?: string;
+  failed?: true;
+}
+
+/** Purposes that are a script of the agent's own, or production read by hand: the "done by hand" lines. */
+export const HAND_WORK: readonly Purpose[] = [
+  "read-production",
+  "measure",
+  "measure-script",
+  "fetch-store",
+];
+const OWN_SCRIPT = new Set<Purpose>(["read-production", "measure", "measure-script"]);
+const SAMPLES = 6;
+
 export interface CommandRow {
   command: string;
   calls: number;
@@ -83,6 +143,9 @@ export interface CommandRow {
   byRole: Record<string, number>;
   viaExec: number;
   failed: number;
+  /** Its exit code was its answer (`EXIT_ANSWERS`): found a difference, could not judge. Neither is in `failed`. */
+  differs: number;
+  inconclusive: number;
   refused: Record<string, number>;
   /** Over the calls where it was the only parity command of the call; null = none was. */
   ms: { total: number; median: number; n: number } | null;
@@ -93,6 +156,8 @@ export interface CommandRow {
   filtered: number;
   hub: { steps: number; failed: number };
   told: { agents: string[]; phases: string[] };
+  /** The newest calls it counts (never a `--help` read); only when asked (`ToolUsageOptions.samples`). */
+  samples?: CallSample[];
 }
 
 export interface ToolUsageReport {
@@ -108,7 +173,14 @@ export interface ToolUsageReport {
     withGaps: Array<{ migration: string; id: string; lost: number }>;
   };
   phases: string[];
-  tools: Array<{ tool: string; calls: number; failed: number; refused: number }>;
+  tools: Array<{
+    tool: string;
+    calls: number;
+    failed: number;
+    differs: number;
+    inconclusive: number;
+    refused: number;
+  }>;
   shell: { calls: number; unreadable: number; truncatedInput: number };
   commands: CommandRow[];
   roles: Array<{
@@ -126,10 +198,18 @@ export interface ToolUsageReport {
     byRole: Record<string, number>;
     answeredBy?: string;
   }>;
+  /** What was done by hand, by what the call did (`HAND_WORK`), with the calls behind each. */
+  work: Array<{
+    purpose: Purpose;
+    calls: number;
+    dispatches: number;
+    byRole: Record<string, number>;
+    samples?: CallSample[];
+  }>;
   refusals: { total: number; byReason: Record<string, number>; withoutCall: number };
   failures: {
     total: number;
-    /** Failed calls that share one error, by a hash of its first line: one cause behind many calls. */
+    /** Failed calls that share one error, by a hash of the first line that says something: one cause behind many calls. */
     common: Array<{ cause: string; calls: number; dispatches: string[]; programs: string[] }>;
   };
   output: {
@@ -137,7 +217,14 @@ export interface ToolUsageReport {
     totalChars: number;
     /** Calls whose output was cut in the ledger: their size is the original's, from `truncated`. */
     truncated: number;
-    bySource: Array<{ source: string; chars: number; calls: number; share: number }>;
+    bySource: Array<{
+      source: string;
+      chars: number;
+      calls: number;
+      share: number;
+      /** Its largest outputs. */
+      samples?: CallSample[];
+    }>;
     largest: Array<{
       migration: string;
       dispatch: string;
@@ -219,6 +306,8 @@ interface Dispatch {
   id: string;
   role: string;
   card?: string;
+  /** The component, card or page its start names. */
+  subject?: string;
   phase: string;
   startMs: number;
   expects: string[][] | null;
@@ -237,7 +326,7 @@ interface Call {
   commands: string[];
   help: string[];
   viaExec: Set<string>;
-  outcome: "ok" | "failed" | "refused" | "open";
+  outcome: "ok" | "differs" | "inconclusive" | "failed" | "refused" | "open";
   refusal?: string;
   failCause?: string;
   outputChars: number | null;
@@ -245,6 +334,9 @@ interface Call {
   durationMs: number | null;
   inputTruncated: boolean;
   targets: string[];
+  /** The first lines of what it ran, redacted; the call's id in the transcript. */
+  text: string;
+  toolUseId?: string;
 }
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
@@ -303,6 +395,8 @@ export interface ToolUsageOptions {
   registry: RegistryEntry[] | null;
   /** Where agents/ and skills/ are (`agentKitRoot()`); null = no "told" map, no fallback expectation. */
   kit: string | null;
+  /** Put `samples` on each line (the hub's screen). Off, no command text leaves the ledger. */
+  samples?: boolean;
 }
 
 export function toolUsage(
@@ -369,6 +463,7 @@ export function toolUsage(
         id: e.id as string,
         role,
         card: str(e.card),
+        subject: str(e.component) ?? str(e.card) ?? str(e.page),
         phase: str(e.phase) ?? phaseAt(changes, startMs),
         startMs,
         expects: ex ? [...words(ex.agent), ...words(ex.brief)] : fromFile,
@@ -437,6 +532,7 @@ export function toolUsage(
     "the hub's direct calls outside a page-loop step (budget, plan, readiness) are not recorded either",
   );
 
+  const keep = opts.samples === true;
   const report: ToolUsageReport = {
     noData: false,
     sources: srcOut,
@@ -449,12 +545,13 @@ export function toolUsage(
       unreadable: calls.filter((c) => c.shell?.unreadable).length,
       truncatedInput: calls.filter((c) => c.inputTruncated).length,
     },
-    commands: commandRows(calls, hubSteps, opts.registry, told),
+    commands: commandRows(calls, hubSteps, opts.registry, told, keep),
     roles: roleRows(read, calls),
     hand: handRows(calls, paths),
+    work: workRows(calls, keep),
     refusals: refusalRows(calls, deniedWithoutCall),
     failures: failureRows(calls),
-    output: outputRows(calls),
+    output: outputRows(calls, keep),
     skipped: skippedRows(read, calls, offByMigration, resolve),
     neverSeen: [],
     candidates: candidateRows(calls),
@@ -513,14 +610,25 @@ function readCalls(
       durationMs: typeof end?.durationMs === "number" ? end.durationMs : null,
       inputTruncated,
       targets: [],
+      text: firstLines(
+        typeof input.command === "string"
+          ? input.command
+          : String(input.file_path ?? input.url ?? input.pattern ?? ""),
+      ),
+      toolUseId: s.toolUseId,
     };
     if (end && !deny) {
       const text = textOf(end.output);
       const cut = end.truncated?.output;
       call.outputChars = typeof cut === "number" ? cut : text.length;
       call.outputTruncated = typeof cut === "number";
-      if (call.outcome === "failed")
-        call.failCause = fingerprint("tool", text.split("\n").find((l) => l.trim()) ?? "");
+      if (call.outcome === "failed") {
+        // `Exit code 1` opens every failed command's text, and `[exec] exit 1` its summary's: a code is no cause.
+        const line = text
+          .split("\n")
+          .find((l) => l.trim() && !/^(?:Error: )?Exit code \d+\s*$|^\[exec\] exit /.test(l));
+        if (line) call.failCause = fingerprint("tool", line);
+      }
     }
     if (tool === "Bash" && typeof input.command === "string") {
       const sh = readShell(input.command);
@@ -534,12 +642,74 @@ function readCalls(
         }
       }
       call.targets = sh.targets;
+      if (call.outcome === "failed") call.outcome = answerOf(call, textOf(end?.output));
     } else if (typeof input.file_path === "string") call.targets = [`file:${input.file_path}`];
     else if (typeof input.url === "string") call.targets = [`url:${input.url}`];
     out.push(call);
   }
   const withoutCall = [...denied.keys()].filter((k) => !starts.has(k)).length;
   return { calls: out, deniedWithoutCall: withoutCall };
+}
+
+/** What a call that did not exit 0 says, when the code is a parity command's own and not of what ran around it. */
+function answerOf(c: Call, text: string): Call["outcome"] {
+  const code = /^(?:Error: )?Exit code (\d+)/.exec(text)?.[1];
+  const ran = c.commands.filter((x) => x !== "exec");
+  const own = c.shell?.programs.at(-1) === "parity" && ran.length > 0;
+  if (!own || !ran.every((x) => EXIT_ANSWERS.has(x)) || BROKE.test(text)) return "failed";
+  return code === "1" ? "differs" : code === "2" ? "inconclusive" : "failed";
+}
+/** It ran and gave its answer, "could not judge" included. */
+const answered = (c: Call) => /^(ok|differs|inconclusive)$/.test(c.outcome);
+
+/** The first three lines of a command, 240 characters at most, secrets redacted: enough to see what it did. */
+function firstLines(text: string): string {
+  const lines = redactSecrets(text)
+    .split("\n")
+    .filter((l) => l.trim());
+  const head = lines.slice(0, 3).join("\n");
+  const cut = head.length > 240 ? `${head.slice(0, 240)}…` : head;
+  return lines.length > 3 && !cut.endsWith("…") ? `${cut}\n…` : cut;
+}
+
+const sampleOf = (c: Call): CallSample => ({
+  task: c.d.id,
+  agent: c.d.role,
+  ...(c.d.subject ? { subject: c.d.subject } : {}),
+  at: new Date(c.tsMs).toISOString(),
+  text: c.text,
+  ...(c.toolUseId ? { call: c.toolUseId } : {}),
+  ...(c.outcome === "failed" ? { failed: true as const } : {}),
+});
+
+/**
+ * The newest `SAMPLES` of `cs`, each task's newest first: six calls of the last porter would hide that the other
+ * porters did the same.
+ */
+function newest(cs: Call[]): CallSample[] {
+  const sorted = [...cs].sort((a, b) => b.tsMs - a.tsMs);
+  const seen = new Set<string>();
+  const first = sorted.filter((c) => !seen.has(c.d.id) && seen.add(c.d.id));
+  const rest = sorted.filter((c) => !first.includes(c));
+  return [...first, ...rest].slice(0, SAMPLES).map(sampleOf);
+}
+
+function workRows(calls: Call[], keep: boolean): ToolUsageReport["work"] {
+  return HAND_WORK.flatMap((purpose) => {
+    const cs = calls.filter((c) => c.shell?.purpose === purpose);
+    if (!cs.length) return [];
+    const byRole: Record<string, number> = {};
+    for (const c of cs) inc(byRole, c.d.role);
+    return [
+      {
+        purpose,
+        calls: cs.length,
+        dispatches: new Set(cs.map((c) => `${c.d.migration}/${c.d.id}`)).size,
+        byRole,
+        ...(keep ? { samples: newest(cs) } : {}),
+      },
+    ];
+  }).sort((a, b) => b.calls - a.calls);
 }
 
 // ---- aggregates ---------------------------------------------------------------------------------
@@ -560,12 +730,11 @@ function filtered(c: Call): boolean {
 }
 
 function toolRows(calls: Call[]): ToolUsageReport["tools"] {
-  const by = new Map<string, { calls: number; failed: number; refused: number }>();
+  const by = new Map<string, Omit<ToolUsageReport["tools"][number], "tool">>();
   for (const c of calls) {
-    const r = by.get(c.tool) ?? { calls: 0, failed: 0, refused: 0 };
+    const r = by.get(c.tool) ?? { calls: 0, failed: 0, differs: 0, inconclusive: 0, refused: 0 };
     r.calls++;
-    if (c.outcome === "failed") r.failed++;
-    if (c.outcome === "refused") r.refused++;
+    if (c.outcome !== "ok" && c.outcome !== "open") r[c.outcome]++;
     by.set(c.tool, r);
   }
   return [...by].map(([tool, r]) => ({ tool, ...r })).sort((a, b) => b.calls - a.calls);
@@ -585,10 +754,17 @@ function commandRows(
   hubSteps: Array<{ commands: string[]; failed: boolean }>,
   registry: RegistryEntry[] | null,
   told: ReturnType<typeof toldMap>,
+  keep: boolean,
 ): CommandRow[] {
   const rows = new Map<
     string,
-    CommandRow & { _d: Set<string>; _m: Set<string>; _ms: number[]; _out: number[] }
+    CommandRow & {
+      _d: Set<string>;
+      _m: Set<string>;
+      _ms: number[];
+      _out: number[];
+      _calls: Call[];
+    }
   >();
   const row = (command: string) => {
     let r = rows.get(command);
@@ -602,6 +778,8 @@ function commandRows(
         byRole: {},
         viaExec: 0,
         failed: 0,
+        differs: 0,
+        inconclusive: 0,
         refused: {},
         ms: null,
         outputChars: null,
@@ -609,6 +787,7 @@ function commandRows(
         filtered: 0,
         hub: { steps: 0, failed: 0 },
         told: toldOf(command, told),
+        _calls: [],
         _d: new Set(),
         _m: new Set(),
         _ms: [],
@@ -624,11 +803,13 @@ function commandRows(
     for (const command of new Set(c.commands)) {
       const r = row(command);
       r.calls++;
+      r._calls.push(c);
       r._d.add(`${c.d.migration}/${c.d.id}`);
       r._m.add(c.d.migration);
       inc(r.byRole, c.d.role);
       if (c.viaExec.has(command)) r.viaExec++;
-      if (c.outcome === "failed") r.failed++;
+      if (c.outcome === "failed" || c.outcome === "differs" || c.outcome === "inconclusive")
+        r[c.outcome]++;
       if (c.outcome === "refused") inc(r.refused, c.refusal ?? "other");
       if (filtered(c)) r.filtered++;
       if (main === command) {
@@ -646,8 +827,9 @@ function commandRows(
   // Every command of the registry has a row: a zero is a measured zero only next to the dispatches it is over.
   for (const e of registry ?? []) if (!e.hidden) row(e.path);
   return [...rows.values()]
-    .map(({ _d, _m, _ms, _out, ...r }) => ({
+    .map(({ _d, _m, _ms, _out, _calls, ...r }) => ({
       ...r,
+      ...(keep ? { samples: newest(_calls) } : {}),
       dispatches: _d.size,
       migrations: _m.size,
       ms: _ms.length
@@ -755,14 +937,15 @@ function sourceOf(c: Call): string {
   return c.shell ? `shell:${c.shell.purpose}` : `tool:${c.tool}`;
 }
 
-function outputRows(calls: Call[]): ToolUsageReport["output"] {
+function outputRows(calls: Call[], keep: boolean): ToolUsageReport["output"] {
   const measured = calls.filter((c) => c.outputChars !== null);
   const total = measured.reduce((n, c) => n + (c.outputChars as number), 0);
-  const by = new Map<string, { chars: number; calls: number }>();
+  const by = new Map<string, { chars: number; calls: number; cs: Call[] }>();
   for (const c of measured) {
-    const r = by.get(sourceOf(c)) ?? { chars: 0, calls: 0 };
+    const r = by.get(sourceOf(c)) ?? { chars: 0, calls: 0, cs: [] };
     r.chars += c.outputChars as number;
     r.calls++;
+    r.cs.push(c);
     by.set(sourceOf(c), r);
   }
   const reads = new Map<string, { kind: "file" | "url"; reads: number; d: Set<string> }>();
@@ -802,7 +985,19 @@ function outputRows(calls: Call[]): ToolUsageReport["output"] {
     totalChars: total,
     truncated: measured.filter((c) => c.outputTruncated).length,
     bySource: [...by]
-      .map(([source, r]) => ({ source, ...r, share: total ? r.chars / total : 0 }))
+      .map(([source, { cs, ...r }]) => ({
+        source,
+        ...r,
+        share: total ? r.chars / total : 0,
+        ...(keep
+          ? {
+              samples: [...cs]
+                .sort((a, b) => (b.outputChars as number) - (a.outputChars as number))
+                .slice(0, SAMPLES)
+                .map(sampleOf),
+            }
+          : {}),
+      }))
       .sort((a, b) => b.chars - a.chars),
     largest: [...measured]
       .sort((a, b) => (b.outputChars as number) - (a.outputChars as number))
@@ -856,7 +1051,7 @@ function skippedRows(
       r.expected++;
       if (d.expectsNow) r.fromAgentFileNow++;
       const tries = mine.filter((c) => c.commands.includes(command));
-      if (tries.some((c) => c.outcome === "ok")) {
+      if (tries.some(answered)) {
         r.used++;
         continue;
       }
@@ -1005,7 +1200,8 @@ function candidateRows(calls: Call[]): ToolUsageReport["candidates"] {
         .slice(i + 1, i + 1 + SCRIPT_WINDOW)
         .find(
           (n) =>
-            n.shell?.purpose === "measure-script" &&
+            OWN_SCRIPT.has(n.shell?.purpose ?? "other") &&
+            n.shell &&
             n.shell.code.some((code) => [...values].some((v) => code.includes(v))),
         );
       if (script) {
@@ -1108,9 +1304,7 @@ function lateRows(
     if (bare(String(v.by ?? "")) !== "qa" || v.verdict !== "changes" || !str(v.id)) continue;
     const qa = byId.get(`${migration}/${v.id}`);
     if (!qa?.card) continue;
-    const ran = new Set(
-      calls.filter((c) => c.d === qa && c.outcome === "ok").flatMap((c) => c.commands),
-    );
+    const ran = new Set(calls.filter((c) => c.d === qa && answered(c)).flatMap((c) => c.commands));
     const producers = read.filter(
       (d) =>
         d.migration === migration &&

@@ -43,6 +43,7 @@ import { stepProgress } from "../step-progress.ts";
 import { withCapturedPairs } from "./lib/captured.ts";
 import { withHtmlSnapshot } from "./lib/html-snapshot.ts";
 import { withSameVariant } from "./lib/variant-guard.ts";
+import { linkDestination as linkDestinationRaw } from "./link-destination.ts";
 import { linkTargetContent as linkTargetContentRaw } from "./link-target-content.ts";
 import { loginFlow } from "./login-flow.ts";
 import { metaSeoParity as metaSeoParityRaw } from "./meta-seo.ts";
@@ -54,7 +55,7 @@ import { pdpBreadcrumbs as pdpBreadcrumbsRaw } from "./pdp-breadcrumbs.ts";
 import { pdpGalleryRelated as pdpGalleryRelatedRaw } from "./pdp-gallery-related.ts";
 import { pictureMissingDims as pictureMissingDimsRaw } from "./picture-missing-dims.ts";
 import { plpControls } from "./plp-controls.ts";
-import { plpPagination } from "./plp-pagination.ts";
+import { foldMissingListing, plpPagination } from "./plp-pagination.ts";
 import { plpSorting } from "./plp-sorting.ts";
 import { purchaseJourneyFlow } from "./purchase-journey-flow.ts";
 import { redirectsParity as redirectsParityRaw } from "./redirects-parity.ts";
@@ -111,6 +112,8 @@ const imageLoadingHealth = withHtmlSnapshot(imageLoadingHealthRaw);
 const lazySectionPresence = withHtmlSnapshot(lazySectionPresenceRaw);
 const metaSeoParity = withHtmlSnapshot(metaSeoParityRaw);
 const navLinksHealth = withHtmlSnapshot(navLinksHealthRaw);
+// Names and addresses of links on both sides; two stacks served in one run are two menus.
+const linkDestination = withSameVariant(withHtmlSnapshot(linkDestinationRaw));
 // Both read the HTML of captured pages: link-target-content takes the footer/nav links from the
 // home snapshot, missing-cta lists the buttons of every paired page (and, like the structural diff,
 // is not judged across two stacks served in one run).
@@ -239,6 +242,7 @@ export const ALL_CHECKS: Check[] = [
   sweepFlows,
   // Content, not presence: what a linked page holds, which buttons exist, what the checkout says
   linkTargetContent,
+  linkDestination,
   missingCta,
   checkoutPanels,
   a11yStructure,
@@ -309,6 +313,7 @@ export const ALL_CHECKS_BY_NAME: Record<string, Check> = {
   "analytics-beacon-parity": analyticsBeaconParity,
   "section-order-parity": sectionOrderParity,
   "link-target-content": linkTargetContent,
+  "link-destination": linkDestination,
   "missing-cta": missingCta,
   "checkout-panels": checkoutPanels,
   "a11y-structure": a11yStructure,
@@ -476,6 +481,7 @@ export async function runAllChecks(
   );
   // Same array reference (callers hold it); entries a caller pre-seeded have no rank and stay first.
   results.sort((a, b) => (rank.get(a) ?? -1) - (rank.get(b) ?? -1));
+  foldMissingListing(results);
   return results;
 }
 

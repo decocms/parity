@@ -95,6 +95,7 @@ export function capsOf(b: Record<string, unknown>): JoinCaps | string {
     parallel: parallel && Number.isInteger(parallel) ? parallel : undefined,
     version: typeof b.version === "string" ? b.version.slice(0, 40) : undefined,
     ownAccount: b.ownAccount === true,
+    takesLent: b.takesLent === true,
     room: roomOf(b.room),
   };
 }

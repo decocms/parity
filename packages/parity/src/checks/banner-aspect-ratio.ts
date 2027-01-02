@@ -1,6 +1,8 @@
 import { snapshotDom } from "../diff/dom.ts";
 import type { BannerImage } from "../diff/dom.ts";
-import type { CheckResult, Issue } from "../types/schema.ts";
+import { BANNER_WIDTH_THRESHOLD } from "../diff/dom.ts";
+import { loadHtml } from "../diff/load-html.ts";
+import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { unitCounts } from "./lib/counts.ts";
 import { pairCaptures } from "./lib/pairing.ts";
@@ -56,7 +58,19 @@ export function bannerAspectRatio(ctx: CheckContext): CheckResult {
       issues.push(...issuesForPair(pair.key, cmp));
     }
 
-    if (prodBanners.length !== candBanners.length) {
+    const blind = blindCensus(ctx, pair, prodBanners.length, candBanners.length);
+    if (blind) {
+      issues.push({
+        id: `banner-aspect:count-unjudged:${pair.key}`,
+        severity: "low",
+        inconclusive: true,
+        category: "visual",
+        page: pair.key,
+        check: "banner-aspect-ratio",
+        summary: `Banners não comparados em ${pair.key}: nenhum reconhecido em ${blind.side}, que tem ${blind.large} imagem(ns) grande(s) (prod=${prodBanners.length}, cand=${candBanners.length})`,
+        details: `A banner is recognised by a banner/carousel data-section or a width attribute of ${BANNER_WIDTH_THRESHOLD}px or more. ${blind.side} declares neither, and ${blind.by} shows large images there: 0 is what this check cannot read, not what the page has. Compare the banners in the visual diff.`,
+      });
+    } else if (prodBanners.length !== candBanners.length) {
       issues.push({
         id: `banner-aspect:count:${pair.key}`,
         severity: "medium",
@@ -97,6 +111,56 @@ export function bannerAspectRatio(ctx: CheckContext): CheckResult {
     data: { pagesChecked, pagesWithIssues },
   };
 }
+
+/**
+ * A census of 0 on a side that plainly has large images is this check not seeing them, so the
+ * counts cannot be compared. On cand that is only accepted when its large images are at least as
+ * many as prod's banners: fewer, and banners are missing however they are marked up.
+ */
+function blindCensus(
+  ctx: CheckContext,
+  pair: { prod: PageCapture; cand: PageCapture },
+  prodCount: number,
+  candCount: number,
+): { side: "prod" | "cand"; large: number; by: string } | null {
+  if ((prodCount === 0) === (candCount === 0)) return null;
+  const side = prodCount === 0 ? "prod" : "cand";
+  const seen = largeImages(ctx, pair[side]);
+  return seen.large >= (side === "prod" ? 1 : prodCount) ? { side, ...seen } : null;
+}
+
+/**
+ * Large images of a page, from what the recording holds. The box tree of the visual pass measured
+ * them, so it decides when it read the page to the end. One cut short still shows the large images
+ * it got to, and only its "none" means nothing. Without it, an image with no width attribute counts when its own srcset or URL asks for a banner's width. An image that says
+ * neither is unknown, and unknown is not evidence.
+ */
+function largeImages(ctx: CheckContext, page: PageCapture): { large: number; by: string } {
+  const tree = ctx.visualProbes?.get(page.screenshotPath)?.boxTree;
+  if (tree?.found) {
+    // On a phone no image reaches the threshold: the full width of the page is large there.
+    const wide = Math.min(BANNER_WIDTH_THRESHOLD, 0.9 * (tree.nodes[0]?.rect.width ?? Number.POSITIVE_INFINITY));
+    const large = tree.nodes.filter(
+      (n) => n.tag === "img" && n.rect.width >= wide && n.rect.height >= MIN_BANNER_HEIGHT,
+    ).length;
+    if (large > 0 || !tree.truncated) return { large, by: "the page as rendered" };
+  }
+  const $ = loadHtml(page.html ?? "");
+  const files = new Set<string>();
+  $("img:not([width])").each((_, el) => {
+    const src = $(el).attr("src") ?? "";
+    const asked = [
+      ...($(el).attr("srcset") ?? "").matchAll(/\s(\d+)w\b/g),
+      // `?width=1920`, `&w=1920`, and VTEX's `/ids/<id>-1920-600/`.
+      ...src.matchAll(/[?&]w(?:idth)?=(\d+)|\/ids\/\d+-(\d+)-/g),
+    ].map((m) => Number(m[1] ?? m[2]));
+    if (asked.some((w) => w >= BANNER_WIDTH_THRESHOLD)) files.add(bannerKey(src) || src);
+  });
+  return { large: files.size, by: "the width its srcset or URL asks for" };
+}
+
+/** Below this a full-width image is a rule or a spacer. */
+const MIN_BANNER_HEIGHT = 50;
 
 function issuesForPair(pageKey: string, cmp: BannerCmp): Issue[] {
   const { prod, cand, index } = cmp;

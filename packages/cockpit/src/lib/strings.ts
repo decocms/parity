@@ -12,7 +12,7 @@ export const S = {
   stream: { live: "Ao vivo", reconnecting: "Reconectando", polling: "Atualizando sozinho" } as Record<string, string>,
   sessions: {
     role: { loop: "Migração", orchestrator: "Orquestrador", porter: "Porter", fixer: "Fixer", reviewer: "Revisão", qa: "QA", triager: "Triager", hunter: "Caça", runner: "Runner", other: "Outros", system: "Sistema" } as Record<string, string>,
-    state: { running: "rodando", finished: "terminou", failed: "falhou", lost: "perdido (sessão encerrada)", halted: "parado" } as Record<string, string>,
+    state: { running: "rodando", finished: "terminou", failed: "falhou", aborted: "interrompido", lost: "perdido (sessão encerrada)", halted: "parado" } as Record<string, string>,
     // "Subagente", not "nada": the orchestrator entry can be `rodando` right below this card.
     theRun: "A migração",
     nothingRunning: "Nenhum subagente rodando agora",
@@ -58,6 +58,7 @@ export const S = {
     chatStale: "A última atualização falhou; mostrando a conversa lida antes.",
     chatReason: {
       "no-dispatch": "O orquestrador ainda não despachou nenhum agente, e é o despacho que diz qual é o arquivo da sessão dele.",
+      joined: "Este agente roda em outro computador. A conversa chega aqui quando ele terminar.",
       "no-transcript": "O hook não registrou a transcrição desta sessão.",
       starting: "O agente acabou de começar; a conversa aparece quando a transcrição dele for criada.",
       ambiguous: "Há mais de um agente começando ao mesmo tempo; a conversa aparece quando o hook disser qual é este.",
@@ -136,7 +137,8 @@ export const S = {
     coverage: "Páginas do plano comparadas nos dois lados, em todos os viewports, num mesmo run. A nota só vale sobre o que foi comparado. Dispensadas não contam como cobertas.",
   },
   sub: {
-    budget: (used: number, total: number) => `orçamento: ${used} de ${total} rodadas`,
+    budget: (used: number, total: number) =>
+      used ? `orçamento: ${used} de ${total} rodadas` : `até ${total} rodadas de correção por página`,
     noBudget: "sem orçamento definido",
     inStep: "na fase",
     lastEvent: "último evento há",
@@ -233,7 +235,6 @@ export const S = {
     failed: "O host recusou. Tentar de novo",
     short: { about: "perguntar", on: "no contexto", failed: "recusado" },
   },
-  phase: (p: string) => `fase ${phaseWord(p)}`,
   /**
    * A phase of the run, in words. The id stays the key (migration.json, the log); one not here is shown as
    * written. Names a person searches for (go-live, build) stay as they are.
@@ -281,6 +282,7 @@ export const S = {
     "step-stop": "etapa terminou",
     "state-set": "estado gravado",
     "card-pr-linked": "PR ligado ao card",
+    "no-change": "nada a corrigir, segundo o agente",
     "pr-merged": "PR mergeado",
     "route-check": "conferência do PR",
     claim: "página reservada",
@@ -557,14 +559,16 @@ export const S = {
     routes: "Somente leitura aqui: a lista é alterada no cockpit do navegador, com o token de admin. Na linha de comando:",
   },
   where: {
-    setupDone: "Preparação pronta",
     /** The loop's centre: the stage in words, then which round of how many (hub-loop.tsx). */
     centre: (stage: string | undefined, round: number | string, total: number) =>
       `${stage ? stageWord(stage) : "estágio não registrado"} · rodada ${round} de ${total}`,
-    round: (n: number | string, step?: string) => `Rodada ${n}${step ? `: ${step}` : ""}`,
-    details: "Ver detalhes do loop",
+    details: "Ver detalhes",
     hideDetails: "Ocultar detalhes",
-    goLive: "go-live",
+    ready: (n: number, total: number, aside: number) => `${n} de ${total} ${total === 1 ? "página pronta" : "páginas prontas"}${aside ? ` (${aside} de fora)` : ""}`,
+    now: "Agora: ",
+    next: "Depois: ",
+    noPlan: "Não há plano de páginas registrado.",
+    old: "Este hub não diz quantas páginas estão prontas.",
   },
   approvals: {
     pending: "Esperando a sua decisão",
@@ -604,7 +608,7 @@ export const S = {
     changed: "A sua resposta não foi registrada: o pedido mudou depois de aparecer aqui. Leia de novo antes de responder.",
     notSent: (why: string) => `A sua resposta não foi registrada: ${why}`,
     gone: "Esta sessão não está mais na lista; o passo ainda pode ser lido.",
-    asked: "O passo que pediu a aprovação",
+    asked: "O passo deste link",
     close: "Fechar",
     sealed:
       "Só um administrador conectado aprova aqui, e o hub assina essa resposta. Uma chamada aprovada roda uma vez, e só num loop que o próprio hub iniciou. Se o hub reiniciar, cada aprovação é pedida de novo.",
@@ -904,7 +908,7 @@ export const S = {
     flows: "Fluxos do marco",
     pages: "Páginas na ordem de prioridade",
     pagesHint: "Vazio: a descoberta encontra.",
-    rounds: "Rodadas de correção",
+    rounds: "Rodadas de correção por página",
     agents: "Agentes ao mesmo tempo",
     hunt: "Minutos de caça a defeitos por rodada",
     huntHint: "0 desliga.",
@@ -1037,6 +1041,7 @@ export const S = {
     },
     now: "Agora",
     page: "Página",
+    pagesNow: "Páginas em andamento",
     card: "Cartão",
     agents: "Agentes",
     workers: "Máquinas",

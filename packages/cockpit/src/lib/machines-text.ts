@@ -2,7 +2,7 @@
  * What the screens say of each computer that works for the migrations (#1071), for someone who does not write code.
  * Apart from `strings.ts`: only the browser's app draws these, and the one-file App of a host has no bytes to spare.
  */
-import type { Capacity, MachineLimits, MachineMode, OtherMachine } from "./hub.ts";
+import type { Capacity, MachineLimits, MachineMode, MigrationCard, OtherMachine } from "./hub.ts";
 
 export const J = {
   title: "Computadores desta migração",
@@ -11,6 +11,14 @@ export const J = {
   alone: "Só este computador trabalha nesta migração.",
   add: "Somar outro computador",
   waiting: "parado: nenhuma tarefa pronta para ele agora",
+  /** No task, because what runs now runs on the hub's computer alone (`hub-only.ts`). */
+  hubOnly: (setup: boolean) =>
+    setup
+      ? "sem tarefa agora: a preparação roda no computador do hub; recebe agentes quando a migração das páginas começar"
+      : "sem tarefa agora: o passo em andamento roda no computador do hub",
+  /** The hub's own, meanwhile: it runs those steps itself, outside the queue of tasks, so it is not idle. */
+  hubDoes: (steps: string[]) =>
+    steps.length ? `trabalhando em: ${steps.join(", ")}` : "trabalhando no passo em andamento",
   doing: (what: string) => `fazendo: ${what}`,
   command: "rodar o código do site (instalar, construir, conferir)",
   forHow: "há",
@@ -19,7 +27,7 @@ export const J = {
   noBrowser: "sem navegador: não pega tarefas que abrem páginas",
   ownAccount: "usa a conta dele",
   hubAccount: "usa a conta do hub",
-  ownAccountHint: "O hub roda com assinatura do Claude, e não com chave de API? Acrescente --own-account ao segundo comando: a assinatura do hub não sai dele, e o outro computador usa o login do Claude que já tem. Sem isso ele só roda código, sem agentes.",
+  ownAccountHint: "Este computador não precisa de login do Claude: o hub escolhe a conta, com o limite e o horário dela, e a empresta junto com cada tarefa. Num hub sem login pelo Studio que roda com assinatura, acrescente --own-account ao segundo comando para ele usar o login que já tem; sem isso ele só roda código, sem agentes.",
   queued: (n: number) => (n === 1 ? "1 tarefa esperando um computador livre" : `${n} tarefas esperando um computador livre`),
   removeAfter: "Tirar depois desta tarefa",
   removeNow: "Tirar agora",
@@ -85,6 +93,16 @@ export function fitText(m: Partial<Capacity> & Partial<Pick<OtherMachine, "silen
 
 export const tasksText = (m: Partial<Capacity>): string | null =>
   m.limits && !(m as OtherMachine).silent ? `${m.running ?? 0} de ${m.limits.max} ${m.limits.max === 1 ? "tarefa" : "tarefas"}` : null;
+
+/** The migration a second computer joins by default: the one running, which it is there to help; else the first. */
+export const joinDefault = (
+  local: Array<Pick<MigrationCard, "id" | "run" | "runState">>,
+): string | undefined =>
+  (
+    local.find((m) => m.run === "running") ??
+    local.find((m) => m.runState?.status === "running") ??
+    local[0]
+  )?.id;
 
 const LOOPBACK = /^(localhost|127(\.\d+){3}|\[::1\])$/;
 /** The two commands that join a computer, as they are typed there; `tunnel`: what this one runs first when its address opens only here. */

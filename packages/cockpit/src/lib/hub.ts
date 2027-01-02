@@ -20,6 +20,7 @@ import type { LostCause } from "../../../parity/src/hub/data.ts";
 import type { SessionEntry, SessionsView } from "../../../parity/src/hub/sessions.ts";
 import type { Unpublished } from "../../../parity/src/hub/unpublished.ts";
 import type { ChatItem, SessionCall, SessionChat } from "../../../parity/src/hub/chat.ts";
+import type { WhereView } from "../../../parity/src/hub/where.ts";
 import type { UsageSummary } from "../../../parity/src/llm/usage.ts";
 import type { AgentsReport } from "../../../parity/src/timeline/agents.ts";
 import type { Coverage, CoverageRow } from "../../../parity/src/migrate/coverage.ts";
@@ -113,6 +114,8 @@ export interface HubOverview {
     round?: number;
     budget?: { fixRounds?: number; used?: number };
     currentPage?: string;
+    /** Every page being worked now; absent from an older hub. */
+    currentPages?: string[];
     target?: string;
     /** The source's stack id (`vtex-io`, `figma`…) and the target's id (`faststore-v4`…); absent from an older hub. */
     stack?: string;
@@ -151,6 +154,8 @@ export interface HubOverview {
   /** Absent while an optimize run's rounds go on, in any other run, and from an older hub. */
   optimizeStop?: OptimizeStop;
   loop: LoopView | null;
+  /** Where the migration is, in the server's words (`hub/where.ts`); absent from an older hub. */
+  where?: WhereView;
   components: ComponentMeasure | null;
   siteIndex: SiteIndexSummary | null;
   /**
@@ -166,7 +171,7 @@ export interface HubOverview {
     /** The run `score` came from (#816); absent from an older server. */
     scoreRun?: string | null;
   };
-  /** The newest owner request to raise the round budget: `requested` until the run applies it. */
+  /** The newest owner request to raise the round budget: applied at once; `requested` is one an older hub only recorded. */
   budgetRequest?: { fixRounds: number; ts: string; status: "requested" | "applied" } | null;
 }
 export interface ReadinessItem {
@@ -445,16 +450,20 @@ export type TimeReport =
     };
 export const loadTime = () => get<TimeReport>("/api/time");
 
-/** `GET /api/tools` (src/timeline/tool-usage.ts): names and counts only. Only the fields the panel reads. */
+/** One call behind a line of the tools panel (`CallSample` in src/timeline/tool-usage.ts): opens in Sessões. */
+export interface ToolSample { task: string; agent: string; subject?: string; at: string; text: string; call?: string; failed?: true }
+/** `GET /api/tools` (src/timeline/tool-usage.ts): counts, and the newest calls behind each line. Only the fields the panel reads. */
 export type ToolsReport =
   | { noData: true; reason: string }
   | {
       noData: false;
       dispatches: { total: number; read: number };
       shell: { calls: number };
-      commands: Array<{ command: string; calls: number; failed: number; refused: Record<string, number>; byRole: Record<string, number>; hub: { steps: number } }>;
+      commands: Array<{ command: string; calls: number; failed: number; /** Absent from an older hub, which counts both as failed. */ differs?: number; inconclusive?: number; refused: Record<string, number>; byRole: Record<string, number>; hub: { steps: number }; samples?: ToolSample[] }>;
       hand: Array<{ kind: string; calls: number; dispatches: number; answeredBy?: string }>;
-      output: { totalChars: number; bySource: Array<{ source: string; chars: number; share: number }> };
+      /** Absent from a hub older than the split by what a call did. */
+      work?: Array<{ purpose: string; calls: number; dispatches: number; byRole: Record<string, number>; samples?: ToolSample[] }>;
+      output: { totalChars: number; bySource: Array<{ source: string; chars: number; calls?: number; share: number; samples?: ToolSample[] }> };
       skipped: Array<{ command: string; expected: number; used: number; notUsed: Record<string, number> }>;
       neverSeen: Array<{ command: string; verdict: "never-seen" | "not-enough-runs" | "phases-never-ran"; over: { dispatches: number; migrations: number; phases: number } }>;
       candidates: { joins: unknown[]; failing: unknown[]; scriptAfter: unknown[]; largeOutput: unknown[] };
@@ -488,6 +497,8 @@ export interface PageAttainment {
   path: string;
   /** `null` = never measured (or the newest measurement did not finish). */
   score: number | null;
+  /** Its groups in words, from the server; absent from an older hub. */
+  said?: string;
   runId: string | null;
   atTarget: boolean;
 }
@@ -1045,10 +1056,14 @@ export interface CardDetail {
     motion: Array<{ kind: string; detail: string }>;
   }>;
   related: Array<{ source: "hunter" | "qa" | "queue"; id?: string; severity?: string; title: string; detail?: string }>;
-  timeline: Array<{ ts: string; kind: "status" | "agent" | "decision" | "commit" | "event"; text: string; by?: string; ok?: boolean }>;
+  /** `text` is the raw line; the rest is what the web app words it from (card-words.ts). */
+  timeline: Array<{ ts: string; kind: "status" | "agent" | "decision" | "commit" | "event"; text: string; by?: string; ok?: boolean; type?: string; step?: string; outcome?: string; attempt?: number; reason?: string; count?: number; untested?: string; ended?: boolean }>;
   questions: Array<{ id: string; question?: string; options?: string[]; blocks?: string; untrusted_client_note?: string }>;
   thread: Array<{ ts: string; text: string; who: string; relayed?: boolean; agent?: string; task?: { id: string; status: string } }>;
   hasShot: boolean;
+  /** The hub's pictures of it at the end of each agent task (src/hub/component-shot.ts). Absent from an older hub. */
+  shots?: Array<{ ts: string; id: string; agent: string; attempt?: number; sha?: string; page?: string; viewport: "mobile" | "desktop"; side: "prod" | "cand"; target?: "component" | "page"; open?: true; from?: "recording" | "capture"; file?: string; why?: string; detail?: string }>;
+  shooting?: boolean;
   /** Only on a queue card: the panel then uses the queue layout. */
   queue?: QueueDetail;
 }
@@ -1169,7 +1184,7 @@ export interface HeldTask {
 }
 /** `GET /api/workers`: the computers joined to this migration, in the hub's memory. Not in a host (no tool reads it). */
 export const loadJoinedWorkers = () =>
-  inHost() ? Promise.resolve(null) : get<{ workers: JoinedWorkerView[]; queued: number; own?: HeldTask[]; canRemove: boolean }>("/api/workers");
+  inHost() ? Promise.resolve(null) : get<{ workers: JoinedWorkerView[]; queued: number; own?: HeldTask[]; canRemove: boolean; hubOnly?: { steps: string[]; setup: boolean } | null }>("/api/workers");
 /** The screen's button: take a joined computer out after its current task, or now (its task goes back to the queue). */
 export async function removeJoinedWorker(worker: string, when: "after" | "now", admin: string): Promise<{ error?: string }> {
   try {
@@ -1294,6 +1309,8 @@ export interface AccountView {
   lastMachine: string | null;
   usage: AccountUsage;
   live: AccountLive | null;
+  /** An organization's: why the hub passes over it now (`whyNot` in accounts.mjs); null = it may serve. */
+  blocked?: string | null;
 }
 export interface MachineView {
   id: string;

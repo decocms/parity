@@ -14,6 +14,7 @@ import {
 } from "../../src/hub/round-verify.ts";
 import { loadRunInput } from "../../src/hub/run-router-input.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
+import { JUDGED } from "../helpers/page-groups.ts";
 
 let tmp: ReturnType<typeof makeTmpDir>;
 let dir: string;
@@ -70,7 +71,7 @@ function report(
       timestamp: new Date(Date.now() + runs).toISOString(),
       viewports: ["mobile"],
       issues,
-      checks,
+      checks: [...JUDGED, ...checks],
     },
     ...{ prodUrl: "https://shop.example.com", candUrl: "https://cand.example.com" },
     ...{ flowCaptures: [side("prod"), side("cand")], verdict: { status: "pass", score: 98 } },
@@ -117,6 +118,47 @@ function deps(o: { run?: () => void; audit?: string; file?: number } = {}, readi
   };
   return { d, called, verbs: () => called.map((a) => a.slice(0, 2).join(" ")) };
 }
+
+describe("links to pages not migrated yet, in the final review", () => {
+  const dead = (to: string) => ({
+    ...{ id: `nav:broken:${to}`, severity: "medium", category: "functional", page: "/::mobile" },
+    ...{ check: "nav-links-health", summary: `nav link ${to} 404`, waitsFor: to },
+  });
+  const pending = (path: string) => {
+    const plan = JSON.parse(readFileSync(join(dir, "migration-plan.json"), "utf8"));
+    const rest = plan.pages.filter((p: { path: string }) => p.path !== path);
+    put("migration-plan.json", {
+      ...plan,
+      pages: [...rest, { path, kind: "plp", status: "pending" }],
+    });
+  };
+
+  it("over the whole site nothing waits: it fails, by the page's name, and the score counts it", async () => {
+    pending("/sale");
+    const pages = [...PAGES, "/sale"];
+    const issues = [dead("/sale"), { ...dead("/sale"), id: "b" }];
+    const v = await runVerification(
+      { dir, milestone: null },
+      deps({ run: () => report(issues, pages) }).d,
+    );
+    expect(v).toMatchObject({ status: "failed", waiting: [{ page: "/", waitsFor: "/sale" }] });
+    expect(v.failing).toContain("waiting-links");
+    expect(v.fell).toMatchObject([{ page: "/" }]);
+    expect(nextAfterVerification(v).reason).toContain("links to pages never built: /sale");
+  });
+
+  it("over a milestone, one to a later page is named and fails nothing; one to its own page counts", async () => {
+    pending("/sale");
+    const run = (to: string) => () => report([dead(to), { ...dead(to), id: "b" }]);
+    const v = await runVerification({ dir }, deps({ run: run("/sale") }).d);
+    expect(v).toMatchObject({ status: "passed", waiting: [{ page: "/", waitsFor: "/sale" }] });
+    pending("/c");
+    put("migration.json", { ...state(), round: 3 });
+    const own = await runVerification({ dir }, deps({ run: run("/c") }).d);
+    expect(own).toMatchObject({ status: "failed", fell: [{ page: "/" }] });
+    expect(own).not.toHaveProperty("waiting");
+  });
+});
 
 describe("the round's verification, measured part", () => {
   it("passes on a closing run with flows over every page of the milestone, and declares it", async () => {
@@ -253,6 +295,21 @@ describe("the round's verification, measured part", () => {
     expect(nextAfterVerification(failing)).toMatchObject({ do: "ask" });
   });
 
+  it("a group the closing run judged on no page is a hole, never a pass", async () => {
+    const noSeo = () => {
+      const id = report();
+      const at = join(dir, `runs/${id}/report.json`);
+      const r = JSON.parse(readFileSync(at, "utf8"));
+      r.checks = r.checks.filter((c: { name: string }) => c.name !== "meta-seo-parity");
+      writeFileSync(at, JSON.stringify(r));
+      return id;
+    };
+    const v = await runVerification({ dir }, deps({ run: noSeo }).d);
+    expect(v.status).toBe("inconclusive");
+    expect(JSON.stringify(v.unmeasured)).toContain("judged nothing of");
+    expect(JSON.stringify(v.unmeasured)).toContain("(seo)");
+  });
+
   it("says which pages fell, and the router's round takes them", async () => {
     const eight = Array.from({ length: 8 }, (_, i) => ({
       ...{ id: `d${i}`, severity: "high", category: "visual", page: "/c", check: "dom" },
@@ -260,7 +317,7 @@ describe("the round's verification, measured part", () => {
     }));
     const v = await runVerification({ dir }, deps({ run: () => report(eight) }).d);
     expect(v.status).toBe("failed");
-    expect(v.fell).toEqual([{ page: "/c", score: expect.any(Number), target: 90 }]);
+    expect(v.fell).toMatchObject([{ page: "/c", score: expect.any(Number), target: 90 }]);
     expect(nextAfterVerification(v)).toMatchObject({ do: "round", round: 3, pages: ["/c"] });
   });
 
@@ -422,8 +479,27 @@ describe("the round's verification, measured part", () => {
     });
   });
 
+  it("a late round of a long run still sends its pages back: the rounds are each page's", async () => {
+    put("migration.json", { ...state(), round: 40 });
+    const v = await runVerification({ dir }, deps({ run: () => report([vitals()]) }).d);
+    expect(v.budget).toEqual({ fixRounds: 3, left: true });
+    expect(nextAfterVerification(v)).toMatchObject({ do: "round", round: 41, pages: ["/"] });
+  });
+
+  it("does not verify again when the page it sends back has no round left", async () => {
+    for (const round of [0, 1, 2]) {
+      const id = `c-${round}`;
+      emitEvent(dir, "step-start", { id, step: "file-findings", page: "/", round });
+      emitEvent(dir, "step-stop", { id, step: "file-findings", page: "/", outcome: "ok" });
+    }
+    const v = await runVerification({ dir }, deps({ run: () => report([vitals()]) }).d);
+    expect(v.budget).toEqual({ fixRounds: 3, left: false });
+  });
+
   it("does not loop past the fix-round budget: a person decides", async () => {
     put("migration.json", { ...state(), round: 3 });
+    for (const round of [0, 1, 2])
+      emitEvent(dir, "verify-end", { key: `r${round}:m1`, round, milestone: "m1", status: "failed" });
     const v = await runVerification({ dir }, deps({ run: () => report([vitals()]) }).d);
     expect(v.budget).toEqual({ fixRounds: 3, left: false });
     expect(nextAfterVerification(v)).toMatchObject({

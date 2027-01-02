@@ -113,6 +113,37 @@ appears, and `pages[].instances` gives the per-page count where a page holds mor
 than one (a type that appears once on each of nine pages is `pages: 9`, not nine
 things to port).
 
+### A store that declares its sections (VTEX IO)
+
+On a page whose platform declares its sections, the detector is not asked: the page's rows are its own sections
+(`StructureAdapter.declared`, `src/engine/platforms/vtex.ts`; the rules in `src/migrate/declared-plan.ts`). On VTEX
+IO the block tree comes from the page's `__RUNTIME__`, and each top-level section is matched to its element, the
+surest way first: the render runtime's `vtex-render__container-id-<instance>` wrapper around every block of the
+page's own list (in the list's order), the block's `blockClass` in its root's CSS handle, and for the header and
+footer slots, the siblings the template renders before and after that list. What a plan made this way keeps:
+
+- every declared section is listed on its page (`pages[].sections`, in page order) with what it is: `visual` (a
+  row), `hidden` (rendered, nothing seen at load: a switch turned off, a closed modal), `head` (a head tag, meta
+  tags), `tracking`, or `unmatched` (visual, no element found). None is dropped;
+- an `unmatched` section is a row with `selector: null` and `unmatched: true`, never a made-up selector;
+- **one row per port**: sections with the same implementation (`vendor.app/Component`) are one row, and for a
+  layout block with no look of its own (flex rows, visibility and condition layouts, sliders, tabs) also the same
+  structure of what it holds, content left out. Names never decide it: a FAQ under two ids on two pages is one row,
+  `pages: 2`, `liveType` the first id and `aliases` the others; three banners of one structure on the home are one
+  row with `instances`;
+- an element inside another row's element, or the same element, is that row (a menu inside the header);
+- the header and the footer are one global row each, their declared pieces (menu, minicart, search, login…) in
+  `parts`; a section's pieces a visitor names (gallery, name, price, variations, buy, description, reviews, shelf)
+  are its `parts` too, with a selector where the markup names them;
+- `pages[].coverage`: the visual sections a row whose element is theirs holds (`sections: {visual, inRows}`,
+  `missing`), and per viewport read with geometry the share of the page height the rows cover. A row whose element
+  holds several sections (a whole app taken for a banner) holds none of them.
+
+The capture reads the declared sections in its browser (the primary viewport) and cuts those elements instead of the
+detector's. A deco page, and a store whose platform declares no sections, go through the detector as before.
+`parity plan redo` rebuilds these rows later from the recording of production, at every recorded viewport, and
+writes each row's capture at each of them (`docs/cli.md`).
+
 ### Page kinds and the site profile
 
 `classifyPath` reads URL shape, and a single-segment slug fits a store
@@ -923,11 +954,29 @@ loop does not call it yet. It holds `.parity/porting.lock` while its process liv
 
 - **Scope.** The global components, then the ones on the active milestone's pages that `routes.json` allows, where
   the plan says `pending`. A page with no component list, a name with no row, or no page at all is a question.
-- **Order.** Globals first, one by one. Then a component after the ones its source imports, up to
+- **Order.** Globals first, one by one: they set the patterns. A row that is only an opening (a minicart, a side
+  menu) sets none, so it is ported beside the rest. Then a component after the ones its source imports, up to
   `budget.maxParallel` at once, and never two that bring the same shared file over.
 - **What a porter gets.** Its source file and every local file that one imports, its props, its entry of the
   newest capture, the file to write in the target, the target's rules and gates, and what the last attempts came
   back with.
+- **Facts made before the porter starts (`src/hub/port-facts.ts`).** What every porter used to rebuild with throwaway
+  scripts, made by code in `.parity/briefs/facts/<component>/` and named in the brief under "Read these first", one
+  line each, never pasted: `tree-mobile.txt` and `tree-desktop.txt` (its markup as an indented tree, svg and long
+  inline styles cut, VTEX IO's repeated class prefix aliased in a legend, a run of more than four siblings of one
+  markup shown by two and a count; one file when both viewports have the same markup), `links.json` (links and labels grouped by
+  list, under the list's heading), `images.json` (intrinsic size from the saved file's header, else the tag's
+  `width`/`height`), `styles.css` (production's rules whose subject names only the component's classes and that
+  match in it as it stands in the recorded page, each once, grouped by media query, the sheet's `<link media>`
+  included, with the viewports each applies to, plus the `@font-face` of the families they use; a rule for a state a
+  script sets is kept and marked, the rest are counted) and `code.txt`
+  (where the store's published JS names its form's `action`, input names and ids; on VTEX IO, the app's bundle by
+  URL). Markup comes from the recording for both viewports when it holds the page, else from the capture, and each
+  file says which; a viewport neither holds is a `not made:` line with the `parity html --viewport` command that reads
+  it live. Stylesheets and scripts are in neither: they are read live, once per migration, into
+  `briefs/facts/cache/` (a failure is tried again after 30 minutes), and without a recording their list comes from
+  production's served HTML. No model; capped at 150 stylesheets, 80 scripts, 4 MB a file and 45 s, and every cap and
+  unreadable file is said in the file it would have filled. The same inputs reuse the files, unless something was not read then.
 - **Ported is a fact.** Each component has a branch of its own. Code checks that its file is in the commits and
   not empty, merges it into the batch's branch, runs `conventions.gates` there one by one (`<pm> run build` when
   none is recorded), and only then moves the batch's branch and sets the row `done`. One lands at a time. A gate
@@ -967,7 +1016,7 @@ loop does not call it yet. It holds `.parity/porting.lock` while its process liv
 - **Questions.** A component with no known source (`retry`, `from-capture`, `skip`), or with two failed attempts
   (`retry`, `skip`). The others go on; the PR waits for all of them.
 - **Limits.** Each dispatch has its own, and all of them together `budget.porting` `{usd, turns, dispatches}`
-  (80, 2400, 60 when absent; provisional), and `budget.tokens`. A dispatch nobody can price counts as its whole
+  (80, 2400, 60 when absent; provisional; none when the contract has a total, `budget.maxUsd`), and `budget.tokens`. A dispatch nobody can price counts as its whole
   ceiling. At a limit it asks; `retry` allows as much again.
 - **Killed.** The next start closes what was running as `lost`, which is no attempt, and goes on in the same
   checkout.
@@ -1117,7 +1166,18 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
 - **Preflight.** Before a page loop (or a step) writes to the target, the loop asks `targetPreflight`: a run that
   would write to an unprotected default branch, or that cannot tell, parks `run: preflight` and waits; it is
   asked again at the next write, and never passes on a refusal.
-- **Phases with no code yet.** `framework-upgrade`, `content`, `catalog` and `stack-review` are
+- **The pages of a live-only run into decofiles.** When the target keeps its content as decofiles
+  (`faststore-deco-file`) and there is no source repository, the `content` step writes the pages. With the section keys
+  decided before porting (`sectionKeys`, a live VTEX IO store) it writes them from the capture
+  ([hub.md](hub.md)). Without them the components are in the target under their own names, and it composes each page
+  from what the porters saved, in the plan's order: `.deco/blocks/<Section>-<page slug>.json`, else
+  `<Section>.json`, else the section alone when `.deco/index.ts` registers it. The header, the footer and what only
+  opens on a click are on no page's list. A page file that exists keeps all it has, and only the missing sections go
+  in; one still as the template brought it is replaced. Every product of the plan is one file (`/:slug/p`). A porter
+  saves its block (`content_block` in its brief) and never writes a `pages-*.json`. A component not ported, or
+  registered nowhere, is an item of `content-open.json`; each slice composes again, a closed page too while it has
+  such an item. A second run commits nothing, and no page composed is `unsourced`, with why.
+- **Phases with no code yet.** `framework-upgrade`, `catalog` and `stack-review` are
   parked as a hard-stop naming the phase and its file under `skills/migration-orchestrator/phases/`. The person does the
   work and answers with the next phase (where the phase machine forks, both are offered); the loop then writes
   `phase` and a `phase-change`. An answer from before the run entered the phase does not count.

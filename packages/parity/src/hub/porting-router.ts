@@ -26,6 +26,7 @@ export const MAX_REVIEWS = 2;
 
 export interface PortComponent {
   name: string;
+  /** It is ported alone, before the rest (`goesAlone`). */
   global: boolean;
   /** False once the plan says anything but `pending`. */
   todo: boolean;
@@ -268,10 +269,18 @@ export function routePorting(s: PortingState): PortingDecision {
   }
 
   // ---- landing: one at a time, on the batch's branch --------------------------------------------------
-  if (running.some((r) => r.step !== "port")) return busy();
-  // While one takes the others' work into its branch, the batch stays where it is, or it conflicts again.
-  const merging = live.find((o) => o.conflicts && !o.land);
-  const landing = live.filter((o) => o.land && !merging);
+  const landingNow = running.some((r) => r.step === "land");
+  if (running.some((r) => r.step !== "port" && r.step !== "land")) return busy();
+  const taken = new Set(running.map((r) => r.slot));
+  const atWork = (o: Open) => !!o.last && o.last.outcome === undefined;
+  /** Its checkout is another agent's now: it cannot start, and what can goes on without it. */
+  const held = (o: Open) => !atWork(o) && o.slot !== undefined && taken.has(o.slot);
+  // While one takes the others' work into its branch, the batch stays where it is, or it conflicts again. Not while
+  // it only waits for its checkout: every landing and every new port waited with it, for as long as that agent took.
+  const merging = live.find((o) => o.conflicts && !o.land && !held(o));
+  // A port may start beside a landing: one takes minutes, and with each component landing in turn no other agent
+  // started meanwhile. What the landing moves under it is what any port beside it moves.
+  const landing = live.filter((o) => o.land && !merging && !landingNow);
   const next = landing.find((o) => o.conflicts) ?? landing[0];
   if (next?.land) {
     const gate = stopper("porting-gate", "porting: gate", ["retry", "stop"], (since) => {
@@ -286,14 +295,17 @@ export function routePorting(s: PortingState): PortingDecision {
   }
 
   // ---- porting ----------------------------------------------------------------------------------------
-  const todo = live.filter((o) => !o.land && !(o.last && o.last.outcome === undefined));
+  const todo = live.filter((o) => !o.land && !atWork(o) && !held(o));
   if (todo.length) {
     const spent = settled(funds(`${plural(todo.length, "component")} left`));
     if (spent) return spent;
     const away = live.filter((o) => !todo.includes(o));
     const pick = merging && todo.includes(merging) ? merging : choose(s.components, todo, away);
-    if (!pick || running.length >= s.maxParallel) return busy();
-    const taken = new Set(running.map((r) => r.slot));
+    // The one that takes the others' work in needs the batch to stand still. And a ceiling of one is a promise that
+    // each starts from what the last one landed, so none ever conflicts.
+    if (!pick || (landingNow && (pick === merging || s.maxParallel === 1))) return busy();
+    // A landing is no agent: it takes a turn of the machine (`admits`), not one of the ceiling.
+    if (running.filter((r) => r.step === "port").length >= s.maxParallel) return busy();
     // git checks a branch out once, and its loose work is there: a component keeps its checkout.
     const slot = pick.slot ?? [...Array(s.maxParallel).keys()].find((k) => !taken.has(k));
     if (slot === undefined || taken.has(slot)) return busy();

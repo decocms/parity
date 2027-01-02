@@ -20,7 +20,10 @@ import {
   writeBaseline,
 } from "../../src/commands/gate.ts";
 import { SHORT_MAX } from "../../src/commands/short-output.ts";
+import type { OpenCompareReport, OpenComparison } from "../../src/migrate/open-states-compare.ts";
+import { saveCheckContext, saveFetchLog } from "../../src/storage/capture-store.ts";
 import { contentPoint, overlayPoint } from "../helpers/make-click-probe.ts";
+import { makeContext } from "../helpers/make-context.ts";
 import { content, deferred, probe, section } from "../helpers/make-first-viewport.ts";
 import { makePageCapture } from "../helpers/make-page-capture.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -815,6 +818,111 @@ describe("gateCommand: exit codes and JSON shape (browser injected)", () => {
       );
       expect(text).toMatch(/mobile: 1 regressed\n {2}REGRESSED \/: page height 5000 -> 4000/);
       expect(text).toMatch(/full result: .*gate-.*\.json \(or --json\)$/);
+    } finally {
+      d.cleanup();
+    }
+  });
+});
+
+describe("gateCommand: what opens on the gated pages (#908)", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const result = (verdict: OpenComparison["verdict"]): OpenComparison => ({
+    id: "menu-abrir-menu",
+    kind: "menu",
+    label: "Abrir menu",
+    viewport: "mobile",
+    page: "/",
+    verdict,
+    differences: verdict === "differs" ? ["3 link(s) of production missing"] : [],
+  });
+  const report = (verdict: OpenComparison["verdict"]): OpenCompareReport => ({
+    version: 1,
+    comparedAt: "t",
+    cand: "http://localhost:3000",
+    recordedAt: "t",
+    results: [result(verdict)],
+    counts: { same: 0, differs: 0, inconclusive: 0, [verdict]: 1 },
+  });
+
+  it("compares the openings of the gated pages' rows; only one that was the same at the baseline blocks", async () => {
+    const d = makeTmpDir();
+    try {
+      const golden = join(d.path, "golden");
+      const prodPages = (["mobile", "desktop"] as const).map((viewport) =>
+        makePageCapture({ url: "https://example.com/", pass: "visual", pairKey: "/", viewport }),
+      );
+      saveCheckContext(golden, makeContext({ prodPages, viewports: ["mobile", "desktop"] }), {
+        prodUrl: "https://example.com",
+        candUrl: "https://example.com",
+      });
+      saveFetchLog(golden, { formatVersion: 1, entries: [] });
+      writeFileSync(
+        join(d.path, "migration-plan.json"),
+        JSON.stringify({
+          url: "https://example.com/",
+          pages: [{ path: "/", kind: "home", status: "pending", components: ["side-drawer"] }],
+          components: [
+            { name: "side-drawer", opens: [{ id: "menu-abrir-menu", as: "panel" }] },
+            { name: "footer", opens: [{ id: "footer-faq", as: "part" }] },
+          ],
+        }),
+      );
+      vi.spyOn(console, "log").mockImplementation(() => undefined);
+      const asked: string[][] = [];
+      const gate = (verdict: OpenComparison["verdict"], more: Record<string, unknown> = {}) =>
+        gateCommand(
+          { cand: "http://localhost:3000", json: true, dir: d.path, golden, pages: "/", ...more },
+          {
+            capture: async () => ({
+              observations: [obs(entry())],
+              primeMs: 0,
+              captureMs: 0,
+              degraded: false,
+            }),
+            openStates: async (o) => {
+              asked.push(o.ids ?? []);
+              return report(verdict);
+            },
+          },
+        );
+      // Not ported yet at the baseline: it differs, it is said, it does not block.
+      expect(await gate("differs", { updateBaseline: true })).toBe(0);
+      expect(asked[0]).toEqual(["menu-abrir-menu"]); // only the gated page's rows
+      expect(await gate("differs")).toBe(0);
+      // Ported and accepted, then broken: a regression.
+      expect(await gate("same", { updateBaseline: true })).toBe(0);
+      expect(await gate("inconclusive")).toBe(1);
+      expect(await gate("differs")).toBe(1);
+      expect(await gate("same")).toBe(0);
+    } finally {
+      d.cleanup();
+    }
+  });
+
+  it("a gate with no opening on its pages opens nothing", async () => {
+    const d = makeTmpDir();
+    try {
+      const open = vi.fn();
+      vi.spyOn(console, "log").mockImplementation(() => undefined);
+      await gateCommand(
+        {
+          cand: "http://localhost:3000",
+          json: true,
+          dir: d.path,
+          pages: "/",
+          updateBaseline: true,
+        },
+        {
+          capture: async () => ({
+            observations: [obs(entry())],
+            primeMs: 0,
+            captureMs: 0,
+            degraded: false,
+          }),
+          openStates: open,
+        },
+      );
+      expect(open).not.toHaveBeenCalled();
     } finally {
       d.cleanup();
     }

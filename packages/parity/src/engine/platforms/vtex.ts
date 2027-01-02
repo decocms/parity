@@ -1,5 +1,11 @@
+import * as cheerio from "cheerio";
+import { NON_RENDERED } from "../box-tree.ts";
+import { boxKeyOf, boxKeySelector } from "../golden-section.ts";
 import type { PageKind } from "../sitemap-discover.ts";
 import type {
+  CartAdapter,
+  DeclaredPart,
+  DeclaredSection,
   LoginAdapter,
   PageSectionAdapter,
   PlatformApp,
@@ -25,6 +31,21 @@ export const vtexLogin: LoginAdapter = {
   servedBy: (headers) =>
     Object.keys(headers).some((h) => h.startsWith("x-vtex")) ||
     /vtex/i.test(`${headers["powered-by"] ?? ""} ${headers["x-powered-by"] ?? ""}`),
+};
+
+/**
+ * The add-to-cart link, a plain navigation that calls no cart API (`sku=undefined` is a button with no product), and
+ * the items a storefront sends the orderForm, directly or through its own server.
+ */
+export const vtexCart: CartAdapter = {
+  platform: "vtex",
+  addedSku: ({ method, url, body }) => {
+    if (method === "POST") return /"orderItems"\s*:\s*\[\s*\{[^}]*?"id"\s*:\s*"?(\d+)/.exec(body)?.[1] ?? null;
+    if (method !== "GET" || !URL.canParse(url)) return null;
+    const { pathname, searchParams } = new URL(url);
+    const sku = /\/checkout\/cart\/add\/?$/.test(pathname) ? searchParams.get("sku") : null;
+    return sku && /^\d+$/.test(sku) ? sku : null;
+  },
 };
 
 /** Hosts of VTEX's CDN and image server: the store's own infra, not a third party. */
@@ -78,6 +99,7 @@ export const vtexIoPageSections: PageSectionAdapter = {
 interface IoExtension {
   blockId?: unknown;
   component?: unknown;
+  props?: { blockClass?: unknown } | null;
 }
 interface IoRuntime {
   account?: unknown;
@@ -212,6 +234,7 @@ const idOf = (path: string) => {
  */
 export const vtexStructure: StructureAdapter = {
   platform: "vtex",
+  declared: (html, parsed) => ioDeclared(html, parsed),
   sections: (html) => {
     const t = ioTree(html);
     if (!t?.sections.length) return null;
@@ -248,3 +271,225 @@ export const vtexStructure: StructureAdapter = {
     });
   },
 };
+
+/** Blocks whose look is what they hold: two are one port only when they hold the same. */
+const LAYOUT =
+  /^(flex-layout|experimental__visibility-layout|visibility-layout|condition-layout|responsive-layout|stack-layout|sticky-layout|slider-layout|tab-layout|disclosure-layout)(\.|$)/;
+/** Blocks that render into `<head>` or only report: never a row, always listed. */
+const HEAD = /(^|[^a-z])(meta-?tags?|head-?tags?|canonical|json-?ld|structured-?data)/i;
+const TRACKING = /pixel|tag-?manager|(^|[^a-z])gtm|analytics|tracking/i;
+/**
+ * What a nested block is for a visitor, read from the names of its block and of its component. A store's own app
+ * names its pieces like the native ones (`SkuSelectorCustom`, `MotoBuyButton`), which is why names and not apps.
+ * Order matters: a buy button's wrapper holds a price.
+ */
+const PART_ROLES: ReadonlyArray<readonly [string, RegExp]> = [
+  ["gallery", /product-?images|gallery|pdp-?zoom/i],
+  ["variations", /sku-?selector/i],
+  ["buy", /buy-?button|add-?to-?cart/i],
+  ["price", /price/i],
+  ["name", /product-?name/i],
+  ["description", /product-?description|specification/i],
+  ["reviews", /review/i],
+  ["shelf", /shelf|product-?summary|product-?list/i],
+  ["minicart", /minicart/i],
+  ["search", /search-?bar|autocomplete/i],
+  ["login", /login/i],
+  ["menu", /menu|navbar/i],
+];
+const partRole = (names: string[]) =>
+  PART_ROLES.find(([, re]) => names.some((n) => re.test(n)))?.[0];
+
+/** `vtex.flex-layout@0.21.6/FlexLayout` → `vtex.flex-layout/FlexLayout`: the code, whatever version serves it. */
+const implOf = (ext: IoExtension): string | undefined =>
+  typeof ext.component === "string" ? ext.component.replace(/@[^/]+\//, "/") : undefined;
+
+const blockClasses = (ext: IoExtension): string[] => {
+  const v = ext.props?.blockClass;
+  return (Array.isArray(v) ? v : [v]).filter((x): x is string => typeof x === "string" && !!x);
+};
+
+const slug = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+/**
+ * The declared sections of a rendered IO page, each with the element it renders. Three ways to the element, the
+ * surest first:
+ *   - the render runtime wraps every block of the page's own list in `vtex-render__container-id-<instance>`, in the
+ *     list's order (two with one instance name are told apart by that order);
+ *   - a block the store gave a `blockClass` puts it in its root's handle (`…-x-flexRow--<blockClass>`);
+ *   - the header and footer slots have no wrapper: they are what the template renders before and after the page's
+ *     own list, so the siblings before and after it.
+ * A section none of these finds keeps no element, and no selector is made up for it.
+ */
+function ioDeclared(html: string, parsed?: cheerio.CheerioAPI): DeclaredSection[] | null {
+  const t = ioTree(html);
+  if (!t?.sections.length || !t.id) return null;
+  const $ = parsed ?? cheerio.load(html);
+  // biome-ignore lint/suspicious/noExplicitAny: cheerio's node types differ between its majors
+  type El = any;
+  const wrappers = new Map<string, El[]>();
+  const handles = new Map<string, El[]>();
+  const within = (el: El, set: El[]) => {
+    for (let p = el.parent; p; p = p.parent) if (set.includes(p)) return true;
+    return false;
+  };
+  $("[class]").each((_, el) => {
+    for (const c of ($(el).attr("class") ?? "").split(/\s+/)) {
+      const w = c.match(/^vtex-render__container-id-(.+)$/)?.[1];
+      if (w) wrappers.set(w, [...(wrappers.get(w) ?? []), el]);
+      const h = IO_HANDLE.exec(c)?.[3];
+      // The outermost element of a blockClass is the block's root; its inner handles repeat the class.
+      const seen = h ? (handles.get(h) ?? []) : [];
+      if (h && !seen.includes(el) && !within(el, seen)) handles.set(h, [...seen, el]);
+    }
+  });
+  const key = (el: El) => boxKeyOf($, el);
+  const byClass = (ext: IoExtension): El | undefined =>
+    blockClasses(ext)
+      .map((c) => handles.get(c))
+      .find((els) => els?.length === 1)?.[0];
+  const esc = (c: string) => c.replace(/[^\w-]/g, (ch) => `\\${ch}`);
+  /** A class of the element only it has on the page (the platform's wrapper or handle), else its place. */
+  const once = (c: string) => $(`[class~="${c.replace(/"/g, "")}"]`).length === 1;
+  const selectorOf = (el: El): string | undefined => {
+    const classes = ($(el).attr("class") ?? "").split(/\s+/).filter(Boolean);
+    // The platform's own marks first (the wrapper, an app's handle), then a class a person wrote: both stay across a
+    // deploy. A CSS-module hash does not, and would point at nothing after the store's next release.
+    const platform = [
+      ...classes.filter((c) =>
+        /^vtex-render__container-id-|^[a-z0-9]+-[a-z0-9.-]+-\d+-x-\w+--/.test(c),
+      ),
+      ...classes.filter((c) => /^[a-z0-9]+-[a-z0-9.-]+-\d+-x-\w+$/.test(c)),
+    ];
+    const written = classes.filter(
+      (c) => !/[A-Za-z0-9_-]{0,}[0-9][A-Za-z0-9_-]*[A-Z]|[A-Z][A-Za-z0-9_-]*[0-9]/.test(c),
+    );
+    const unique = [...platform, ...written].find(once);
+    if (unique)
+      return `${platform.includes(unique) ? "" : String(el.name).toLowerCase()}.${esc(unique)}`;
+    const id = $(el).attr("id");
+    if (id && $(`[id="${id.replace(/"/g, "")}"]`).length === 1) return `#${esc(id)}`;
+    const k = key(el);
+    return k ? boxKeySelector(k) : undefined;
+  };
+  const children = (path: string) =>
+    t.paths.filter((p) => p.startsWith(`${path}/`) && !p.slice(path.length + 1).includes("/"));
+  const shape = (path: string, depth = 0): string => {
+    const own = implOf(t.ext(path)) ?? idOf(path).split("#")[0];
+    const kids = depth < 8 ? children(path).map((c) => shape(c, depth + 1)) : [];
+    // A list of N like items is the same port as a list of M.
+    const collapsed = kids.filter((k, i) => k !== kids[i - 1]);
+    return collapsed.length ? `${own}(${collapsed.join(",")})` : (own as string);
+  };
+  const rendered = (el: El) =>
+    $(el)
+      .children()
+      .toArray()
+      .filter((c: El) => !NON_RENDERED.includes(String(c.name).toLowerCase()));
+  const empty = (el: El) =>
+    !$(el).text().trim() && !$(el).find("img,picture,video,iframe,svg,canvas,input").length;
+
+  const page = t.id;
+  const seenInstance = new Map<string, number>();
+  const out = t.sections.map((path): DeclaredSection & { els: El[] } => {
+    const ext = t.ext(path);
+    const id = idOf(path);
+    const component = id.split("#")[0] ?? id;
+    const instance = id.includes("#") ? id.slice(id.indexOf("#") + 1) : id;
+    const top = path.slice(page.length + 1);
+    const slot = top.startsWith("$before_")
+      ? "header"
+      : top.startsWith("$after_")
+        ? "footer"
+        : undefined;
+    const impl = implOf(ext);
+    const names = [component, impl?.split("/").pop() ?? ""];
+    const container = LAYOUT.test(component);
+    const kind = names.some((n) => HEAD.test(n))
+      ? ("head" as const)
+      : names.some((n) => TRACKING.test(n))
+        ? ("tracking" as const)
+        : undefined;
+    let el: El | undefined;
+    let by: DeclaredSection["by"];
+    if (!slot) {
+      const n = seenInstance.get(instance) ?? 0;
+      seenInstance.set(instance, n + 1);
+      el = wrappers.get(instance)?.[n];
+      if (el) by = "container";
+    }
+    if (!el) {
+      el = byClass(ext);
+      if (el) by = "block-class";
+    }
+    const descendants = slot ? children(path) : t.paths.filter((p) => p.startsWith(`${path}/`));
+    const parts: DeclaredPart[] = [];
+    for (const p of descendants) {
+      const e = t.ext(p);
+      const role = partRole([idOf(p).split("#")[0] ?? "", implOf(e)?.split("/").pop() ?? ""]);
+      // Every piece of a header or footer is listed (it is ported with it); inside a page's section, only the
+      // pieces a visitor names, once each.
+      if (!role && !slot) continue;
+      if (!slot && parts.some((x) => x.role === role)) continue;
+      const pe = byClass(e);
+      const pk = pe ? key(pe) : null;
+      const ps = pe ? selectorOf(pe) : undefined;
+      parts.push({
+        role: role ?? "other",
+        id: idOf(p),
+        ...(pk ? { element: pk } : {}),
+        ...(ps ? { selector: ps } : {}),
+      });
+    }
+    return {
+      id,
+      component,
+      ...(impl ? { impl } : {}),
+      ...(slot ? { slot } : {}),
+      name:
+        slot ?? slug(container || component === instance ? instance : `${component}-${instance}`),
+      container,
+      shape: shape(path),
+      ...(kind ? { kind } : {}),
+      parts,
+      elements: [],
+      ...(by ? { by } : {}),
+      els: el ? [el] : [],
+    };
+  });
+
+  // The slots by order: the page's own list sits in one element of the template's column; what comes before it
+  // is the header's, what comes after the footer's.
+  const first = out.find((s) => s.by === "container")?.els[0];
+  if (first) {
+    let main = first.parent;
+    while (main?.parent && rendered(main.parent).length === 1) main = main.parent;
+    const siblings = main?.parent ? rendered(main.parent) : [];
+    const at = siblings.indexOf(main);
+    for (const [slot, els] of [
+      ["header", siblings.slice(0, Math.max(at, 0))],
+      ["footer", siblings.slice(at + 1)],
+    ] as const) {
+      // The first slot section without an element of its own takes them; a second one is left unfound.
+      const s = out.find((x) => x.slot === slot && !x.els.length);
+      if (!s || !els.length) continue;
+      // Its biggest element first: the one a row's selector points at.
+      s.els = [...els].sort((a, b) => $(b).find("*").length - $(a).find("*").length);
+      s.by = "order";
+    }
+  }
+  return out.map(({ els, ...s }) => {
+    const elements = els.map(key).filter((k): k is string => !!k);
+    const selector = els[0] ? selectorOf(els[0]) : undefined;
+    return {
+      ...s,
+      elements,
+      ...(selector ? { selector } : {}),
+      ...(elements.length && els.every(empty) ? { empty: true } : {}),
+    };
+  });
+}

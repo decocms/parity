@@ -12,6 +12,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { alive } from "../hub/dir-lock.ts";
 import type { MigratedComponent, MigrationBundle, SectionRendering } from "../types/migrate.ts";
+import { type DeclaredPlan, type PageCoverage, type PlanSection, declaredPlan } from "./declared-plan.ts";
 import type { DeferralReport } from "./deferred.ts";
 import { type ComponentMeasure, measureComponents, planRows } from "./progress.ts";
 import type { PlanDiscovery } from "./routes.ts";
@@ -189,6 +190,13 @@ export interface PlanPage {
    */
   closed?: PageClosed;
   /**
+   * Every section the page declares, in page order, with what it is and the row that ports it (`declared-plan.ts`).
+   * Absent = the platform declares none, or the plan predates it.
+   */
+  sections?: PlanSection[];
+  /** How much of the page the rows hold (`pageCoverage`); null = nothing to divide; absent = not measured. */
+  coverage?: PageCoverage | null;
+  /**
    * How links to this route navigate, decided once in the `nav-strategy` phase: a client-side transition or a
    * full reload. Read by whoever writes a link to it. Absent = nobody decided, which is not `reload`.
    */
@@ -323,6 +331,13 @@ export interface PlanComponent {
     mode: SectionRendering | "mixed";
     pages?: Record<string, SectionRendering | "mixed">;
   };
+  /**
+   * The pieces of it the store declares (`declared-plan.ts`): a header's minicart and search, a product page's
+   * gallery and buy button. Ported with it, never rows of their own.
+   */
+  parts?: { role: string; id: string; selector?: string }[];
+  /** A declared section no element was found for on any page: a row with no selector, never an invented one. */
+  unmatched?: true;
   /** Inner structures folded into this component (a list, its slides) — parts of it, not rows of their own. */
   children?: { role: string; selector: string }[];
   /** How many more were folded than `children` lists. */
@@ -333,6 +348,14 @@ export interface PlanComponent {
    * page is `PlanPage.instances`.
    */
   pages?: number;
+  /**
+   * What opens from this row, recorded open (`open-states-plan.ts` states the rule): `panel` = this row IS what
+   * opens, and its capture at load is the closed shell; `part` = it opens from a trigger inside this row and is
+   * ported with it; `row` = a row made for an opening too big to be a part. Absent = none recorded.
+   */
+  opens?: { id: string; as: "panel" | "part" | "row" }[];
+  /** Its element at load has no text, link or image: it only shows after something opens it. */
+  closedEmpty?: true;
   /**
    * On how many pages of the whole site the background crawler (`parity site index`) found this
    * component. Measured, not decided: a re-crawl overwrites it. Absent = the crawler has not
@@ -563,7 +586,7 @@ export function buildMigrationPlan(input: {
     });
   }
 
-  return {
+  const plan: MigrationPlan = {
     url: bundle.url,
     timestamp: bundle.timestamp,
     source: {
@@ -611,6 +634,49 @@ export function buildMigrationPlan(input: {
     })),
     components,
   };
+  const declared = bundle.pages.flatMap((p) =>
+    p.declared?.length ? [{ path: p.path, kind: p.kind, views: p.declared }] : [],
+  );
+  return declared.length ? withDeclared(plan, declaredPlan(declared)) : plan;
+}
+
+/**
+ * The plan with the declared pages' rows in place of the detector's (`declared-plan.ts`). A source row keeps its
+ * file and joins the declared row of its name; a detector row stays only while a page with no declared sections
+ * still lists it, and the detector's header and footer only while such a page exists.
+ */
+export function withDeclared(plan: MigrationPlan, dp: DeclaredPlan): MigrationPlan {
+  const paths = new Set(dp.pages.map((p) => p.path));
+  const others = plan.pages.filter((p) => !paths.has(p.path));
+  const used = new Set(others.flatMap((p) => p.components ?? []).map(key));
+  const rows = dp.rows.map((r) => {
+    const src = plan.components.find((c) => c.file && key(c.name) === key(r.name));
+    return src ? { ...r, origin: "both" as const, file: src.file } : r;
+  });
+  const taken = new Set(rows.map((r) => key(r.name)));
+  const kept = plan.components.filter(
+    (c) =>
+      !taken.has(key(c.name)) &&
+      (c.origin !== "live-only" ||
+        used.has(key(c.name)) ||
+        (c.scope === "global" && others.length > 0)),
+  );
+  return {
+    ...plan,
+    pages: plan.pages.map((p) => {
+      const d = dp.pages.find((x) => x.path === p.path);
+      if (!d) return p;
+      const { instances: _, ...rest } = p;
+      return {
+        ...rest,
+        components: d.components ?? [],
+        ...(d.instances ? { instances: d.instances } : {}),
+        sections: d.sections,
+        coverage: d.coverage,
+      };
+    }),
+    components: [...rows, ...kept],
+  };
 }
 
 /**
@@ -655,6 +721,9 @@ export function mergePlanDecisions(
     if (prev.provenance) row.provenance = prev.provenance;
     // Measured, so the newest reading holds; a capture that did not read it does not erase the last one.
     if (prev.rendering) row.rendering ??= prev.rendering;
+    // Recorded openings are placed again from the recording (`placeOpenings`); until then the last placing holds.
+    if (prev.opens) row.opens ??= prev.opens;
+    if (prev.closedEmpty) row.closedEmpty ??= prev.closedEmpty;
     if (prev.selectorPinned && prev.selector) {
       row.selector = prev.selector;
       row.selectorPinned = true;

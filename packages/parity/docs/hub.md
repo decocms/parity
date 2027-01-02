@@ -93,7 +93,7 @@ One server, two faces:
     a path) behind "Ver o motivo técnico": `no-runs` is the coverage item with no run report read yet.
   - **How much is done**: the store's % from the inventory (`GET /api/inventory`, each page kind once), pages
     ready, the score of record and the estimate, and a table of page kinds: routes, % migrated, parity score
-    (the lowest of its templates), next step. No inventory and no plan: not drawn. A kind whose score leaves a
+    (the lowest of its templates, with its three groups under the name), next step ("pronta" when every group is at its target). No inventory and no plan: not drawn. A kind whose score leaves a
     section out because its app was left out says so under its name ("a nota não cobre: …"). Below the table,
     **Apps da loja**: first one line per group (own, platform, third parties: how many and what the hub suggests),
     then, in sight, the apps nobody decided, a person decided or that differ from their group's suggestion; the
@@ -115,10 +115,23 @@ One server, two faces:
   `/api/hub`, the record's or the form's ids), the state in two words and Pausar / Retomar. The machine's memory,
   processor and disk, each with its unit and, where one is measured, its total ("RAM 7.7 GB livres", "CPU 40% de 12
   núcleos", "disco 49 GB livres"); swap only when it alerts ("swap 7.5 GB de 8.0 GB em uso"). Below 1280 px only a
-  measure that alerts stays ("sem folga · CPU" when no agent fits and none does), and the route ("VTEX IO → FastStore") gives way before the store's name. The MCP App draws the same screen. The **Board** shows work only (queue and hunter cards, owner
-  tasks, components with an agent, an open task or finding, or a failed check); the whole plan
-  inventory is the **Components** lens. On a phone the board is one lane per screen, swiped with
-  scroll-snap. Motion is CSS only and off under `prefers-reduced-motion`.
+  measure that alerts stays ("sem folga · CPU" when no agent fits and none does), and the route ("VTEX IO → FastStore") gives way before the store's name. The MCP App draws the same screen. The browser's **Board** is the whole plan: every step the run
+  will take, in the order it takes them, from the routers' own code (`src/hub/plan-board.ts`, served at
+  `GET /m/<id>/api/loop/run?view=board`): the setup's steps (`runOutline`, over the tables `runRoute` walks), each
+  component in porting's scope order, the batch's review and merge, install and build, then each page in
+  `pageOrderOf`'s order as four cards (measure, QA's judgement, its fixes, closed at its target), then the
+  verification and the go-live steps. Lanes: A fazer (in the run's order; "próximo" on the card `runRoute`, or in
+  porting `routePorting`, would run next on this record), Fazendo, Em revisão, Feito; a card that waits says what
+  for ("espera: cabeçalho, menu"), a landed component what it misses ("falta o merge do lote", "falta o QA da
+  página"), and each says which agent will do it. What no record says yet (how many fix rounds) is not invented. Cards
+  are grouped by page or by kind, filtered by kind of task (Preparar, Componente, Página / QA, Correção, Publicação),
+  page, agent and text, counted per lane, and a lane shows 40 before "mais N". Titles are the plan's own words (a
+  component's role, a page's kind); the raw id is under "detalhes". An empty plan says it is empty, never "all done".
+  Owner tasks and the queue's findings join as Correção. While porting runs, the overview says how many components
+  are written of how many and which is being written. The MCP App, and a migration this hub reads from another one,
+  keep the older board: work only (queue and hunter cards, owner tasks, components with an agent, an open task or
+  finding, or a failed check). The whole plan inventory is also the **Components** lens. On a phone the board is one
+  lane at a time. Motion is CSS only and off under `prefers-reduced-motion`.
 - **What a setup step does now** (`GET /api/step-progress`, `src/step-progress.ts`): `{<step>: {what, label?, done?,
   total?, at, since?, from?}}` (`since`/`from`: when the current count began and its `done` then, the pace the
   estimate reads), read every 3 s while a step runs on the open first screen. The inventory, the plan's capture, the
@@ -261,7 +274,8 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
   (`cockpit/src/lib/usage-words.ts`, from `GET /api/cost?by=role`, the report "Custo e tempo" reads, so the two
   totals are the same number): the total, a floor when something has no price; what was paid apart, by key (the
   provider reported its cost); what is list price, for agents on a Claude account, said not to be a bill on a
-  subscription; machine time, or that it is unknown; who used the most; and each Claude account of the hub,
+  subscription; machine time, or that it is unknown; who used the most; the spending ceiling (below); and, signed in,
+  the organization's credential that runs its migrations, as the settings say it, else each Claude account of the hub,
   Anthropic's own reading with its age when the hub has one, else the hub's estimate, said to be one, and always as
   the whole account's use, not this migration's share. Everything below sits under a closed "Detalhes técnicos".
 - **Uso de LLM, technical** (`GET /api/usage`, `LLM_USAGE`, `summarizeUsage` in `src/llm/usage.ts`): the CLI's
@@ -552,7 +566,7 @@ loop does not:
 | --- | --- |
 | merges an approved PR itself (behind its merge guard) | merges only where the contract says (`autonomy.merge: hub`, see "Who merges"); otherwise it parks a question, and a person merges |
 | lands a PR stack (`stack-review`) | by hand: it parks what a person does and where the run goes next. The `catalog` phase is a step of the run |
-| signs in, checks out and runs the break-it probes with an agent | walks the login and checkout flows in the round's closing `parity run`; asks a person for the probes, and for a card's own login or checkout test. The benchmark is a step of the go-live |
+| signs in, checks out and runs the break-it probes with an agent | walks the login and checkout flows in the round's closing `parity run`; walks a card's `checkout-test` up to the cart itself (below); asks a person for the probes, and for a card's own login test. The benchmark is a step of the go-live |
 | keeps running when the hub restarts (tmux holds it) | is paused by a restart, and goes on from its record when someone presses Continue |
 | is a terminal a person can type into mid-run | is steered through the parked questions, the contract and the board |
 
@@ -617,6 +631,15 @@ that says what was spent and on what (by agent type). Answer it with a new ceili
 writes it to `budget.maxUsd` (a `run-ceiling-set` event) and goes on from where it stood. `stop` leaves it stopped
 until the ceiling is raised by hand. A ceiling below what was already spent is accepted and simply parks the run.
 Raised by hand meanwhile, the question is answered for you (`resumed`, by `run-ceiling`).
+
+**"Gasto e teto"**, on the overview and on Uso de LLM (web app only, `GET /api/ceiling`, read every 30 s because it
+parses the event log): what was spent against the ceiling, at list price ("pelo menos" when it is a floor), the
+agents running and the ones with no price said apart, at their maximum, **sem teto** when there is none. A log or a
+state that cannot be read is said so, never shown as zero or as no ceiling. Reading it applies no answer and closes
+no question. **"Mudar o teto"** is the admin's (`POST /api/ceiling {maxUsd}`, the admin token or an admin signed in):
+it takes what the question's answer takes, shows the old and the new value, and logs the same `run-ceiling-set` with
+`by`, who changed it. A value above what is spent closes the open question; one below is accepted, and the screen says
+the run will stop and ask. It does not start a paused run (Retomar does), and it does not remove the ceiling.
 
 Only the owner moves it: answering a question is owner-only for an agent, the dispatch policy refuses
 `parity state … maxUsd`, and `parity state` refuses any change of `budget.maxUsd` with `PARITY_AGENT` set. The
@@ -735,9 +758,33 @@ into `.parity/migrate/` and merges its plan into `.parity/migration-plan.json`:
 - the plan is merged, never overwritten: decisions, `claim` and `closed` survive, also on pages and rows the
   new capture no longer sees;
 - a capture with no page in scope is `failed`, and nothing is written;
-- killed, it is called again: the capture resumes its cached phases and the merge reads both plans again.
+- killed, it is called again: the capture resumes its cached phases and the merge reads both plans again;
+- on a store whose platform declares its sections (VTEX IO's block tree), the rows are those sections
+  (`src/migrate/declared-plan.ts`, see `docs/migrate.md`), and each page records `sections` (every one, with what
+  it is) and `coverage`;
+- **the plan is judged before it goes through** (`src/migrate/plan-judge.ts`). A page in scope is thin when its
+  rows hold under 80% of its visual declared sections, or under 75% of its height at any viewport read with
+  geometry; a page read with nothing visible is thin too, a page never measured is not judged. Thin pages park a
+  `plan-thin` question listing each page, its share and the sections missing, and the step ends `waiting`:
+  "redo" rebuilds the plan from what is on disk (offered only when the recording or a capture that read the
+  declared sections is there), "continue" lets those pages through (the outcome's `thin` lists them), "stop" keeps
+  the run there. An answer covers only the pages it was asked about.
 
-Each run ends with a `plan-end {status, reason?, pages?, carried?, keptUncaptured?, uncovered?}` event.
+The lines come from one real store read both ways: the detector's plan held at best 67% of a page's sections and
+72% of its height; the plan of its declared sections held every section and at least 79% of the height, apart from
+one page where most of the height is in nothing the store declares.
+
+Each run ends with a `plan-end {status, reason?, pages?, carried?, keptUncaptured?, uncovered?, thin?, redone?,
+questionId?}` event.
+
+**"O plano", on the overview** (web app only, beside "Medir agora"): the judgement of the plan on record
+(`GET /api/plan?judgement`: the thin pages in scope, each with its share and what is missing, and whether an agent
+works) and **"Refazer o plano"**, admin only. It shows what a redo would change first (`POST
+/api/plan/redo/preview`: rows added, kept, taken out as `vanished`, folded into another, rows before and after, thin
+pages before and after), then applies it (`POST /api/plan/redo`, the admin token). Both run `parity plan redo` as
+their own process: it reads every recorded page (from twenty seconds to a minute on a real store) and the hub keeps
+answering. Refused while an agent holds a page or the porting loop runs. Each applied redo logs `plan-redone {by,
+from, added, kept, removed, folded, reopened, rows}`.
 
 ### Production, recorded once (#1078)
 
@@ -779,9 +826,31 @@ atual há … e, ao mesmo tempo, escrevendo os componentes das páginas", and th
   gets a new one with `parity run --record` and `parity golden replace`.
 - `failed` (nothing recorded, no page answered) installs nothing; two in a row park `run: golden`. The setup and
   porting go on meanwhile (what is written stays), and leaving the green build waits on the answer.
+- A try that a pause ended (a person's, or the hub stopping) is no failure, for this step and every other one the run
+  loop starts: the loop writes `run-step-paused {step, attempt}` after the step's own end, the router does not count
+  it toward two in a row (`paused` in its state), and the setup says "a 1ª foi pausada após 10 min".
 
 A run already past the plan is not sent back for one. Event: `golden-end {status, reason, recordedAt?, pages?,
 missing?, ab?}`; the reason ends with how many page views vary, are unsteady or were not checked.
+
+**Looking at it while it records.** The overview has a block "Loja atual: N de M páginas gravadas" (web app only, and
+the recording's own row in the setup links to it): a small picture per page, desktop or phone, in the order they
+arrived, and the pages of the plan not recorded yet. A click opens the page: its picture, in bands loaded as they
+scroll into view, and the sections the plan found on it (a header and its menu first, a footer last), each with its
+picture from the plan's capture and "aparece em N páginas". After the recording it reads the installed one. A
+try that stopped keeps no picture, and the block says so instead of "nothing recorded yet". It reads file names only
+(`src/hub/recorded.ts`): `run --record` writes each page's production picture (`visual-<path>-<viewport>-prod.png`)
+long before its `context.json`, and the installed recording keeps the names behind a counter. Pictures are made small
+by a streaming PNG reader (`src/engine/png-scale.ts`: no full decode, a thumbnail stops at the rows it needs), one at a
+time, and kept under `.parity/migrate/recorded-view/` for the recording in use. Read only, behind the migration's
+access; a page, viewport or section is looked up in the plan and the listing, never used as a path:
+
+| Route | What |
+| --- | --- |
+| `GET /m/<id>/api/recorded` | `{state: recording \| installed \| none, recordedAt, total, pages: [{path, kind, viewports, at}], waiting}` |
+| `GET /m/<id>/api/recorded/page?path=` | `{viewports: {desktop?, mobile?: {bands, width, height}}, sections: [{name, role, scope, pages, shot}], planned, known}` |
+| `GET /m/<id>/api/recorded/shot?path=&vp=&part=` | A JPEG: `part=thumb`, or the index of a band of 1,200 rows |
+| `GET /m/<id>/api/recorded/section?name=` | A JPEG of the section's picture in the plan's capture |
 
 What reads it:
 - the porter's, the fixer's and QA's brief get `production_varies:` (one line per page: each viewport's answer, the
@@ -805,6 +874,38 @@ What reads it:
   from (`setAsideOn`, `src/migrate/page-score.ts`, reads `report.prodVaries`; nothing is decided again): the part
   `measured-set-aside` says how many, and their ids are inside the measurement's untrusted frame. The router's count
   of issues no card names leaves them out as well.
+
+### What opens on a click, recorded open (#908)
+
+The recording holds each page as it loads, so a side menu, the minicart, the search panel, a mega menu, filters on
+a phone, a size guide or a modal are in it CLOSED: an empty shell (often a portal on `<body>`, pushed off-screen),
+no text, no link. A plan row made of that shell gives the porter nothing, and two closed shells compare as
+identical. So the golden step also runs `parity open-states record` (`docs/cli.md`) into the recording, before it is
+adopted; a `kept` recording that has no `open-states.json` gets only that file, without its pages being recorded
+again. The reason of `golden-end` ends with how many openings were recorded open, or why they were not. A failure
+never fails the step: every reader then says "open states not recorded", never "none".
+
+Then, in the plan (`src/migrate/open-states-plan.ts`, placed again after every recording, plan step and redo):
+- a row whose element IS the opened panel is that opening (`opens: [{id, as: "panel"}]`);
+- a panel covering 40% of the viewport, or holding 20 links over its levels, is a row of its own (`<kind>-open`,
+  on the pages its trigger is on);
+- anything smaller is a `part` of the row that holds its trigger;
+- a row whose element at load has no text, link or image is `closedEmpty` ("só aparece depois de abrir").
+
+What reads it:
+- the porter's capture (`briefs/port-<row>.json`) carries `openStates` beside the closed capture, and the brief
+  says so in `open_states:`;
+- the author's self check gets `parity open-states compare --only <row>` as a step (a row that is only an opening,
+  with no element at load, is measured by it alone);
+- QA is told to run it, and that a heatmap of a closed drawer approves nothing;
+- the page's gate compares the openings of the gated pages' rows against `gate-open-states.json`: one that was the
+  same as production's at the baseline and is not now is a regression (exit 1); one not ported yet is reported and
+  blocks nothing;
+- the overview's "O que abre com um clique" (web app only, `GET /api/plan?openings`): how many openings the store
+  has, how many are recorded open, ported and compared; per opening its row, what production shows per viewport,
+  the port's verdict in plain words (what differs, why it matters, what comes next), and the pictures "fechado",
+  "aberto na loja" and "aberto no novo site" (`/api/plan/component/shot?open=<id>&vp=&side=prod|cand`). An admin
+  records the openings of a running migration from there (`POST /api/plan/openings`).
 
 ### The target repository, and the branch mode
 
@@ -979,6 +1080,28 @@ While one runs it says **Medindo…** and offers **Parar**. **relatório** opens
 /api/measure-now/report/<id>/report.html`; the file is found from the reading's own end event, never from the path).
 The control is in the web app only; the MCP app has no admin to send.
 
+### Owner tasks in a run the hub drives
+
+A task sent from Tarefas, Lado a lado, `TASK_ADD` or `parity task add` is taken by the run loop at a round boundary:
+every page of the round closed, before its verification, or between the go-live's steps (`owner-tasks`,
+`src/hub/owner-tasks.ts`). No model is asked. A comment, a message and a budget line are not tasks. An optimize run has
+no page loop and takes none.
+
+- **Its page**: the task's `page`, else the first page of the plan with its `component`. With neither, or a page that is
+  not in the plan, is skipped, out of scope or marked done by hand, the task is `deferred` with what to do. A page is
+  never guessed.
+- **Its card**: filed through `parity qa file` and the queue, with the task's id, `from: "owner"` and high severity. It
+  goes before the other cards of the page, and the limit of cards per round does not hold it. The text in full, the
+  selector, side, viewport and screenshot are in its finding. The cards open a round on their pages, and a closed page
+  is reopened; the `round-start` names them in `tasks`.
+- **Who says it is done**: the card has no route, so it takes the full chain (fixer, build, reviewer, QA, merge), and
+  the reviewer and the QA agent are told to hold it to the request (`skills/dispatch`, `owner-request`). `deterministic`
+  never closes it: a heatmap does not read the request. When QA cannot tell twice, the card asks the owner.
+- **Its end**: the merge of its PR closes the card and the task (`parity queue sync`). When there was nothing to change,
+  and QA agreed, the task is `done` with that reason.
+- **Once**: each task's `task-status` is its record. A try killed between the card and that event finds the card on the
+  queue. Two tries in a row that could not file ask a person (`run: owner-tasks`), and the tasks keep waiting.
+
 ### Bringing the source's changes in mid-run (#907)
 
 What `/parity:reconcile` did in the plugin. Beside **Medir agora**, with the same gate (an admin: the role, or the
@@ -1138,9 +1261,9 @@ A target whose host deploys each push keeps using that deploy, read from GitHub 
   recognise is a reason, never another command.
 - **Two kinds.** The migration branch's preview is the candidate pages are measured on: recorded as
   `parity.preview` with `parity.previewSha` and `previewBy: "hub"` (a URL a person recorded is kept), served
-  instead of asking `run: candidate`, and rebuilt when the branch's head moves (after a merge). A task's preview
+  instead of asking `run: candidate` (and before it, by the nav-strategy step, whose cards name it), and rebuilt when the branch's head moves (after a merge). A task's preview
   (`task:<branch>`) is reserved for a porter or fixer as `cand_url`, served by its own `parity preview up` after each
-  commit, and reused by the gate, the deterministic step and QA of the same commit; a later head rebuilds it on
+  commit, and reused by the gate, the deterministic step, `checkout-test` and QA of the same commit; a later head rebuilds it on
   the same URL, never a second server. It is stopped when the task ends or parks.
 - **Untrusted code.** Install, build and server run with the command environment of the target's own build step
   (an empty `HOME`, none of the hub's tokens), the server in its own process group. A server is stopped only when
@@ -1149,12 +1272,26 @@ A target whose host deploys each push keeps using that deploy, read from GitHub 
   and before it lets the lease go.
 - **Bounded.** At most `budget.maxPreviews` (default 4) at once, and beside another task's only when `parity capacity` admits one more;
   readiness has a 120 s deadline. A refused start says why where the preview was needed.
-- **A failed build or start** is the author's finding: the gate, deterministic or QA step of that commit ends
+- **A failed build or start** is the author's finding: the gate, deterministic, `checkout-test` or QA step of that commit ends
   `changes` with the log's end, as a failed deploy does.
 
 Not covered yet: on a container worker the agent runs where the hub's registry and clone are not, so its
 `parity preview up` finds no reserved key and its self check reports "not measured"; the gate, deterministic and QA
 steps still get the hub's preview of the pushed head. macOS's `lsof` path is written, not exercised by the tests.
+
+### The `checkout-test` step
+
+The hub runs `parity buy` (`docs/cli.md`) on the PR's preview and on the migration's candidate, never on production.
+A card of a product page walks that page; any other card walks its page's shelf, and the plan's first product page
+when the page has no shelf.
+
+- **ok**: the PR adds the SKU to the cart as the base does, on both viewports. The step's reason says that the
+  checkout itself was not walked: a preview does not serve one.
+- **changes**: the base adds to the cart and the PR, tried twice, does not. The fixer gets the viewport, the step
+  and the element.
+- **Anything else asks a person, once per commit**, with what was seen in the question: no buy button, out of
+  stock, the base fails as well, a page that did not load, the two sides add in different ways or different SKUs, an
+  error only the PR throws, no preview, no candidate. Their answer is the step's verdict, as before.
 
 ### The author's self check (#1078 gap 6)
 
@@ -1182,6 +1319,82 @@ per component.
 **The A/B switch:** `"selfCheck": false` in `migration.json` turns it off for porters and fixers (no task preview,
 and the brief says not to run it), so the same components can be ported both ways. The hub reads it; no form offers
 it. QA, the gate and the deterministic step run either way.
+
+### The picture at the end of each task
+
+When a `porter` or a `fixer` ends with a commit, the hub itself (not the agent) photographs the component on the new
+site at that commit, mobile and desktop, before the task's preview stops (`src/hub/component-shot.ts`). The preview
+is the task's own, reused when the agent already serves that commit, else built there (`ensurePreview`); a run whose
+previews are deployed elsewhere is photographed on the commit's deploy. Production's side is cut from the recording
+by the plan's selector; with no recording yet, the card shows the capture's picture and says so. Live production is
+never loaded for it.
+
+Which element: the agent names it in its `PARITY_RESULT` (`"component": {"selector", "page"}`; the page may be the
+bench route). When absent or it matches nothing, production's selector, then `parity locate`'s finder by the
+component's name (one element, never the first of several); still nothing, the whole page, with `target: "page"` and
+`why: "not-found"`, never shown as the component.
+
+Each attempt keeps its pictures: `<dir>/hub-shots/c-<dispatch>-<attempt>-<side>-<viewport>.jpg` (JPEG, one pixel per
+CSS pixel, at most 2,400 px tall) and one `component-shot` event per side and viewport
+(`{id, agent, component, attempt?, sha?, page, viewport, side, target?, from?, file?, why?, detail?}`, `id` = the
+dispatch). A side with no picture says why in a code the web app words: `no-commit`, `no-branch`, `no-disk`,
+`no-room`, `no-preview`, `build-failed`, `timeout`, `page-failed`, `no-recording`, `not-in-recording`, `no-selector`,
+`error`. It waits at most about three minutes, build included, and failing to photograph never fails the task.
+
+The board's card shows "Site atual" and "Site novo" (side by side on a phone's picture, one above the other on a
+computer's), a Celular/Computador switch, when it was taken, by which agent and attempt, click to enlarge, and every
+earlier attempt. With no picture, one sentence says why. The agent's session shows the same pair. "Fotografar agora"
+(`POST /api/component-shot {component}`, **admin token**) takes it for a component that landed before this existed,
+on the branch it is on now (the open batch's, else the migration's), answered at once with a `component-shot-start`
+event. The pictures stay in `.parity`, served by `/hub-shots/c-*.jpg` behind the same gate and name check as the
+saved shots. The MCP App loads no image and shows the card as before.
+
+### Ver e testar: the component alive
+
+A picture cannot say whether the menu opens or the newsletter takes an e-mail. On Componentes and on the board's card,
+a component with something built (`done`, `partial`, or measured) has one action, "Ver e testar". It opens a
+full-screen view of the new site running at the component's commit, interactive, beside the current store's
+(`src/hub/component-live.ts`, `cockpit/src/components/hub-live.tsx`):
+
+- widths Celular 390, Tablet 768, Computador 1440 and Livre (a number), each a frame of exactly that many CSS pixels
+  scaled to fit; "Só o novo", "Lado a lado" and "Sobrepor" (the new site over the current one, with an opacity bar);
+  Recarregar, "Abrir em outra aba" and, for an admin, Desligar.
+- Which commit: the batch's branch when the component landed there, else its own port branch while it exists, else
+  the migration's branch, at that branch's head on the remote.
+- How it is mounted: when the target answers the bench route (`/__parity/bench`, `skills/knowledge/parity/bench-harness.md`)
+  for this component, fed the props the port saved for it in the checkout's CMS blocks (`.deco/blocks/*.json`, the
+  first section whose `__resolveType` names it), it is shown alone, with a Sozinho / Na página switch. Otherwise, and
+  never with empty props, it is opened on the first page the plan has it on, walked down to the plan's selector and
+  outlined, and the screen says which of the two it is and why. The deco Next template (`faststore-deco-file`) ships no
+  bench route, so there it is the page.
+- The current store's side is the hub's proxy of production (interactive), placed by the same selector, or the
+  recorded picture from the card (`component-shot`, "Gravação"); the screen says which one it is.
+
+It is one preview per migration (`previews.json` key `live`, kind `live`), built by `ensurePreview`. On the migration's
+branch, the page loop's own preview at the same commit is used as is and never stopped from here. Starting it takes
+an install and a build: the screen shows the step (separating the commit, installing, building, starting the server),
+the time so far and how long the last one took, and the person may close it meanwhile. Two people on the same commit
+share it; another commit is refused with who is looking at what, until that person leaves. It stays up while a screen
+polls `GET /api/live?looking=1` and five minutes after the last one, then stops by itself; stopping the hub stops it
+too. The run loop's stop of left-over previews skips it, so it works while the run is paused.
+
+It asks `parity capacity` like the agents' previews. With no room it says so and starts nothing; "Abrir quando houver
+espaço" makes it wait and start when there is. It never takes an agent's place: an agent's preview that finds no
+room (or the `budget.maxPreviews` limit reached) stops it, records `component-live {state:"stopped", why:"agent-needed"}`,
+and the person's screen says an agent needed the room.
+
+"Está certo" / "Tem um problema" sit at the bottom. A problem, with its comment, becomes what a comment on the card
+becomes: a `kind: "comment"` line in `inbox.jsonl` for the component (`side: "cand"`, `viewport: "<width>px"`, the
+plan's selector and page), its text ending with the width and the commit it was seen at. "Está certo" is recorded
+only; neither approves anything in the QA's place. Both are a `component-live-said` event and a line in the card's
+history.
+
+Security: the preview runs code an agent wrote. It is framed only through the panes' own origin (`/api/pane`, signed
+in or with the local admin's `*.localhost` address; see "The side by side with sign-in"), in a sandboxed iframe with
+no top navigation and no referrer, so its scripts never share a window with the hub's session. A hub with neither (a
+typed admin token) says so and does not frame it. `scrollTo` travels through the pane's grant to the proxy, which
+walks the page to the selector. Starting, stopping and saying are admin-only; reading is for whoever sees the run. The
+proxy allows the hub's own previews on record (`previews.json`, with a pid) beside production and the candidate.
 
 ### The transpiler
 
@@ -1259,6 +1472,10 @@ carousel) are ported once, by the first one in porting order, and the others are
 page names that no row stands for, and that the target does not register, becomes a row of its own. A row that no key
 maps keeps its own name (`sectionKeys: []`) and is an open item in `content-open.json`. Any other target or source is
 left as it was.
+
+When no row has `sectionKeys` (the live site's kind was not recorded, or is not VTEX IO), the components are in the
+target under their own names and the step composes the pages from them instead (`src/hub/content-compose.ts`, described
+in [migrate.md](migrate.md)).
 
 Porters run in parallel on this target too: each registers its key in `.deco/index.ts` and `src/sdk/deco/sections.ts`
 and runs `generate`, so any two touch the same three files. The hub lands both by code, keeping both sides' entries
@@ -1880,7 +2097,7 @@ The Overview carries two panels and one sentence (all read-only, all also MCP to
   readiness scoped to the milestone (`parity readiness --milestone`), open cards, flows, an "ativo" badge and an **estimate range**.
   In standalone QA the milestones come from `qa.json` first (`parity qa milestone`), and the readiness counts gain `excluded`
   (additive: items the profile or the capability registry turned off, outside `total`, shown as "N fora da conta").
-  A milestone with a `target` also shows "X/N páginas ≥ meta (Y%)" with a bar and every page's own score ("falta um run com as N juntas" while no single run compared them all; below-target pages first;
+  A milestone with a `target` also shows "X/N páginas ≥ meta (Y%)" with a bar and every page's own score and groups ("falta um run com as N juntas" while no single run compared them all; below-target pages first;
   a page nobody measured reads "não medida", never green). The same numbers are `attainment` in the route / tool and in
   `parity milestones --json` (see `cli.md`, "parity milestones").
   The estimate is remaining work (components not started, differing or unmeasured, plus open cards with no component) times the
@@ -1894,14 +2111,29 @@ The Overview carries two panels and one sentence (all read-only, all also MCP to
   other hub-wide values. Server side only: no panel draws it yet.
 - **Ferramentas dos agentes** (`GET /api/tools`; `GET /api/tools/all` adds up every migration the request may see,
   only the active organization's with sign-in): the parity commands the agents called (by role, failed, refused, hub
-  steps), what they did by hand, where the text they read came from, the commands they were told to use and left with
-  the reason, how many commands nobody called and over how much, and what was found late. Names and counts only, the
-  same JSON as `parity tools --json`. Drawn on the dashboard only: no MCP tool yet, so the MCP App does not show it.
+  steps), what they did by hand (scripts reading production, scripts measuring, scripts whose code was not read,
+  curl/wget; a file written with `cat > src/…` is the agent writing code and is not counted there), where the text
+  they read came from (a `--help` read on its own line), the commands they were told to use and left with the reason,
+  the commands nobody called only once enough runs back it (50 tasks and 2 migrations), and what was found late. Each
+  line opens on its newest calls (each task's newest first): the agent, the component, the time, the command's first
+  three lines with secrets redacted, and "ver na sessão", which opens that call in Sessões
+  (`?v=sessions&session=<task>&call=<call>`). The same JSON as `parity tools --json` plus those `samples`, which the
+  CLI's report never carries. Drawn on the dashboard's Uso screen only: no MCP tool yet, so the MCP App does not show
+  it, and its words and classes stay out of the MCP App's bundle (`mcp.css`).
 - **Capacity** (`GET /api/capacity`, `CAPACITY`; unscoped in the wizard): "esta maquina aguenta N agentes em paralelo (limitado por
   RAM/CPU)", from `decideCapacity` by the computer's mode and maximum ("Workers that join"). It is a reading of this machine right now: 0 slots
   while agents are already loading it is a true answer, and the estimate then assumes one at a time.
 
 ## Where a task runs: the local and the container worker
+
+**Linux: what the agent's shell cannot do, and who does it.** On Linux the env scrub (below) runs each command of an
+agent in bubblewrap: `.git/worktrees` and `node_modules/.bin` are read-only, and a process the command left behind ends
+with it. So the local worker installs the packages before it starts an agent that writes
+(`conventions.packageManager`), and the agent's `parity preview up` asks the hub's process to build and serve its
+commit (`src/hub/preview-ask.ts`, `PARITY_PREVIEW_ASK`), for its own task's preview only. It is the same on macOS, so
+there is one way. The command waits up to `--wait` seconds for a place, outside every lock; the hub's own steps ask
+without it and keep their own wait. A task whose preview runs keeps its place when it refreshes it. The empty files bubblewrap leaves in the worktree (`package-lock.json`, `.yarnrc`, `.env`) are
+removed when the agent ends. A lock file names its process namespace: a pid of another one is not read as dead.
 
 A loop (the page loop, porting, the go-live's perf optimization; from the hub or from `parity loop page|run --run`) hands
 each task to a worker: an agent dispatch, or the target's own code (an install, a build, a gate). Which worker is a
@@ -2113,7 +2345,8 @@ person is in when the request names none, as the screen's does), or none: the op
 is every migration of a hub without sign-in. A credential that is missing, wrong, revoked, expired
 (`expiresInDays` when it is created) or another organization's, and a migration that does not exist, all get the same
 401 bytes. Every body has a cap: 16 KB to join, 4 KB to poll, renew, leave and ask for the recording, and the answer's (two given-back files of
-4 MB, the result's text, and the commits) to deliver.
+4 MB, the result's text, and the commits) to deliver. The worker's command adds, under that refusal, the usual causes (revoked, expired, another organization,
+a `--migration` the hub does not have) and the way out: register the computer again on Configurações > Máquinas.
 
 **What it is handed, and what it is not.** Exactly what a container gets (`taskInput`, `runWorkerTask`), with two
 differences: the recording is named, not sent (below), and the code comes as a git bundle for an agent too, and goes
@@ -2123,9 +2356,16 @@ branch comes back as a bundle, which the hub fetches as from a stranger's reposi
 ref into a ref of its own) and pushes itself, never to the base branch, never forced. The organization's tools (CMS,
 commerce) go as they go to a container. The model's key never goes: the agent gets `ANTHROPIC_BASE_URL` pointing at the
 hub's own address (`/api/worker/relay/<lease>`) and a token for its task, which the relay checks and holds to its
-task's models and money, as for a container. It needs an API key: with a subscription login, an agent task stays with
-the hub's own worker, unless a worker brought its own account (below). The worker keeps that token in memory and in the agent's environment: parity writes it to no file. It takes
+task's models and money, as for a container. That needs an API key. On a subscription login the hub lends the account
+with the task, or the worker uses its own (both below), and otherwise an agent task stays with the hub's own worker. The worker keeps that token in memory and in the agent's environment: parity writes it to no file. It takes
 this machine's own Claude, GitHub and hub credentials out of its environment before any task starts.
+
+**When none comes.** Only porting, a page's loop and the perf optimization hand tasks out (the callers of `bindWorker`);
+the setup and every other step run on the hub's computer. While only such steps are open under a live run loop, read
+from the log and not from the phase (`hubOnlyNow`, `src/hub/hub-only.ts`, `hubOnly` in `GET /m/<id>/api/workers`), the
+overview's "Computadores desta migração" says of an idle joined computer "sem tarefa agora: a preparação roda no
+computador do hub; recebe agentes quando a migração das páginas começar", and of the hub's own what it works on. The
+join commands on Configurações > Máquinas name the migration that is running.
 
 **Where a task goes.** Every loop's worker (`bindWorker`) is the hub's own (local or container) with the joined ones
 beside it. A task goes to the computer with more room, among the hub's own and the joined workers of its migration that
@@ -2134,7 +2374,8 @@ An agent with a shell or a Playwright tool needs a browser (it can run `parity`)
 browser or parity. Otherwise, or when no worker is joined, or when the task cannot be handed over (no API key, a brief
 that names files a container would not get), it runs on the hub's own worker, and `worker-kept-here` says why for the
 last case. A task waiting for a busy worker goes to the hub's own when the last worker that could take it leaves, or
-when the hub's machine has room before any of them does.
+when the hub's machine has room before any of them does. The checks of a ported component wait for no
+computer: with every joined one busy they run on the hub's own.
 
 | | Joined computer | Hub |
 | --- | --- | --- |
@@ -2207,6 +2448,15 @@ it joins again. `GET /api/capacity` carries it: `limits` (`mode`, `setBy`, `max`
 Measured on one shared 12-core machine, both as processes of it, 6 ports of 3 s with a fake agent: 8.9 s on the hub
 alone at 3 at once, 4.4 s with a second one at 3 (`tests/hub/two-machines.drive.test.ts`).
 
+**An account of the hub's, lent with the task.** The accounts stay on the hub. When the organization named with
+`--subscription-org` runs on a subscription, each agent task sent to a machine registered for that organization carries
+the login it runs on, chosen as for an agent here: by its share, its hours and its limit
+([accounts](#claude-credentials-per-organization)). The worker keeps it in memory for that task, gives it to the
+agent's process only, scrubbed from the agent's shell, and writes it to no file. It is the login itself, not a token of
+the relay: whoever controls that machine can read it, so register only machines you trust, and revoke the account at
+Anthropic if one is lost. At its usage limit the account rests for every machine and the task starts again on the next
+one. No other organization's login is ever lent, and a worker of a version before this takes none.
+
 **Its own account (`--own-account`).** A worker may say at join that it runs agents on the Claude login of its own
 computer. The hub receives that it does, nothing of the login, and no name for the account beyond the worker's
 `--name`. On the worker the login is read as a local worker reads it (`ANTHROPIC_*` and `CLAUDE_CODE_OAUTH_TOKEN` of
@@ -2223,8 +2473,8 @@ the computer has.
   hub refuses the offer at join (the answer's `ownAccount: {accepted: false, reason}`, which the worker prints, and
   `ownAccountRefused` on `worker-joined`) and the worker joins as one without. The board decides this, not the worker.
 - *Which wins.* The relay, whenever the hub's credential can go through it: that is the account the migration was set
-  up on, metered by the relay against the task's models and money. A worker's own account serves only an agent the
-  relay cannot carry. A worker that brought its account takes relay tasks like any other then.
+  up on, metered by the relay against the task's models and money. Then an account the hub lends. A worker's own account
+  serves only an agent neither can carry. A worker that brought its account takes relay tasks like any other then.
 - *Its limit.* The worker's account hits its usage limit: the task ends `limited` there, as it does locally, and the
   hub keeps that worker off agent tasks until the reset it reported (five hours when it said none;
   `worker-account-limited`, and the screen says until when). The loops pause a whole run on `limited`, so the hub does
@@ -2324,10 +2574,13 @@ Two appends, one screenshot and (behind the admin token) a launch or a design up
 | --- | --- | --- |
 | owner task (page form, `TASK_ADD`) | `<dir>/inbox.jsonl` | `{"id":"t-<ulid>","ts","text","from":"owner","via":"web\|mcp"}` plus optional `component`, `page`, `selector`, `side`, `viewport`, `screenshot` (`hub-shots/<name>.png` only) |
 | screenshot for a task (`POST /api/shot`) | `<dir>/hub-shots/s-<id>.png` | a PNG, prod and cand side by side |
+| a component's picture, now (`POST /api/component-shot`, **admin token**) | `<dir>/hub-shots/c-<id>-*.jpg` + `component-shot-start` and `component-shot` events | body `{"component"}`: a component the plan has (404 otherwise), one at a time (409); see "The picture at the end of each task" |
+| open a component alive (`POST /api/live/start`, **admin token**) | `previews.json` (key `live`) + `component-live` events | body `{"component", "wait"?}`: 202 with the state, 404 for a component the plan lacks, 409 `busy` (someone looks at another commit) or `no-branch`; `POST /api/live/stop` stops it; see "Ver e testar" |
+| say what is wrong with it (`POST /api/live/say`, **admin token**) | `<dir>/inbox.jsonl` (a problem only) + a `component-live-said` event | body `{"component", "verdict": "ok"\|"problem", "text"?, "width"?, "sha"?, "page"?}`; a problem needs text and is the card's `kind: "comment"` line |
 | upload a Figma file (`POST /api/intake/design`, **admin token**) | `<drafts>/<slug>-<sha256:12>.fig` | the raw `.fig`, streamed, capped |
-| answer a parked question (`ANSWER_QUESTION`) | `<dir>/questions.jsonl` + a `question-answered` event | the line `/parity:decide` writes: `{"id","ts","status":"answered","answer","by":"user"}`, with the signed-in person as `by`; `revision` (from `QUESTIONS`) refuses the answer when the question changed, and an approval requires it. With sign-in, an approval is answered only by a signed-in admin, and the line carries the hub's `seal` (see Aprovações). The reply carries `goOn: true` when the answer means "go on" (`retry`, `done`, `merged`, `seen`, `advance`), the run ended on a person and no other blocking question is open: the web app then starts the run by the same route and checks as "Retomar", for someone who may |
+| answer a parked question (`ANSWER_QUESTION`) | `<dir>/questions.jsonl` + a `question-answered` event | the line `/parity:decide` writes: `{"id","ts","status":"answered","answer","by":"user"}`, with the signed-in person as `by`; `revision` (from `QUESTIONS`) refuses the answer when the question changed, and an approval requires it. With sign-in, an approval is answered only by a signed-in admin, and the line carries the hub's `seal` (see Aprovações). The reply carries `goOn: true` when the answer means "go on" (`retry`, `done`, `merged`, `seen`, `advance`, `spa`, `reload`), the run ended on a person and no other blocking question is open: the web app then starts the run by the same route and checks as "Retomar", for someone who may |
 
-| raise the fix-round budget (`POST /api/budget`, **admin token**) | `<dir>/inbox.jsonl` + a `budget-request` event | `{"id","ts","text","from":"owner","via":"hub","kind":"budget","fixRounds":<new total>,"reason"?}`; the total must exceed the current one |
+| raise the fix-round budget (`POST /api/budget`, **admin token**) | `budget.fixRounds` in `<dir>/migration.json`, at once, with a `state-set` event; `<dir>/inbox.jsonl` + a `budget-request` event, as the record | `{"id","ts","text","from":"owner","via":"hub","kind":"budget","fixRounds":<new total>,"reason"?}`; the total must exceed the current one |
 | edit the route allow-list (`PUT /api/routes`, **admin token**) | `<dir>/routes.json` (atomic) + a `routes-changed` event | `{"allow":[…],"deny":[…],"updatedBy":"hub","updatedAt"}`; an empty or malformed `allow` is a 400 and nothing is written. `GET /api/routes` (hub token) returns `none\|valid\|invalid` plus an in/out preview of plan pages and already-seen routes, and `canEdit`: whether this hub would take the save (signed in: you are an admin; otherwise it has an `--admin-token`, which the page sends only with the save), false through another hub; `POST /api/routes/preview` previews a draft and writes nothing. The cockpit's "Rotas do escopo" section edits it; semantics in [scope.md](scope.md) |
 | confirm the run contract (`POST /api/contract/confirm`, **admin token**; signed in: an owner or admin of the organization) | `<dir>/migration.json` (`autonomy`, and `stage`, `budget`, `qa.fixMode`, `intake`, and `target.platform`, `target.repo` as `owner/name`, `target.commerce`, `target.hosting` where state had none) + `state-set` and `contract-confirmed {by, mode, revision, decisions}` events | body `{"revision"}` from `GET /api/contract`, which shows source, scope, budget and autonomy (`mode` included: a recorded one wins over the intake's) with where each value comes from (`state`, `intake`, `default`, `unset`; a null PR limit that is not `unset` is "no limit"), `canConfirm` (false through another hub) and `open`: what still needs the owner. Refused (409) when the contract, or anything in the intake, changed since it was shown, when an item is open (no intake, an invalid one, a source nobody settled), or when it is already confirmed; a value already in state is kept. `autonomy.decisions` is `owner` unless the intake said `delegated`. Until it is confirmed (`autonomy.mode: autonomous` + `confirmedAt`) the run does not go on by itself. An agent cannot confirm it: the dispatch policy refuses `parity state … autonomy` and this route, and `parity state` writes no `autonomy` with `PARITY_AGENT` set. The cockpit's "Contrato da execução" section shows and confirms it |
 | measure now (`POST /api/measure-now` `{kind: "parity"\|"cache"\|"scenarios", scope: "page"\|"milestone", page?, scenarios?}`, **admin token**; signed in: an admin; `POST /api/measure-now/stop`) | `<dir>/readings/runs/<run>/` + `measure-now-start` and `measure-now-end` events | a run in its own folder, read by nothing that scores (see "Measuring on demand"); refused (409) with the reason when a page asked is held by its loop, the machine has no room, another measurement runs, or the record has no candidate. `GET /api/measure-now` (anyone the hub lets in) returns `{asks, canAsk}`. A migration on this machine only. No CLI verb and no MCP tool |
@@ -2336,11 +2589,13 @@ Two appends, one screenshot and (behind the admin token) a launch or a design up
 
 The budget is the owner's: it needs the same `x-parity-admin` token as launching (the hub token
 every agent-facing surface holds gets 403), it has no CLI verb and no MCP tool, and it wakes an idle
-session like `parity task add`. The Overview shows "Round N de M" (last round highlighted) and the
-request as `requested` until `budget.fixRounds` reaches it, then `applied`.
+session like `parity task add`. The new total counts from the next decision of the run. The open questions that
+waited only for it are answered (`by: budget`): a page's whose fix rounds were spent, and a round's verification held
+because no round was left. A delegated run parks no question for a page out of rounds; its loop runs again. A run that
+had ended waiting still needs "Retomar". The Overview says for an hour that the new total holds.
 
 **Go-live readiness** (`parity readiness --dir <.parity> [--json]`, `GET /api/readiness`, MCP tool
-`READINESS`) lists eleven items read from disk, each `pass | fail | unknown`: the score of record (below) vs `parity.target`,
+`READINESS`) lists eleven items read from disk, each `pass | fail | unknown`: the score of record (below) vs `parity.target` (95 when none is recorded; the contract shows it), and every page of the plan with each group at its target ("A page's score" in `reports.md`),
 open high/critical cards, login and checkout-to-Pix on the candidate, components measured identical
 (default 90% of in-use), site index complete with legacy candidates decided, **coverage**, qa-sweep
 with no open finding, no open perf regression, no parked question, drift report newer than the last
@@ -2402,7 +2657,7 @@ when a capability is off ([capabilities.md](capabilities.md#what-off-does)): it 
 A reader never starts a run, opens a PR or edits the plan (an admin does, see "What it can change"); the plan-mutating MCP tools
 (`SET_STATUS` …) stay refused, as on a read-only `parity mcp`.
 
-Task status comes only from `task-status` events the orchestrator records
+Task status comes only from `task-status` events the run loop, the queue sync or the plugin's orchestrator records
 (`received | queued | deferred | in-progress | done | dropped`, with `round`, `reason`,
 `pr`). Until the first one a task shows as `sent`: the hub does not guess.
 
@@ -2580,7 +2835,7 @@ admin of the active organization adds, checks and removes; a member sees the nam
   for any other, and stays off unless Anthropic approves that use in writing. The organization named by
   `--subscription-org` may paste the token of `claude setup-token` in the same field. It is asked again at each use: a
   hub started without the flag no longer hands out one that was saved. Such a credential does not go through the
-  model relay, so a container or a joined computer that needs the relay does not get it. Without sign-in, all the ways
+  model relay: a container does not get it, and a joined computer of that organization is lent it with each task. Without sign-in, all the ways
   in [Claude accounts](#claude-accounts-settings-contas-do-claude) work as before.
 - **The organization is the session's.** Nothing in a request is read as one. A name that belongs to another
   organization answers the same 404 as one that was never used, and is free to use here.
@@ -2589,16 +2844,25 @@ admin of the active organization adds, checks and removes; a member sees the nam
 - **"Verificar" costs nothing** for an API key: it lists models (`GET /v1/models`) and runs none. A subscription is
   asked for one token, which also brings its limits. `401` marks the key as refused
   and it is not handed out again until a check passes. Any other failure decides nothing. A key nobody checked is used.
-- To change a key, remove it and add the new one. With several, the first in name order that is not refused is used.
+- **Several accounts take turns.** The pencil of each sets its share of the 5-hour session and of the week, the hours it
+  may work (an overnight window is fine: 00:00 to 06:00) and, if wanted, the agents and models it is kept for; the pause
+  button takes it out. Before each agent starts, the hub passes over an account that is paused, outside its hours, at its
+  share, at its limit, refused or expired, and uses the first of the others: one with hours of its own while they last,
+  then name order. The share is judged by what Anthropic says the whole account has used, its person's own use included,
+  read again at most every two minutes while a share is set; an agent already running ends on the account it started
+  with. An API key has no such windows, so it takes hours and no share.
+- **At a usage limit the work goes on.** The account rests until the reset Anthropic gave, and a minute later the same
+  work starts on the next. Only when none may work does the run wait, until the first is back.
 - **The screen says which one runs** ("Quem roda as migrações de Acme"): the credential in use now, marked "em uso" in
   the list, and the next one if it is refused or expires, read the way the server picks (`orgInUse` in
-  `packages/cockpit/src/lib/accounts.ts`, held to `credentialFor` by a test). A credential passed over says why. For a
-  subscription, the organization's admins see its week and its 5-hour session as Anthropic measured them at the last
-  check while that reading is fresh, and "Ler agora" otherwise: never an estimate. An API key says it has no such
+  `packages/cockpit/src/lib/accounts.ts`, held to `credentialFor` by a test). A credential passed over says why. On each
+  subscription, the organization's admins see its week and its 5-hour session as Anthropic measured them, with the time
+  of the reading: never an estimate. Opening the screen reads the ones with none or an old one (one token each). An API key says it has no such
   limit. With sign-in, the machine's own accounts are drawn apart ("Contas desta máquina", for who operates the hub
   only), saying what they serve; what does not use the organization's credential yet is said once, at the end.
 
 Routes: `GET` / `POST /api/org-accounts` (`{label, token}`), `POST /api/org-accounts/probe/<label>`,
+`PUT /api/org-accounts/accounts/<label>` (`{cap5h, capWeek, window, roles, models, parked, token}`, each optional),
 `DELETE /api/org-accounts/accounts/<label>`. They are 404 on a hub without sign-in.
 
 **What runs on it.** Launching a migration and the general chat, the two agents the hub starts today. Without a
@@ -2980,8 +3244,8 @@ and says that it may be incomplete.
 (`cockpit/src/lib/empty-words.ts`, from the overview's `setupSteps`): Quadro (a card per component to port and per
 defect the hunter finds, once pages are being ported), the open cards in Tarefas, and Lado a lado, whose candidate
 the hub previews itself (`preview-run.ts`) once pages are being ported, one more per port or fix: it no longer tells
-anyone to run a server by hand. Tarefas says what happens to an owner task in a run the hub drives: it is recorded
-and listed on its component's card, and no step hands it to an agent yet.
+anyone to run a server by hand. Tarefas says what happens to an owner task (see "Owner tasks in a run the hub
+drives").
 
 In the browser hub each event reads in plain Portuguese (`cockpit/src/lib/event-words.ts`): a label for every type
 the repo emits (a test lists them from the code, with a floor, and fails on one without words; a type that still

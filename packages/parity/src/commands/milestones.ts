@@ -84,7 +84,8 @@ export function milestonesCommand(opts: { dir: string; json?: boolean }): number
     for (const m of r.milestones) {
       console.log(`${m.id}  ${m.name}: ${m.resolved.join(", ") || "-"}${m.missing.length ? chalk.yellow(`  missing: ${m.missing.join(", ")}`) : ""}  flows: ${m.flows.join(", ") || "-"}`);
       const a = m.attainment;
-      if (a) console.log(`  target ${a.target}: ${a.complete.atTarget}/${a.complete.total} pages at target (${a.complete.pct}%), ${a.complete.measured}/${a.complete.total} measured, ${a.together.runId ? `run ${a.together.runId} compared them all: ${a.together.atTarget}/${a.together.total} at target` : "no run compared them all"} — ${a.done ? chalk.green("done") : chalk.yellow("not done")}`);
+      if (a) console.log(`  target visual ${a.target}, behaviour and seo 100: ${a.complete.atTarget}/${a.complete.total} pages at target (${a.complete.pct}%), ${a.complete.measured}/${a.complete.total} measured, ${a.together.runId ? `run ${a.together.runId} compared them all: ${a.together.atTarget}/${a.together.total} at target` : "no run compared them all"} — ${a.done ? chalk.green("done") : chalk.yellow("not done")}`);
+      for (const p of a?.pages.filter((x) => !x.atTarget && x.score !== null) ?? []) console.log(chalk.yellow(`    ${p.path}: ${p.said}`));
       if (m.targetInvalid) console.log(chalk.red(`  target ${JSON.stringify(m.target)} is not a number from 0 to 100: not done`));
     }
   }

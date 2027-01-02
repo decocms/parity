@@ -156,17 +156,16 @@ describe("plpSorting", () => {
     expect(r.data?.cand_sort_applied).toBe(true);
   });
 
-  it("prod client-rendered + cand that ignores sort -> inconclusive AND a live finding (low: guessed options)", async () => {
+  it("FALSE POSITIVE: prod client-rendered + cand that ignores options we guessed -> reported, never live", async () => {
     ({ restore } = mockFetch((url) =>
       new URL(url).hostname === "prod.com"
         ? { status: 200, body: clientRendered }
         : { status: 200, body: order("a", "b", "c") },
     ));
     const r = await run();
-    expect(r.status).toBe("warn");
+    expect(r.status).toBe("skipped");
     const f = r.issues.find((i) => i.id === "plp-sorting:cand-no-reorder");
-    expect(f?.inconclusive).toBeUndefined();
-    expect(f?.severity).toBe("low");
+    expect(f).toMatchObject({ severity: "low", inconclusive: true });
     expect(f?.summary).toContain("same order for every sort option");
     expect(f?.summary).toContain("prod could not be judged");
     expect(r.issues.some((i) => i.id === "plp-sorting:prod:unjudged" && i.inconclusive)).toBe(true);
@@ -182,7 +181,9 @@ describe("plpSorting", () => {
     );
     restore = mock.restore;
     const r = await run();
-    expect(r.issues.find((i) => i.id === "plp-sorting:cand-no-reorder")?.severity).toBe("medium");
+    const f = r.issues.find((i) => i.id === "plp-sorting:cand-no-reorder");
+    expect(f?.severity).toBe("medium");
+    expect(f?.inconclusive).toBeUndefined();
     const candCalls = mock.calls.filter((u) => u.includes("cand.com"));
     expect(candCalls[1]).toContain("sort=price%3Adesc");
     // Bounded: base + at most 4 variants per side, and prod stops after its base.

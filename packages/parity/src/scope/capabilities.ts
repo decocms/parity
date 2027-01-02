@@ -103,6 +103,7 @@ export const BASELINE: { checks: readonly string[]; agents: readonly string[] } 
     "analytics-beacon-parity",
     "section-order-parity",
     "link-target-content",
+    "link-destination",
     "missing-cta",
     "a11y-structure",
     "scenario-page-health",

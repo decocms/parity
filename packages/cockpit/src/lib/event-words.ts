@@ -39,6 +39,10 @@ export const EVENT_WORDS: Record<string, string> = {
   "context-drain": "sessão esvaziou o contexto",
   "context-restart": "sessão reiniciada (contexto cheio)",
   "context-restart-skipped": "reinício de sessão pulado",
+  "component-shot": "foto do componente no fim de uma tarefa",
+  "component-shot-start": "foto de um componente pedida no hub",
+  "component-live": "prévia ao vivo de um componente",
+  "component-live-said": "opinião sobre um componente ao vivo",
   "conventions-end": "regras do projeto lidas",
   "conventions-start": "lendo as regras do projeto",
   "credential-scope": "escopo da credencial",
@@ -47,6 +51,7 @@ export const EVENT_WORDS: Record<string, string> = {
   "drift-now-end": "comparação com a loja atual terminou",
   "drift-now-start": "comparação com a loja atual começou",
   "final-measure-end": "medição final terminou",
+  "findings-left-out": "achados que a triagem deixou sem card",
   "framework-upgrade-end": "atualização do framework terminou",
   "gate-no-baseline": "verificação sem medição de partida",
   "golive-source": "fonte de verificação do go-live",
@@ -74,6 +79,7 @@ export const EVENT_WORDS: Record<string, string> = {
   "nav-strategy-end": "estratégia de navegação decidida",
   "nav-strategy-start": "decidindo a navegação",
   "perf-opt-step": "passo de otimização de velocidade",
+  "plan-redone": "o plano foi refeito",
   "port-batch": "lote de portes",
   "port-gates": "verificações do porte",
   "port-stale": "porte parado",
@@ -88,8 +94,10 @@ export const EVENT_WORDS: Record<string, string> = {
   "run-ceiling-set": "teto do run definido",
   "run-loop-start": "a migração começou",
   "run-loop-wait": "a migração espera",
+  "run-step-paused": "passo pausado",
   "run-step-start": "passo começou",
   "scaffold-end": "estrutura do projeto criada",
+  "owner-tasks-end": "suas tarefas viraram cards",
   "section-keys": "chaves das seções",
   "self-check": "autoverificação",
   "site-create-unapproved": "criação de site sem aprovação",
@@ -137,6 +145,7 @@ const STEP_NAME: Record<string, string> = {
   catalog: "Catálogo",
   baseline: "Medição de partida",
   "final-measure": "Medição final",
+  "owner-tasks": "Suas tarefas",
 };
 export const stepName = (id: string) => STEP_NAME[id] ?? phaseWord(id);
 
@@ -221,6 +230,8 @@ export function eventWords(events: HubEvent[]): (e: HubEvent) => Partial<Row> | 
     switch (e.type) {
       case "run-loop-start":
         return { ...out, what: "o hub começou a conduzir a migração" };
+      case "run-step-paused":
+        return { ...out, what: `pausado: ${stepName(str(e.step))}; não conta como falha` };
       case "run-step-start": {
         const attempt = num(e.attempt);
         return {
@@ -251,14 +262,32 @@ export function eventWords(events: HubEvent[]): (e: HubEvent) => Partial<Row> | 
       case "plan-start":
         return { ...out, what: "montando o plano das páginas (captura da loja atual)" };
       case "plan-end": {
+        const thin = Array.isArray(e.thin) ? e.thin.length : 0;
+        if (status === "waiting")
+          return {
+            ...out,
+            what: `o plano tem pouco do que a loja mostra em ${plural(thin, "página", "páginas")}: a migração pergunta antes de portar`,
+          };
         if (out.result && !out.result.ok) return out;
         const p = e.pages as { inScope?: number; total?: number } | undefined;
         return {
           ...out,
-          what:
+          what: `${
             p?.inScope !== undefined
               ? `plano pronto: ${plural(p.inScope, "página", "páginas")}`
-              : "plano pronto",
+              : "plano pronto"
+          }${e.redone ? ", refeito das seções da loja" : ""}${
+            thin ? `; ${plural(thin, "segue", "seguem")} com pouco do que a loja mostra, por escolha do dono` : ""
+          }`,
+        };
+      }
+      case "plan-redone": {
+        const rows = e.rows as { before?: number; after?: number } | undefined;
+        return {
+          ...out,
+          what: `o plano foi refeito das seções que a loja declara${
+            rows?.before !== undefined ? `: ${rows.before} → ${plural(rows.after ?? 0, "linha", "linhas")}` : ""
+          }${num(e.removed) ? `, ${num(e.removed)} marcadas como sumidas` : ""}`,
         };
       }
       case "golden-start": {

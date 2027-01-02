@@ -62,6 +62,24 @@ describe("what may run beside what", () => {
     expect(next(all, [ran("A")])).toMatchObject({ do: "wait" });
   });
 
+  it("a port starts beside a landing, a second landing does not", () => {
+    const all = [comp("A"), comp("B"), comp("C")];
+    const landing = [ran("A", "ok"), ran("A", undefined, { step: "land", slot: undefined })];
+    expect(next(all, landing)).toMatchObject({ do: "port", component: "B" });
+    // A ceiling of one: each starts from what the last one landed.
+    const inTurn = state({ components: all, runs: landing, maxParallel: 1 });
+    expect(routePorting(inTurn)).toMatchObject({ do: "wait", for: "running" });
+    // B is ported too: it waits its turn, and C starts.
+    expect(next(all, [...landing, ran("B", "ok")])).toMatchObject({ do: "port", component: "C" });
+    const two = [comp("A"), comp("B")];
+    expect(next(two, [...landing, ran("B", "ok")])).toMatchObject({ do: "wait", for: "running" });
+    // Nothing starts beside a build: it judges the whole batch.
+    expect(next(all, [ran("", undefined, { step: "build", component: undefined })])).toMatchObject({ do: "wait" });
+    // The one that takes the others' work in waits for the landing that moves the batch.
+    const conflict = [ran("B", "ok"), ran("B", "conflict", { step: "land" })];
+    expect(next(two, [...conflict, ran("A", "ok"), ran("A", undefined, { step: "land" })])).toMatchObject({ do: "wait" });
+  });
+
   it("no room in the machine holds a second one, never the first: nothing would end and free it", () => {
     const full = { components: [comp("A"), comp("B")], admits: () => false };
     expect(routePorting(state({ ...full, runs: [] }))).toMatchObject({ do: "port" });
@@ -72,6 +90,16 @@ describe("what may run beside what", () => {
     const all = [comp("A"), comp("B")];
     expect(next(all, [ran("A", "failed"), ran("B")])).toMatchObject({ do: "wait" });
     expect(next(all, [ran("A", "failed", { slot: 2 }), ran("B")])).toMatchObject({ slot: 2 });
+    // Another agent has it: the others start and land meanwhile, also when it is a conflict to solve.
+    const more = [...all, comp("C"), comp("D")];
+    expect(next(more, [ran("A", "failed"), ran("B")])).toMatchObject({ component: "C", slot: 1 });
+    const conflict = [ran("A", "ok"), ran("A", "conflict", { step: "land" }), ran("B")];
+    expect(next(more, conflict)).toMatchObject({ do: "port", component: "C" });
+    const ported = [...conflict, ran("C", "ok", { slot: 1 })];
+    expect(next(more, ported)).toMatchObject({ do: "land", component: "C" });
+    // Its checkout is free again: it goes first, and the batch stands still for it.
+    const freed = [...ported.slice(0, 2), ran("B", "ok"), ran("C", "ok", { slot: 1 })];
+    expect(next(more, freed)).toMatchObject({ do: "port", component: "A", slot: 0 });
   });
 });
 
@@ -126,6 +154,24 @@ describe("the input", () => {
       ...over,
     }) as PlanComponent;
 
+  it("has no limit of its own under the contract's total, and keeps one somebody set", () => {
+    put("migration-plan.json", {
+      ...{ url: "https://shop.example.com", timestamp: "x", target: { name: null }, pages: [] },
+      ...{ source: { kind: "deco-fresh", label: "", dir: null, notes: [] }, components: [] },
+    });
+    const limits = (budget: object) => {
+      put("migration.json", { budget });
+      return loadPorting(tmp.path, () => true).limits;
+    };
+    const preset = limits({});
+    expect(preset).toEqual({ usd: 80, turns: 2400, dispatches: 60 });
+    const none = Number.POSITIVE_INFINITY;
+    expect(limits({ maxUsd: 270 })).toEqual({ usd: none, turns: none, dispatches: none });
+    expect(limits({ maxUsd: 270, porting: { turns: 10 } }).turns).toBe(10);
+    // A total that is not a number lifts nothing.
+    expect(limits({ maxUsd: "270 dollars" })).toEqual(preset);
+  });
+
   it("reads the scope, the sources, and says why it cannot", () => {
     put(
       "src/sections/Hero.tsx",
@@ -163,6 +209,33 @@ describe("the input", () => {
     expect(scope().components[0]?.unknown).toMatch(/no source file is recorded/);
     plan([home], [row({ selector: ".hero", origin: "live-only" })]);
     expect(scope().components[0]?.unknown).toBeUndefined();
+    // A side menu is nowhere on the page as it loads: recorded open, it has a source. With neither, a question.
+    plan([home], [row({ selector: null, opens: [{ id: "menu-menu", as: "row" }] })]);
+    expect(scope().components[0]?.unknown).toBeUndefined();
+    plan([home], [row({ selector: null })]);
+    expect(scope().components[0]?.unknown).toMatch(/nor a place on the live page/);
+    // On every page, but only an opening: it holds nobody back. One that also shows at load does.
+    const opens = (as: string) => [{ id: "menu-menu", as }];
+    plan(
+      [home],
+      [
+        row({ name: "Footer", scope: "global", selector: "footer", opens: opens("part") }),
+        row({ name: "menu-open", scope: "global", selector: null, opens: opens("row") }),
+        row({ name: "cart-open", scope: "global", selector: null, opens: opens("row") }),
+        row({ selector: ".hero", origin: "live-only" }),
+      ],
+    );
+    const { components } = scope();
+    expect(components.map((c) => [c.name, c.global])).toEqual([
+      ["Footer", true],
+      ["menu-open", false],
+      ["cart-open", false],
+      ["Hero", false],
+    ]);
+    const left = components.map((c) => ({ ...c, todo: c.name !== "Footer" }));
+    expect(routePorting(state({ components: left, runs: [ran("menu-open")] }))).toMatchObject({
+      ...{ do: "port", component: "cart-open", slot: 1 },
+    });
     // None of these is "nothing to port".
     plan([{ path: "/", kind: "home" }], [hero]);
     expect(scope().scope).toMatch(/no component list for \//);

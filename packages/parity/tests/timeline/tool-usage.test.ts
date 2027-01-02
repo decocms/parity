@@ -1,6 +1,7 @@
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { renderTools } from "../../src/commands/tools.ts";
 import { type RegistryEntry, resolveCommand } from "../../src/timeline/registry.ts";
 import { type ToolUsageReport, toolUsage } from "../../src/timeline/tool-usage.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -331,6 +332,65 @@ describe("parity tools", () => {
       expect(text).not.toContain(leak);
   });
 
+  it("for the hub, each line opens on the calls behind it: agent, component, time, first lines, the call's id", () => {
+    const m = migration(dir);
+    m.dispatch("d-port-1", "porter", { phase: "porting" })
+      .bash(
+        "python3 - <<'PY'\nimport requests\nr = requests.get('https://www.example.com/a.css')\nprint(len(r.text))\nprint(1)\nPY",
+      )
+      .bash("cat > src/sections/Footer.tsx <<'EOF'\nexport default () => null\nEOF")
+      .bash("parity probe --help")
+      .bash(
+        "parity probe --cand http://127.0.0.1:4100/ --json GH_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+      )
+      .done();
+    // The component the task was about is on its start (`task.component` spread into the event).
+    const events = readFileSync(join(dir, "events.jsonl"), "utf8").replace(
+      '"phase":"porting"',
+      '"phase":"porting","component":"Footer"',
+    );
+    writeFileSync(join(dir, "events.jsonl"), events);
+    const r = toolUsage([{ dir }], { registry: REGISTRY, kit: root, samples: true });
+    if (r.noData) throw new Error(r.reason);
+    expect(r.work.map((w) => w.purpose)).toEqual(["read-production"]);
+    const [s] = r.work[0]?.samples ?? [];
+    expect(s).toMatchObject({
+      task: "d-port-1",
+      agent: "porter",
+      subject: "Footer",
+      call: "d-port-1-t1",
+    });
+    expect(s?.text).toBe(
+      "python3 - <<'PY'\nimport requests\nr = requests.get('https://www.example.com/a.css')\n…",
+    );
+    expect(Date.parse(s?.at ?? "")).toBeGreaterThan(T0);
+    // Writing the target's file is not hand work; a `--help` read is not a sample of the command it reads.
+    expect(r.output.bySource.find((b) => b.source === "shell:write-code")?.calls).toBe(1);
+    const probe = row(r, "probe");
+    expect(probe?.samples).toHaveLength(1);
+    expect(probe?.samples?.[0]?.text).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz");
+    // Six calls of one task do not hide another task that did the same.
+    const m2 = migration(join(tmp.path, "b", ".parity"));
+    for (const id of ["d-a", "d-b"]) {
+      const d = m2.dispatch(id, "porter", { phase: "porting" });
+      for (let k = 0; k < (id === "d-a" ? 1 : 8); k++) d.bash(`parity probe --json --page /p${k}`);
+      d.done();
+    }
+    const both = toolUsage([{ dir: join(tmp.path, "b", ".parity") }], {
+      registry: REGISTRY,
+      kit: root,
+      samples: true,
+    });
+    if (both.noData) throw new Error(both.reason);
+    expect(new Set(row(both, "probe")?.samples?.map((x) => x.task))).toEqual(
+      new Set(["d-a", "d-b"]),
+    );
+    // Off (the CLI's report), no sample at all.
+    const cli = report();
+    expect(cli.work[0]?.samples).toBeUndefined();
+    expect(row(cli, "probe")?.samples).toBeUndefined();
+  });
+
   it("gives the reason a told command was left: the code's, else the agent's, else not said", () => {
     sample();
     const r = report();
@@ -371,6 +431,50 @@ describe("parity tools", () => {
       failed: 1,
       "failed-before": 1,
     });
+  });
+
+  it("a difference found and a page that could not be judged are answers, and a crash is still a failure", () => {
+    const m = migration(dir);
+    const d = m.dispatch("x-1", "fixer", { expects: { agent: [["heatmap"]], brief: [] } });
+    const exit = (command: string, code: number, out = "verdict") =>
+      d.bash(command, { error: true, out: `Exit code ${code}\n${out}` });
+    exit("cd src && parity heatmap --json", 1);
+    exit("parity exec -- parity heatmap --json", 1, "[exec] exit 1 · 9.1s · 3 lines\ndiffers");
+    exit("parity heatmap --json", 2);
+    // Not its answer: bad arguments, a crash, another code, and a code that belongs to what ran after it.
+    exit("parity heatmap --nope", 1, "error: unknown option '--nope'");
+    exit("parity heatmap --json", 1, "TypeError: x is undefined\n    at y");
+    exit("parity heatmap --json", 137);
+    exit("parity heatmap --json | grep hero", 1);
+    // 1 from a command that answers with no code is a failure, and so is any other program's.
+    exit("parity inventory --json", 1);
+    exit("bun run build", 1);
+    d.done();
+    const r = report();
+    expect(row(r, "heatmap")).toMatchObject({ calls: 7, differs: 2, inconclusive: 1, failed: 4 });
+    expect(row(r, "inventory")).toMatchObject({ differs: 0, failed: 1 });
+    expect(r.tools).toEqual([
+      { tool: "Bash", calls: 9, failed: 6, differs: 2, inconclusive: 1, refused: 0 },
+    ]);
+    expect(r.failures.total).toBe(6);
+    // It ran and answered: used, not "failed".
+    expect(r.skipped.find((s) => s.command === "heatmap")).toMatchObject({ used: 1, notUsed: {} });
+    expect(renderTools(r)).toContain(
+      "Failed: 6 (not counted: 2 found a difference, 1 could not judge)",
+    );
+  });
+
+  it("does not group failures that share only the exit code, and still groups one error", () => {
+    const m = migration(dir);
+    const d = m.dispatch("x-1", "fixer");
+    for (let i = 0; i < 6; i++) {
+      d.bash(`false ${i}`, { error: true, out: "Exit code 1" });
+      d.bash(`bun run x${i}`, { error: true, out: `Exit code 1\nENOSPC: no space left, ${i}` });
+    }
+    d.done();
+    const f = report().failures;
+    expect(f.total).toBe(12);
+    expect(f.common.map((c) => c.calls)).toEqual([6]);
   });
 
   it("never seen says over how much, and under the floor says it cannot tell", () => {

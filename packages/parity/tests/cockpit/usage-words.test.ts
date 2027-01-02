@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { AccountView } from "../../../cockpit/src/lib/hub.ts";
-import { type RoleCost, accountLines, usageLead } from "../../../cockpit/src/lib/usage-words.ts";
+import type { AccountView, AccountsView } from "../../../cockpit/src/lib/hub.ts";
+import {
+  type RoleCost,
+  accountLines,
+  orgAccountLines,
+  usageLead,
+} from "../../../cockpit/src/lib/usage-words.ts";
 import type { CostPart } from "../../src/timeline/cost.ts";
 
 const part = (
@@ -146,5 +151,21 @@ describe("the subscription, as the hub reads it", () => {
       "conta-b: cerca de 40% da janela de 5 horas, 10% da semana — estimativa do hub, não a leitura da Anthropic.",
       "conta-c: sem leitura ainda.",
     ]);
+  });
+
+  it("signed in, names the organization's credential that runs the agents, never 'none' while there is one", () => {
+    const org = (accounts: AccountView[], subscription = false) =>
+      ({ configured: true, accounts, subscription }) as AccountsView;
+    const key = acct({ label: "chave-a", source: "apiKey" });
+    expect(orgAccountLines(org([key]), NOW)).toEqual([
+      "chave-a: API key da organização, cobrada por uso. É ela que roda os agentes desta migração.",
+    ]);
+    expect(orgAccountLines(org([acct({ source: "token" })], true), NOW)).toEqual([
+      "conta-a: assinatura da organização. É ela que roda os agentes desta migração.",
+      "conta-a: sem leitura ainda.",
+    ]);
+    expect(orgAccountLines(org([]), NOW)[0]).toMatch(/ainda não tem credencial/);
+    expect(orgAccountLines(org([acct({ source: "token" })]), NOW)[0]).toMatch(/serve agora/);
+    expect(orgAccountLines(null, NOW)[0]).toMatch(/Não foi possível ler/);
   });
 });

@@ -12,6 +12,7 @@ import {
   loadJoinedWorkers,
   removeJoinedWorker,
 } from "../lib/hub.ts";
+import { SETUP_STEPS } from "../lib/home.ts";
 import { J, fitText, hasText, tasksText } from "../lib/machines-text.ts";
 import { readOnly } from "../lib/session.ts";
 import { agentName } from "./agent-avatar.tsx";
@@ -19,6 +20,8 @@ import { Elapsed, Section, StatusChip } from "./hub-parts.tsx";
 import { usePoll } from "./hub-time.tsx";
 
 const POLL_MS = 10_000;
+/** A step as the setup's list names it ("gravação da loja atual"); another by its id. */
+const stepName = (id: string) => SETUP_STEPS.find((s) => s.id === id)?.label.toLowerCase() ?? id;
 
 const doing = (t: HeldTask) =>
   [t.role === "command" ? J.command : agentName(t.role), t.card ?? t.page].filter(Boolean).join(" · ");
@@ -40,13 +43,19 @@ function Tasks({ tasks }: { tasks: HeldTask[] }) {
 }
 
 /** What it has, how many it runs of how many it can, and why not more; idle with room, that nothing waits for it. */
-function Room({ m, idle }: { m: Parameters<typeof fitText>[0]; idle: boolean }) {
+function Room({
+  m,
+  idle,
+  why = J.waiting,
+}: { m: Parameters<typeof fitText>[0]; idle: boolean; why?: string }) {
   const fit = fitText(m);
   return (
     <div className="mt-1 text-xs text-muted-foreground">
       <p>{hasText(m)}</p>
       <p>
-        {[tasksText(m), fit.text, idle && (fit.more ?? 0) > 0 ? J.waiting : null].filter(Boolean).join(" · ")}
+        {[tasksText(m), fit.text, idle && (fit.more ?? 0) > 0 ? why : null]
+          .filter(Boolean)
+          .join(" · ")}
       </p>
     </div>
   );
@@ -89,7 +98,11 @@ export function JoinedWorkers({ admin }: { admin: string }) {
         {here && (
           <li className="rounded-lg border border-border p-3" data-testid="hub-machine">
             <b className="text-sm">{J.here}</b>
-            <Room m={here} idle={!own.length} />
+            <Room
+              m={here}
+              idle={!own.length}
+              why={v.hubOnly ? J.hubDoes(v.hubOnly.steps.map(stepName)) : undefined}
+            />
             <Tasks tasks={own} />
           </li>
         )}
@@ -105,7 +118,11 @@ export function JoinedWorkers({ admin }: { admin: string }) {
                 {J.joinedAgo} <Elapsed since={w.joinedAt} />
               </span>
             </div>
-            <Room m={w} idle={!w.tasks.length} />
+            <Room
+              m={w}
+              idle={!w.tasks.length}
+              why={v.hubOnly ? J.hubOnly(v.hubOnly.setup) : undefined}
+            />
             <Tasks tasks={w.tasks} />
             {may && w.leaving === null && (
               <div className="mt-2 flex flex-wrap gap-2">

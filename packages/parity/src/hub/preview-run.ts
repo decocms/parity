@@ -32,11 +32,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { capacityExitCode } from "../commands/capacity.ts";
+import { emitEvent } from "../events.ts";
 import { writeStateAtomic } from "../migrate/state-file.ts";
 import { getTarget } from "../migrate/targets/index.ts";
 import { readJson } from "./data.ts";
 import { claimLock, newRec, releaseLock, withWriteLock } from "./dir-lock.ts";
 import { git } from "./dispatch-git.ts";
+import { hubLimits } from "./machines.ts";
 import { machineCapacity } from "./milestones.ts";
 import { redactSecrets } from "./redact.ts";
 import { commandEnv, runProcess, slugOf } from "./worker.ts";
@@ -45,9 +47,10 @@ import { commandEnv, runProcess, slugOf } from "./worker.ts";
 type State = Record<string, any>;
 
 export interface PreviewRecord {
-  /** `branch:<name>` for the migration's branch, `task:<branch>` for a port's or a fix's. */
+  /** `branch:<name>` for the migration's branch, `task:<branch>` for a port's or a fix's, `live` for a person's. */
   key: string;
-  kind: "branch" | "task";
+  /** `live`: the one a person opened to try a component (component-live.ts); an agent's preview takes its place. */
+  kind: "branch" | "task" | "live";
   branch?: string;
   /** The commit it serves; absent = reserved, nothing built yet. */
   sha?: string;
@@ -64,15 +67,15 @@ export type PreviewAnswer =
   | { url: string; sha: string; log: string; reused: boolean }
   /** The build or the start failed: a finding for the author, with the log's end. */
   | { failed: string; log: string }
-  /** Not started, for a reason that is nobody's code: no recipe, no room, no commit. */
-  | { refused: string };
+  /** Not started, for a reason that is nobody's code: no recipe, no room, no commit. `full`: others hold the room. */
+  | { refused: string; full?: boolean };
 
 const REGISTRY = "previews.json";
 /** A server the build said it started and that still does not answer after this is a failure, with its log. */
 const READY_MS = 120_000;
 /** Install and build together; the target's own build step allows its command 30 minutes. */
 const BUILD_MS = 30 * 60_000;
-/** At once by default (`budget.maxPreviews`): the three agents a run has by default, and the migration branch's. */
+/** At once by default (`budget.maxPreviews`), at least: on a computer that runs more agents, one each and the branch's. */
 export const MAX_PREVIEWS = 4;
 
 const registryOf = (dir: string) => join(dir, REGISTRY);
@@ -164,7 +167,7 @@ export async function stopPreview(dir: string, key: string, cwdOf = processCwd):
   if (ours) await killGroup(rec.pid as number);
   // A task's checkout (its modules and its build) goes with it: one per component would fill the disk. The branch's
   // is kept, the next page needs it again; `git worktree prune` clears the entry on the next build.
-  if (rec.kind === "task" && resolve(rec.cwd).startsWith(resolve(dir, "worktrees", "preview-")))
+  if (rec.kind !== "branch" && resolve(rec.cwd).startsWith(resolve(dir, "worktrees", "preview-")))
     rmSync(rec.cwd, { recursive: true, force: true });
   drop(dir, key);
   return ours;
@@ -176,11 +179,11 @@ export async function stopPreview(dir: string, key: string, cwdOf = processCwd):
  */
 export async function stopPreviews(
   dir: string,
-  o: { kind?: PreviewRecord["kind"]; cwdOf?: typeof processCwd } = {},
+  o: { kind?: PreviewRecord["kind"]; skip?: PreviewRecord["kind"]; cwdOf?: typeof processCwd } = {},
 ): Promise<string[]> {
   const stopped: string[] = [];
   for (const rec of readPreviews(dir))
-    if (!o.kind || rec.kind === o.kind)
+    if ((!o.kind || rec.kind === o.kind) && rec.kind !== o.skip)
       if (await stopPreview(dir, rec.key, o.cwdOf)) stopped.push(rec.key);
   return stopped;
 }
@@ -287,19 +290,47 @@ export async function ensurePreview(dir: string, o: EnsureOptions): Promise<Prev
   try {
     const cwdOf = o.cwdOf ?? processCwd;
     let rec = readPreviews(dir).find((p) => p.key === o.key);
-    if (rec?.sha === o.sha && isOurs(rec, cwdOf) && (await answers(rec.url)))
+    const mine = rec !== undefined && isOurs(rec, cwdOf);
+    // A gone server refuses at once. A slow one (its page renders on a loaded machine) is up: building it again would
+    // cost the caller a minute and the machine the very load that made it slow.
+    if (rec?.sha === o.sha && mine && (await answers(rec.url, 20_000)))
       return { url: rec.url, sha: o.sha, log: rec.log, reused: true };
-    const others = readPreviews(dir).filter((p) => p.key !== o.key && p.pid);
-    const max = Number(state.budget?.maxPreviews) || MAX_PREVIEWS;
-    if (others.length >= max)
-      return { refused: `${others.length} previews already run (budget.maxPreviews is ${max})` };
+    let others = readPreviews(dir).filter((p) => p.key !== o.key && p.pid);
+    const max =
+      Number(state.budget?.maxPreviews) ||
+      Math.max(MAX_PREVIEWS, hubLimits(dir, state.budget?.maxParallel).max + 1);
+    // A person's live preview never holds an agent's place: it goes, and their screen says why.
+    const evict = async () => {
+      const live = o.kind === "live" ? undefined : others.find((p) => p.kind === "live");
+      if (!live) return false;
+      emitEvent(dir, "component-live", { state: "stopped", why: "agent-needed", for: o.key });
+      await stopPreview(dir, live.key, cwdOf);
+      others = others.filter((p) => p !== live);
+      return true;
+    };
+    if (others.length >= max && !(await evict()))
+      return {
+        refused: `${others.length} previews already run (budget.maxPreviews is ${max})`,
+        full: true,
+      };
     const room =
       o.admits ?? (() => capacityExitCode(machineCapacity(dir, state.budget?.maxParallel)) === 0);
     // The first task's preview never asks: with no room it would be refused for good, and the task judged without one.
-    if (others.some((p) => p.kind === "task") && !room())
-      return { refused: "the machine has no room for another preview (parity capacity)" };
+    // Nor does one that is running and is only refreshed: its server goes before the new one starts, so it is not
+    // "another". Asked, every task that holds a preview would wait for the others to give up theirs, and none would.
+    // A person's live one still asks: agents come first.
+    if (
+      !(mine && o.kind !== "live") &&
+      others.some((p) => p.kind === "task") &&
+      !room() &&
+      !(await evict())
+    )
+      return {
+        refused: "the machine has no room for another preview (parity capacity)",
+        full: true,
+      };
     // Refreshed, never doubled: the old server goes before the new one takes its port.
-    if (rec?.pid && isOurs(rec, cwdOf)) await killGroup(rec.pid);
+    if (mine && rec?.pid) await killGroup(rec.pid);
     rec = rec ?? (await reservePreview(dir, o));
     rec = { ...rec, sha: undefined, pid: undefined, branch: o.branch ?? rec.branch };
     put(dir, rec);
@@ -308,6 +339,26 @@ export async function ensurePreview(dir: string, o: EnsureOptions): Promise<Prev
     releaseLock(lock, rec0.token);
   }
 }
+
+/**
+ * `ensurePreview` for a step that has to have one. A full house is not an answer: an `idle` preview (of a card nobody
+ * works on now) gives its place and is built again when asked for; with none idle the step waits, as for a deploy.
+ */
+export async function previewWithRoom(
+  dir: string,
+  o: EnsureOptions,
+  room: { idle: () => string[]; wait: () => Promise<unknown>; tries: number },
+  ensure = ensurePreview,
+): Promise<PreviewAnswer> {
+  for (let i = 1; ; i++) {
+    const got = await ensure(dir, o);
+    if (!("refused" in got && got.full) || i >= room.tries || o.signal?.aborted) return got;
+    const idle = room.idle().find((k) => k !== o.key && runs(dir, k));
+    if (idle) await stopPreview(dir, idle, o.cwdOf);
+    else await room.wait();
+  }
+}
+const runs = (dir: string, key: string) => readPreviews(dir).some((p) => p.key === key && p.pid);
 
 async function build(
   dir: string,
@@ -420,9 +471,9 @@ async function build(
 }
 
 /** Any HTTP answer is a server; what it answers is for the checks to judge. */
-async function answers(url: string): Promise<boolean> {
+async function answers(url: string, withinMs = 3_000): Promise<boolean> {
   try {
-    await fetch(url, { signal: AbortSignal.timeout(3_000), redirect: "manual" });
+    await fetch(url, { signal: AbortSignal.timeout(withinMs), redirect: "manual" });
     return true;
   } catch {
     return false;

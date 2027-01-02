@@ -19,14 +19,16 @@ import { defaultOutput, readEvents, readJson } from "./data.ts";
 import { alive } from "./dir-lock.ts";
 import { lastPerfOptimization, perfOptEnds } from "./go-live-perf.ts";
 import { driftNowOf } from "./drift-now.ts";
+import { ownerTasksOf } from "./owner-tasks.ts";
 import { type GoLiveSourcesRecord, nextAfterGoLiveSources } from "./go-live-sources.ts";
 import { joinBoard, needsOfAgent } from "./joined-workers.ts";
 import type { Json } from "./page-loop-record.ts";
+import { agentsOnHub, hubLimits } from "./machines.ts";
 import { machineCapacity } from "./milestones.ts";
 import { OPTIMIZE_VIEWPORTS, lastBaseline, optimizeBudget } from "./optimize.ts";
 import { AGENT_LIMITS, candidateOf } from "./page-loop-steps.ts";
 import { lastHunt } from "./round-hunt.ts";
-import { type VerifyRecord, nextAfterVerification, verifyKey } from "./round-verify.ts";
+import { type VerifyRecord, nextAfterVerification, verifyKey, withBudget } from "./round-verify.ts";
 import { targetOf } from "./router-input.ts";
 import { readCeiling } from "./run-ceiling.ts";
 import {
@@ -61,6 +63,7 @@ export function loadRunInput(
     now: number;
     self?: string;
     running?: RunState["running"];
+    inHand?: string[];
     /** The machine's capacity now; tests hand one in. */
     capacity?: () => CapacityReport;
     /** How many more porters the joined computers take now; tests hand one in. */
@@ -106,7 +109,7 @@ export function loadRunInput(
       ];
     });
   const loops = runsOf("page-loop-start", "page-loop-end").flatMap(
-    ({ page, questions: _, ...r }) => (page ? [{ ...r, page }] : []),
+    ({ page, ...r }) => (page ? [{ ...r, page }] : []),
   );
   const porting = runsOf("porting-start", "porting-end").map(({ page: _, ...r }) => r);
   const steps = Object.fromEntries(
@@ -161,6 +164,11 @@ export function loadRunInput(
   );
   const round = Number(state.round) || 0;
   const activeMilestone = typeof state.activeMilestone === "string" ? state.activeMilestone : null;
+  const room = () => ({
+    ...roomOf((o.capacity ?? (() => machineCapacity(dir, state.budget?.maxParallel)))()),
+    // In memory, in the hub's process: a loop run from the CLI has no joined computer, and reads 0.
+    joined: (o.joined ?? (() => joinBoard.free(dir, needsOfAgent("porter")).total))(),
+  });
   return {
     now: o.now,
     phase: typeof state.phase === "string" && state.phase ? state.phase : null,
@@ -178,6 +186,12 @@ export function loadRunInput(
     steps,
     slices: slicesOf(events),
     running: o.running ?? [],
+    paused: events.reduce<Partial<Record<string, number[]>>>((m, e) => {
+      const at = Date.parse(e.ts);
+      if (e.type === "run-step-paused" && typeof e.step === "string" && Number.isFinite(at))
+        m[e.step] = [...(m[e.step] ?? []), at];
+      return m;
+    }, {}),
     stepStarts: Object.fromEntries(
       events
         .filter((e) => e.type === "run-step-start" && typeof e.step === "string")
@@ -186,21 +200,19 @@ export function loadRunInput(
     ),
     // Read only while the recording runs: it is asked before a heavy step starts beside it, and the reading counts
     // the recording's browsers already, as memory in use.
-    ...(o.running?.includes("golden")
-      ? {
-          room: {
-            ...roomOf((o.capacity ?? (() => machineCapacity(dir, state.budget?.maxParallel)))()),
-            // In memory, in the hub's process: a loop run from the CLI has no joined computer, and reads 0.
-            joined: (o.joined ?? (() => joinBoard.free(dir, needsOfAgent("porter")).total))(),
-          },
-        }
+    ...(o.running?.includes("golden") ? { room: room() } : {}),
+    ...(o.inHand?.length
+      ? { inHand: o.inHand, seats: seatsOf(dir, state.budget?.maxParallel, o.inHand.length, room) }
       : {}),
     porting,
     kind: typeof state.kind === "string" && state.kind ? state.kind : null,
     round,
     stackPrs: state.budget?.stackPrs === true,
-    verification: verificationOf(events, round, activeMilestone),
+    verification: verificationOf(events, round, activeMilestone, Number(state.budget?.fixRounds) || 0),
     driftNow: driftNowOf(events),
+    ownerTasks: ownerTasksOf(dir, events),
+    budgetRaisedAtMs:
+      Date.parse(events.filter((e) => e.type === "budget-request").at(-1)?.ts ?? "") || 0,
     roundStart: (() => {
       const e = events.filter((x) => x.type === "round-start").at(-1);
       const atMs = Date.parse(e?.ts ?? "");
@@ -241,6 +253,25 @@ function roomOf(c: CapacityReport): NonNullable<RunState["room"]> {
         ? `the machine's ${c.unknown.join(", ")} could not be read`
         : `${c.slots} slot(s), limited by ${c.limitedBy}`,
   };
+}
+
+/**
+ * Agents the run could still start, for one more page beside the `pages` in hand: none when each place is a page's
+ * already, when the agents running take them all, or when no computer has room.
+ */
+function seatsOf(
+  dir: string,
+  stated: number | undefined,
+  pages: number,
+  room: () => NonNullable<RunState["room"]>,
+): number {
+  const joined = joinBoard.load(dir);
+  const max = hubLimits(dir, stated).max + (joined?.ceiling ?? 0);
+  const free = Math.min(max - pages, max - agentsOnHub(dir) - (joined?.placed.joined ?? 0));
+  if (free < 1) return 0;
+  // Asked last: the answer costs a few processes.
+  const r = room();
+  return r.ok || r.joined ? free : 0;
 }
 
 /**
@@ -408,6 +439,7 @@ function verificationOf(
   events: Ev[],
   round: number,
   milestone: string | null,
+  fixRounds: number,
 ): RunState["verification"] {
   const key = verifyKey(round, milestone);
   const ends = events.filter((e) => e.type === "verify-end" && e.key === key);
@@ -416,7 +448,7 @@ function verificationOf(
   const strip = ({ ts: _t, type: _y, seq: _s, ...rec }: Ev) => rec as unknown as VerifyRecord;
   const final = ends.filter((e) => e.status === "passed" || e.status === "failed").at(-1);
   const summed = events.some((e) => e.type === "round-summary" && e.round === round);
-  const v = final && strip(final);
+  const v = final && withBudget(events, strip(final), fixRounds);
   const hunt = v && lastHunt(events, `r${round}`);
   const next = v && hunt && summed ? nextAfterVerification(v, hunt) : null;
   // A try is what the log holds from its start to the next one: by order, since two lines share a millisecond.

@@ -6,6 +6,42 @@ import { readPngSize } from "../diff/noise-mask.ts";
 import { type BoxNode, NON_RENDERED } from "./box-tree.ts";
 import type { GoldenPage } from "./golden-read.ts";
 
+/** Something of production's that floats over the component in the recorded frame. px of the component's crop. */
+export interface Covered {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  name: string;
+}
+
+/**
+ * What the recorded page had fixed to the screen over this component: a cookie notice, a buy bar. They are part of
+ * the frame, so the crop shows them where the component is, and no work on the component can reproduce that (a
+ * product page's card was sent back twice for the store's cookie notice). A component that is itself fixed, or sits
+ * inside something fixed, is its own subject: nothing covers it.
+ */
+function coveredBy(g: GoldenPage, tree: readonly BoxNode[], node: BoxNode, dpr: number): Covered[] {
+  const inFixed = tree.some(
+    (n) => (n.key === node.key || node.key.startsWith(`${n.key}>`)) && n.styles.position === "fixed",
+  );
+  if (inFixed) return [];
+  const r = node.rect;
+  return (g.cap.fixedElements?.elements ?? []).flatMap((e) => {
+    const paints =
+      e.hasBackgroundImage || !/^(transparent|rgba\(.*,\s*0\))$/.test(e.backgroundColor) || e.borderBottomWidth > 0;
+    if (e.position !== "fixed" || e.visibility !== "visible" || e.opacity === 0 || !paints) return [];
+    // The full-page frame is taken at the top of the page, where the screen's coordinates are the document's.
+    const x = Math.max(e.rect.x, r.x);
+    const y = Math.max(e.rect.y, r.y);
+    const width = Math.min(e.rect.x + e.rect.width, r.x + r.width) - x;
+    const height = Math.min(e.rect.y + e.rect.height, r.y + r.height) - y;
+    if (width <= 0 || height <= 0) return [];
+    const at = { x: (x - r.x) * dpr, y: (y - r.y) * dpr, width: width * dpr, height: height * dpr };
+    return [{ ...at, name: `${e.landmark.tag}${e.landmark.label ? ` "${e.landmark.label}"` : ""}` }];
+  });
+}
+
 /**
  * Prod's side of `heatmap --selector` cut out of a recording, so a component check loads only the candidate.
  *
@@ -49,6 +85,21 @@ export function boxKeyOf($: cheerio.CheerioAPI, el: any): string | null {
   return null;
 }
 
+/**
+ * A CSS selector for the element at a box-tree key: `body>div[2]>header[0]` → `body > div:nth-of-type(3) >
+ * header:nth-of-type(1)`. The reader counts same-tag siblings and skips only tags that are never a `div` or a
+ * `section`, so `nth-of-type` counts the same siblings.
+ */
+export function boxKeySelector(key: string): string {
+  return key
+    .split(">")
+    .map((seg) => {
+      const m = seg.match(/^([a-z][a-z0-9-]*)\[(\d+)\]$/i);
+      return m ? `${m[1]}:nth-of-type(${Number(m[2]) + 1})` : seg;
+    })
+    .join(" > ");
+}
+
 const squash = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 40) || null;
 
 /** The neighbours' gaps of `node` among its siblings in a pre-order box tree. */
@@ -71,8 +122,16 @@ export function gapsOf(
 }
 const round = (n: number) => Math.round(n * 100) / 100;
 
-function crop(src: string, dst: string, r: BoxNode["rect"], dpr: number): string | null {
-  const png = PNG.sync.read(readFileSync(src));
+/** `frames`: decoded frames by path, for a caller cutting many boxes from one frame (a page decodes to tens of MB). */
+export function crop(
+  src: string,
+  dst: string,
+  r: BoxNode["rect"],
+  dpr: number,
+  frames?: Map<string, PNG>,
+): string | null {
+  const png = frames?.get(src) ?? PNG.sync.read(readFileSync(src));
+  frames?.set(src, png);
   const x = Math.round(r.x * dpr);
   const y = Math.round(r.y * dpr);
   const w = Math.round(r.width * dpr);
@@ -162,6 +221,7 @@ export function goldenSection(
       }
     }
   });
+  const covered = coveredBy(g, tree.nodes, node, dpr);
   // `body`'s own offset in the document is not recorded; a storefront resets its margin, so it is taken as 0.
   const rect = { x: node.rect.x, y: node.rect.y, width: node.rect.width, height: node.rect.height };
   const side: HeatmapSide = {
@@ -176,6 +236,7 @@ export function goldenSection(
       side,
       repeatScreenshot: paths.prodRepeat,
       boxTree: { found: true, nodes, truncated: tree.truncated },
+      ...(covered.length ? { covered } : {}),
     },
     placement: {
       ...{ ...rect, ...gapsOf(tree.nodes, node) },

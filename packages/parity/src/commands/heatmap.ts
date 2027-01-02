@@ -14,7 +14,7 @@ import {
   attributeHotspots,
   groupFindings,
 } from "../diff/hotspot-findings.ts";
-import { MAX_MASK_COVERAGE, applyMask, buildNoiseMask, readPngSize } from "../diff/noise-mask.ts";
+import { MAX_MASK_COVERAGE, applyMask, buildNoiseMask, maskRects, readPngSize } from "../diff/noise-mask.ts";
 import { notHeldToProd, viewportDelta } from "../diff/pr-delta.ts";
 import { diffScreenshots } from "../diff/visual.ts";
 import { parseCookieFlags } from "../engine/ab-detect.ts";
@@ -27,7 +27,7 @@ import {
 import { type ContextOptions, launchBrowser, newContext } from "../engine/browser.ts";
 import { settlePage } from "../engine/collect.ts";
 import { goldenNote, goldenPage, pathAndQuery, usableProbe } from "../engine/golden-read.ts";
-import { type Placement, goldenSection } from "../engine/golden-section.ts";
+import { type Covered, type Placement, goldenSection } from "../engine/golden-section.ts";
 import { loadGolden } from "../engine/golden.ts";
 import { captureSectionScreenshot } from "../engine/section-capture.ts";
 import { readProdVaries, variesMap } from "../migrate/prod-varies.ts";
@@ -148,6 +148,8 @@ export interface CaptureResult {
   boxTree?: BoxTreeResult | BoxTreeNotFound;
   /** Section mode: where the element sits in the document, and the room to its neighbours. */
   placement?: Placement;
+  /** Prod cut from a recording: what floated over the component there. Left out of the comparison. */
+  covered?: Covered[];
 }
 
 export interface HeatmapViewportResult {
@@ -174,6 +176,8 @@ export interface HeatmapViewportResult {
    * verdict is only as good as what it looked at, so this rides next to it.
    */
   maskedCoverage: number | null;
+  /** Share of the frame something fixed covered in production's recording, by name: not compared. */
+  covered?: { coverage: number; names: string[] };
   boundingBox: BBox | null;
   hotspots: BBox[];
   /**
@@ -626,7 +630,7 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
   }
 
   if (opts.json) console.log(JSON.stringify(report));
-  else printReport(report);
+  else console.log(reportLines(report).join("\n"));
 
   return exitCodeFor(verdict);
 }
@@ -715,6 +719,7 @@ async function compareViewport(
           repeatError: args.prodGolden.repeatError,
           boxTree: args.prodGolden.boxTree,
           placement: args.prodGolden.placement,
+          covered: args.prodGolden.covered,
         })
       : captureSide(browser, {
           spec,
@@ -734,6 +739,8 @@ async function compareViewport(
       waitMs: args.waitMs,
       outPath: paths.cand,
       repeatPath: null,
+      // An element's own screenshot draws fixed elements at another height than a full-page frame does.
+      hideFixed: Boolean(args.prodGolden?.covered?.length),
     }),
   ]);
 
@@ -746,6 +753,7 @@ async function compareViewport(
     prodRepeatError: prod.repeatError,
     prodBoxTree: prod.boxTree,
     candBoxTree: cand.boxTree,
+    covered: prod.covered,
   });
   return prod.placement && cand.placement
     ? withPlacement(judged, prod.placement, cand.placement)
@@ -900,6 +908,7 @@ export interface JudgeArgs {
   prodRepeatError?: string;
   prodBoxTree?: BoxTreeResult | BoxTreeNotFound;
   candBoxTree?: BoxTreeResult | BoxTreeNotFound;
+  covered?: Covered[];
 }
 
 /**
@@ -970,6 +979,7 @@ export function judgePair(args: JudgeArgs): HeatmapViewportResult {
   let noiseFloorPixels: number;
   let maskedCoverage: number;
   let comparePaths: { prod: string; cand: string };
+  let covered: HeatmapViewportResult["covered"];
   try {
     const mask = buildNoiseMask(prod.screenshot as string, args.prodRepeatScreenshot);
     if (!mask) {
@@ -1025,7 +1035,15 @@ export function judgePair(args: JudgeArgs): HeatmapViewportResult {
       };
     }
 
-    if (mask.masked > 0) {
+    if (args.covered?.length) {
+      const added = maskRects(mask, args.covered);
+      covered = {
+        coverage: added / (mask.width * mask.height),
+        names: args.covered.map((c) => c.name),
+      };
+    }
+
+    if (mask.masked > 0 || covered) {
       // Strike the moving pixels out of BOTH sides and compare the copies. The
       // mask is derived from prod's own failure to reproduce itself, not chosen
       // by anyone — which is what keeps this from being the tolerance knob this
@@ -1093,8 +1111,16 @@ export function judgePair(args: JudgeArgs): HeatmapViewportResult {
   // hotspot list that hid it would disagree with the verdict beside it.
   const analysis = analyzeHeatmapRegions(paths.diff, { minComponentPixels: 1 });
 
+  // What floated over production hides the component there. The rest is judged to zero as always, and a difference in
+  // it stands; a clean rest says "identical" only when little was hidden, by the same ceiling as prod's own motion.
+  const hidden = covered
+    ? `${(covered.coverage * 100).toFixed(1)}% of it is under what floated over production's page in the recording (${covered.names.join(", ")}) and was not compared`
+    : undefined;
+  const unseen = diff.diffPixels === 0 && (covered?.coverage ?? 0) > MAX_MASK_COVERAGE;
+
   return {
     ...base,
+    ...(covered ? { covered } : {}),
     size,
     noiseFloorPixels,
     maskedCoverage,
@@ -1111,11 +1137,13 @@ export function judgePair(args: JudgeArgs): HeatmapViewportResult {
       args.candBoxTree,
     ),
     heatmapPath: paths.diff,
-    verdict: diff.diffPixels === 0 ? "identical" : "differs",
+    verdict: unseen ? "inconclusive" : diff.diffPixels === 0 ? "identical" : "differs",
     reason:
       diff.diffPixels === 0
-        ? undefined
-        : `${diff.diffPixels} differing pixels in ${analysis.hotspots.length} region(s)`,
+        ? unseen
+          ? `the rest is identical, but ${hidden}`
+          : hidden
+        : `${diff.diffPixels} differing pixels in ${analysis.hotspots.length} region(s)${hidden ? `; ${hidden}` : ""}`,
   };
 }
 
@@ -1270,6 +1298,24 @@ interface CaptureArgs {
   outPath: string;
   /** When set, take a second screenshot here for the noise-floor read. */
   repeatPath: string | null;
+  /** Photograph the component with nothing fixed over it (`CaptureResult.covered`). */
+  hideFixed?: boolean;
+}
+
+/** Leaves what holds the component, or is it, in place. `opacity`, not `visibility`: a child can undo the latter. */
+export async function hideFixedOver(page: Page, selector: string): Promise<() => Promise<void>> {
+  await page.evaluate((sel) => {
+    const root = document.querySelector(sel);
+    for (const el of document.body.querySelectorAll("*"))
+      if (!el.contains(root) && getComputedStyle(el).position === "fixed")
+        el.setAttribute("data-parity-hidden", "");
+    const style = document.createElement("style");
+    style.id = "parity-hidden";
+    style.textContent = "[data-parity-hidden]{opacity:0!important;transition:none!important}";
+    document.head.append(style);
+  }, selector);
+  // The box tree is read after the picture, and must name the page's own styles.
+  return () => page.evaluate(() => document.getElementById("parity-hidden")?.remove());
 }
 
 async function captureSide(browser: Browser, args: CaptureArgs): Promise<CaptureResult> {
@@ -1333,7 +1379,9 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
     if (side.matches !== 1) return { side, repeatScreenshot };
     side.rect = await loc.first().boundingBox({ timeout: 3_000 });
     const placement = await readPlacement(page, args.selector);
+    const show = args.hideFixed ? await hideFixedOver(page, args.selector) : undefined;
     const err = await captureSectionScreenshot(page, args.selector, args.outPath);
+    await show?.();
     if (err) side.error = err;
     else side.screenshot = args.outPath;
 
@@ -1639,79 +1687,77 @@ const MARK: Record<HeatmapVerdict, string> = {
   inconclusive: chalk.yellow("?"),
 };
 
-function printReport(report: HeatmapReport): void {
-  console.log("");
-  console.log(chalk.bold(`  parity heatmap — ${report.mode}`));
-  console.log(chalk.dim(`  prod: ${report.prodUrl}`));
-  console.log(chalk.dim(`  cand: ${report.candUrl}`));
-  if (report.baseUrl)
-    console.log(chalk.dim(`  base: ${report.baseUrl} (verdict = what cand introduces over base)`));
-  console.log("");
+/**
+ * The text report. The verdict and what differs in every viewport come first, and the verdict again last: a caller
+ * that cuts it with `head` or `tail` still reads the answer. What only explains it (excluded pixels, production's own
+ * variation, files) follows, per viewport.
+ */
+export function reportLines(report: HeatmapReport): string[] {
+  const verdict = `  ${MARK[report.verdict]} ${chalk.bold(report.verdict)}${report.reason ? ` — ${report.reason}` : ""}`;
+  const lines = [chalk.bold(`  parity heatmap — ${report.mode}`), verdict, ""];
+  const notes: string[] = [];
   for (const v of report.viewports) {
     const detail =
       notHeldToProd(v) ??
       (v.verdict === "identical" ? chalk.dim("0 pixels") : (v.reason ?? chalk.dim("no detail")));
-    console.log(`  ${MARK[v.verdict]} ${v.label.padEnd(12)} ${detail}`);
-    if (v.maskedCoverage != null && v.maskedCoverage > 0) {
-      console.log(
+    lines.push(`  ${MARK[v.verdict]} ${v.label.padEnd(12)} ${detail}`);
+    const causes = groupFindings(v.findings);
+    for (const f of causes.slice(0, 5)) lines.push(chalk.dim(`      [${f.type}] ${f.summary}`));
+    if (causes.length > 5)
+      lines.push(
+        chalk.dim(`      … ${causes.length - 5} more finding(s): --json lists every region`),
+      );
+    for (const line of v.placement?.judged ?? []) lines.push(`      [placement] ${line}`);
+
+    const about: string[] = [];
+    if (v.maskedCoverage != null && v.maskedCoverage > 0)
+      about.push(
         chalk.dim(
           `      ${(v.maskedCoverage * 100).toFixed(1)}% of the frame excluded: prod does not reproduce those pixels`,
         ),
       );
-    }
     // Overflow that is not a cand finding (prod-only, or equal on both) still
-    // explains offset noise in the diff below it, so say it is there.
+    // explains offset noise in the diff above, so say it is there.
     if (!v.findings.some((f) => f.type === "horizontal-overflow")) {
       for (const [name, s] of [
         ["prod", v.prod],
         ["cand", v.cand],
       ] as const) {
         const o = s.horizontalOverflow;
-        if (o) {
-          console.log(
+        if (o)
+          about.push(
             chalk.yellow(
               `      ${name} overflows sideways by ${o.px}px${o.widest ? ` (\`${o.widest.selector}\`)` : ""}`,
             ),
           );
-        }
       }
     }
-    const causes = groupFindings(v.findings);
-    for (const f of causes.slice(0, 5)) {
-      console.log(chalk.dim(`      [${f.type}] ${f.summary}`));
-    }
-    if (causes.length > 5)
-      console.log(
-        chalk.dim(`      … ${causes.length - 5} more finding(s): --json lists every region`),
-      );
     if (v.prodVaries?.setAside.length)
-      console.log(
+      about.push(
         chalk.dim(
           `      production varies by itself here: ${v.prodVaries.setAside.length} finding(s) set aside (--json lists them under prodVaries)`,
         ),
       );
     else if (v.prodVaries && v.prodVaries.state !== "varies" && v.prodVaries.state !== "steady")
-      console.log(
+      about.push(
         chalk.dim(
           `      production's own variation: ${v.prodVaries.state}${v.prodVaries.reason ? ` (${v.prodVaries.reason})` : ""}; nothing set aside`,
         ),
       );
-    for (const line of v.placement?.judged ?? []) console.log(`      [placement] ${line}`);
     for (const line of v.placement?.named ?? [])
-      console.log(chalk.dim(`      [placement, not judged] ${line}`));
-    if (v.heatmapPath && v.verdict === "differs") {
-      console.log(chalk.dim(`      ${v.heatmapPath}`));
-    }
+      about.push(chalk.dim(`      [placement, not judged] ${line}`));
+    if (v.heatmapPath && v.verdict === "differs") about.push(chalk.dim(`      ${v.heatmapPath}`));
     const hosts = imageHostDelta(v.prod.imageHosts, v.cand.imageHosts);
-    if (hosts.onlyProd.length > 0 || hosts.onlyCand.length > 0) {
-      console.log(chalk.yellow(`      image hosts diverge — ${formatHostDelta(hosts)}`));
-    }
+    if (hosts.onlyProd.length > 0 || hosts.onlyCand.length > 0)
+      about.push(chalk.yellow(`      image hosts diverge — ${formatHostDelta(hosts)}`));
+    if (about.length) notes.push(`  ${v.label}:`, ...about);
   }
-  console.log("");
-  console.log(
-    `  ${MARK[report.verdict]} ${chalk.bold(report.verdict)}${report.reason ? ` — ${report.reason}` : ""}`,
-  );
-  console.log("");
+  if (notes.length) lines.push("", ...notes);
+  lines.push("", chalk.dim(`  prod: ${report.prodUrl}`), chalk.dim(`  cand: ${report.candUrl}`));
+  if (report.baseUrl)
+    lines.push(chalk.dim(`  base: ${report.baseUrl} (verdict = what cand introduces over base)`));
+  lines.push(verdict);
+  return lines;
 }
 
 /**

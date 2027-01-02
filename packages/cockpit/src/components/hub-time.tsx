@@ -199,7 +199,10 @@ function TargetBlock({ a }: { a: NonNullable<MilestoneView["attainment"]> }) {
         <ul className="mt-1 grid grid-cols-1 gap-x-6 text-xs sm:grid-cols-2">
           {rows.map((r) => (
             <li key={r.path} className="flex items-center justify-between gap-2 border-b border-border/50 py-1" data-state={r.state}>
-              <span className="min-w-0 truncate font-mono">{r.path}</span>
+              <span className="min-w-0">
+                <span className="block truncate font-mono">{r.path}</span>
+                {r.said && <span className="block text-muted-foreground">{r.said}</span>}
+              </span>
               <span className={`shrink-0 tabular-nums ${r.state === "below" ? "font-semibold text-tone-bad" : r.state === "unmeasured" ? "text-muted-foreground" : "text-tone-ok"}`}>{r.score === null ? mm.notMeasured : r.score}</span>
             </li>
           ))}

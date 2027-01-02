@@ -8,6 +8,7 @@ import {
   isOurs,
   keyOfTask,
   localPreviewOff,
+  previewWithRoom,
   readPreviews,
   recipeOf,
   reservePreview,
@@ -131,7 +132,12 @@ if (cmd === "build") {
 const port = Number(a[a.indexOf("--port") + 1]);
 const host = a[a.indexOf("--hostname") + 1];
 if (fs.existsSync("NEVER")) setInterval(() => {}, 1000);
-else require("node:http").createServer((q, r) => r.end(fs.readFileSync("VERSION", "utf8"))).listen(port, host);
+else {
+  // Slow after its first answer: up, and behind on a loaded machine.
+  let n = 0;
+  const slow = fs.existsSync("SLOW");
+  require("node:http").createServer((q, r) => setTimeout(() => r.end(fs.readFileSync("VERSION", "utf8")), slow && n++ ? 4000 : 0)).listen(port, host);
+}
 `;
 const hasNpm = (() => {
   try {
@@ -141,6 +147,56 @@ const hasNpm = (() => {
     return false;
   }
 })();
+
+describe("a step that has to have a preview", () => {
+  const served = { url: "http://127.0.0.1:2/", sha: "b".repeat(40), log: "", reused: false };
+  const o = { key: "task:b", kind: "task", sha: served.sha, repoDir: "/nowhere" } as const;
+  const rec = (key: string) => ({
+    ...{ key, kind: "task", port: 1, url: "http://127.0.0.1:1/", pid: 2 ** 22 - 7 },
+    ...{ cwd: "/nowhere", log: "", at: "2026-01-01T00:00:00.000Z" },
+  });
+  /** Full while more than `places` previews are on record. */
+  const house = (dir: string, places: number) => async () =>
+    readPreviews(dir).length < places ? served : { refused: "4 previews already run", full: true };
+  let tmp: ReturnType<typeof makeTmpDir>;
+  beforeEach(() => {
+    tmp = makeTmpDir("preview-room-");
+    writeFileSync(
+      join(tmp.path, "previews.json"),
+      JSON.stringify({ previews: [rec("task:busy"), rec("task:idle")] }),
+    );
+  });
+  afterEach(() => tmp.cleanup());
+
+  it("takes the place of one nobody works on, and never of one in use", async () => {
+    const room = { idle: () => ["task:b", "task:idle"], wait: async () => {}, tries: 5 };
+    expect(await previewWithRoom(tmp.path, o, room, house(tmp.path, 2))).toEqual(served);
+    expect(readPreviews(tmp.path).map((p) => p.key)).toEqual(["task:busy"]);
+  });
+
+  it("with none idle it waits for a place, and only so long", async () => {
+    let waits = 0;
+    const wait = async () => {
+      if (++waits === 3) writeFileSync(join(tmp.path, "previews.json"), '{"previews": []}');
+    };
+    const room = { idle: () => [], wait, tries: 5 };
+    expect(await previewWithRoom(tmp.path, o, room, house(tmp.path, 2))).toEqual(served);
+    expect(waits).toBe(3);
+    expect(
+      await previewWithRoom(tmp.path, o, { ...room, tries: 2 }, house(tmp.path, 0)),
+    ).toMatchObject({ full: true });
+  });
+
+  it("any other refusal is the answer at once", async () => {
+    const wait = async () => {
+      throw new Error("it must not wait");
+    };
+    const no = { refused: "no recipe" };
+    const room = { idle: () => ["task:idle"], wait, tries: 5 };
+    expect(await previewWithRoom(tmp.path, o, room, async () => no)).toEqual(no);
+    expect(readPreviews(tmp.path)).toHaveLength(2);
+  });
+});
 
 describe.skipIf(!hasNpm)("a preview of one commit", () => {
   let t: ReturnType<typeof makeTmpDir>;
@@ -281,10 +337,55 @@ describe.skipIf(!hasNpm)("a preview of one commit", () => {
         ...{ key, kind: "task", sha, repoDir: repo, admits: () => false },
       });
     other("task");
-    expect(await full()).toMatchObject({ refused: expect.stringMatching(/no room/) });
+    expect(await full()).toMatchObject({ refused: expect.stringMatching(/no room/), full: true });
     other("branch");
     // It went as far as the build, which this commit breaks.
     expect(await full()).toMatchObject({ failed: expect.any(String) });
+  }, 90_000);
+
+  it("a preview that runs is refreshed on a full machine, and one that is slow to answer is not built again", async () => {
+    const first = await ensure(commit({ SLOW: "1" }));
+    if (!("url" in first)) throw new Error(JSON.stringify(first));
+    const mine = readPreviews(dir)[0];
+    const other = { key: "other", kind: "task", pid: 1, cwd: join(dir, "nowhere") };
+    writeFileSync(join(dir, "previews.json"), JSON.stringify({ previews: [mine, other] }));
+    const full = (sha: string) =>
+      ensurePreview(dir, { ...{ key, kind: "task", sha, repoDir: repo, admits: () => false } });
+    expect(await full(first.sha)).toMatchObject({ url: first.url, reused: true });
+    expect(readPreviews(dir).find((p) => p.key === key)?.pid).toBe(mine?.pid);
+    const two = commit({ VERSION: "two" });
+    expect(await full(two)).toMatchObject({ url: first.url, sha: two, reused: false });
+    // Stopped, it holds no place any more, and asks for one like the others.
+    await stopPreview(dir, key);
+    writeFileSync(join(dir, "previews.json"), JSON.stringify({ previews: [other] }));
+    expect(await full(two)).toMatchObject({ full: true });
+  }, 90_000);
+
+  it("an agent's preview with no room takes the place of a person's live one, and says so", async () => {
+    const sha = commit({ BREAK: "1" });
+    const live = { key: "live", kind: "live", pid: 1, cwd: join(dir, "nowhere") };
+    const other = { key: "other", kind: "task", pid: 1, cwd: join(dir, "nowhere") };
+    writeFileSync(join(dir, "previews.json"), JSON.stringify({ previews: [live, other] }));
+    const got = await ensurePreview(dir, {
+      ...{ key, kind: "task", sha, repoDir: repo, admits: () => false },
+    });
+    // It went as far as the build (which this commit breaks) instead of being refused for no room.
+    expect(got).toMatchObject({ failed: expect.any(String) });
+    expect(readPreviews(dir).map((p) => p.key)).not.toContain("live");
+    const said = readFileSync(join(dir, "events.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+    expect(said.filter((e) => e.type === "component-live")).toMatchObject([
+      { state: "stopped", why: "agent-needed", for: key },
+    ]);
+    // A person's live preview never takes anyone's place the same way: with no room it is refused.
+    writeFileSync(join(dir, "previews.json"), JSON.stringify({ previews: [other] }));
+    const mine = await ensurePreview(dir, {
+      ...{ key: "live", kind: "live", sha, repoDir: repo, admits: () => false },
+    });
+    expect(mine).toMatchObject({ refused: expect.stringMatching(/no room/) });
+    expect(readPreviews(dir).map((p) => p.key)).toEqual(["other"]);
   }, 90_000);
 
   it("a commit that is not a commit starts nothing", async () => {

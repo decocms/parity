@@ -734,6 +734,14 @@ export const TOLERANCES = {
       note: "Adjacent pairs out of order that a price sort may show before it is called not monotonic. One is allowed because the price read from a card is the first non-struck, non-instalment figure and a promotional or Pix price can sit outside the sort key.",
     },
   },
+  linkDestination: {
+    maxPerPage: {
+      value: 10,
+      unit: "count",
+      basis: "assumed",
+      note: "Content links of one page filed one by one when they lead somewhere else. Past it the page has one cause (another URL scheme), so the rest are one finding that lists them.",
+    },
+  },
   linkTarget: {
     dropRatio: {
       value: 0.8,

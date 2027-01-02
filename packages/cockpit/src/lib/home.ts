@@ -272,16 +272,18 @@ export function homeState(i: HomeInput): HomeState {
   const run = i.run ?? null;
   const rs = hub?.runState;
   const phase = hub?.state?.phase;
-  if (hub === undefined && i.run === undefined)
-    return {
-      kind: "loading",
-      tone: "neutral",
-      chip: "lendo…",
-      title: `Lendo ${n}…`,
-      lines: [],
-      since: null,
-      action: null,
-    };
+  const loading: HomeState = {
+    kind: "loading",
+    tone: "neutral",
+    chip: "lendo…",
+    title: `Lendo ${n}…`,
+    lines: [],
+    since: null,
+    action: null,
+  };
+  if (hub === undefined && i.run === undefined) return loading;
+  /** Only once the questions were read: eight of them waited behind "nothing needs you" while the page loaded. */
+  const quiet = i.questions ? "Nada precisa de você agora." : "As perguntas ainda não foram lidas.";
 
   if (run?.state === "done" || phase === "done") {
     const pr = goLivePr(i.events);
@@ -306,7 +308,9 @@ export function homeState(i: HomeInput): HomeState {
       lines.push(
         run.state === "failed"
           ? "A execução também parou com um erro; ela volta quando esta resposta chegar."
-          : "A execução fica parada até a resposta.",
+          : run.state === "paused"
+            ? "A execução está pausada. Retomar segue com o que não depende destas respostas."
+            : "A execução fica parada até a resposta.",
       );
     return {
       kind: "waiting",
@@ -318,7 +322,9 @@ export function homeState(i: HomeInput): HomeState {
           : `${n} espera uma resposta sua.`,
       lines,
       since: run?.since ?? null,
-      action: null,
+      // Paused by a person, with questions of some pages: the other pages can go on without an answer.
+      action:
+        run?.state === "paused" && !run.refusal ? { do: "resume", label: "Retomar" } : null,
       question: {
         id: q.id,
         text: q.question ?? "",
@@ -354,6 +360,8 @@ export function homeState(i: HomeInput): HomeState {
     ? run.state === "running" || (Boolean(run.plugin) && rs?.status === "running")
     : rs?.status === "running";
   if (live) {
+    // The run is read before its phase: until then a run deep in its pages read as one being prepared.
+    if (hub === undefined) return loading;
     const setup = hub?.loop ? !hub.loop.setup.done : !phase || SETUP_PHASES.has(phase);
     const plugin = run?.plugin ? ["Uma sessão do plugin conduz esta migração; pause por lá."] : [];
     if (setup) {
@@ -368,20 +376,14 @@ export function homeState(i: HomeInput): HomeState {
       return {
         kind: "setting-up",
         tone: "ok",
-        chip: "preparando",
-        title: `${n} está sendo preparada.`,
+        // Agents write the store's components under the setup's last steps: "preparing" hid an hour of paid work.
+        chip: phase === "porting" ? "escrevendo componentes" : "preparando",
+        title: phase === "porting" ? `${n}: os componentes da loja nova estão sendo escritos.` : `${n} está sendo preparada.`,
         lines: i.events
           ? [
               ...plugin,
-              ...(beside
-                ? [
-                    "Nada precisa de você agora: a gravação e os componentes andam juntos.",
-                    `Nenhuma página é comparada antes de a gravação terminar.${next ? ` Depois: ${next}.` : ""}`,
-                  ]
-                : [
-                    `Nada precisa de você agora.${now ? ` Agora: ${now}.` : ""}`,
-                    `Depois: ${next ? `${next}; então ` : ""}começa a migração das páginas.`,
-                  ]),
+              `${quiet}${beside ? " A gravação e os componentes andam juntos." : now ? ` Agora: ${now}.` : ""}`,
+              `Depois: ${next ? `${next}; então ` : ""}começa a migração das páginas.`,
             ]
           : [...plugin, "Não deu para ler o registro dos passos agora."],
         since: run?.since ?? null,
@@ -397,9 +399,7 @@ export function homeState(i: HomeInput): HomeState {
       // Only here: the run runs and no question is open (checked above), so nothing waits on the person.
       lines: [
         ...plugin,
-        i.questions
-          ? "Nada precisa de você agora."
-          : "Não deu para ler as perguntas agora: abra Aprovações para conferir.",
+        quiet,
       ],
       since: run?.since ?? hub?.stepSince ?? null,
       action: null,
@@ -609,6 +609,7 @@ export const ITEM_WORD: Record<string, string> = {
   "on-doubt": "Na dúvida",
   "hard-stops": "Para e pergunta antes de",
   authorized: "Autorizado sem perguntar",
+  "target-score": "Nota visual para uma página estar pronta",
   "done-when": "Pronto quando",
   "measured-at": "Medido em",
   "out-of-bounds": "Fora dos limites",
@@ -723,7 +724,7 @@ export function contractSummary(c: ContractRead, hub?: HubOverview | null): stri
   const rounds = get("fix-rounds")?.value;
   const mode = get("mode");
   const how = [
-    typeof rounds === "number" ? `até ${rounds} rodadas de correção` : null,
+    typeof rounds === "number" ? `até ${rounds} rodadas de correção por página` : null,
     mode ? valueWords(mode) : null,
   ].filter(Boolean);
   if (how.length) out.push(`${how.join(", ")}.`.replace(/^./, (x) => x.toUpperCase()));
@@ -751,8 +752,9 @@ export interface PageRow {
   routes: number | null;
   /** % of its sections migrated; null = not measured. */
   pct: number | null;
-  /** The lowest parity score among its templates: the one that holds the kind back. */
+  /** The lowest parity score among its templates: the one that holds the kind back. `said`: its groups in words. */
   score: number | null;
+  said?: string;
   next: string;
   /** Sections its score leaves out because their app was left out (#1067), as `section (app x)`; empty = none. */
   notCovered: string[];
@@ -779,17 +781,20 @@ export function pageRows(
   return kinds.map((kind) => {
     const ts = v.progress.templates.filter((t) => t.kind === kind);
     const pcts = ts.map((t) => t.pct).filter((x): x is number => typeof x === "number");
-    const scores = ts.map((t) => t.score?.value).filter((x): x is number => typeof x === "number");
+    const scored = ts.flatMap((t) => (typeof t.score?.value === "number" ? [{ ...t.score, value: t.score.value }] : []));
+    // At target is the server's word, group by group; an older hub only had the one number.
+    const ok = (s: (typeof scored)[number]) => s.atTarget ?? s.value >= 100;
+    const worst = scored.sort((a, b) => Number(ok(a)) - Number(ok(b)) || a.value - b.value)[0];
     const pct = pcts.length ? Math.round(pcts.reduce((a, b) => a + b, 0) / pcts.length) : null;
-    const score = scores.length ? Math.min(...scores) : null;
+    const score = worst?.value ?? null;
     const pending = ts.reduce((a, t) => a + t.pending, 0);
     const next = ts.some((t) => !t.covered)
       ? "entrar no plano"
       : pending > 0
         ? `migrar ${pending} ${pending === 1 ? "seção" : "seções"}`
-        : score === null
+        : !worst
           ? "medir contra a loja atual"
-          : score < 100
+          : !ok(worst)
             ? "corrigir as diferenças"
             : "pronta";
     return {
@@ -798,6 +803,7 @@ export function pageRows(
       routes: v.inventory?.kinds[kind]?.routes ?? null,
       pct,
       score,
+      ...(worst?.said ? { said: worst.said } : {}),
       next,
       notCovered: [
         ...new Set(ts.flatMap((t) => (t.notCovered ?? []).map((n) => S.mig.notCoveredItem(n.section, n.app)))),

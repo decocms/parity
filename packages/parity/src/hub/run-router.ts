@@ -12,6 +12,13 @@
  * by getting a line in `BY_CODE` (or `BY_STEPS`, for a phase made of steps), and losing its row in `BY_HAND`.
  */
 import { normPath } from "../migrate/coverage.ts";
+import {
+  type GroupGap,
+  type GroupScores,
+  belowTarget,
+  gapsText,
+  measuredBelow,
+} from "../migrate/milestones.ts";
 import { type MigrationPlan, type PageStatus, type PlanPage, isExpired } from "../migrate/plan.ts";
 import { transpilerFor } from "../migrate/targets/index.ts";
 import type { ParkInput, Question } from "../questions.ts";
@@ -41,6 +48,8 @@ export interface PageLoopRun {
    * included). A time at or before the loop's end is an old limit's, and says nothing about this one.
    */
   resetMs?: number;
+  /** The questions it waits for, those asked before it began too. */
+  questions?: string[];
 }
 
 /**
@@ -112,8 +121,27 @@ export type RunStep =
   | "go-live-sources"
   /** `runDriftNow` (`drift-now.ts`): the source's changes an admin asked for in the hub, read at a round boundary. */
   | "drift-now"
+  /** `runOwnerTasks` (`owner-tasks.ts`): the owner's tasks nobody took, filed as cards at a round boundary. */
+  | "owner-tasks"
   | "perf-optimization"
   | "go-live";
+
+/**
+ * The events a step ends a try with. The verification and the go-live write their own shapes (their `-start` is no
+ * end); `runRoute` reads a wait for those from the open question itself (`github`).
+ */
+export const ENDS: Record<Exclude<RunStep, "porting">, readonly string[]> = {
+  ...(Object.fromEntries(Object.entries(STEP_ENDS).map(([k, v]) => [k, [v.event]])) as Record<
+    StepId,
+    string[]
+  >),
+  verification: ["verify-round-end"],
+  "go-live-sources": ["golive-sources-end", "golive-sources-error"],
+  "drift-now": ["drift-now-end"],
+  "owner-tasks": ["owner-tasks-end"],
+  "perf-optimization": ["perf-opt-end"],
+  "go-live": ["golive-end"],
+};
 
 /** One step's end, from its event. `done`: one of the statuses that event calls a success. */
 export interface StepRun {
@@ -161,8 +189,17 @@ export interface RunState {
    * Only the live loop knows: a loop that was killed left none running, and the router starts them again.
    */
   running?: RunStep[];
+  /** The pages whose loop this run started and has not seen end (`run-loop.ts`), as `running`. */
+  inHand?: string[];
+  /** Agents the run could still start, read only while a page is in hand; absent = not read, which is never room. */
+  seats?: number;
   /** Each step's last start by the run loop (`run-step-start`): a start that left no end is still on record here. */
   stepStarts?: Partial<Record<RunStep, number>>;
+  /**
+   * When a try of each step ended because the run stopped (`run-step-paused`, written by the run loop just after the
+   * step's own end): such a try is no failure, and does not count toward two in a row. Absent from an older log.
+   */
+  paused?: Partial<Record<RunStep, number[]>>;
   /**
    * Whether this machine has room for a heavy step beside production's recording (`machineCapacity`), read only while
    * the recording runs; absent = not read, which is never room. `why`: what the reading said. `joined`: how many more
@@ -174,7 +211,7 @@ export interface RunState {
    * Each porting, from its `porting-start` / `porting-end`, oldest first; no `end` = it was killed. `questions`:
    * the ones open when it ended, which it may be waiting on although another part of the run parked them.
    */
-  porting: Array<Omit<PageLoopRun, "page"> & { questions?: string[] }>;
+  porting: Array<Omit<PageLoopRun, "page">>;
   /** `state.kind`: the migration's kind (`framework-upgrade` forks after repo-setup). */
   kind: string | null;
   /** `state.round`: the verification and the hunt are found by it, so it only moves forward. */
@@ -204,6 +241,17 @@ export interface RunState {
     tries: number;
     filed: { ids: string[]; cards: string[]; pages: string[] } | null;
   };
+  /**
+   * The owner's tasks (`ownerTasksOf`): those nobody took, each end of the step that files them, and the tasks filed
+   * as cards (a card has its task's id) that no round was opened for yet. Absent = none.
+   */
+  ownerTasks?: {
+    open: string[];
+    ends: Array<{ atMs: number; failed: boolean; reason?: string }>;
+    filed: { ids: string[]; pages: string[] } | null;
+  };
+  /** When the owner last raised the fix-round budget: a page that stopped on it before then goes on. */
+  budgetRaisedAtMs?: number;
   /** The last round the run opened (`round-start`): a loop of one of its pages from before it was the last round's. */
   roundStart: { round: number; atMs: number; pages: string[] } | null;
   /** `source.kind` and the target's id (`target.platform`): whether the pair has a transpiler orders the setup. */
@@ -222,7 +270,10 @@ export interface RunState {
    */
   measured: Record<
     string,
-    { target: number | null; reading: { score: number | null; runId: string; atMs: number } | null }
+    {
+      target: number | null;
+      reading: { score: number | null; groups: GroupScores; runId: string; atMs: number } | null;
+    }
   >;
   /** Another live run loop on this migration, by name; null = none. */
   leaseHeldBy: string | null;
@@ -306,11 +357,10 @@ export type RunDecision = {
   facts: Record<string, unknown>;
   /** The pages this decision leaves for later, with why. */
   deferred: Deferred[];
-} & /**
+} /**
  * `slice`: the pages `porting` is entered for (`slices.ts`). `notNeeded`: the phases this run goes past, each with
  * why, written on the phase change so none of them is skipped in silence (an optimize run, `NOT_NEEDED`).
- */
-(
+ */ & (
   | {
       do: "step";
       step: "phase";
@@ -334,16 +384,16 @@ export type RunDecision = {
       step: "reopen";
       page: string;
       /** The later measurement below the target. */
-      reading?: { run: string; score: number; target: number };
+      reading?: { run: string; score: number; target: number; below?: GroupGap[] };
       /** Or: the round's verification filed cards for it, at a score that may well be at target. */
       cards?: string[];
       to: PageStatus;
     }
   /**
    * The round's verification sent `pages` back: the next round starts on them (`state.round`). `drift`: the asks of
-   * the source drift whose cards it was opened for, so none opens another.
+   * the source drift whose cards it was opened for, so none opens another. `tasks`: the owner's tasks, alike.
    */
-  | { do: "step"; step: "round"; round: number; pages: string[]; drift?: string[] }
+  | { do: "step"; step: "round"; round: number; pages: string[]; drift?: string[]; tasks?: string[] }
   /** A person answered "run: candidate" with the candidate's URL: the run loop records it as `parity.preview`. */
   | { do: "step"; step: "candidate"; url: string }
   /**
@@ -391,6 +441,11 @@ export const LIMIT_PROBE_MS = 30 * 60_000;
  * hours, past the 5-hour window; a weekly limit, or an account that never comes back, is a person's call.
  */
 export const MAX_LIMIT_TRIES = 12;
+/**
+ * Pages worked side by side. PROVISIONAL: nothing measured it. Each has a few cards at once, so three fill a usual
+ * ceiling of agents; the pages also share one candidate, its measurements and its merges, which go one at a time.
+ */
+export const MAX_PAGES = 3;
 /** `phases/pages.md`, "Order": after the milestones, the rest of the site by kind. */
 const KIND_ORDER = ["home", "plp", "pdp"];
 /** The same for a run that ports by slices (`slices.ts`), inside a milestone too: the product page first. */
@@ -610,7 +665,77 @@ export const RUN_PHASES: readonly string[] = [
   "done",
 ];
 
+/**
+ * The plan's pages in the order the run works them: the active milestone's, the others', then the rest by kind. Out
+ * of `runRoute` so the hub's board lists the pages in the order the router takes them (`plan-board.ts`).
+ */
+export function pageOrderOf(
+  state: Pick<RunState, "plan" | "slices" | "milestones" | "activeMilestone">,
+): PlanPage[] {
+  const sliced = !!state.slices?.length;
+  const byPath = new Map((state.plan?.pages ?? []).map((p) => [normPath(p.path), p]));
+  const order = new Set<PlanPage>();
+  const byKind = (pages: PlanPage[]) =>
+    sorted(
+      pages,
+      (p) => rank(p, sliced ? SLICE_ORDER : KIND_ORDER),
+      (p) => normPath(p.path),
+    );
+  const active = state.milestones.filter((m) => m.id === state.activeMilestone);
+  for (const m of [...active, ...state.milestones.filter((m) => !active.includes(m))]) {
+    const own = m.resolved.flatMap((path) => byPath.get(normPath(path)) ?? []);
+    for (const p of sliced ? [...own.slice(0, 1), ...byKind(own.slice(1))] : own) order.add(p);
+  }
+  for (const p of byKind([...byPath.values()])) order.add(p);
+  return [...order];
+}
+
+/**
+ * The phases before the pages, each with the steps it runs, walked from `discovery` through the same tables
+ * `runRoute` reads (`BY_STEPS`, `BY_PORTING`), so a list of what the run will do cannot drift from what it does. A
+ * phase's steps and its `next` are asked of `state` as the router would ask them now: a fork not taken yet (the
+ * framework upgrade) is walked the way the record says today. The inventory and production's recording are not
+ * phases: they run beside them (`inventory()` before the plan, `golden()` once the plan names its pages), and are
+ * placed there. The walk ends where the pages start (`LOOP_PHASES`), at a phase a person does, or at `optimization`.
+ */
+export function runOutline(state: RunState): Array<{ phase: string; steps: RunStep[] }> {
+  const out: Array<{ phase: string; steps: RunStep[] }> = [];
+  const seen = new Set<string>();
+  let phase = "discovery";
+  while (!seen.has(phase)) {
+    seen.add(phase);
+    const spec = BY_STEPS[phase];
+    const then = BY_PORTING[phase];
+    if (spec) {
+      const steps: RunStep[] =
+        typeof spec.steps === "function" ? spec.steps(state) : [...spec.steps];
+      if (phase === "reconcile") steps.splice(steps.indexOf("plan"), 0, "inventory");
+      if (steps.includes("plan")) steps.splice(steps.indexOf("plan") + 1, 0, "golden");
+      out.push({ phase, steps });
+      phase = spec.next(state);
+    } else if (then) {
+      out.push({ phase, steps: ["porting"] });
+      phase = then(state);
+    } else break;
+  }
+  return out;
+}
+
+/**
+ * What the run does next. While pages are in hand that is another page, or closing one that ended: a phase, a
+ * verification, a question or a stop would be decided, and carried out, under work that still moves.
+ */
 export function runRoute(state: RunState): RunDecision {
+  const d = decide(state);
+  const on = state.inHand ?? [];
+  if (!on.length || d.do === "page" || (d.do === "step" && d.step === "close")) return d;
+  return {
+    ...{ do: "wait", for: "page", on, facts: d.facts, deferred: d.deferred },
+    reason: `${on.join(", ")} in hand, and nothing else goes beside: ${d.reason}`,
+  };
+}
+
+function decide(state: RunState): RunDecision {
   const { now } = state;
   const deferred: Deferred[] = [];
   const phase = state.phase ?? "discovery";
@@ -917,7 +1042,9 @@ export function runRoute(state: RunState): RunDecision {
     const about = { [step]: last ? { at: last.atMs, status: last.status } : null };
     let why = !last
       ? `${step} did not run in this phase yet`
-      : `the last ${step} failed: ${last.reason ?? ""}`;
+      : pausedTry(step, ends, ends.length - 1)
+        ? `the last ${step} was paused: it runs again`
+        : `the last ${step} failed: ${last.reason ?? ""}`;
     if (last?.status === "waiting") {
       const parks = PARKS[step];
       const q = last.question
@@ -1005,7 +1132,9 @@ export function runRoute(state: RunState): RunDecision {
       step: "inventory",
       attempt: ends.length + 1,
       reason: last
-        ? `the last inventory failed: ${last.reason ?? ""}`
+        ? pausedTry("inventory", ends, ends.length - 1)
+          ? "the last inventory was paused: it runs again"
+          : `the last inventory failed: ${last.reason ?? ""}`
         : "the inventory did not run yet: it is the run's first step",
       facts: about,
     });
@@ -1057,7 +1186,9 @@ export function runRoute(state: RunState): RunDecision {
       step: "golden",
       attempt: ends.length + 1,
       reason: last
-        ? `the last recording of production failed: ${last.reason ?? ""}`
+        ? pausedTry("golden", ends, ends.length - 1)
+          ? "the last recording of production was paused: it runs again"
+          : `the last recording of production failed: ${last.reason ?? ""}`
         : started
           ? "production's recording was started and left no end: it is started again"
           : "the plan names its pages: production is recorded beside the rest of the setup",
@@ -1088,6 +1219,12 @@ export function runRoute(state: RunState): RunDecision {
     });
   }
   /** Bounded as a page is: twice in a row, then a person, whose "retry" counts from its answer. Null = go on. */
+  /** Was the `i`th try ended by a pause: a marker of its step at or after it, and before the next try. */
+  function pausedTry(step: RunStep, ends: ReadonlyArray<{ atMs: number }>, i: number): boolean {
+    const from = ends[i]?.atMs ?? Number.POSITIVE_INFINITY;
+    const to = ends[i + 1]?.atMs ?? Number.POSITIVE_INFINITY;
+    return (state.paused?.[step] ?? []).some((t) => t >= from && t < to);
+  }
   function failedTwice(
     step: RunStep,
     ends: Array<{ atMs: number; failed: boolean; reason?: string }>,
@@ -1103,8 +1240,10 @@ export function runRoute(state: RunState): RunDecision {
       githubAnswered(),
     );
     let failed = 0;
-    for (const d of [...ends].reverse()) {
-      if (!d.failed || d.atMs < since) break;
+    for (let i = ends.length - 1; i >= 0; i--) {
+      const d = ends[i] as (typeof ends)[number];
+      // A paused try is not a failure, and the count starts again after it, as after a try that went through.
+      if (!d.failed || d.atMs < since || pausedTry(step, ends, i)) break;
       failed++;
     }
     if (failed < MAX_FAILED) return null;
@@ -1129,13 +1268,19 @@ export function runRoute(state: RunState): RunDecision {
     );
   }
   /** Ends on the usage limit in a row, since the owner's last "retry" of `run: limit`: past a dozen, a person. */
-  function limitStreak(runs: Array<{ startMs: number; end?: string; why?: string }>): number {
+  function limitStreak(
+    runs: Array<{ startMs: number; stopMs?: number; end?: string; why?: string }>,
+  ): number {
     const lq = asked("run: limit", 0);
     const since = lq?.status === "answered" && answer(lq) === "retry" ? at(lq) : 0;
     let streak = 0;
+    // Loops that ran side by side met one limit: together they are one try of it.
+    let from = Number.POSITIVE_INFINITY;
     for (const l of runs.filter((l) => l.startMs >= since).reverse()) {
       if (l.end !== "paused" || l.why !== "usage-limit") break;
+      if ((l.stopMs ?? l.startMs) > from) continue;
       streak++;
+      from = l.startMs;
     }
     return streak;
   }
@@ -1263,25 +1408,10 @@ export function runRoute(state: RunState): RunDecision {
     );
   }
 
-  // ---- the pages, one at a time ------------------------------------------------------------
+  // ---- the pages ---------------------------------------------------------------------------
   /** The plan's pages in the order they are worked: the active milestone's, the others', then the rest by kind. */
   function pageOrder(): PlanPage[] {
-    const sliced = !!state.slices?.length;
-    const byPath = new Map((state.plan?.pages ?? []).map((p) => [normPath(p.path), p]));
-    const order = new Set<PlanPage>();
-    const byKind = (pages: PlanPage[]) =>
-      sorted(
-        pages,
-        (p) => rank(p, sliced ? SLICE_ORDER : KIND_ORDER),
-        (p) => normPath(p.path),
-      );
-    const active = state.milestones.filter((m) => m.id === state.activeMilestone);
-    for (const m of [...active, ...state.milestones.filter((m) => !active.includes(m))]) {
-      const own = m.resolved.flatMap((path) => byPath.get(normPath(path)) ?? []);
-      for (const p of sliced ? [...own.slice(0, 1), ...byKind(own.slice(1))] : own) order.add(p);
-    }
-    for (const p of byKind([...byPath.values()])) order.add(p);
-    return [...order];
+    return pageOrderOf(state);
   }
   function unclosed(p: PlanPage, but: unknown): boolean {
     const scope = state.routes.state === "valid" ? state.routes.scope : null;
@@ -1349,9 +1479,9 @@ export function runRoute(state: RunState): RunDecision {
       const next = order.find((p) => unclosed(p, row));
       return { next: next ? normPath(next.path) : null };
     };
-    // Cards the source drift filed: their round opens before any page, or a page closed meanwhile is never worked.
-    const drifted = driftRound(true);
-    if (drifted) return drifted;
+    // Cards the source drift or the owner's tasks filed: their round opens before any page, or a page closed meanwhile is never worked.
+    const filed = filedRound(true);
+    if (filed) return filed;
     // A verification that ended is acted on before any page: it may send closed pages back, or move on.
     if (state.verification?.next)
       return afterVerification(state.verification.next, (p) => unclosed(p, null));
@@ -1377,7 +1507,7 @@ export function runRoute(state: RunState): RunDecision {
         !ofAct.has(page) &&
         !plan.pages.some((p) => ofAct.has(normPath(p.path)) && unclosed(p, null))
       )
-        return driftAsk() ?? verify(`every page of the milestone ${act.id} is closed`);
+        return ownerAsk() ?? driftAsk() ?? verify(`every page of the milestone ${act.id} is closed`);
       if (scope && !inScope(page, scope)) {
         deferred.push({ page, reason: "outside the migration's routes" });
         continue;
@@ -1391,9 +1521,7 @@ export function runRoute(state: RunState): RunDecision {
       /** A measurement newer than `since` that puts the page below its target. */
       const fellAfter = (since: number) =>
         reading && reading.score !== null && target !== null && reading.atMs > since
-          ? reading.score < target
-            ? { run: reading.runId, score: reading.score, target }
-            : null
+          ? fellIn(reading.runId, reading.score, target, measuredBelow(reading, target))
           : null;
       if (row.status === "done") {
         const c = row.closed;
@@ -1407,18 +1535,22 @@ export function runRoute(state: RunState): RunDecision {
             page,
             reading: fell,
             to: c.from === "done" ? "code" : c.from,
-            reason: `${page} was closed at ${c.score} in ${c.run}, and ${fell.run}, measured later, has it at ${fell.score}, below its target ${fell.target}`,
+            reason: `${page} was closed at ${c.score} in ${c.run}, and ${fell.run}, measured later, has it below its target: ${shortOf(fell)}`,
             facts: { page, closedIn: c.run, reading: fell },
           });
         if (fell && !c)
           deferred.push({
             page,
-            reason: `done in the plan by hand, but ${fell.run} measures it at ${fell.score}, below its target ${fell.target}`,
+            reason: `done in the plan by hand, but ${fell.run} measures it below its target: ${shortOf(fell)}`,
           });
         else atTarget++;
         continue;
       }
-      // Someone's page loop is on it, maybe started by hand: one page at a time, so the run waits.
+      if (state.inHand?.includes(page)) {
+        deferred.push({ page, reason: "its loop runs now" });
+        continue;
+      }
+      // Someone else's page loop is on it, maybe started by hand: the run does not go past it.
       if (row.claim && !isExpired(row.claim, now))
         return say({
           do: "wait",
@@ -1451,11 +1583,16 @@ export function runRoute(state: RunState): RunDecision {
       // after it (another page's merge moved a shared component) that is below target runs the loop again.
       const fell = last?.end === "stop" && last.why === "target" && fellAfter(last.stopMs ?? 0);
       if (last?.end === "stop" && last.why === "target" && !fell) {
-        if (!reading || reading.score === null || target === null || reading.score < target)
+        if (
+          !reading ||
+          reading.score === null ||
+          target === null ||
+          belowTarget(reading, target).length
+        )
           return need(
             "run-page-unproven",
             `run: page ${page}`,
-            `The loop of ${page} stopped at its target (${last.reason ?? ""}), but its newest measurement (${reading ? `${reading.runId}: ${reading.score}` : "none"}) against the target ${target ?? "(none recorded)"} does not show it, so it is not written done. Measure it again, then answer "retry".`,
+            `The loop of ${page} stopped at its target (${last.reason ?? ""}), but its newest measurement (${reading ? `${reading.runId}: ${target === null ? reading.score : gapsText(belowTarget(reading, target))}` : "none"}) against the target ${target ?? "(none recorded)"} does not show it, so it is not written done. Measure it again, then answer "retry".`,
             `the loop of ${page} stopped at target, and no measurement on record shows it`,
           );
         return say({
@@ -1467,7 +1604,7 @@ export function runRoute(state: RunState): RunDecision {
             ...{ measuredAt: new Date(reading.atMs).toISOString(), loop: last.id },
           },
           ...movesOn(row),
-          reason: `the loop of ${page} stopped at its target: ${reading.runId} measured ${reading.score}, at or above ${target}`,
+          reason: `the loop of ${page} stopped at its target: ${reading.runId} measured visual ${reading.groups.visual} of ${target}, behaviour and seo 100`,
           facts: { ...about, reading },
         });
       }
@@ -1500,12 +1637,21 @@ export function runRoute(state: RunState): RunDecision {
       if (last?.end === "waiting" || last?.end === "stuck" || (last?.end === "stop" && !fell)) {
         // ponytail: any answer counts, not only this page's; a page whose own question is still open ends
         // its next loop at once, waiting again, and is then held here.
-        const answered = questions.some(
-          (q) => q.status === "answered" && at(q) > (last.stopMs ?? last.startMs),
-        );
+        // So does a budget raised after it stopped on the budget: a delegated run parks no question for that.
+        const endedAt = last.stopMs ?? last.startMs;
+        const answered =
+          questions.some((q) => q.status === "answered" && at(q) > endedAt) ||
+          (last.why === "budget" && (state.budgetRaisedAtMs ?? 0) > endedAt);
         if (!answered) {
-          // One page at a time, so what was parked while its loop ran is its loop's.
-          const left = open.filter((q) => at(q) >= last.startMs).map((q) => q.id);
+          // What was parked while its loop ran is its loop's, but for what a page worked beside it parked; so is an
+          // older one it waits for.
+          const others = (q: Question) =>
+            /^\//.test(q.page ?? q.blocks ?? "")
+              ? normPath(q.page ?? q.blocks ?? "") !== page
+              : loops.some((l) => normPath(l.page) !== page && l.questions?.includes(q.id));
+          const left = open
+            .filter((q) => last.questions?.includes(q.id) || (at(q) >= last.startMs && !others(q)))
+            .map((q) => q.id);
           if (left.length) {
             for (const id of left) waitOn.add(id);
             deferred.push({ page, reason: `waits for ${left.join(", ")}` });
@@ -1552,6 +1698,20 @@ export function runRoute(state: RunState): RunDecision {
           { count: failed.length, reason: last?.reason },
         );
       }
+      // Beside another page only with an agent free for it, and never into a usage limit one of them just met.
+      if (state.inHand?.length) {
+        const out = loops.find(
+          (l) => l.end === "paused" && l.why === "usage-limit" && limitOf(l).until > now,
+        );
+        if (out || state.inHand.length >= MAX_PAGES || !((state.seats ?? 0) > 0))
+          return say({
+            ...{ do: "wait", for: "page", on: state.inHand },
+            reason: out
+              ? `${page} is next, and the loop of ${out.page} met the usage limit`
+              : `${page} is next, and the run has no agent free for one more page`,
+            facts: { page },
+          });
+      }
       return say({
         do: "page",
         page,
@@ -1559,7 +1719,7 @@ export function runRoute(state: RunState): RunDecision {
         reason: !last
           ? `${page} is the next open page, and its loop never ran`
           : fell
-            ? `${fell.run}, measured after the last loop of ${page} stopped at target, has it at ${fell.score}, below ${fell.target}`
+            ? `${fell.run}, measured after the last loop of ${page} stopped at target, has it below its target: ${shortOf(fell)}`
             : limit
               ? `the last loop of ${page} hit the usage limit, and it is ${limit.how === "it resets" ? "past its reset time" : "time to try the limit again"}`
               : last.end === undefined
@@ -1590,6 +1750,7 @@ export function runRoute(state: RunState): RunDecision {
     const below = deferred.filter((d) => !/^outside/.test(d.reason)).map((d) => d.page);
     const short = below.length ? `; below target or left: ${below.join(", ")}` : "";
     return (
+      ownerAsk() ??
       driftAsk() ??
       verify(`every page of the plan is closed (${atTarget} of ${considered} at target${short})`)
     );
@@ -1618,8 +1779,8 @@ export function runRoute(state: RunState): RunDecision {
         facts: { round: r },
       });
     // Between the go-live's steps is a round boundary too: an ask is read here, and its cards open a round.
-    const drifted = driftRound(false) ?? driftAsk();
-    if (drifted) return drifted;
+    const between = filedRound(false) ?? ownerAsk() ?? driftAsk();
+    if (between) return between;
     if (!state.candidate)
       return candidate(
         "No candidate URL is recorded (parity.preview), so nothing can be timed or swept before go-live.",
@@ -1906,7 +2067,10 @@ export function runRoute(state: RunState): RunDecision {
       return {
         kind: "no-gain",
         reason: `rounds ${two.map((x) => `${x.round} (${x.status}${x.gain === null ? "" : `, ${x.gain.toFixed(1)}`})`).join(" and ")} kept nothing: no gain beyond the noise, or one that changed the page`,
-        numbers: { rounds: two.map((x) => x.round).join(","), gains: two.map((x) => (x.gain === null ? "-" : x.gain.toFixed(1))).join(",") },
+        numbers: {
+          rounds: two.map((x) => x.round).join(","),
+          gains: two.map((x) => (x.gain === null ? "-" : x.gain.toFixed(1))).join(","),
+        },
       };
     if (ended.length >= b.rounds)
       return {
@@ -1975,26 +2139,57 @@ export function runRoute(state: RunState): RunDecision {
       })
     );
   }
+  /** The owner's tasks nobody took, filed as cards at the same boundary. Null = none waiting. */
+  function ownerAsk(): RunDecision | null {
+    const t = state.ownerTasks;
+    if (!t?.open.length) return null;
+    const about = { round: state.round, tasks: t.open, tries: t.ends.length };
+    return (
+      github(about) ??
+      failedTwice("owner-tasks", t.ends, about) ??
+      say({
+        do: "run",
+        step: "owner-tasks",
+        attempt: t.ends.length + 1,
+        reason: `${t.open.length} task(s) of the owner nobody took: filed at the end of round ${state.round}`,
+        facts: about,
+      })
+    );
+  }
   /**
-   * A round on the pages the source drift filed cards on, through the same path as the go-live sources' cards. A
+   * A round on the pages the source drift or the owner's tasks filed cards on, through the same path as the go-live sources' cards. A
    * verification that sent pages back too shares the round (two rounds in a row would leave the first one's pages
-   * with no round of their own); one that moves on or waits on a person goes first, and the drift's round follows.
+   * with no round of their own); one that moves on or waits on a person goes first, and this round follows.
    */
-  function driftRound(afterVerification: boolean): RunDecision | null {
-    const f = state.driftNow?.filed;
-    if (!f) return null;
+  function filedRound(afterVerification: boolean): RunDecision | null {
+    const drift = state.driftNow?.filed;
+    const tasks = state.ownerTasks?.filed;
+    if (!drift && !tasks) return null;
     const v = afterVerification ? state.verification : null;
     if (v?.next && v.next.do !== "round") return null;
     const sent = v?.next?.do === "round" ? v.next.pages : [];
-    const pages = [...new Set([...f.pages, ...sent])].sort();
+    const pages = [...new Set([...(drift?.pages ?? []), ...(tasks?.pages ?? []), ...sent])].sort();
+    const said = [
+      ...(drift
+        ? [
+            `the source drift asked in the hub filed ${drift.cards.length} card(s) on ${drift.pages.join(", ")}`,
+          ]
+        : []),
+      ...(tasks ? [`the owner sent ${tasks.ids.length} task(s) on ${tasks.pages.join(", ")}`] : []),
+      ...(sent.length
+        ? [`round ${state.round}'s verification sent back ${sent.join(", ")}`]
+        : []),
+    ];
     return opensRound(
       {
-        ...{ round: state.round + 1, pages, drift: f.ids },
-        reason: `the source drift asked in the hub filed ${f.cards.length} card(s) on ${f.pages.join(", ")}${sent.length ? `, and round ${state.round}'s verification sent back ${sent.join(", ")}` : ""}`,
+        ...{ round: state.round + 1, pages },
+        ...(drift ? { drift: drift.ids } : {}),
+        ...(tasks ? { tasks: tasks.ids } : {}),
+        reason: said.join(", and "),
       },
-      "the source drift asked in the hub",
-      [...f.cards, ...(sent.length ? (v?.cards ?? []) : [])],
-      { round: state.round, drift: f.ids },
+      drift ? "the source drift asked in the hub" : "the owner's tasks",
+      [...(drift?.cards ?? []), ...(tasks?.ids ?? []), ...(sent.length ? (v?.cards ?? []) : [])],
+      { round: state.round, drift: drift?.ids, tasks: tasks?.ids },
       sent.length ? v?.runId : undefined,
       sent.length ? v?.fell : [],
     );
@@ -2005,12 +2200,12 @@ export function runRoute(state: RunState): RunDecision {
    * would close it again. `by`: who sent them back, for the reasons.
    */
   function opensRound(
-    next: { round: number; pages: string[]; reason: string; drift?: string[] },
+    next: { round: number; pages: string[]; reason: string; drift?: string[]; tasks?: string[] },
     by: string,
     cards: string[],
     about: Record<string, unknown>,
     runId?: string,
-    fellIn: Array<{ page: string; score: number; target: number }> = [],
+    sentBack: Array<{ page: string; score: number; target: number; below?: GroupGap[] }> = [],
   ): RunDecision {
     for (const path of next.pages) {
       const row = state.plan?.pages.find((p) => normPath(p.path) === normPath(path));
@@ -2021,16 +2216,21 @@ export function runRoute(state: RunState): RunDecision {
         deferred.push({ page, reason: `done in the plan by hand; ${by} sent it back` });
         continue;
       }
-      const fell = fellIn.find((f) => normPath(f.page) === page);
+      const fell = sentBack.find((f) => normPath(f.page) === page);
       const to = c.from === "done" ? "code" : c.from;
       return say({
         ...{ do: "step", step: "reopen", page, to },
         ...(fell && runId
-          ? { reading: { run: runId, score: fell.score, target: fell.target } }
+          ? {
+              reading: {
+                ...{ run: runId, score: fell.score, target: fell.target },
+                ...(fell.below ? { below: fell.below } : {}),
+              },
+            }
           : { cards }),
         reason:
           fell && runId
-            ? `${by.replace(/verification$/, "closing run")} ${runId} has ${page} at ${fell.score}, below its target ${fell.target}`
+            ? `${by.replace(/verification$/, "closing run")} ${runId} has ${page} below its target: ${shortOf(fell)}`
             : `${by} filed cards on ${page} (${cards.join(", ")})`,
         facts: { ...about, page },
       });
@@ -2038,6 +2238,7 @@ export function runRoute(state: RunState): RunDecision {
     return say({
       ...{ do: "step", step: "round", round: next.round, pages: next.pages },
       ...(next.drift ? { drift: next.drift } : {}),
+      ...(next.tasks ? { tasks: next.tasks } : {}),
       reason: next.reason,
       facts: about,
     });
@@ -2101,6 +2302,13 @@ export function runRoute(state: RunState): RunDecision {
     });
   }
 }
+
+/** A page's measured gaps as the record of its fall; null = it did not fall. */
+const fellIn = (run: string, score: number, target: number, below: GroupGap[]) =>
+  below.length ? { run, score, target, below } : null;
+/** A fall recorded before the groups has only its one number. */
+const shortOf = (f: { score: number; target: number; below?: GroupGap[] }) =>
+  f.below?.length ? gapsText(f.below) : `${f.score} of ${f.target}`;
 
 /** When a loop that ended on the usage limit may be tried again, and from what. */
 function limitOf(l: Pick<PageLoopRun, "startMs" | "stopMs" | "resetMs">): {

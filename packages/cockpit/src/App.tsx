@@ -1,8 +1,12 @@
+import { eventWindow } from "../../parity/src/hub/event-window.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, BarChart01, CheckCircle, ClockRewind, Columns03, Grid01, MessageChatCircle, Moon01, RefreshCcw01, Settings01, Signal01, SwitchHorizontal01, Sun, Users01, Zap } from "@untitledui/icons";
 import { AuthGate } from "./components/auth-gate.tsx";
 import { mayOperate, readOnly } from "./lib/session.ts";
 import { DriftNow } from "./components/hub-drift.tsx";
+import { CeilingNow } from "./components/hub-ceiling.tsx";
+import { PlanNow } from "./components/hub-plan.tsx";
+import { OpeningsNow } from "./components/hub-openings.tsx";
 import { MeasureNow } from "./components/hub-measure.tsx";
 import { ChatDrawer } from "./components/chat-drawer.tsx";
 import { SettingsPage } from "./components/hub-settings.tsx";
@@ -19,8 +23,13 @@ import { Wizard } from "./components/hub-wizard.tsx";
 import { GeneralChat } from "./components/hub-general-chat.tsx";
 import { UsageHome } from "./components/hub-usage.tsx";
 import { SessionKit, SessionsScreen } from "./components/hub-sessions.tsx";
+import { CardAdmin, CardShots, RawHistory, historyRows } from "./components/hub-card-shots.tsx";
+import { cardParts } from "./components/studio-card-detail.tsx";
+import { LiveButton } from "./components/hub-live.tsx";
 import { askKit } from "./components/hub-session-ask.tsx";
 import { emptyNotes } from "./components/hub-empty.tsx";
+import { PlanBoard, PortingNow } from "./components/plan-board.tsx";
+import { RecordedLink, RecordedNow } from "./components/hub-recorded.tsx";
 import { eventLabel, eventWords } from "./lib/event-words.ts";
 import { HeaderRunButton, MigrationHome, useHome } from "./components/hub-migration-home.tsx";
 import { openOverview } from "./components/hub-open-overview.tsx";
@@ -29,7 +38,7 @@ import { routeWords } from "./lib/home.ts";
 import { StepLine } from "./components/hub-step-line.tsx";
 import { AskCard } from "./components/hub-question.tsx";
 import { AskedCard } from "./components/hub-waiting.tsx";
-import { stepFailed, stepLeft, stepLine, stepRetry } from "./lib/step-line.ts";
+import { pausedAsWaiting, stepFailed, stepLeft, stepLine, stepPaused, stepRetry } from "./lib/step-line.ts";
 import { EmptyNote, StatusChip, StatusDot, useDetailsDismiss } from "./components/hub-parts.tsx";
 import { S } from "./lib/strings.ts";
 import { pickRootMigration } from "./lib/migrations.ts";
@@ -94,6 +103,8 @@ const screenFromUrl = (): Screen => readParam(location.search, "v", SCREEN);
 // A personal preference, not part of a link. Applied before the first paint: index.html ships dark.
 /** "Ver site": the site now on the air and the migrated one, said as the overview says them (web only). */
 const SITE = { prod: "Site atual (no ar)", cand: "Site novo", none: "Site novo: ainda não existe", down: "Site novo: nenhum está no ar agora" };
+// The card's pictures and history in words: web only, the MCP App has no room for them (studio-card-detail.tsx).
+Object.assign(cardParts, { Shots: CardShots, rows: historyRows, Raw: RawHistory, Live: LiveButton });
 const THEME_KEY = "parity.theme";
 const THEME = oneOf(["dark", "light"] as const, "dark");
 document.documentElement.classList.toggle("dark", THEME.parse(readStored(THEME_KEY)) === "dark");
@@ -207,7 +218,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
           if (e.seq <= seen.current) return;
           seen.current = e.seq;
         }
-        setEvents((prev) => [...prev.slice(-3999), e]);
+        setEvents((prev) => [...eventWindow(prev, 3999), e]);
         window.clearTimeout(debounce.current);
         debounce.current = window.setTimeout(refresh, 1500);
       }, seen.current, setStream);
@@ -242,7 +253,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
   const st = hub?.runState.status;
   const store = name || (urls.prodUrl ? new URL(urls.prodUrl).host : "A migração");
   // `hub` is a new object on every refresh: the run and the contract are read again on the same beat.
-  const { ctl, home } = useHome({ name: store, hub: hub ?? (hubFailed ? null : undefined), questions, questionsRead, events, eventsRead, onChanged: () => void refresh(), beat: hub });
+  const { ctl, home } = useHome({ name: store, hub: hub ?? (hubFailed ? null : undefined), questions, questionsRead, events: pausedAsWaiting(events), eventsRead, onChanged: () => void refresh(), beat: hub });
   // What the running steps do now: read only while the first screen lists one, and not by an event (there is none).
   const stepsRun = screen === "overview" && (home.steps ?? []).some((s) => s.state === "running");
   const progress = usePoll(() => (stepsRun ? loadStepProgress() : Promise.resolve(null)), stepsRun, 3_000);
@@ -297,6 +308,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
   return (
     <TooltipProvider delayDuration={0}>
       <SessionKit.Provider value={kit}>
+      <CardAdmin.Provider value={admin}>
       <EmptyNote.Provider value={notes}>
       <div className="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
         <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-1.5 sm:h-12 sm:flex-nowrap sm:px-4 sm:py-0">
@@ -396,9 +408,10 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
         </nav>
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">
           <AskedCard.Provider value={askCard}>
-          {screen === "overview" && <MigrationHome home={home} ctl={ctl} hub={hub} plan={plan} library={library} events={events} eventsRead={eventsRead} questions={questions} onRefresh={refresh} onOpen={openLink} lineOf={(s) => <StepLine text={stepLine(s, events, progress)} left={stepLeft(s, progress)} note={stepRetry(s, events) ?? stepFailed(s, events, questions)} />} measure={<><MeasureNow pages={pages} admin={readOnly() ? "" : ctl.admin} /><DriftNow admin={readOnly() ? "" : ctl.admin} /></>} open={hub ? (ms) => openOverview({ hub, home, plan, library, events, questions, usage, onRefresh: refresh, onOpen: openLink, onComponents: () => openLink("components"), onUsage: () => setScreen("usage"), resume: readOnly() ? undefined : { go: () => (ctl.admin ? void ctl.start() : document.getElementById("waiting-on-you")?.scrollIntoView({ behavior: "smooth", block: "center" })), busy: ctl.busy !== null } }, ms) : undefined} />}
+          {screen === "overview" && <MigrationHome porting={<PortingNow beat={events} />} home={home} ctl={ctl} hub={hub} plan={plan} library={library} events={events} eventsRead={eventsRead} questions={questions} onRefresh={refresh} onOpen={openLink} lineOf={(s) => <StepLine text={stepLine(s, events, progress)} left={stepLeft(s, progress)} note={stepPaused(s, events) ?? stepRetry(s, events) ?? stepFailed(s, events, questions)} more={s.id === "golden" && s.state !== "pending" ? <RecordedLink /> : undefined} />} measure={<><RecordedNow step={home.steps?.find((s) => s.id === "golden")} /><CeilingNow admin={readOnly() ? "" : ctl.admin} /><PlanNow admin={readOnly() ? "" : ctl.admin} /><OpeningsNow admin={readOnly() ? "" : ctl.admin} /><MeasureNow pages={pages} admin={readOnly() ? "" : ctl.admin} /><DriftNow admin={readOnly() ? "" : ctl.admin} /></>} open={hub ? (ms) => openOverview({ hub, home, plan, library, events, questions, usage, onRefresh: refresh, onOpen: openLink, onComponents: () => openLink("components"), onUsage: () => setScreen("usage"), resume: readOnly() ? undefined : { go: () => (ctl.admin ? void ctl.start() : document.getElementById("waiting-on-you")?.scrollIntoView({ behavior: "smooth", block: "center" })), busy: ctl.busy !== null } }, ms) : undefined} />}
           {screen === "board" && (
             <BoardScreen
+              work={PlanBoard}
               hub={hub}
               plan={plan}
               library={library}
@@ -423,7 +436,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
           {screen === "sessions" && <SessionsScreen data={sessions} failed={sessionsFailed} stream={stream} runStatus={st ?? "no-events"} />}
           {/* `refresh` makes a new list each time: that is this screen's beat. */}
           {screen === "approvals" && <ApprovalsScreen beat={questions} onAnswered={() => void refresh()} onStep={(step) => setScreen("sessions", step)} />}
-          {screen === "usage" && <UsageHome usage={usage} agents={agents} />}
+          {screen === "usage" && <UsageHome admin={readOnly() ? "" : ctl.admin} usage={usage} agents={agents} />}
           </AskedCard.Provider>
         </main>
         </div>
@@ -443,6 +456,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
       </div>
       <ChatDrawer open={chatOpen} onClose={() => setChatOpen(false)} sessions={sessions} />
       </EmptyNote.Provider>
+      </CardAdmin.Provider>
       </SessionKit.Provider>
     </TooltipProvider>
   );

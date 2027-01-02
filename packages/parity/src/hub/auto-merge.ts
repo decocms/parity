@@ -79,13 +79,14 @@ export const WAIT = { unknownMs: 5 * 60_000, pendingMs: 30 * 60_000, everyMs: 30
 export type MergeResult =
   /** The contract leaves it to a person: the caller asks, as before. */
   | { status: "off"; reason: string }
-  | { status: "refused"; reason: string }
+  /** `conflict`: with what was merged meanwhile. Its writer takes that in, as a person would only ask it to. */
+  | { status: "refused"; reason: string; conflict?: true }
   /** The run was stopped while the hub waited: nothing was merged, and there is nothing to ask a person. */
   | { status: "stopped" }
   | { status: "merged"; repo: string; base: string; sha: string };
 
 /** Each entry is a step and what may stand for it. Always required, whoever calls: a caller can only add. */
-const FLOOR: string[][] = [["reviewer"], ["qa", "deterministic"], ["build"]];
+export const FLOOR: string[][] = [["reviewer"], ["qa", "deterministic"], ["build"]];
 const NAME: Record<string, string> = { reviewer: "review", qa: "QA", deterministic: "QA" };
 const said = (step: string) => NAME[step] ?? step;
 
@@ -221,7 +222,8 @@ export async function hubMerge(
       return refuse(
         `PR ${o.pr}'s head is ${pr.head.slice(0, 8)}, not ${judged.sha.slice(0, 8)}, the commit that was judged`,
       );
-    if (pr.mergeable === false) return refuse(`PR ${o.pr} conflicts with ${pr.base}`);
+    if (pr.mergeable === false)
+      return { ...refuse(`PR ${o.pr} conflicts with ${pr.base}`), conflict: true } as MergeResult;
     const red = pr.checks.filter((c) => c.state === "red").map((c) => c.name);
     if (red.length) return refuse(`checks failed on ${judged.sha.slice(0, 8)}: ${red.join(", ")}`);
     const pending = pr.checks.filter((c) => c.state === "pending").map((c) => c.name);

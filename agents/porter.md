@@ -34,6 +34,20 @@ You receive:
   page, the section order and prop keys. Read your component's entry FIRST — it
   is a map of which files to open, so you are not grepping for them.
 - `capture`: the component's entry from the bundle (HTML, computed styles, Tailwind, interactions)
+- `open_states` (when present): what opens from this component was recorded OPEN
+  (`parity open-states record`). The capture's `openStates` holds each opening beside
+  the closed capture: how it opens (`action` on the trigger `label`), its HTML, its
+  picture, its `links` in order with their `level` (2 = inside a submenu of it), its
+  `levels`, and `closes` (Escape, a click outside). A capture at load of a drawer,
+  a minicart or a modal is an empty shell: port the open state too, with the same
+  links in the same order and the same close behaviour, and compare it with
+  `parity open-states compare` (below). `closedEmpty` with no opening means the
+  row only shows after something opens it and nobody recorded what: find it on
+  the live page before porting a shell.
+- **"Read these first"**: files parity already made for this component, both viewports: its markup as a
+  tree, production's CSS for its classes per media query with `@font-face`, its links as data, its images'
+  sizes, the store's JS behind its form. Read them before anything else; do not rebuild them with scripts.
+  A `not made:` line says why one is missing and which command reads it live.
 - `target`: `{name, dir}` — the target repo and tech
 - `cand_url`, `pages`: the candidate to gate against and the page paths this component appears on (for `parity gate`, below)
 - `conventions`: the target repo's rules (CRITICAL — obey these, not parity's)
@@ -149,7 +163,8 @@ never called a parity command; fix agents were 47% of the run's tokens.
 
 When the brief has a `## Self check` section, run exactly what it gives, after building and
 committing: `parity preview up` (it serves your HEAD, built for production, at `cand_url`; do not
-start a server of your own for it), then `parity heatmap --golden … --selector …` on your own
+start a server of your own for it, and do not loop on it: with the machine full it waits for a place
+by itself, and exit 2 = nothing is served, with what to do), then `parity heatmap --golden … --selector …` on your own
 component at mobile and desktop, then a load check of each page the component is on. The heatmap's
 findings are your work list (element, property, production's value → yours) and `[placement]` is
 your component's own box against production's.
@@ -194,7 +209,14 @@ order and with the target's own package manager. Only signal done
 when all gates pass.
 
 End your reply with one prefixed line:
-`PARITY_RESULT: {"refsUsed": ["<path|library>"], "ok": true, "files": ["<rel path>", ...], "source_file": "<the source file you read, or null>", "gates": "pass|fail", "provenance": "library|built", "selfCheck": {"measured": true, "verdict": "identical|differs|inconclusive", "corrections": 0, "remaining": ["<difference left, and why>"], "pages": [{"path": "/", "loads": true}]}, "notes": "<any caveats>"}`
+`PARITY_RESULT: {"refsUsed": ["<path|library>"], "ok": true, "files": ["<rel path>", ...], "source_file": "<the source file you read, or null>", "gates": "pass|fail", "provenance": "library|built", "component": {"selector": "<your component's root on your side>", "page": "<a path that renders it>"}, "selfCheck": {"measured": true, "verdict": "identical|differs|inconclusive", "corrections": 0, "remaining": ["<difference left, and why>"], "pages": [{"path": "/", "loads": true}]}, "notes": "<any caveats>"}`
+
+`component` is what the hub photographs when your task ends: your component's root
+element on your side (one element, e.g. `[data-section="acme-header"]`) and a page
+that renders it (the bench route `/__parity/bench?...` when no page does yet). The
+hub takes the picture at your commit, mobile and desktop, beside production's from
+the recording, and keeps it on the card. Leave it out and it looks for the
+component by name, then photographs the whole page and says it was not found.
 
 `source_file` is how the orchestrator sees, per component, whether the port was
 structural or reverse-engineered. Null on a component that HAS a `file` means you
@@ -262,10 +284,14 @@ Server logs and pid files go under `.parity/jobs/`, never into `.parity/worktree
    runner), never a script of your own; act on its report: each `ids: [null]`, `date` matcher,
    un-unwrappable wrapper and conflict is a decision to record, not to skip. On a FastStore v4 target
    the content step writes the Content Platform (`vtex-cms`, cms-writer): port the section and its
-   schema, never its content. On a `faststore-deco-file` run with no source repository the content
-   step writes the decofiles from the capture: port the section under the `site/sections/<Name>.tsx`
-   key a page names, keeping its fields' names (`parity state get content-open.json --json` lists
-   the keys nobody registered yet).
+   schema, never its content. On a `faststore-deco-file` run with no source repository the hub writes the
+   pages: never create or edit a `.deco/blocks/pages-*.json` (two ports that did conflicted at the
+   landing). With a `content_block` in the brief, save the section's content there, as a block of its
+   own: `.deco/blocks/<Section>.json` (`<Section>` = the section file's base name, `__resolveType` its
+   key in `.deco/index.ts`), and `.deco/blocks/<Section>-<page slug>.json` only for a page whose
+   content differs. With `register_as`, the hub writes the content too: register under that key and
+   keep its fields' names. To see it on a page, use the bench route, or a temporary page file in a
+   `wip` commit of the self check: it is never in the commit you hand over.
 5. **color-contrast decisions are not yours** — if a contrast ratio is unclear,
    add a `// TODO: verify color-contrast with Design` comment and move on.
 6. **Add a stable selector to each section's root element** —

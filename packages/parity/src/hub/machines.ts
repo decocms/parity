@@ -124,15 +124,15 @@ export function limitsOf(
 
 /**
  * The hub's own, for one migration. Its maximum is the computer's, so what the other migrations run there comes off
- * it, and each still may run one; a migration's own budget is that migration's alone.
+ * it, and each still may run one; a migration's own budget is that migration's alone. No `dir`: the whole computer's.
  */
-export function hubLimits(dir: string, stated?: number): MachineLimits {
+export function hubLimits(dir: string | undefined, stated?: number): MachineLimits {
   const l = limitsOf(
     HUB_MACHINE,
     { cores: availableParallelism(), totalGB: totalmem() / 2 ** 30 },
     stated,
   );
-  if (l.rule === "budget") return l;
+  if (!dir || l.rule === "budget") return l;
   const max = Math.max(1, l.max - (agentsOnHub() - agentsOnHub(dir)));
   return { ...l, max, params: { ...l.params, maxParallel: max } };
 }

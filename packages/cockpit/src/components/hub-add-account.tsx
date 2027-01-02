@@ -34,7 +34,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 /**
  * "Adicionar conta": four ways in, one form shape. The secret (token, key, code) is cleared after
  * every send, success or not; nothing here ever reads one back from the hub. An organization (`org`)
- * has one way, pasting the key or token: the hub refuses the others, so the dialog does not offer them.
+ * pastes a key or token, and the operator's own may also sign in: the hub refuses the rest, so the dialog does not offer it.
  */
 export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded, org }: {
   open: boolean;
@@ -44,7 +44,7 @@ export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded, or
   onAdded: (v: AccountsView, label: string) => void;
   org?: OrgCredentialText;
 }) {
-  const [way, setWay] = useState<Way>(org ? "apiKey" : "login");
+  const [way, setWay] = useState<Way>(org && !org.login ? "apiKey" : "login");
   const [label, setLabel] = useState("");
   const [plan, setPlan] = useState("other");
   const [secret, setSecret] = useState("");
@@ -63,7 +63,7 @@ export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded, or
   };
   // Closing mid-login kills the `claude setup-token` the hub is holding open.
   const close = (v: boolean) => {
-    if (!v && login) void accountsCall(admin, "DELETE", `/login/${login.id}`);
+    if (!v && login) void accountsCall(admin, "DELETE", `/login/${login.id}`, undefined, org?.base);
     if (!v) {
       reset();
       setLabel("");
@@ -87,18 +87,18 @@ export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded, or
     setBusy(true);
     if (way === "login") {
       if (!login) {
-        const r = await accountsCall<{ login: { id: string; url: string } }>(admin, "POST", "/login", fields);
+        const r = await accountsCall<{ login: { id: string; url: string } }>(admin, "POST", "/login", org ? { label: fields.label } : fields, org?.base);
         setBusy(false);
         if ("error" in r) return setError(r.error);
         return setLogin(r.login);
       }
       if (!secret.trim()) return (setBusy(false), setError("Cole o código que a Anthropic mostrou."));
-      const r = await accountsCall(admin, "POST", `/login/${login.id}`, { code: secret.trim() });
+      const r = await accountsCall(admin, "POST", `/login/${login.id}`, { code: secret.trim() }, org?.base);
       // A refused code ends that sign-in on the hub: the next try starts a new link.
       if (!("accounts" in r)) setLogin(null);
       return done(r);
     }
-    if (way === "import") return done(await accountsCall(admin, "POST", "/import", fields));
+    if (way === "import") return done(await accountsCall(admin, "POST", "/import", org ? { label: fields.label } : fields, org?.base));
     if (!secret.trim()) return (setBusy(false), setError(way === "apiKey" && (org ?? ORG_CLAUDE).unit === "API key" ? "Cole a API key." : "Cole o token."));
     const body = way === "apiKey" ? { ...extra, label: fields.label, token: secret.trim(), source: "apiKey" } : { ...fields, token: secret.trim(), source: "token" };
     done(await accountsCall(admin, "POST", "", body, org?.base));
@@ -112,7 +112,7 @@ export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded, or
           <DialogTitle>{org ? `Adicionar ${org.unit}${org.base === ORG_CLAUDE.base ? "" : ` · ${org.title}`}` : "Adicionar conta"}</DialogTitle>
         </DialogHeader>
         <form className="grid min-w-0 gap-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-          <Tabs value={way} className="gap-4" onValueChange={(v) => { if (login) void accountsCall(admin, "DELETE", `/login/${login.id}`); reset(); setWay(v as Way); }}>
+          <Tabs value={way} className="gap-4" onValueChange={(v) => { if (login) void accountsCall(admin, "DELETE", `/login/${login.id}`, undefined, org?.base); reset(); setWay(v as Way); }}>
             {!org && (
               <TabsList className="w-full">
                 <TabsTrigger value="login">Login</TabsTrigger>
@@ -121,12 +121,19 @@ export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded, or
                 <TabsTrigger value="import">Deste computador</TabsTrigger>
               </TabsList>
             )}
+            {org?.login && (
+              <TabsList className="w-full">
+                <TabsTrigger value="login">Entrar com a conta</TabsTrigger>
+                <TabsTrigger value="apiKey">Token ou API key</TabsTrigger>
+                <TabsTrigger value="import">Deste computador</TabsTrigger>
+              </TabsList>
+            )}
 
           <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3">
             <Field label="Nome">
               <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="conta-a" disabled={busy || Boolean(login)} autoFocus />
             </Field>
-            {way !== "apiKey" && (
+            {way !== "apiKey" && !org && (
               <Field label="Plano">
                 <Pick label="Plano" value={plan} onChange={setPlan} options={planOptions(plans.filter((p) => p !== "api"))} className="w-32" />
               </Field>

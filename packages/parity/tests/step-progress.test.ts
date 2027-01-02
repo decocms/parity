@@ -6,9 +6,11 @@ import { SETUP_STEPS, setupSteps } from "../../cockpit/src/lib/home.ts";
 import type { HubEvent } from "../../cockpit/src/lib/hub.ts";
 import {
   type StepsProgress,
+  pausedAsWaiting,
   stepFailed,
   stepLeft,
   stepLine,
+  stepPaused,
   stepRetry,
 } from "../../cockpit/src/lib/step-line.ts";
 import { parityProcess } from "../src/hub/page-loop.ts";
@@ -385,6 +387,45 @@ describe("a setup step's second line", () => {
     ];
     expect(stepRetry(setupSteps(inv, true)[0] as never, inv)).toBeNull();
     expect(stepRetry(plan as never, ev.slice(0, 2))).toBeNull();
+  });
+
+  it("a try a pause ended is said as paused, never as parity crashing, and its step waits to be resumed", () => {
+    // One real failure, then a person paused the run 10 minutes into the second try: its end said "exit null".
+    const ev: HubEvent[] = [
+      { ...start("golden", 0), attempt: 1 },
+      { ts: ts(12), type: "golden-end", status: "failed", reason: "heap out of memory" },
+      { ...start("golden", 20), attempt: 2 },
+      {
+        ts: ts(30),
+        type: "golden-end",
+        status: "failed",
+        reason: "parity run left no recording (exit null)",
+      },
+      { ts: ts(30), type: "run-step-paused", step: "golden", attempt: 2 },
+    ];
+    // What the bundle's own state reads of the raw log: a failure.
+    expect(setupSteps(ev, false).find((x) => x.id === "golden")?.state).toBe("failed");
+    const seen = pausedAsWaiting(ev);
+    const paused = setupSteps(seen, false).find((x) => x.id === "golden");
+    expect(paused).toMatchObject({ state: "waiting", endedAt: ts(30) });
+    expect(stepPaused(paused as never, ev)).toBe(
+      "pausada após 10 min; recomeça quando a migração for retomada",
+    );
+    expect(stepFailed(paused as never, ev)).toBeNull();
+    // Resumed: the try before is said as paused, not as "o processo do parity caiu".
+    const resumed = [...ev, { ...start("golden", 40), attempt: 3 }];
+    const r = setupSteps(pausedAsWaiting(resumed), true).find((x) => x.id === "golden");
+    expect(r?.state).toBe("running");
+    expect(stepPaused(r as never, resumed)).toBeNull();
+    expect(stepRetry(r as never, resumed, Date.parse(ts(45)))).toBe(
+      "3ª tentativa; a 2ª foi pausada após 10 min · 27 min no total",
+    );
+    // With no marker, the same end is a failure, as it was.
+    const raw = ev.slice(0, 4);
+    expect(pausedAsWaiting(raw)).toBe(raw);
+    const failed = setupSteps(pausedAsWaiting(raw), false).find((x) => x.id === "golden");
+    expect(failed?.state).toBe("failed");
+    expect(stepPaused(failed as never, raw)).toBeNull();
   });
 
   it("the total is the time the tries worked: the waits for an answer between them are not counted", () => {

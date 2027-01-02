@@ -24,7 +24,15 @@ import { dirname, join } from "node:path";
 import { emitEvent } from "../events.ts";
 import { getPackageVersion } from "../util/version.ts";
 import { closedApprovals } from "./approval-seal.ts";
-import { GOLDEN_AT, HERE, PARITY_AT, SOURCE_AT, safeRel } from "./container-brief.ts";
+import {
+  COMMITS_CAP,
+  GIVEN_CAP,
+  GOLDEN_AT,
+  HERE,
+  PARITY_AT,
+  SOURCE_AT,
+  safeRel,
+} from "./container-brief.ts";
 import { git } from "./dispatch-git.ts";
 import { withGitAccess } from "./org-git.ts";
 import {
@@ -78,6 +86,11 @@ export interface TaskInput {
    * hands the agent the credential it holds in memory (`runWorkerTask`'s `ownAccount`).
    */
   ownAccount?: true;
+  /**
+   * A joined worker's agent runs on an account of the hub's, sent with the task (the environment it goes in). Kept in
+   * memory and given to the agent's process only; gone with the task.
+   */
+  lent?: Record<string, string>;
 }
 
 /** What it prints on stdout. Anything else there is somebody else's output. */
@@ -169,11 +182,6 @@ export function piecesOf(text: string, task: string): { pieces: Piece[]; refused
   refused += Math.max(0, pieces.length - PIECES_CAP);
   return { pieces: pieces.slice(0, PIECES_CAP).map(({ at: _, ...p }) => p), refused };
 }
-
-/** A file it gives back, and the text of a result: what keeps its one line under the hub's cap. */
-export const GIVEN_CAP = 4 << 20;
-/** The commits a joined worker gives back, as a bundle: the hub reads no more than this of one. */
-export const COMMITS_CAP = 64 << 20;
 
 export async function runWorkerTask(
   raw: Buffer,
@@ -289,19 +297,21 @@ export async function runWorkerTask(
   }
   // `githubEnv()`, what an agent reaches GitHub with when the organization gave no tools, reads it here.
   if (input.git && !input.tools) process.env.GH_TOKEN = input.git;
-  const { claude, tools } = input;
+  const { claude, tools, lent } = input;
   const own = input.ownAccount && !claude && !("argv" in input.task.job);
   const worker = localWorker({
     dir,
     repoDir,
     credential: claude
       ? () => ({ label: "container", env: claude })
-      : own
-        ? (o.ownAccount ??
-          (() => ({
-            error: "the hub sent a task for this worker's own account, and it brought none",
-          })))
-        : undefined,
+      : lent
+        ? () => ({ label: "hub", env: lent })
+        : own
+          ? (o.ownAccount ??
+            (() => ({
+              error: "the hub sent a task for this worker's own account, and it brought none",
+            })))
+          : undefined,
     ...(claude ? { modelRelay: true as const } : {}),
     tools: tools ? () => tools : undefined,
     // A yes is a seal only the hub's memory can check, and this process is not the hub.

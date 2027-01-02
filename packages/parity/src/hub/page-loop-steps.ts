@@ -6,6 +6,7 @@ import type { MigrationEvent } from "../events.ts";
 import { skillPart } from "../llm/skill.ts";
 import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
 import { normPath } from "../migrate/coverage.ts";
+import { type GroupGap, gapsText } from "../migrate/milestones.ts";
 import { pageScoresOfRecord, productsOn } from "../migrate/page-score.ts";
 import type { MigrationPlan } from "../migrate/plan.ts";
 import { key } from "../migrate/plan.ts";
@@ -14,6 +15,8 @@ import { CONTEXT_FILE } from "../storage/capture-store.ts";
 import { discoverRuns } from "../storage/fs.ts";
 import { defaultOutput, readEvents, readJson } from "./data.ts";
 import type { Json, StepOutcome } from "./page-loop-record.ts";
+import { OVERLAY_FILE, queueOf } from "./queue-overlay.ts";
+import { parseQueueItem } from "./queue.ts";
 import { findingOf } from "./router-input.ts";
 import type { Decision, RouterCard } from "./router.ts";
 import { idOf } from "./router.ts";
@@ -64,6 +67,8 @@ export interface StepContext {
 
 /** Far above a real summary (under 1 KB for one page), far below what crowds a brief. */
 const MAX_MEASURED = 8_000;
+/** Cards named to a triage with where each one stands. */
+const MAX_CARDS_TOLD = 60;
 
 /** The findings, their review and their routes: one directory per page and round, because the review's file name is fixed. */
 export const issuesFile = (dir: string, page: string, round: number) =>
@@ -132,6 +137,32 @@ function cameBack(d: Extract<Decision, { do: "dispatch" }>, x: StepContext): str
     return reasons.filter(Boolean).map((r) => `- ${String(end?.step ?? end?.agent ?? id)}: ${r}`);
   });
 }
+/**
+ * Where each card stands, this page's first. `migration.json` says `todo` of a card that merged long ago: the merge is
+ * in `queue-sync.json`, and a triager that read only the first left new findings to cards nobody would work on again.
+ */
+function cardsNow(x: StepContext, page: string): string[] {
+  const cards = queueOf(x.dir, x.state).flatMap((raw) => {
+    const c = parseQueueItem(raw);
+    const mergedAt = (raw as Json | null)?.mergedAt;
+    const here = c?.page !== undefined && normPath(c.page) === normPath(page);
+    return c
+      ? [{ here, id: idOf(c), page: c.page, component: c.component, status: c.status, mergedAt }]
+      : [];
+  });
+  if (!cards.length) return [];
+  const order = [...cards.filter((c) => c.here), ...cards.filter((c) => !c.here)];
+  const left = order.length - MAX_CARDS_TOLD;
+  return [
+    "",
+    skillPart("dispatch", "cards-now"),
+    ...order.slice(0, MAX_CARDS_TOLD).map(({ here: _, ...c }) => `- ${JSON.stringify(c)}`),
+    ...(left > 0
+      ? [`- and ${left} more, not listed: their status is in ${join(x.dir, OVERLAY_FILE)}`]
+      : []),
+  ];
+}
+
 /** The problem an agent is given, as text: what `shared-findings.ts` looks for a known signature in. */
 export const signalsOf = (d: Extract<Decision, { do: "dispatch" }>, x: StepContext): string[] => [
   ...cameBack(d, x),
@@ -152,6 +183,8 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
     : null;
   // How many of the page's findings its measurement set aside as production's own variation (`router-input.ts`).
   const setAside = triage && typeof d.facts.setAsideCount === "number" ? d.facts.setAsideCount : 0;
+  const waiting = triage && typeof d.facts.waitingCount === "number" ? d.facts.waitingCount : 0;
+  const goLive = triage && typeof d.facts.goLiveCount === "number" ? d.facts.goLiveCount : 0;
   const facts: Record<string, unknown> = {
     target_dir: "the current directory",
     plan_path: join(dir, "migration-plan.json"),
@@ -215,12 +248,16 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
           skillPart("dispatch", "measured-page", {
             page: d.page,
             score: String(d.facts.score),
-            target: String(d.facts.target),
+            below: gapsText((d.facts.below as GroupGap[] | undefined) ?? []) || "none",
           }),
           ...(d.agent === "triager" ? [skillPart("dispatch", "measured-triage")] : []),
           ...(setAside
             ? [skillPart("dispatch", "measured-set-aside", { count: String(setAside) })]
             : []),
+          ...(waiting
+            ? [skillPart("dispatch", "measured-waiting", { count: String(waiting) })]
+            : []),
+          ...(goLive ? [skillPart("dispatch", "measured-go-live", { count: String(goLive) })] : []),
           UNTRUSTED_DATA_RULE,
           // The page's own issues first: `run` is about every page of the run, and is what a cut may take. The ids
           // set aside name the page's path, which the page chose: inside the frame.
@@ -228,10 +265,13 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
             "measurement",
             `issues_of_this_page: ${JSON.stringify(d.facts.issues ?? [])}\n${
               setAside ? `set_aside_production_varies: ${JSON.stringify(d.facts.setAside)}\n` : ""
+            }${waiting ? `waiting_for_other_pages: ${JSON.stringify(d.facts.waiting)}\n` : ""}${
+              goLive ? `judged_at_go_live: ${JSON.stringify(d.facts.goLive)}\n` : ""
             }run: ${x.measured}`.slice(0, MAX_MEASURED),
           ),
         ]
       : []),
+    ...(triage ? cardsNow(x, d.page) : []),
     ...(x.rows.length
       ? [
           "",
@@ -241,6 +281,10 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
           ),
         ]
       : []),
+    ...(!triage && x.rows.some((r) => r.from === "owner")
+      ? ["", skillPart("dispatch", "owner-request")]
+      : []),
+    ...(d.agent === "qa" && d.facts.noChange ? ["", skillPart("dispatch", "not-there")] : []),
     ...(before.length ? ["", "What came back from the last attempt:", ...before] : []),
     "",
     `Conventions (target repo): ${JSON.stringify(state.conventions?.rules ?? [])}`,
@@ -325,7 +369,7 @@ function fixerSelfCheck(
         goldenDir: goldenDir(x.dir, [(pages[0]?.path ?? d.page) as string]),
         prodUrl: prodOf(x),
       },
-      ...{ component: row?.name ?? d.page, selector: row?.selector },
+      ...{ component: row?.name ?? d.page, selector: row?.selector, opens: row?.opens?.length },
       pages: pages.length ? pages : [{ path: d.page }],
       interactions: row ? captureOf(x.dir, row)?.interactions : undefined,
     }),
@@ -333,6 +377,17 @@ function fixerSelfCheck(
 }
 
 // ---- commands -------------------------------------------------------------------------------------
+
+/** `parity gate`'s file and the keys in it (`BASELINE_FILE`, `gateKey`), without loading the browser it comes with. */
+export const hasBaseline = (dir: string, page: string): boolean =>
+  Object.keys(readJson<{ entries?: object }>(join(dir, "gate-baseline.json"))?.entries ?? {}).some(
+    (k) => k.startsWith(`${page}::`),
+  );
+/** What the gate of `page` compares with: the candidate as it is now, before the fixes that are about to change it. */
+export const baselineArgs = (dir: string, page: string, cand: string): string[] => [
+  ...["gate", "--cand", cand, "--dir", dir, "--pages", page],
+  ...[...golden(dir, page), "--update-baseline", "--json"],
+];
 
 export type StepPlan =
   /** The hub cannot do it safely, or cannot know what to run: a person is asked. Never a pass. */
@@ -348,7 +403,6 @@ const BY_HAND: Record<string, string> = {
   // A merge with a PR is the hub's own (`page-loop.ts`, `auto-merge.ts`); one without is nothing it can merge.
   merge: "there is no PR of these cards to merge",
   "login-test": "the hub does not sign in with a test account yet",
-  "checkout-test": "the hub does not go through a checkout yet",
   "security-test": "the hub does not run the break-it probes yet",
   benchmark: "the hub does not run the benchmark yet",
 };
@@ -398,7 +452,14 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
       // can tell: it fails on what the PR added, and answers "inconclusive" when the base cannot be read. A card about
       // how the section looks, or one that does not say, is held to production itself: on the base its own finding is
       // there too, and subtracting it would pass a fix that changed nothing.
-      const base = x.cards.every((c) => /^(logic|perf|sensitive)$/.test(c.kind ?? "")) && cand;
+      // A content finding (a head tag, a label, an accessible name) is one of the first: QA, which no merge of the hub
+      // goes without, is what says the content is there. A content card about a visual finding is not.
+      const base =
+        x.cards.every(
+          (c) =>
+            /^(logic|perf|sensitive)$/.test(c.kind ?? "") ||
+            (c.kind === "content" && /^triage:content:/.test(c.id ?? "")),
+        ) && cand;
       return {
         json: true,
         parity: [...new Set(selectors as string[])].map((s) => [
@@ -410,6 +471,25 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
           ...(base ? ["--base", at(base, d.page)] : []),
           ...["--selector", s, "--out-dir", join(dir, "qa", "heatmap"), "--json"],
         ]),
+      };
+    }
+    case "checkout-test": {
+      if (!x.preview || !cand)
+        return { person: x.preview ? "no candidate to compare with is recorded" : noPreview };
+      const on = x.plan.pages.find((p) => normPath(p.path) === normPath(d.page));
+      // The card's own product page; anywhere else its shelf, and the plan's product page when it has none.
+      const product = on?.kind === "pdp" ? on : x.plan.pages.find((p) => p.kind === "pdp");
+      return {
+        json: true,
+        parity: [
+          [
+            // The base candidate, never production: a fix loop would hit the store's own cart on every try.
+            ...["buy", "--cand", x.preview, "--base", cand],
+            ...(on?.kind === "pdp" ? [] : ["--page", d.page]),
+            ...(product ? ["--product", product.path] : []),
+            "--json",
+          ],
+        ],
       };
     }
     case "route-check":
@@ -522,6 +602,16 @@ export function verdictOfExit(
     }
   }
   return r.exit === 0 ? { outcome: "ok" } : { outcome: "changes", reason: tail };
+}
+
+/** What `buy --json` saw, in words: a pass says the checkout was not walked, and a person is asked with the rest. */
+export function buyBrief(out: string): string | undefined {
+  try {
+    const r = JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1));
+    return typeof r.reason === "string" ? r.reason : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // ---- the author's own check (#1078 gap 6) ---------------------------------------------------------

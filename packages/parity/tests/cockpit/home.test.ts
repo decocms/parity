@@ -200,6 +200,14 @@ describe("the first screen: one state, one sentence, one action", () => {
     );
     expect(s.kind).toBe("setting-up");
     expect(s.title).toBe("Acme está sendo preparada.");
+    const porting = homeState(
+      input({
+        hub: hub({ phase: "porting", setupDone: false }),
+        run: run("running", { since: at(10) }),
+        events,
+      }),
+    );
+    expect(porting.chip).toBe("escrevendo componentes");
     // Does it need me, what now, what next: before the list, in the person's words.
     expect(s.lines).toEqual([
       "Nada precisa de você agora. Agora: inventário da loja, template.",
@@ -255,14 +263,14 @@ describe("the first screen: one state, one sentence, one action", () => {
       ).lines;
     expect(lines("porting")).toHaveLength(2);
     expect(lines("porting")[0]).toBe(
-      "Nada precisa de você agora: a gravação e os componentes andam juntos.",
+      "Nada precisa de você agora. A gravação e os componentes andam juntos.",
     );
     expect(lines("porting")[1]).toMatch(
-      /^Nenhuma página é comparada antes de a gravação terminar\. Depois: .*instalação e build\.$/,
+      /^Depois: .*instalação e build; então começa a migração das páginas\.$/,
     );
     // The recording in: no longer two things, and no more "two at once".
     const recorded = lines("porting", [{ ts: at(5), type: "golden-end", status: "recorded" }]);
-    expect(recorded.join(" ")).not.toContain("ao mesmo tempo");
+    expect(recorded.join(" ")).not.toContain("andam juntos");
     // The setup with the recording running is the old words: nothing is written yet.
     expect(lines("template-bootstrap")[0]).toBe(
       "Nada precisa de você agora. Agora: gravação da loja atual.",
@@ -370,6 +378,13 @@ describe("the first screen: one state, one sentence, one action", () => {
     expect(refusalWords(why)).toBe("O contrato é supervisionado: o hub só conduz uma migração autônoma.");
   });
 
+  it("paused with questions open can be resumed without answering them; waiting for them cannot", () => {
+    const q = [{ id: "q1", status: "open", question: "Retry?" }];
+    const at = (state: "paused" | "waiting") =>
+      homeState(input({ hub: hub({ phase: "fix" }), run: run(state), questions: q as never }));
+    expect(at("paused")).toMatchObject({ kind: "waiting", action: { do: "resume", label: "Retomar" } });
+    expect(at("waiting")).toMatchObject({ kind: "waiting", action: null });
+  });
   it("stopped: why, since when, and the button that solves it", () => {
     const paused = homeState(
       input({
@@ -481,6 +496,15 @@ describe("the first screen: one state, one sentence, one action", () => {
 
   it("still reading is its own state", () => {
     expect(homeState(input({ hub: undefined, run: undefined })).kind).toBe("loading");
+  });
+
+  it("says neither its phase nor that nothing needs the person before it has read them", () => {
+    // The run answers first: its phase is not known yet.
+    expect(homeState(input({ hub: undefined, run: run("running") })).kind).toBe("loading");
+    const setup = homeState(input({ hub: hub({ phase: "porting" }), run: run("running"), questions: null }));
+    expect(setup.kind).toBe("setting-up");
+    expect(setup.lines.join(" ")).toContain("As perguntas ainda não foram lidas.");
+    expect(setup.lines.join(" ")).not.toContain("Nada precisa de você");
   });
 
   it("only a running run with no open question says nothing needs the person", () => {
@@ -605,6 +629,19 @@ describe("the table of pages", () => {
       next: "migrar 2 seções",
       notCovered: [],
     });
+  });
+  it("ready is the server's word, group by group: a visual 96 is, a higher average short of a group is not", () => {
+    const row = (...scores: Array<{ value: number; said: string; atTarget: boolean }>) =>
+      pageRows({
+        inventory: { kinds: {} },
+        progress: progress(
+          scores.map((s, i) => t(`p${i}`, "pdp", { pending: 0, score: { ...s, page: "/p", runId: "r" } })),
+        ),
+      })?.[0];
+    const ok = { value: 98, said: "Visual 96", atTarget: true };
+    const short = { value: 99, said: "SEO 98 de 100", atTarget: false };
+    expect(row(ok)).toMatchObject({ score: 98, said: "Visual 96", next: "pronta" });
+    expect(row(ok, short)).toMatchObject({ score: 99, said: "SEO 98 de 100", next: "corrigir as diferenças" });
   });
   it("a score that leaves a section out says which, once per kind, with its app (#1067)", () => {
     const off = [

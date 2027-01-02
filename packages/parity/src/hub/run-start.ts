@@ -119,13 +119,17 @@ export interface RunView {
 
 /** What the run loop is doing, from the events it wrote and its lease. Never a guess beyond them. */
 export function runView(dir: string, o: { now?: number; paneAlive?: PaneAlive } = {}): RunView {
-  const now = o.now ?? Date.now();
+  const plugin = pluginSession(dir, o.paneAlive);
+  const refusal = runStartRefusal(dir, o.paneAlive);
+  return { ...runRecord(dir, o.now), plugin, refusal };
+}
+
+/** `runView` without what asks the machine for a live plugin session: for a read that is polled. */
+export function runRecord(dir: string, now = Date.now()): Omit<RunView, "plugin" | "refusal"> {
   const events = readEvents(dir);
   const start = events.filter((e) => e.type === "run-loop-start").at(-1);
   const end = start && events.find((e) => e.type === "run-loop-end" && e.id === start.id);
   const holder = leaseHolder(dir);
-  const plugin = pluginSession(dir, o.paneAlive);
-  const refusal = runStartRefusal(dir, o.paneAlive);
   const open = () =>
     readQuestions(dir)
       .filter((q) => q.status === "open")
@@ -134,7 +138,7 @@ export function runView(dir: string, o: { now?: number; paneAlive?: PaneAlive } 
         question: q.question ?? "",
         untrusted_client_note: q.untrusted_client_note,
       }));
-  const base = { questions: [] as RunView["questions"], plugin, refusal };
+  const base = { questions: [] as RunView["questions"] };
   const text = (v: unknown) => (typeof v === "string" ? v : "");
   // The end is written just before the lease is let go: an end on record wins.
   if (holder && !end) {
@@ -172,11 +176,11 @@ export function runView(dir: string, o: { now?: number; paneAlive?: PaneAlive } 
 
 /**
  * Answers that tell the run to go on: "Tentar de novo" and the ones that mean the same ("Já fiz", "Já fiz o merge",
- * "Entendi", "Aceitar a rodada e seguir"). A run that ended on a person reads an answer only at its next start, so
+ * "Entendi", "Aceitar a rodada e seguir"), and how the source's links navigate, whose two words mean nothing else. A run that ended on a person reads an answer only at its next start, so
  * without one the button's promise ("O passo roda outra vez") was kept only once someone also pressed "Retomar".
  * Anything else (a stop, a refusal, a typed value whose meaning the hub does not know) leaves the start to a person.
  */
-const GOES_ON = new Set(["retry", "done", "merged", "seen", "advance"]);
+const GOES_ON = new Set(["retry", "done", "merged", "seen", "advance", "spa", "reload"]);
 
 /**
  * Whether answering `id` with `answer` should start the run again: it ended waiting on a person (or failed and

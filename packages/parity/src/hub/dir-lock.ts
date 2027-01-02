@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, readlinkSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -9,7 +9,21 @@ import { join } from "node:path";
  * time, see queue-sync-launch.ts) and the short `queue-sync.write.lock` around a read-modify-write of
  * queue-sync.json / pr-state.json, which the detached sync and the hooks both write.
  */
-export type LockRec = { pid: number; start: number; pst: string; token: string };
+export type LockRec = { pid: number; start: number; pst: string; token: string; ns?: string };
+
+/**
+ * The process namespace a pid counts in. On Linux an agent's shell has its own (`preview-ask.ts`): there the hub's pid
+ * is nobody's, so its command took a lock the hub held, and the hub read the command's pid as some other process.
+ */
+const NS = (() => {
+  try {
+    return readlinkSync("/proc/self/ns/pid");
+  } catch {
+    return undefined; // not Linux: there is one
+  }
+})();
+/** A holder in another namespace cannot be asked whether it lives: its lock stands this long at most. */
+const OTHER_NS_STALE_MS = 30 * 60_000;
 
 const WRITE_LOCK_STALE_MS = 10_000;
 
@@ -20,6 +34,35 @@ const WRITE_LOCK_STALE_MS = 10_000;
  * start it again.
  */
 export function startOf(pid: number): string {
+  const ticks = startTicks(pid);
+  const known = ticks && starts.get(pid);
+  if (known && known.ticks === ticks) return known.at;
+  const at = psStart(pid);
+  if (ticks && at) {
+    if (starts.size > 500) starts.clear();
+    starts.set(pid, { ticks, at });
+  }
+  return at;
+}
+
+/**
+ * What `ps` said of a process, while the kernel says it is the same one. Every screen read asks who holds the run, and
+ * starting `ps` stops a hub of 1 GB for some 100 ms: on a real run it was a fifth of the hub's time.
+ */
+const starts = new Map<number, { ticks: string; at: string }>();
+
+/** When the kernel says `pid` started, in clock ticks since boot; undefined off Linux, where `ps` is always asked. */
+function startTicks(pid: number): string | undefined {
+  try {
+    // The name, in parentheses, may hold spaces and parentheses: the fields count from after the last one.
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+  } catch {
+    return undefined;
+  }
+}
+
+function psStart(pid: number): string {
   try {
     const r = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], {
       encoding: "utf8",
@@ -70,6 +113,7 @@ export const newRec = (withStart = true): LockRec => ({
   start: Date.now(),
   pst: withStart ? startOf(process.pid) : "",
   token: randomBytes(8).toString("hex"),
+  ...(NS ? { ns: NS } : {}),
 });
 
 /** A takeover holds `<lock>.break` for microseconds; one older than this is a breaker that died inside it. */
@@ -113,7 +157,8 @@ export function claimLock(lock: string, staleMs: number, rec: LockRec): boolean 
   const age = Date.now() - (Number(l.start) || mtime);
   const pid = Number(l.pid);
   // No readable pid: a claimer between its create and its write, or garbage; garbage ages out in seconds.
-  if (pid > 0 ? age < staleMs && alive(pid, l.pst) : age < 2000) return false;
+  const held = l.ns && l.ns !== NS ? age < OTHER_NS_STALE_MS : alive(pid, l.pst);
+  if (pid > 0 ? age < staleMs && held : age < 2000) return false;
   const brk = `${lock}.break`;
   try {
     writeFileSync(brk, "", { flag: "wx" });

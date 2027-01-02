@@ -12,8 +12,9 @@ export const Q = {
   eta: "3 · Quando termina?",
   step: (n: number, total: number, label: string) => `Passo ${n} de ${total}: ${label.toLowerCase()}, há `,
   /** Porting beside production's recording: "Gravando a loja atual há 51m e, ao mesmo tempo, …". */
-  beside: ["Gravando a loja atual há ", " e, ao mesmo tempo, escrevendo os componentes das páginas. "] as const,
-  round: (r: number, total?: number) => `Rodada ${r}${total ? ` de ${total}` : ""}.`,
+  beside: ["Gravando a loja atual há ", " e, ao mesmo tempo, escrevendo os componentes das páginas. Nenhuma página é comparada antes de a gravação terminar. "] as const,
+  // With no total: the round is the whole run's, and the budget is each page's.
+  round: (r: number) => `Rodada ${r}.`,
   lastEvent: (t: string) => `Último evento às ${t}.`,
   nothing: "Nada te bloqueia",
   nothingSub: "Nada precisa de você agora. Volte quando quiser ver o resultado.",
@@ -32,6 +33,7 @@ export const Q = {
   unknown: "Não dá para saber",
   unknownSub: "O estado do run não foi lido.",
   raise: "Aumentar orçamento",
+  raised: (n: number, when: string) => `Orçamento aumentado para ${n} rodadas ${when}: já vale.`,
   noEta: "Sem previsão ainda",
   noEtaSetup: "A previsão começa depois da preparação, quando os agentes tiverem trabalho medido.",
   score: "Nota de paridade",

@@ -46,6 +46,30 @@ describe("what an author is told to measure", () => {
     expect(text).toMatch(/approves nothing/);
   });
 
+  it("measures into a folder of the component's own: it goes along with the task", () => {
+    const out = (component: string) =>
+      /--out-dir (\S+)/.exec(selfCheckBrief({ ...full, component }))?.[1];
+    expect(out("Hero")).toMatch(/\/qa\/self-check\/hero-/);
+    expect(out("Hero")).not.toBe(out("Shelf"));
+  });
+
+  it("what opens from it is compared open, also for a row that is only an opening (no element at load)", () => {
+    const text = selfCheckBrief({ ...full, opens: 2 });
+    const cmds = commands(text);
+    expect(cmds).toHaveLength(6);
+    expect(cmds.at(-3)).toContain(
+      "parity open-states compare --dir /t/.parity --cand http://127.0.0.1:4100 --only 'Hero'",
+    );
+    const only = selfCheckBrief({ ...full, selector: null, opens: 1, component: "minicart-open" });
+    expect(only).not.toMatch(/not measured/);
+    const c = commands(only);
+    expect(c.some((l) => l.includes("parity heatmap"))).toBe(false);
+    expect(c.some((l) => l.includes("--only 'minicart-open'"))).toBe(true);
+    expect(c.join("\n")).not.toContain("undefined");
+    // No opening: the brief is as it was.
+    expect(selfCheckBrief(full)).not.toContain("open-states");
+  });
+
   it("a global component is loaded on a bounded set of pages, and says the rest are QA's", () => {
     const pages = Array.from({ length: 9 }, (_, i) => ({ path: `/p${i}` }));
     const text = selfCheckBrief({ ...full, pages });

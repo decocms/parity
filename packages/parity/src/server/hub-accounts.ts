@@ -4,6 +4,8 @@ import { appendFileSync, chmodSync, mkdirSync, readFileSync, renameSync, writeFi
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  whyNot,
+  backAt,
   type AccountMeta,
   PLANS,
   type PoolMeta,
@@ -133,15 +135,25 @@ export interface Accounts {
   lease(machine: Machine, body: unknown): Result;
   report(machine: Machine, body: unknown): Result;
   /** An organization's credential for a process the hub starts. The operator's pool has none to give this way. */
-  credential(name?: string): OrgCredential;
+  credential(name?: string, request?: AccountRequest): OrgCredential;
 }
+/** Who will use it, for the accounts kept for some agents or models. Absent = asked only whether there is one. */
+export type AccountRequest = { role?: string; model?: string };
 
 /** What starting an agent for an organization needs: `env` goes to the child's environment only (undefined = unset). */
-export type OrgCredential = { label: string; env: ChildEnv } | { error: string };
+export type OrgCredential =
+  | {
+      label: string;
+      env: ChildEnv;
+      /** Said by the dispatch that met the account's usage limit: it is passed over until then, so the next one is used. */
+      limited?: (resetAt?: string) => void;
+    }
+  /** `earliestAt`: there are accounts and none may work NOW (limit, hours, share); the first is back then. */
+  | { error: string; earliestAt?: string };
 /** The same for its tools. `secrets`: the tokens in `env`, by variable, for whoever must keep them out of a record. */
 export type OrgTools = { env: ChildEnv; secrets: Record<string, string> } | { error: string };
 /** What an organization may do with its own: add, check, remove. Machines, leases and sign-ins are the operator's. */
-export type OrgAccounts = Pick<Accounts, "dir" | "view" | "addAccount" | "removeAccount" | "probe">;
+export type OrgAccounts = Pick<Accounts, "dir" | "view" | "addAccount" | "patchAccount" | "removeAccount" | "probe" | "precheck" | "addLoggedIn" | "importLocal">;
 
 /** Read by the hub and by `parity loop page`, which is another process on the same store. */
 export const SUBSCRIPTION_ORG_ENV = "PARITY_HUB_SUBSCRIPTION_ORG";
@@ -212,6 +224,23 @@ interface LiveWindow {
   resetAt: string | null;
   status: string | null;
 }
+/** A subscription's limit with no reset time said: looked at again then, as the run does (`LIMIT_PROBE_MS`). */
+const UNKNOWN_RESET_MS = 30 * 60_000;
+/** Why an organization's account is passed over, for the person who reads the run's error. */
+const PASSED_OVER: Record<string, string> = {
+  parked: "pausada",
+  role: "reservada a outros agentes",
+  model: "reservada a outros modelos",
+  limited: "no limite de uso",
+  "outside-window": "fora do horário dela",
+  "cap-5h": "chegou à parte da sessão de 5h que ela pode usar",
+  "cap-week": "chegou à parte da semana que ela pode usar",
+};
+/** The same accounts without the agents and models each is kept for: "is there one at all?" names neither. */
+const anyone = (m: PoolMeta): PoolMeta => ({
+  ...m,
+  accounts: Object.fromEntries(Object.entries(m.accounts).map(([l, a]) => [l, { ...a, roles: [], models: [] }])),
+});
 export const PROBE_EVERY_MS = 2 * 60_000;
 export const LIVE_FRESH_MS = 15 * 60_000;
 const PROBE_URL = "https://api.anthropic.com/v1/messages";
@@ -448,6 +477,8 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
           limitedUntil: until > t ? new Date(until).toISOString() : null,
           window: m.window ?? null,
           windowOpen: inWindow(m.window, t),
+          // Why an organization's is passed over now, as `credential()` decides it; null = it may serve.
+          ...(o.org && !kind ? { blocked: whyNot({ label, meta: anyone(meta), limits, now: t, live: lives[label] }) } : {}),
           roles: m.roles,
           models: m.models,
           cap5h: m.cap5h ?? 100,
@@ -507,6 +538,10 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       const meta = readMeta(dir);
       const a = parseMeta(b, meta.accounts[label] ?? { type: "other", parked: false, roles: [], models: [] });
       if (typeof a === "string") return err(400, a);
+      if (o.org && !o.org.subscription && isSubscription(String(b.token ?? ""))) return err(403, SUBSCRIPTION_REFUSED);
+      // Anthropic gives a key no 5-hour or weekly window: a share of one would be a limit that never stops anything.
+      if (o.org && (a.cap5h || a.capWeek) && ("token" in b ? String(b.token).trim().startsWith(API_PREFIX) : a.source === "apiKey"))
+        return err(400, "cap5h, capWeek: uma API key não tem janela de 5h nem da semana; limite o gasto dela no Console da Anthropic");
       // A new token for the same label (the old one expired): write-only like the first one.
       if ("token" in b) {
         if (!validToken(b.token)) return err(400, TOKEN_HINT);
@@ -518,6 +553,8 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
         clearLimit(dir, label);
       }
       save(meta, label, a);
+      // A share is judged by Anthropic's reading: have one before the next agent asks.
+      if (o.org && (a.cap5h || a.capWeek)) void this.probe(label).catch(() => {});
       audit("account-updated", { label, fields: Object.keys(b).filter((k) => k !== "token").concat("token" in b ? ["token"] : []) });
       return ok({ label });
     },
@@ -773,12 +810,19 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       return ok({ label: sel.to, token: readToken(sel.to), planType: a?.type ?? "other" });
     },
 
-    credential(name) {
+    credential(name, request) {
       if (!dir || !o.org) return { error: "nenhuma credencial de organização neste hub" };
       const lives = readLive();
-      const { accounts } = readMeta(dir);
+      const recorded = readMeta(dir);
+      const { accounts } = recorded;
+      const meta = request ? recorded : anyone(recorded);
+      const limits = readLimits(dir);
       const why: string[] = [];
-      const labels = listLabels(dir).filter((l) => name === undefined || l === name);
+      let back = Number.POSITIVE_INFINITY;
+      // One with its own hours goes first while they last: the others will still be there after them.
+      const labels = listLabels(dir)
+        .filter((l) => name === undefined || l === name)
+        .sort((a, b) => Number(!accounts[a]?.window) - Number(!accounts[b]?.window));
       // Two Claude keys do the same job. Two of these are two stores or two accounts: picking one writes to the wrong one.
       if (kind && labels.length > 1) return { error: `há mais de uma credencial para ${who} (${labels.join(", ")}): diga qual usar` };
       for (const label of labels) {
@@ -797,9 +841,30 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
             why.push(`"${label}": é uma assinatura, e este hub só aceita API key para esta organização`);
             continue;
           }
+          if (!kind) {
+            const live = lives[label];
+            const reason = whyNot({ label, meta, limits, now: now(), request, live });
+            const a = accounts[label];
+            // Read again for the next agent (`probe` holds itself to one call in two minutes): this one goes by the last.
+            if (a?.cap5h || a?.capWeek) void this.probe(label).catch(() => {});
+            if (reason) {
+              back = Math.min(back, backAt({ label, reason, meta, limits, now: now(), live }));
+              why.push(`"${label}": ${PASSED_OVER[reason] ?? reason}`);
+              continue;
+            }
+          }
           noteLease("hub", label, now());
           audit("credential", { label });
-          return { label, env: kind ? TOOLS[kind].env(JSON.parse(token)) : orgEnv(token) };
+          if (kind) return { label, env: TOOLS[kind].env(JSON.parse(token)) };
+          const limited = (resetAt?: string) => {
+            const at = Date.parse(resetAt ?? "");
+            // A key's rate limit is not a window that ends: without a time it is not taken out.
+            if (!(at > now()) && !isSubscription(token)) return;
+            const until = at > now() ? Math.min(at, now() + MAX_RESET_MS) : now() + UNKNOWN_RESET_MS;
+            markLimited(dir, label, Math.max(until, Date.parse(readLimits(dir).limited[label] ?? "") || 0));
+            audit("limited", { label, until: new Date(until).toISOString() });
+          };
+          return { label, env: orgEnv(token), limited };
         } catch (e) {
           if (!(e instanceof CredentialLocked)) throw e;
           why.push(`"${label}": ${e.message}`);
@@ -808,6 +873,10 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       const missing = kind
         ? `falta uma credencial válida para ${who}${name === undefined ? "" : ` com o nome "${name}"`} nesta organização: um admin dela adiciona uma em Configurações › Credenciais`
         : `falta uma API key ${o.org.subscription ? "ou assinatura " : ""}válida do Claude para esta organização: um admin dela adiciona uma em Configurações › Contas do Claude`;
+      if (Number.isFinite(back)) {
+        const earliestAt = new Date(back).toISOString();
+        return { error: `nenhuma conta do Claude desta organização pode trabalhar agora (${why.join("; ")}): a primeira volta em ${earliestAt}`, earliestAt };
+      }
       return { error: why.length ? `${missing} (${why.join("; ")})` : missing };
     },
 
@@ -860,7 +929,7 @@ export function createOrgAccounts(o: {
   return {
     of: store as (org: string, kind?: ToolKind) => OrgAccounts,
     /** THE way to a credential for work on an organization's migration: that org's, or why there is none. Never another's, never the operator's. */
-    credentialFor: (org: string | undefined): OrgCredential => (org ? store(org).credential() : { error: "esta migração não tem organização, então nenhuma credencial serve a ela" }),
+    credentialFor: (org: string | undefined, request?: AccountRequest): OrgCredential => (org ? store(org).credential(undefined, request) : { error: "esta migração não tem organização, então nenhuma credencial serve a ela" }),
     /**
      * The same for its tools: the environment of a child that needs the ones in `want`, or everything that is
      * missing. The value is the credential's name, or `true` for "the only one"; with several, `true` is refused.
@@ -904,15 +973,18 @@ export function createOrgAccounts(o: {
      * (agent-grants.ts). The organization is fixed here, so nothing a dispatch says can reach another's.
      */
     forLoop(org: string | undefined) {
-      const credential = () => this.credentialFor(org);
+      const credential = (request?: AccountRequest) => this.credentialFor(org, request);
       const tools = (agent: string) => this.toolsFor(org, Object.fromEntries(credentialsOf(agent).map((k) => [k, true as const])));
       return {
         credential,
         tools,
         /** The hub's own `git` and `gh` around the loop: fetch, push, PR and deploy lookups. */
         git: this.gitOf(() => org),
-        /** What no page can be finished without: asked before the page is claimed, not as two failed dispatches and a question. */
-        missing: (): string | undefined => [credential(), tools("reviewer")].flatMap((c) => ("error" in c ? [c.error] : [])).join("; ") || undefined,
+        /**
+         * What no page can be finished without: asked before the page is claimed, not as two failed dispatches and a
+         * question. An account that is only resting is not missing: the loop starts, and waits for it as for a limit.
+         */
+        missing: (): string | undefined => [credential(), tools("reviewer")].flatMap((c) => ("error" in c && !("earliestAt" in c && c.earliestAt) ? [c.error] : [])).join("; ") || undefined,
       };
     },
     problem: () => box?.problem() ?? null,

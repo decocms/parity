@@ -2,10 +2,11 @@ import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { loadCoverage } from "../migrate/coverage.ts";
-import { loadPlan } from "../migrate/plan.ts";
+import { isExpired, loadPlan } from "../migrate/plan.ts";
 import { scoreOfRecord } from "../migrate/score.ts";
 import { measureComponents, planRows } from "../migrate/progress.ts";
 import { siteIndexSummary } from "../migrate/site-index.ts";
+import { eventWindow } from "./event-window.ts";
 import { foldLoop } from "./loop.ts";
 import { deriveLane, parseQueue, prNumbers } from "./queue.ts";
 import { queueOf } from "./queue-overlay.ts";
@@ -23,7 +24,9 @@ import {
 } from "../questions.ts";
 import { type ApprovalSeal, approvalContent } from "./approval-seal.ts";
 import { discoverRuns, loadRunDir } from "../storage/fs.ts";
+import { writeStateAtomic } from "../migrate/state-file.ts";
 import { type TaskContext, appendBudgetRequest } from "../task/inbox.ts";
+import { withWriteLock } from "./dir-lock.ts";
 import { type Run, pairRuns, parseEventLines, parseEvents } from "../timeline/compute.ts";
 
 /**
@@ -269,7 +272,7 @@ export function newSince(dir: string, opts: { since?: number; mark?: string; lim
     n > 0 ? createHash("sha256").update(lines[n - 1] as string).digest("hex").slice(0, 16) : null;
   if (opts.since === undefined) {
     const { events, skipped } = parseEvents(lines.join("\n"));
-    return { items: events.slice(-BACKFILL), next: lines.length, mark: markOf(lines.length), reset: false, more: false, skipped };
+    return { items: eventWindow(events, BACKFILL), next: lines.length, mark: markOf(lines.length), reset: false, more: false, skipped };
   }
   const reset = opts.since > lines.length || (opts.since > 0 && opts.mark !== undefined && opts.mark !== markOf(opts.since));
   const from = reset ? 0 : opts.since;
@@ -444,13 +447,20 @@ function runStateBase(events: MigrationEvent[], now: number): RunState {
  */
 export const AGENT_STALE_MS = 3 * 60 * 60 * 1000;
 
+/** Written on a joined computer and taken back (`joined-workers.ts` stamps each line with who ran it). */
+const awayFrom = (e: MigrationEvent) => e.workerKind === "joined";
+
 /** The rule above as a predicate over unmatched runs; the Sessions view applies the same one. */
 export function liveRule(events: MigrationEvent[], now = Date.now()) {
-  // The live session is whoever wrote the newest event that names one.
-  const current = [...events].reverse().find((e) => typeof e.session === "string" && e.session)?.session as
-    | string
-    | undefined;
-  return (r: Run) => r.stopMs === undefined && (!current || !r.session || r.session === current) && now - r.startMs <= AGENT_STALE_MS;
+  // The live session is whoever wrote the newest event that names one. Not an agent lent to a joined computer
+  // (`awayFrom`): it has a session of its own there, runs beside the hub's, and never replaces it.
+  const named = events.filter((e) => typeof e.session === "string" && e.session);
+  const current = named.filter((e) => !awayFrom(e)).at(-1)?.session as string | undefined;
+  const lent = new Set(named.flatMap((e) => (awayFrom(e) ? [e.session as string] : [])));
+  return (r: Run) =>
+    r.stopMs === undefined &&
+    (!current || !r.session || r.session === current || lent.has(r.session)) &&
+    now - r.startMs <= AGENT_STALE_MS;
 }
 
 /** Why an agent whose session died is not running: the halt the log recorded, and when it ended. */
@@ -474,7 +484,7 @@ export interface LostCause {
 export function lostCause(events: MigrationEvent[], r: { id?: string; startMs: number; session?: string }): LostCause | undefined {
   const start = events.findIndex((e) => (r.id ? e.type === "agent-start" && e.id === r.id : Date.parse(e.ts) >= r.startMs));
   if (start < 0) return undefined;
-  const replaced = r.session ? events.findIndex((e, i) => i > start && typeof e.session === "string" && e.session !== "" && e.session !== r.session) : -1;
+  const replaced = r.session ? events.findIndex((e, i) => i > start && !awayFrom(e) && typeof e.session === "string" && e.session !== "" && e.session !== r.session) : -1;
   const end = replaced < 0 ? events.length : replaced;
   let found: { haltId: string; cause: LostCause; at: number } | undefined;
   for (let i = start + 1; i < end; i++) {
@@ -500,7 +510,29 @@ export function lostCause(events: MigrationEvent[], r: { id?: string; startMs: n
   return closed ? { ...found.cause, resumedAt: closed.ts } : found.cause;
 }
 
-export function runningAgents(events: MigrationEvent[], now = Date.now()) {
+/**
+ * The log as the screens read it: an agent on a joined computer writes its own events there, and they come back with its
+ * result, so until then the hub only knows it handed the task over (`worker-task-start`). That line stands in for the
+ * `agent-start`, and the task's end for a stop nobody wrote (that computer was lost). Readers that decide what runs next
+ * count their own records, never this.
+ */
+export function withJoined(events: MigrationEvent[]): MigrationEvent[] {
+  const handed = events.filter((e) => e.type === "worker-task-start" && typeof e.agent === "string");
+  if (!handed.length) return events;
+  const known = new Set(events.flatMap((e) => (e.type === "agent-start" ? [e.id] : [])));
+  // A task handed over twice (its computer was lost) is one agent, from the last time.
+  const last = new Map(handed.map((e) => [e.id, e]));
+  return events.flatMap((e) => {
+    if (known.has(e.id) || !last.has(e.id)) return [e];
+    if (e === last.get(e.id)) return [{ ...e, type: "agent-start" }];
+    if (e.type === "worker-task" && events.indexOf(e) > events.indexOf(last.get(e.id) as MigrationEvent))
+      return [{ ...e, type: "agent-stop", ok: e.status === "done" }];
+    return [e];
+  });
+}
+
+export function runningAgents(log: MigrationEvent[], now = Date.now()) {
+  const events = withJoined(log);
   const open = pairRuns(events).runs.filter((r) => r.stopMs === undefined);
   const live = liveRule(events, now);
   const shape = (r: (typeof open)[number]) => ({
@@ -628,19 +660,44 @@ export function addTask(
 
 /**
  * Raise the fix-round budget: owner-only, reached solely through the hub's admin-gated route. The
- * new total must exceed the current one, or "raise" would be a no-op or a cut. The orchestrator
- * applies it; this only records the request and the event the cockpit shows it by.
+ * new total must exceed the current one, or "raise" would be a no-op or a cut. Written at once, so a
+ * run nobody but the hub conducts goes on with it; the inbox line and `budget-request` stay, for the
+ * plugin's orchestrator (which finds it applied) and for the screens. What waits only for this is answered.
  */
 export function requestBudget(dir: string, fixRounds: unknown, reason: unknown, via = "hub") {
-  const cur = readJson<{ budget?: { fixRounds?: number; used?: number } }>(join(dir, "migration.json"))?.budget;
-  if (typeof cur?.fixRounds !== "number") return { ok: false as const, error: "this migration has no round budget" };
-  if (!Number.isInteger(fixRounds) || (fixRounds as number) <= cur.fixRounds || (fixRounds as number) <= (cur.used ?? 0)) {
-    return { ok: false as const, error: `the new total must be a whole number above the current ${cur.fixRounds}` };
-  }
   const why = typeof reason === "string" ? reason.trim().slice(0, 500) : "";
-  const item = appendBudgetRequest(dir, fixRounds as number, why || undefined, via);
-  emitEvent(dir, "budget-request", { fixRounds, from: "owner", via });
-  return { ok: true as const, id: item.id, fixRounds: fixRounds as number };
+  const r = withWriteLock(dir, () => {
+    const state = readJson<Record<string, unknown> & { budget?: { fixRounds?: number; used?: number } }>(join(dir, "migration.json"));
+    const cur = state?.budget;
+    if (!state || typeof cur?.fixRounds !== "number") return { ok: false as const, error: "this migration has no round budget" };
+    if (!Number.isInteger(fixRounds) || (fixRounds as number) <= cur.fixRounds || (fixRounds as number) <= (cur.used ?? 0)) {
+      return { ok: false as const, error: `the new total must be a whole number above the current ${cur.fixRounds}` };
+    }
+    writeStateAtomic(dir, { ...state, budget: { ...cur, fixRounds: fixRounds as number } });
+    const item = appendBudgetRequest(dir, fixRounds as number, why || undefined, via);
+    emitEvent(dir, "budget-request", { fixRounds, from: "owner", via });
+    emitEvent(dir, "state-set", { key: "budget", by: "owner" });
+    return { ok: true as const, id: item.id, fixRounds: fixRounds as number };
+  });
+  // After the lock, which answering takes too.
+  if (r.ok) settleBudget(dir, r.fixRounds);
+  return r;
+}
+
+/** Answers the open questions that a page (`router.ts`) or a round's verification (`round-verify.ts`) asked for want of fix rounds. */
+function settleBudget(dir: string, fixRounds: number): void {
+  const spent = new Set(
+    readEvents(dir).flatMap((e) =>
+      e.type === "verify-end" && e.status !== "inconclusive" && (e.budget as { left?: unknown } | undefined)?.left === false
+        ? [`run: verification r${e.round}`]
+        : [],
+    ),
+  );
+  for (const q of readQuestions(dir)) {
+    const n = /^page .+: budget\.fixRounds (\d+)$/.exec(q.blocks ?? "")?.[1];
+    if (q.status === "open" && ((n && Number(n) < fixRounds) || spent.has(q.blocks ?? "")))
+      answerQuestionLine(dir, q.id, "resumed", { by: "budget", note: `the fix-round budget was raised to ${fixRounds} in the hub` });
+  }
 }
 
 /** The newest budget request and whether the run has taken it: `applied` once `budget.fixRounds` reaches it. */
@@ -888,6 +945,8 @@ export function overview(dir: string, output = defaultOutput(dir), now = Date.no
       budget: state.budget,
       currentPage:
         typeof state.currentPage === "string" ? state.currentPage.slice(0, 200) : state.currentPage,
+      // Every page a loop holds now, by its lease: `currentPage` is one path, and pages are worked side by side.
+      currentPages: (loadPlan(dir)?.pages ?? []).flatMap((p) => (p.claim && !isExpired(p.claim, now) ? [p.path] : [])),
       target: state.target?.name,
       // What the first screen names the migration by ("VTEX IO → FastStore v4"): the record's, else the form's,
       // read before discovery wrote anything. Ids, never words: the cockpit owns the words.

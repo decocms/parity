@@ -167,7 +167,29 @@ describe("the stopped run's question, as it was written", () => {
       code: "porting-gate",
       cause: { count: 3, reason: "JavaScript heap out of memory" },
     });
-    expect(gate.ours).toMatch(/falha do próprio parity \(ficou sem memória\)/);
+    expect(gate.why).toContain("o parity ficou sem memória");
+    expect(gate.ours).toMatch(/falha do próprio parity, não da loja/);
+  });
+
+  it("names the component, so two such questions open together can be told apart", () => {
+    const of = (blocks?: string) =>
+      wordsOf({ id: "q-x", code: "porting-component-unknown", question: "x", blocks }).title;
+    expect(of("porting: component menu-open")).toBe(
+      "O componente menu-open não tem de onde ser portado",
+    );
+    expect(of()).toBe("Um componente não tem de onde ser portado");
+  });
+  it("names the program the machine lacks when the gates cannot run", () => {
+    const gate = wordsOf({
+      id: "q-x",
+      code: "porting-gate",
+      question:
+        "The target's gates gave no verdict 2 times in a row, so no ported component can land. The last time: `yarn install` did not finish: spawn yarn ENOENT",
+    });
+    expect(gate.why).toBe(
+      "Elas não deram veredito 2 vezes seguidas, então nenhum componente entra. Da última vez, o programa yarn não está instalado na máquina que roda a migração.",
+    );
+    expect(gate.ours).toBeUndefined();
   });
 });
 

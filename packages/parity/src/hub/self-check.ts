@@ -33,6 +33,8 @@ export interface SelfCheckInput {
   pages: Array<{ path: string; kind?: string }>;
   /** What the capture saw of its interactive elements. */
   interactions?: InteractionHint[];
+  /** How many of production's openings (a drawer, a minicart) are placed on this row: recorded open. */
+  opens?: number;
 }
 
 /** A global component is on every page: these many are loaded, the rest are QA's page-level judgement. */
@@ -43,7 +45,17 @@ const OVERLAY_KEYS = new Set(["minicartTrigger", "searchTrigger"]);
 const q = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
 const at = (base: string, path: string) => new URL(path, base).href;
 
+/** What the hub photographs when the task ends (`component-shot.ts`), whether the check runs or not. */
+const PICTURE = [
+  "## The picture of your component",
+  'When your task ends with a commit, the hub photographs your component at that commit, mobile and desktop, beside production\'s from the recording, and keeps it on the card. Name it in your PARITY_RESULT: `"component": {"selector": "<your component\'s root on your side, one element>", "page": "<a path that renders it; the bench route when no page does yet>"}`. Without it the hub looks for it by name, then photographs the whole page and says it was not found.',
+].join("\n");
+
 export function selfCheckBrief(o: SelfCheckInput): string {
+  return `${checkBrief(o)}\n\n${PICTURE}`;
+}
+
+function checkBrief(o: SelfCheckInput): string {
   const result = (why: string) =>
     `Put \`"selfCheck": {"measured": false, "why": "${why}"}\` in your PARITY_RESULT. Never call it passed.`;
   if (!o.on)
@@ -59,7 +71,9 @@ export function selfCheckBrief(o: SelfCheckInput): string {
       "Production is being recorded right now, and your component is measured against that recording, never against live production. Hand over without the check: the page's own gate measures it once the recording is in.",
       result("not yet: production is being recorded"),
     ].join("\n");
-  if (!o.preview || !o.goldenDir || !o.prodUrl || !o.selector)
+  // A row that is only an opening (a minicart made a row of its own) has no selector at load: its open state is
+  // what there is to measure.
+  if (!o.preview || !o.goldenDir || !o.prodUrl || (!o.selector && !o.opens))
     return [
       "## Self check: not measured",
       `Nothing here can measure your work: ${
@@ -76,22 +90,35 @@ export function selfCheckBrief(o: SelfCheckInput): string {
   const { url: cand, key } = o.preview;
   const first = o.pages[0]?.path ?? "/";
   const pages = o.pages.slice(0, MAX_PAGES);
-  const out = `${o.planDir}/qa/self-check`;
+  // A folder of its own: what a brief names goes along to a joined computer, and the one all ports shared grew past what
+  // a task may carry, so from then on that computer was given no port at all.
+  const out = `${o.planDir}/qa/self-check/${slugOf(o.component)}`;
   const root = "'<your component's root on your side>'";
   const lines = [
     "## Self check: measure what you changed, then hand over",
     `Your preview: ${cand} (\`cand_url\`). It serves one commit, built for production. After each commit, run:`,
     `    parity preview up --dir ${o.planDir} --key ${q(key)}`,
-    "It rebuilds that URL at your HEAD and prints the commit it serves. Exit 1 = your commit does not build or start: the log's end is printed, and it is yours to fix.",
+    "It rebuilds that URL at your HEAD and prints the commit it serves. Exit 1 = your commit does not build or start: the log's end is printed, and it is yours to fix. With the machine full it waits for a place by itself: run it alone, never in a loop. Exit 2 = nothing is served, and it says what to do.",
     "",
-    "1. Your component, mobile and desktop, production from the recording:",
-    `    parity heatmap --golden ${o.goldenDir} --prod ${at(o.prodUrl, first)} --cand ${at(cand, first)} --selector ${q(o.selector)} --cand-selector ${root} --out-dir ${out}`,
-    "   Its findings are your work list: each names the element, the property, production's value and yours. `[placement]` is your component's own box (x, width) against production's. `[placement, not judged]` is a shift from what sits above it, or a neighbour's margin: name it, leave it. A finding under `prodVaries.setAside` lies wholly inside a region where production differs from itself (another image or text of a banner that rotates): it is not yours, so do not correct it; name it in `remaining`.",
+    ...(o.selector
+      ? [
+          "1. Your component, mobile and desktop, production from the recording:",
+          `    parity heatmap --golden ${o.goldenDir} --prod ${at(o.prodUrl, first)} --cand ${at(cand, first)} --selector ${q(o.selector)} --cand-selector ${root} --out-dir ${out}`,
+          "   Its findings are your work list: each names the element, the property, production's value and yours. `[placement]` is your component's own box (x, width) against production's. `[placement, not judged]` is a shift from what sits above it, or a neighbour's margin: name it, leave it. A finding under `prodVaries.setAside` lies wholly inside a region where production differs from itself (another image or text of a banner that rotates): it is not yours, so do not correct it; name it in `remaining`.",
+        ]
+      : ["1. It has no element at load (it only shows when opened): step 3 measures it."]),
     `2. Every page it is on loads, mobile and desktop: no error status, no new console error, no blank page${o.pages.length > MAX_PAGES ? ` (the first ${MAX_PAGES} of ${o.pages.length}; QA judges the rest)` : ""}:`,
     ...pages.map(
       (p) =>
         `    parity probe --cand ${cand} --golden ${o.goldenDir} --page ${q(p.path)} --console --text`,
     ),
+    ...(o.opens
+      ? [
+          `3. What opens from it, OPEN (${o.opens} opening(s) of production recorded open): the same trigger on your side, then its links in order, its levels, its box tree and how it closes:`,
+          `    parity open-states compare --dir ${o.planDir} --cand ${cand} --only ${q(o.component)}`,
+          "   A closed drawer on both sides says nothing. Exit 2 with `[cand]` = yours does not open (or has no trigger like production's): that is the first thing to fix, never a pass.",
+        ]
+      : []),
   ];
   const more = toolsFor(o, cand, first, root);
   if (more.length)
@@ -119,7 +146,7 @@ function toolsFor(o: SelfCheckInput, cand: string, first: string, root: string):
     `- Which element is it on each side: \`parity locate --golden ${o.goldenDir} --cand ${at(cand, first)} --label ${q(o.component)} --plan-dir ${o.planDir}\``,
   );
   const live = o.interactions ?? [];
-  if (live.some((i) => i.hasHoverRule || i.hasFocusRule || i.animation))
+  if (o.selector && live.some((i) => i.hasHoverRule || i.hasFocusRule || i.animation))
     out.push(
       `- Hover, focus and motion (prod has them on its elements; reads prod live): \`parity states --prod ${at(prod, first)} --cand ${at(cand, first)} --prod-selector ${q(o.selector as string)} --cand-selector ${root}\``,
     );
@@ -135,7 +162,7 @@ function toolsFor(o: SelfCheckInput, cand: string, first: string, root: string):
         `- The ${kind === "plp" ? "listing" : "product page"}'s structure (cards, prices, facets / variants, buy button; reads prod live): \`parity inventory --kind ${kind} --cand ${cand} --prod ${prod} --page ${q(page.path)}\``,
       );
   }
-  if (o.agent === "porter")
+  if (o.agent === "porter" && o.selector)
     out.push(
       `- When no page of yours renders it yet (heatmap: 0 matches on your side), measure it alone, through the target's \`/__parity/bench\` route (skills/knowledge/parity/bench-harness.md): \`parity bench --component ${q(o.component)} --cand ${cand} --prod ${at(prod, first)} --prod-selector ${q(o.selector as string)}\``,
     );

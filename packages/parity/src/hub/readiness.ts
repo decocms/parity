@@ -1,5 +1,8 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { loadMilestones } from "../commands/milestones.ts";
+import { belowTarget, groupsSaid, targetScoreOf } from "../migrate/milestones.ts";
+import { pageScoresOfRecord } from "../migrate/page-score.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { loadSiteIndex } from "../migrate/site-index.ts";
 import { GO_LIVE_NOTES } from "../migrate/state-layout.ts";
@@ -27,6 +30,7 @@ import {
   scoreReading,
   siteIndexReading,
 } from "./readiness-parts.ts";
+import { targetOf } from "./router-input.ts";
 
 /**
  * Go-live readiness: every item is read from a file the run left on disk, never from an agent's
@@ -176,11 +180,29 @@ function judged(dir: string, opts: ReadinessOptions): Readiness {
   const items: ReadinessItem[] = [];
   const add = (i: ReadinessItem) => items.push(i);
 
+  const planned = loadPlan(dir)?.pages.filter((p) => p.status !== "skipped").map((p) => p.path) ?? [];
+  const readings = pageScoresOfRecord(dir, output, planned);
+  /**
+   * The run's own number is over everything at once: a site at its target with a page short of one is not done. By the
+   * rule and the readings the page loops stop on; a page no run compared is the `coverage` item's to say.
+   */
+  const pagesAtTarget = (item: ReadinessItem): ReadinessItem => {
+    if (item.status !== "pass") return item;
+    const { milestones } = loadMilestones(dir, output);
+    const short = [...readings].flatMap(([path, r]) => {
+      const visual = targetOf(milestones, state ?? {}, path);
+      return visual !== null && belowTarget(r, visual).length ? [`${path} (${groupsSaid(r.groups, visual)})`] : [];
+    });
+    return short.length
+      ? { ...item, status: "fail", detail: `${item.detail} · ${short.length} página(s) abaixo da meta: ${short.slice(0, 5).join(", ")}${short.length > 5 ? `, e mais ${short.length - 5}` : ""}` }
+      : item;
+  };
+
   const scoped = opts.pages !== undefined || opts.flows !== undefined;
   const siteWide = (label: string) => (scoped ? `${label} (site-wide)` : label);
 
   // 1. score
-  const target = state?.parity?.target;
+  const target = state ? targetScoreOf(state) : null;
   // The score of record (#816): the orchestrator's declared closing run, else the newest full
   // paired run against prod, flagged. A run without a verdict or an inconclusive one IS that
   // measurement and it did not finish: unknown, never a silent fall-back to an older run's number.
@@ -189,8 +211,14 @@ function judged(dir: string, opts: ReadinessOptions): Readiness {
   if (typeof target !== "number") {
     add({ id: "score", label, status: "unknown", detail: "parity.target não está no estado da migração", code: "no-target" });
   } else {
-    add(scoreReading(sor, target, label));
+    add(pagesAtTarget(scoreReading(sor, target, label)));
   }
+
+  // 1b. links still waiting for a page the plan never built: nothing may wait at go-live. Shown only when there are
+  // some, and not for a milestone, whose links to a later one's pages wait by right.
+  const waiting = scoped ? [] : [...new Set([...readings.values()].flatMap((r) => r.waiting ?? []))];
+  if (waiting.length)
+    add({ id: "waiting-links", label: "Nenhum link à espera de página", status: "fail", detail: `link(s) para página(s) ainda não migrada(s): ${waiting.join(", ")}` });
 
   // 2. open high/critical cards
   const onScope = (c: { page?: string }) => !opts.pages || (c.page !== undefined && opts.pages.includes(c.page));

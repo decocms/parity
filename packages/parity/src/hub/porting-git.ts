@@ -69,6 +69,18 @@ export function portingGit(repoDir: string) {
       120_000,
     );
 
+  /**
+   * Takes branches off the remote in one push: one each was two seconds a branch, with the whole run waiting. Only
+   * those that are there: git sends nothing at all when one it is told to delete is not.
+   */
+  async function remove(branches: string[]): Promise<void> {
+    const refs = branches.map((b) => `refs/heads/${b}`);
+    const there = (await must(["ls-remote", "origin", ...refs], 60_000)).split("\n").map((l) => l.split("\t")[1]);
+    const gone = refs.filter((r) => there.includes(r));
+    if (gone.length)
+      await must(["push", "-q", "--no-verify", "origin", ...gone.map((r) => `:${r}`)], 120_000);
+  }
+
   /** What the branch holds: the remote's commit, or the clone's when the agent committed on top and did not push. */
   async function tip(branch: string): Promise<string | null> {
     const there = await remote(branch);
@@ -93,6 +105,8 @@ export function portingGit(repoDir: string) {
     port: string;
     component: string;
     file: string | null;
+    /** It landed before, and its review or a person sent it back: a fix may be in another of its files only. */
+    again?: boolean;
     /** Absent = the target declares none. */
     files?: LandingFiles;
   }): Promise<Landing> {
@@ -111,7 +125,9 @@ export function portingGit(repoDir: string) {
     const file = o.file
       ? files.includes(o.file)
         ? o.file
-        : files.find((f) => f.startsWith("src/") && basename(f) === basename(o.file as string))
+        : (files.find((f) => f.startsWith("src/") && basename(f) === basename(o.file as string)) ??
+          // Its own file is there from the first time: `size` below still wants it on the branch, with something in it.
+          (o.again ? o.file : undefined))
       : files.find((f) => /\.[jt]sx?$/.test(f));
     const some = files.slice(0, 10).join(", ");
     if (!file)
@@ -246,5 +262,5 @@ export function portingGit(repoDir: string) {
   /** What the target's gates judge: two commits with one tree get one verdict, a merge made again after a kill too. */
   const tree = (sha: string) => must(["rev-parse", `${sha}^{tree}`]);
 
-  return { remote, push, tip, size, show, prepare, contains, tree, rewrite };
+  return { remote, push, remove, tip, size, show, prepare, contains, tree, rewrite };
 }
