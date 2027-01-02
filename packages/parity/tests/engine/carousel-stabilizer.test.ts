@@ -325,6 +325,20 @@ describe("hand-rolled transform tracks", () => {
     expect(t.style.transition).toBe("none");
   });
 
+  it("an endless track rests at its first real slide, not at the copy before it", () => {
+    const slide = (offsetLeft: number, said: string | null) => ({ offsetLeft, getAttribute: () => said });
+    const children = [slide(0, null), slide(1410, "slide"), slide(2820, "slide"), slide(4230, null)];
+    const t = track({ children, transform: "matrix(1, 0, 0, 1, -2820, 0)" });
+    expect(run([t]).generic).toBe(1);
+    expect(t.style.transform).toBe("translateX(-1410px)");
+    // Already there, and a track with no copy before its first slide.
+    const there = track({ children, transform: "matrix(1, 0, 0, 1, -1410.4, 0)" });
+    expect(run([there]).generic).toBe(0);
+    const plain = track({ children: children.slice(1, 3) });
+    run([plain]);
+    expect(plain.style.transform).toBe("none");
+  });
+
   it("false positive: an off-screen drawer, an unclipped or a vertical move keep their transform", () => {
     const drawer = track({
       children: [1],
