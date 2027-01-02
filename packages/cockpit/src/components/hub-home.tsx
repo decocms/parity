@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { type MigrationCard, ago, loadArchivedCount, loadMigrations, pendingTasks } from "../lib/hub.ts";
+import { PageScoreList } from "./hub-page-scores.tsx";
 import { Empty, StatusChip, StatusDot } from "./hub-parts.tsx";
 import { MachineChips } from "./hub-machine.tsx";
 import { RUN_TONE, S } from "../lib/strings.ts";
@@ -64,10 +65,11 @@ function Card({ m, onPick }: { m: MigrationCard; onPick?: (id: string) => void }
               {w.round && <span className="text-muted-foreground"> · {w.round}</span>}
             </div>
             <div className="ml-auto flex items-baseline gap-1.5">
-              <span className="font-mono text-xl" title={rec?.runId ? S.verdict.scoreRun(rec.runId, rec.declared === true) : undefined}>{rec ? rec.value : "—"}</span>
+              {(rec || !m.pageScores?.length) && <span className="font-mono text-xl" title={rec?.runId ? S.verdict.scoreRun(rec.runId, rec.declared === true) : undefined}>{rec ? rec.value : "—"}</span>}
               {rec?.delta != null && <span className={`font-mono text-xs ${rec.delta >= 0 ? "text-tone-ok" : "text-tone-bad"}`}>{rec.delta >= 0 ? "+" : ""}{rec.delta}</span>}
             </div>
           </div>
+          {!rec && !!m.pageScores?.length && <PageScoreList rows={m.pageScores} />}
           {(q > 0 || t > 0 || m.agents > 0) && (
             <div className="mt-2 flex flex-wrap gap-1.5">
               {q > 0 && <Badge variant="warning" className="text-xs">{S.home.questions(q)}</Badge>}

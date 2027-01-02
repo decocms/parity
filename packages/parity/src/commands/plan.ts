@@ -416,7 +416,7 @@ export function planVerifyCommand(
   dir: string,
   name: string,
   verdict: string,
-  opts: { note?: string; at?: string },
+  opts: { note?: string; at?: string; page?: string },
 ): number {
   // `inconclusive` is not a milder `fail`. It says the instrument could not
   // read this, which is what a reader needs in order to go fix the instrument
@@ -436,6 +436,7 @@ export function planVerifyCommand(
     verdict,
     opts.at ?? new Date().toISOString(),
     opts.note,
+    opts.page ? { page: opts.page } : undefined,
   );
   if (!component) {
     console.error(chalk.red(`No component matching "${name}" in the plan`));

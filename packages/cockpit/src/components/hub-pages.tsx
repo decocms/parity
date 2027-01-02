@@ -5,11 +5,11 @@ import { Badge } from "@ui/components/badge.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui/components/tooltip.tsx";
 import type { Read } from "../lib/app-screens.ts";
 import { type HubEvent, type HubOverview, type LibComponent, type PageVaries, type PlanOverview, inHost } from "../lib/hub.ts";
-import { SEGMENTS, libraryRows, measureComponents } from "../lib/progress.ts";
+import { SEGMENTS, libraryRows, measureComponents, notPorted, shownStatus } from "../lib/progress.ts";
+import { ComponentVerdict } from "./hub-component-verdict.tsx";
+import { GroupScores } from "./hub-page-scores.tsx";
 import { Empty, ReadFailed, Skeleton, SplitBar, StatusChip } from "./hub-parts.tsx";
 import { S, statusTone, statusWord } from "../lib/strings.ts";
-
-const VERDICT: Record<string, string> = { pass: "text-tone-ok", fail: "text-tone-bad", inconclusive: "text-muted-foreground" };
 
 /** Two rulers, said on every card: the page's own gate, and how much of its components was measured. */
 const RULERS = "Página: o gate da página inteira passou (status da página). Componentes: quantos dos componentes desta página foram medidos contra a produção e saíram idênticos. Uma página pode estar pronta com poucos componentes medidos.";
@@ -22,6 +22,13 @@ const variesWord = (v: PageVaries) => {
 const VARIES_TONE: Record<PageVaries["state"], string> = { steady: "text-muted-foreground", varies: "text-muted-foreground", unsteady: "text-tone-warn", unchecked: "text-muted-foreground" };
 /** Its own line: appended to the rulers' line it ran past a phone's width into a third wrapped row of one sentence. */
 const VariesLine = ({ v }: { v?: PageVaries }) => (v ? <p className={`mt-1 text-xs ${VARIES_TONE[v.state] ?? "text-muted-foreground"}`} data-testid="page-varies">{variesWord(v)}</p> : null);
+
+/** The page's own numbers now; with none, why there is none. A page nobody ported is not one that failed. */
+function PageScore({ path, hub, library, events }: { path: string; hub: HubOverview | null; library: LibComponent[]; events: HubEvent[] }) {
+  const row = hub?.where?.scores?.find((s) => s.path === path);
+  if (row) return <GroupScores row={row} />;
+  return <p className="text-xs text-muted-foreground">{notPorted(path, library, events) ? S.pages.notStarted : S.pages.noScore}</p>;
+}
 
 const gate = (status: string) => (status === "done" ? "gate ok" : status === "skipped" ? "dispensada" : status === "code" ? "código pronto, sem gate" : "sem gate");
 
@@ -63,6 +70,7 @@ export function PagesScreen({ plan, library, events, hub, onOpen, read = "ok", s
               <Badge variant="outline" className="text-xs">{r.kind}</Badge>
               <StatusChip tone={statusTone(r.status)}>{statusWord(r.status)}</StatusChip>
             </div>
+            <div className="mt-1.5"><PageScore path={r.path} hub={hub ?? null} library={library} events={events} /></div>
             <Tooltip>
               <TooltipTrigger asChild>
                 <p className="mt-1.5 text-xs text-muted-foreground">
@@ -100,7 +108,8 @@ function PageDetail({ page, plan, library, events, hub, onBack, onSide }: { page
         {onSide && <button type="button" onClick={onSide} className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground">{inHost() ? S.pages.openInBrowser : "ver lado a lado"}</button>}
       </div>
       <section className="rounded-xl border border-border bg-card p-4 text-sm">
-        <p><span className="text-muted-foreground">página:</span> {gate(page.status)}{score?.score !== undefined ? <> · último score <span className="font-mono">{score.score}</span>{score.trend ? <span className="text-muted-foreground"> ({score.trend})</span> : null}</> : <span className="text-muted-foreground"> · nenhum gate/heatmap registrado para esta página</span>}</p>
+        <div className="mb-2"><PageScore path={page.path} hub={hub} library={library} events={events} /></div>
+        <p><span className="text-muted-foreground">página:</span> {gate(page.status)}{score?.score !== undefined ? <> · último score <span className="font-mono">{score.score}</span>{score.trend ? <span className="text-muted-foreground"> ({score.trend})</span> : null}</> : null}</p>
         <p className="mt-1"><span className="text-muted-foreground">componentes:</span> {page.measure.inUse ? `${page.measure.segments.identical} de ${page.measure.inUse} medidos idênticos` : "nenhum localizado"}</p>
         <VariesLine v={page.varies} />
         <p className="mt-2 text-xs text-muted-foreground">{RULERS}</p>
@@ -115,8 +124,8 @@ function PageDetail({ page, plan, library, events, hub, onBack, onSide }: { page
             {mine.map(({ c, r }) => (
               <tr key={c.name} className="border-t border-border">
                 <td className="px-3 py-1.5 font-mono text-xs">{c.name}</td>
-                <td className="px-3 py-1.5"><StatusChip tone={statusTone(r.status)}>{statusWord(r.status)}</StatusChip></td>
-                <td className={`px-3 py-1.5 text-xs ${VERDICT[String(r.verdict)] ?? "text-muted-foreground"}`}>{r.verdict ? ({ pass: "idêntico", fail: "difere", inconclusive: "inconclusivo" } as Record<string, string>)[r.verdict] ?? r.verdict : "sem medição"}</td>
+                <td className="px-3 py-1.5"><StatusChip tone={statusTone(shownStatus(r))}>{statusWord(shownStatus(r))}</StatusChip></td>
+                <td className="px-3 py-1.5 text-xs"><ComponentVerdict c={c} /></td>
                 <td className="px-3 py-1.5 text-xs text-muted-foreground">{at.get(c.name)?.slice(0, 16).replace("T", " ") ?? "—"}</td>
               </tr>
             ))}

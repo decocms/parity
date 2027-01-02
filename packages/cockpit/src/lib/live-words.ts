@@ -97,7 +97,16 @@ export const L = {
   widths: "Largura da tela",
   free: "Livre",
   freeHint: "Largura em pixels",
-  modes: { cand: "Só o novo", side: "Lado a lado", over: "Sobrepor" } as const,
+  modes: { cand: "Só o novo", side: "Lado a lado", over: "Sobrepor", heat: "Heatmap" } as const,
+  loading: "carregando…",
+  heatLabel: "Heatmap ao vivo",
+  heatSub: "vermelho é o que difere da loja atual agora, preto é igual. Banner que gira e preço que muda também ficam vermelhos",
+  site: {
+    down: "O site novo não está no ar agora.",
+    other: "Este é o preview de uma tarefa. Para ver as páginas como estão na migração, suba o site dela.",
+    start: "Subir o site novo para ver",
+    hint: "Sobe um servidor descartável com o código da migração. Desliga sozinho 5 minutos depois que ninguém olhar.",
+  },
   modesAria: "Como mostrar",
   opacity: "Opacidade do site novo",
   reload: "Recarregar",
@@ -141,7 +150,7 @@ export const L = {
       return r.why === "build-failed"
         ? `O site novo não subiu: a compilação falhou no commit ${short(r.sha)}. Isso é do código portado, não do hub.`
         : r.why === "no-branch"
-          ? "Não achei no GitHub o branch com este componente."
+          ? "Não achei no GitHub o branch para abrir."
           : `Não deu para ligar a prévia: ${r.detail ?? "motivo desconhecido"}.`;
     return r.why === "idle"
       ? "Desligado porque ninguém olhava há 5 minutos."
@@ -155,7 +164,7 @@ export const L = {
   busy: (e: string) => {
     const m = /^(.+) is looking at (.+) \((.+)\) now/.exec(e);
     return m
-      ? `${m[1] === "hub admin token" ? "Outra pessoa" : m[1]} está vendo ${m[2]} (${m[3]}) agora. Só uma prévia por migração: esta abre quando essa pessoa sair ou desligar.`
+      ? `${m[1] === "hub admin token" ? "Outra pessoa" : m[1]} está vendo ${m[2] === "the site" ? "o site inteiro" : m[2]} (${m[3]}) agora. Só uma prévia por migração: esta abre quando essa pessoa sair ou desligar.`
       : e;
   },
   noBranch: "Não achei no GitHub um branch com este componente: ainda não há o que abrir.",

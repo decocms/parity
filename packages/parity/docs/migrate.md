@@ -602,8 +602,11 @@ difference as intended, and it reclassifies rather than silences.)
 Record the outcome of a comparison with:
 
 ```bash
-parity plan verify <name> pass|fail|inconclusive [--note "<what was seen>"]
+parity plan verify <name> pass|fail|inconclusive --page <path> [--note "<what was seen>"]
 ```
+
+`--page` is the page the component itself was compared on. Without it the verdict is kept as someone's judgement and
+counts as no measurement: the row stays "ported, not measured" in the progress and in the `components` go-live item.
 
 `against` is derived from the row (`reference` when one is set, otherwise
 `prod`), so a caller cannot record a pass against the wrong thing.

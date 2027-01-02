@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
 import { join, sep } from "node:path";
+import type { PreviewRecord } from "./preview-run.ts";
 
 /**
  * The candidate previews running on the machine the hub reads from. Previews move ports every
@@ -17,6 +18,8 @@ export interface Preview {
   worktree?: string;
   branch?: string;
   pr?: number;
+  /** It serves the migration's branch, so every page that was ported; any other is one task's or one component's. */
+  site?: boolean;
   /** false = seen earlier, not listening now: shown as stopped, never as an error page. */
   up: boolean;
 }
@@ -88,18 +91,35 @@ export function prOf(state: State, name: string): { pr?: number; branch?: string
   return {};
 }
 
+/** What the picker calls the preview of the migration's branch: its folder name said nothing to a person. */
+const SITE = "site da migração";
 const MAIN = /^(r\d+-)?main(-ref)?$/;
+
+/** `main` first, then the migration's branch, then the newest pull request. */
+const rank = (p: Preview) => (p.id === "main" ? 2 : p.site ? 1 : 0);
+const byUse = (a: Preview, b: Preview) => rank(b) - rank(a) || (b.pr ?? 0) - (a.pr ?? 0);
 
 export function discoverPreviews(opts: {
   planDir: string;
   state: State;
   candUrl?: string | null;
   listeners?: () => Listener[];
+  /**
+   * `readPreviews` of the same folder. Handed in, never imported: `preview-run.ts` reaches the workers, and the cycle
+   * left `container-brief.ts` unread when a container worker was loaded first.
+   */
+  running?: PreviewRecord[];
 }): Preview[] {
   const target: string | undefined = opts.state?.target?.dir;
   const root = target ? join(target, ".parity", "worktrees") : join(opts.planDir, "worktrees");
   const out: Preview[] = [];
   const seen = new Set<string>();
+  const main: string | undefined = opts.state?.target?.branch;
+  const sites = new Set(
+    (opts.running ?? [])
+      .filter((r) => main && (r.key === `branch:${main}` || r.branch === main))
+      .map((r) => r.cwd.split(sep).at(-1)),
+  );
   for (const l of (opts.listeners ?? procListeners)()) {
     const rel = l.cwd.startsWith(root + sep)
       ? l.cwd.slice(root.length + 1).split(sep)[0]
@@ -109,15 +129,17 @@ export function discoverPreviews(opts: {
     if (seen.has(url)) continue;
     seen.add(url);
     // `main`, `main-ref`, or one per round (`r9-main`): each round rebuilds main on a new port.
-    const main = MAIN.test(rel);
-    const { pr, branch } = main ? {} : prOf(opts.state, rel);
+    const isMain = MAIN.test(rel);
+    const site = sites.has(rel);
+    const { pr, branch } = isMain ? {} : prOf(opts.state, rel);
     out.push({
-      id: main ? rel : pr ? `pr-${pr}` : rel,
-      label: main ? rel.replace(/^(?:(r\d+)-)?main(-ref)?$/, (_, r) => (r ? `main · ${r}` : "main")) : pr ? `PR #${pr} · ${rel}` : rel,
+      id: isMain ? rel : pr ? `pr-${pr}` : rel,
+      label: site ? `${SITE} · ${main}` : isMain ? rel.replace(/^(?:(r\d+)-)?main(-ref)?$/, (_, r) => (r ? `main · ${r}` : "main")) : pr ? `PR #${pr} · ${rel}` : rel,
       url,
       worktree: rel,
       branch,
       pr,
+      ...(site ? { site } : {}),
       up: true,
     });
   }
@@ -126,7 +148,7 @@ export function discoverPreviews(opts: {
   const mains = out.filter((p) => MAIN.test(p.worktree ?? ""));
   const newest = mains.sort((a, b) => round(b.id) - round(a.id))[0];
   if (newest) newest.id = "main";
-  out.sort((a, b) => (a.id === "main" ? -1 : b.id === "main" ? 1 : (b.pr ?? 0) - (a.pr ?? 0)));
+  out.sort(byUse);
   // What the state file or --cand says is a candidate too, unless a discovered one is already it.
   const fixed =
     opts.candUrl ?? opts.state?.parity?.mainReference?.preview ?? opts.state?.parity?.preview;
@@ -160,8 +182,7 @@ export function previewTracker(
     while (known.size > keep) known.delete(known.keys().next().value as string);
     return [...known.values()].sort(
       (a, b) =>
-        Number(b.up) - Number(a.up) ||
-        (a.id === "main" ? -1 : b.id === "main" ? 1 : (b.pr ?? 0) - (a.pr ?? 0)),
+        Number(b.up) - Number(a.up) || byUse(a, b),
     );
   };
   return { rescan, origins: () => [...known.values()].map((p) => new URL(p.url).host) };

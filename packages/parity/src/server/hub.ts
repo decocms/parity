@@ -459,6 +459,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
           scores: ((s?.scores as unknown[]) ?? []).slice(-6),
           // The card's big number (#816); absent from an older remote, which falls back to `scores`.
           scoreOfRecord: s?.scoreOfRecord,
+          // Page by page, for the card of a migration whose pages were not all measured together yet.
+          pageScores: (s?.where as { scores?: unknown[] } | undefined)?.scores,
           phases: s?.phases ?? [],
           counts: (s?.counts ?? null) as { openQuestions?: number; tasks?: Record<string, number> } | null,
           agents: Array.isArray(s?.agents) ? s.agents.length : 0,

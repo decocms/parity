@@ -12,7 +12,7 @@
 import { loadMilestones } from "../commands/milestones.ts";
 import type { MigrationEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
-import { type PageReading, groupsSaid } from "../migrate/milestones.ts";
+import { type PageReading, groupRows, groupsSaid } from "../migrate/milestones.ts";
 import { pageScoresOfRecord } from "../migrate/page-score.ts";
 import { type MigrationPlan, type PlanPage, key, loadPlan } from "../migrate/plan.ts";
 import { type Question, readQuestions } from "../questions.ts";
@@ -34,10 +34,23 @@ export interface WhereView {
   /** One per kind of page, in the order the run takes them; empty = no plan. `aside`: left out, not in `total`. */
   groups: Array<{ name: string; ready: number; total: number; aside: number; state: string }>;
   /** Each page in hand: what was measured and solved, and what is being done to it. */
-  now: Array<{ name: string; path: string; facts: string; doing: string }>;
+  now: Array<{ name: string; path: string; facts: string; doing: string; rest?: string }>;
+  /**
+   * Every page with a measured score, the ones in hand first. The whole migration has one number only after all its
+   * pages were measured in one run, so until then these are the scores there are. `old`: of the previous recording.
+   */
+  scores: PageScores[];
   /** With no page in hand (or on the usage limit): what the run does instead, or why nothing moves. */
   idle?: string;
   next?: string;
+}
+
+export interface PageScores {
+  name: string;
+  path: string;
+  score: number;
+  groups: ReturnType<typeof groupRows>;
+  old?: true;
 }
 
 export interface WhereInput {
@@ -244,7 +257,9 @@ export function whereView(i: WhereInput): WhereView {
     const left = m?.left?.length
       ? " · o que depende de navegar pela loja (compra, busca) é conferido na revisão final"
       : "";
-    return `${score} · ${found}${waits}${left}`;
+    const rest = `${found}${waits}${left}`;
+    // `rest`: the same without the scores, for a screen that draws those.
+    return { facts: `${score} · ${rest}`, ...(typeof m?.score === "number" && m.groups ? { rest } : {}) };
   };
   const says = (l: WhereInput["live"][number]) => {
     if (l.does === "qa")
@@ -271,7 +286,7 @@ export function whereView(i: WhereInput): WhereView {
       const doing = all.length
         ? `${all.slice(0, 2).join("; ")}${more}`
         : "não há registro do que é feito neste momento";
-      return { name: GROUP_NAME[groupOf(p)] as string, path: p.path, facts: facts(p), doing };
+      return { name: GROUP_NAME[groupOf(p)] as string, path: p.path, ...facts(p), doing };
     });
 
   const asked = i.questions.length;
@@ -327,6 +342,14 @@ export function whereView(i: WhereInput): WhereView {
       state,
     })),
     now,
+    scores: [...i.pages]
+      .sort((a, b) => Number(has(i.inHand, b)) - Number(has(i.inHand, a)))
+      .flatMap((p) => {
+        const m = i.measured[normPath(p.path)];
+        if (typeof m?.score !== "number" || !m.groups) return [];
+        const row = { name: GROUP_NAME[groupOf(p)] as string, path: p.path, score: m.score };
+        return [{ ...row, groups: groupRows(m.groups, m.target), ...(m.beforeRecording ? { old: true as const } : {}) }];
+      }),
     ...(now.length && i.run.state !== "limit" ? {} : { idle: idle() }),
     ...(next ? { next } : {}),
   };
@@ -396,7 +419,9 @@ export function overviewWithWhere(dir: string, output = defaultOutput(dir), now 
   ]);
   let runs = memo.get(dir);
   if (runs?.at !== at) {
-    runs = { at, value: readRuns(dir, output, state, inHand) };
+    // Every page of the plan, not only the ones in hand: between rounds no page is, and the scores are still there.
+    const paths = [...new Set([...inHand, ...(plan?.pages ?? []).map((p) => p.path)])];
+    runs = { at, value: readRuns(dir, output, state, paths) };
     memo.set(dir, runs);
   }
   const slices = slicesOf(events);

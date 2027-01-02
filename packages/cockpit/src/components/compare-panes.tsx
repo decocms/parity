@@ -25,7 +25,7 @@ import {
 } from "../../../parity/src/engine/pair.ts";
 import { canShots, siteLink } from "../lib/hub.ts";
 import { HeatNote, useHeatmap } from "./compare-heatmap.tsx";
-import { paneMessage } from "../lib/pane.ts";
+import { paneMessage, paneTarget } from "../lib/pane.ts";
 import { S } from "../lib/strings.ts";
 import { intIn, oneOf } from "../lib/url-state.ts";
 import { useStoredState, useUrlState } from "../lib/use-url-state.ts";
@@ -244,7 +244,7 @@ function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef
   useEffect(() => {
     if (!paneOrigin) return focusIn(frameRef.current, focus);
     const send = () => {
-      if (focus) frameRef.current?.contentWindow?.postMessage({ parity: "focus", selector: focus }, paneOrigin);
+      if (focus) frameRef.current?.contentWindow?.postMessage({ parity: "focus", selector: focus }, paneTarget(paneOrigin));
     };
     const on = (e: MessageEvent) => {
       const m = paneMessage(e, frameRef.current?.contentWindow, paneOrigin);
@@ -572,7 +572,7 @@ function ComparePanesImpl({
       if (driver.current == null) driver.current = from;
       if (from !== driver.current) return;
       const other = from === "prod" ? candRef.current : prodRef.current;
-      if (paneOrigin) return void other?.contentWindow?.postMessage({ parity: "scroll", top, left }, paneOrigin);
+      if (paneOrigin) return void other?.contentWindow?.postMessage({ parity: "scroll", top, left }, paneTarget(paneOrigin));
       try {
         other?.contentWindow?.scrollTo(left, top);
       } catch {

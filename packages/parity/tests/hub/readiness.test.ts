@@ -201,7 +201,7 @@ describe("readiness", () => {
     run(dir, "2026-01-03", { flows: ["adversarial"], flowCaptures: [] });
     // A plan with no pages used to pass here; an empty inventory is "nothing compared" now (#810).
     json(join(dir, "migration-plan.json"), {
-      components: [{ name: "Header", scope: "global", status: "done", verified: { verdict: "pass" } }],
+      components: [{ name: "Header", scope: "global", status: "done", verified: { verdict: "pass", page: "/" } }],
       pages: [{ path: "/", kind: "home" }],
     });
     json(join(dir, "site-index.json"), { version: 1, prod: "x", queue: ["/"], pages: { "/": { sections: [] } }, unreadable: {}, complete: true, legacyCandidates: [], components: {} });

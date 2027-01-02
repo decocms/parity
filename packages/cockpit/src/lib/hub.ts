@@ -21,7 +21,7 @@ import type { LostCause } from "../../../parity/src/hub/data.ts";
 import type { SessionEntry, SessionsView } from "../../../parity/src/hub/sessions.ts";
 import type { Unpublished } from "../../../parity/src/hub/unpublished.ts";
 import type { ChatItem, SessionCall, SessionChat } from "../../../parity/src/hub/chat.ts";
-import type { WhereView } from "../../../parity/src/hub/where.ts";
+import type { PageScores, WhereView } from "../../../parity/src/hub/where.ts";
 import type { UsageSummary } from "../../../parity/src/llm/usage.ts";
 import type { AgentsReport } from "../../../parity/src/timeline/agents.ts";
 import type { Coverage, CoverageRow } from "../../../parity/src/migrate/coverage.ts";
@@ -254,6 +254,10 @@ export interface LibComponent {
   pages: string[];
   verdict: string | null;
   verifiedAt: string | null;
+  /** `false`: the verdict is a QA's word on a pull request. Absent from a hub older than it, with the two below. */
+  measured?: boolean;
+  diffPct?: number | null;
+  verdictNote?: string | null;
   inUse: boolean;
   reach: number | null;
 }
@@ -403,18 +407,20 @@ export interface Preview {
   up: boolean;
   worktree?: string;
   pr?: number;
+  /** It serves the migration's branch: every page that was ported. */
+  site?: boolean;
 }
 /** Re-scanned by the hub on every call; null in a host that has no such route. */
 export const loadPreviews = () => get<{ prodUrl: string | null; previews: Preview[] }>("/api/previews");
 /** The preview a person most likely means: main when it is up, else the newest PR preview. */
-export const defaultPreview = (list: Preview[]): Preview | undefined => list.find((p) => p.up && p.id === "main") ?? list.find((p) => p.up);
+export const defaultPreview = (list: Preview[]): Preview | undefined => list.find((p) => p.up && p.id === "main") ?? list.find((p) => p.up && p.site) ?? list.find((p) => p.up);
 /**
  * A site through the hub's scoped, authenticated proxy (works from a phone), in a pane or in a tab. Signed in, the
  * hub answers with the pane's address on the compared sites' own origin; with none, the site's own address is all there is.
  */
 export const siteLink = (url: string, mobile = false) =>
   canCompare() ? `${base()}${panesApart() ? "/api/pane" : "/proxy"}?url=${encodeURIComponent(url)}${mobile ? "&viewport=mobile" : ""}` : url;
-/** The origin this migration's panes are on, signed in. */
+/** The origin this migration's panes are on, or its pattern (lib/pane.ts), signed in. */
 export const loadPaneOrigin = async () => (await get<{ origin?: string }>("/api/pane"))?.origin ?? null;
 
 /** What each running setup step does now; the hub answers from a few small files, so it is polled. */
@@ -853,6 +859,8 @@ export interface MigrationCard {
   run?: RunView["state"];
   scores: Array<{ score?: number }>;
   scoreOfRecord?: ScoreOfRecord;
+  /** The pages with a score, the ones in hand first; absent from an older hub. */
+  pageScores?: PageScores[];
   phases: PhaseStep[];
   counts: { openQuestions?: number; tasks?: Record<string, number> } | null;
   agents: number;

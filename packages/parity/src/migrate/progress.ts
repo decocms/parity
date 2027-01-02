@@ -19,7 +19,17 @@ export interface ProgressRow {
   verdict: string | null;
   /** From {@link isInUse}. */
   inUse: boolean;
+  /** From {@link isMeasured}. Absent in data from an older hub: read as measured, as it always was. */
+  measured?: boolean;
 }
+
+/**
+ * Whether a verdict was read on the component itself: `plan audit`, or a `plan verify` that names the page. One with
+ * neither is what a QA said of a pull request. Two findings about a listing page once made the header "differs", and a
+ * footer whose own note said it still differs counted as identical.
+ */
+export const isMeasured = (v: { page?: string; parityVersion?: string } | null | undefined): boolean =>
+  Boolean(v?.page || v?.parityVersion);
 
 export type Segment = "identical" | "unmeasured" | "differs" | "accepted" | "dismissed" | "notStarted";
 
@@ -27,11 +37,13 @@ const ACCEPTED = new Set(["as-is", "upgrade"]);
 const DISMISSED = new Set(["skipped", "vanished"]);
 
 /** Where one row lands. Exactly one segment per row, so the bar always sums to its total. */
-export function segmentOf(r: Pick<ProgressRow, "status" | "verdict">): Segment {
+export function segmentOf(r: Pick<ProgressRow, "status" | "verdict" | "measured">): Segment {
   if (ACCEPTED.has(r.status)) return "accepted";
   if (DISMISSED.has(r.status)) return "dismissed";
-  if (r.verdict === "fail") return "differs";
-  if (r.verdict === "pass") return "identical";
+  if (r.measured !== false) {
+    if (r.verdict === "fail") return "differs";
+    if (r.verdict === "pass") return "identical";
+  }
   // `inconclusive` / `inherited` are the instrument (or a parent) speaking, not a reading of this row.
   if (r.status === "pending" && !r.verdict) return "notStarted";
   return "unmeasured";
@@ -127,7 +139,7 @@ export function measureComponents(rows: ProgressRow[]): ComponentMeasure {
 
 /** The plan's rows as {@link ProgressRow}s: shared by the server-side surfaces. */
 export function planRows(plan: {
-  components: Array<{ name: string; scope?: string | null; status: string; liveType?: string; liveTypeSource?: string; verified?: { verdict: string; page?: string } | null }>;
+  components: Array<{ name: string; scope?: string | null; status: string; liveType?: string; liveTypeSource?: string; verified?: { verdict: string; page?: string; parityVersion?: string } | null }>;
   pages: Array<{ components?: string[] }>;
 }): Array<ProgressRow & { name: string }> {
   const onPages = new Map<string, number>();
@@ -136,6 +148,7 @@ export function planRows(plan: {
     name: c.name,
     status: c.status,
     verdict: c.verified?.verdict ?? null,
+    measured: isMeasured(c.verified),
     inUse: isInUse({ ...c, onPages: onPages.get(c.name) ?? 0 }),
   }));
 }

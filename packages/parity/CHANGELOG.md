@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **See any page of the new site, and the heatmap wherever two sides are shown.** Lado a lado starts a disposable server
+  of the migration's branch when none is up ("Subir o site novo para ver"), opens the migration's site before a task's
+  preview, no longer keeps a stopped one selected, and says when the page was not ported yet. "Ver e testar" and the
+  photos on a card and at the end of a session have a Heatmap. Whoever opened "Ver e testar" is not refused by their own
+  earlier look when the branch moves.
+* **The scores of each page on the hub's home.** A migration whose pages were not all measured together showed only "—".
+  Its card now lists the measured pages with Visual, Funcionamento and SEO beside their targets, the pages in hand first,
+  and the overview draws the same instead of a line of text. A score of the previous recording says so. Páginas shows
+  them in the list and on the page, and says when a page was not ported yet.
 * **deco.chat works with a run the hub drives (#1256).** `retomar` starts the run as the overview's button does, with the
   same refusals, and says why when it does not. Free text says that nobody reads it there yet, and where to ask, instead
   of promising an answer that never came.
@@ -130,6 +139,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The side by side no longer changes a site that decides by its path.** In the hub's panes `location.pathname` was the
+  hub's prefix, so a header that is transparent on the home only turned white after hydration and looked like a
+  difference of the migration. With a `*.` compare address (the default on this machine) each site now has a host of
+  its own and is served at its own paths, with its own cookies. With one fixed `--compare-url` host, and without any
+  sign-in, the prefix stays (see `docs/hub.md`).
+* **A component is "idêntico" or "difere" only when it was measured.** `plan verify` recorded the QA's verdict on a pull
+  request as the component's: a header was "difere" for findings about another page, and a footer that still differed
+  counted as identical. `plan verify` takes `--page`, the page the component was compared on; without it the verdict is
+  a judgement, out of the progress numbers and of the `components` go-live item. Componentes and Páginas show the
+  difference in % when there is one and the reason, and "Pronto" only for what was measured identical.
 * **A component with a fractional height gets a verdict from the recording.** Production's cut rounded the height
   where the live side takes every pixel the box touches: one pixel apart, which was always `inconclusive`.
 * **A porter's stylesheet facts follow the page's order**, not the order the downloads ended.

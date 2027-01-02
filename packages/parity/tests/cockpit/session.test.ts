@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { siteLink } from "../../../cockpit/src/lib/hub.ts";
-import { paneMessage } from "../../../cockpit/src/lib/pane.ts";
+import { paneMessage, paneTarget } from "../../../cockpit/src/lib/pane.ts";
 import {
   adminSeed,
   asksAdminToken,
@@ -134,6 +134,20 @@ describe("cockpit: the session", () => {
     ])
       expect(paneMessage(e, frame, at)).toBeNull();
     expect(paneMessage({ source: null, origin: at, data }, null, at)).toBeNull();
+    // Each site on a host of its own: the hub gives the pattern.
+    const any = "http://*.localhost:4400";
+    const key = "a1".repeat(16);
+    const from = (origin: string) => paneMessage({ source: frame, origin, data }, frame, any);
+    expect(from(`http://${key}.localhost:4400`)).toEqual(data);
+    for (const o of [
+      `http://${key}.localhost:4401`,
+      `https://${key}.localhost:4400`,
+      "http://x.localhost:4400",
+      `http://evil.example/${key}.localhost:4400`,
+      any,
+    ])
+      expect(from(o), o).toBeNull();
+    expect([paneTarget(any), paneTarget(at)]).toEqual(["*", at]);
   });
 
   it("no answer from the hub is not a lost session", async () => {

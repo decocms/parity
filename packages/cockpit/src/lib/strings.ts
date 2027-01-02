@@ -538,7 +538,17 @@ export const S = {
   read: {
     failed: "Não foi possível ler. Isso não quer dizer que não há nada, nem que está tudo certo.",
   },
+  /** The last verdict of a component: one read on it, or a QA's word on a pull request, which is not one. */
+  compVerdict: {
+    none: "sem medição",
+    measured: { pass: "idêntico", fail: "difere", inconclusive: "não deu para comparar", inherited: "só o bloco de fora foi medido" } as Record<string, string>,
+    said: { pass: "QA aprovou um PR", fail: "QA reprovou um PR", inconclusive: "QA não conseguiu julgar um PR" } as Record<string, string>,
+    notMeasured: "não é medição do componente",
+    pct: (n: number) => `${n.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}% dos pixels`,
+  },
   pages: {
+    notStarted: "Esta página ainda não foi portada: o conteúdo dela ainda não existe no site novo, que responde \"página não encontrada\" ou só o cabeçalho e o rodapé.",
+    noScore: "ainda sem nota: a página não foi medida",
     none: "Ainda não há plano: as páginas aparecem quando ele for criado.",
     openInBrowser: "abrir a página no navegador",
     sideInBrowser: "O lado a lado fica no cockpit do navegador.",
@@ -564,6 +574,8 @@ export const S = {
     centre: (stage: string | undefined, round: number | string, total: number) =>
       `${stage ? stageWord(stage) : "estágio não registrado"} · rodada ${round} de ${total}`,
     details: "Ver detalhes",
+    oldScore: "da gravação anterior, será medida de novo",
+    morePages: (n: number) => `e mais ${n} ${n > 1 ? "páginas com nota" : "página com nota"}`,
     hideDetails: "Ocultar detalhes",
     ready: (n: number, total: number, aside: number) => `${n} de ${total} ${total === 1 ? "página pronta" : "páginas prontas"}${aside ? ` (${aside} de fora)` : ""}`,
     now: "Agora: ",
@@ -639,6 +651,7 @@ export const S = {
     skipped: "Dispensado",
     vanished: "Sumiu",
     ported: "Portado, sem medição",
+    differs: "Portado, difere",
     "not-measured": "Sem medição",
     queued: "Na fila",
     "in-progress": "Em andamento",
@@ -1103,7 +1116,7 @@ export const S = {
 /** Tone of a card/component status chip: the one vocabulary for the board, lists, pages and card detail. */
 export const STATUS_TONE: Record<string, Tone> = {
   pending: "neutral", todo: "neutral", triage: "neutral", code: "info", partial: "info", done: "ok", "as-is": "warn", upgrade: "info", skipped: "neutral", vanished: "neutral",
-  ported: "info", "not-measured": "neutral", queued: "neutral", "in-progress": "info", in_progress: "info", in_review: "warn",
+  ported: "info", differs: "bad", "not-measured": "neutral", queued: "neutral", "in-progress": "info", in_progress: "info", in_review: "warn",
   deferred: "warn", resolved: "ok", merged: "ok", closed: "neutral", failed: "bad", verified: "ok", working: "ok", waiting: "warn",
 };
 /**

@@ -11,7 +11,7 @@ import { DEFAULT_MILESTONE, resolveMilestone } from "../../src/migrate/milestone
 import { measureMilestone } from "../../src/migrate/progress.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
-const v = (verdict: string) => ({ at: "2026-09-02T10:00:00Z", verdict, against: "prod" });
+const v = (verdict: string) => ({ at: "2026-09-02T10:00:00Z", verdict, against: "prod", page: "/" });
 const comp = (name: string, status: string, verdict?: string) => ({
   name,
   scope: "page",

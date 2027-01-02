@@ -236,7 +236,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
   }, [plan, page, setPage]);
 
   // The chosen preview, while it exists; else the default. `--cand` shows up in the list as a candidate.
-  const cand = previews.find((p) => p.id === candId) ?? defaultPreview(previews);
+  const cand = previews.find((p) => p.id === candId && p.up) ?? defaultPreview(previews);
   const refreshAll = async () => {
     setSpin(true);
     await Promise.all([

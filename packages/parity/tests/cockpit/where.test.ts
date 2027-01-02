@@ -67,6 +67,7 @@ describe("onde a migração está", () => {
         path: "/",
         facts:
           "nota 92 · Visual 85 de 95 · Funcionamento 100 · SEO 92 de 100 · 1 de 3 problemas resolvidos, 1 deixado para depois · o que depende de navegar pela loja (compra, busca) é conferido na revisão final",
+        rest: "1 de 3 problemas resolvidos, 1 deixado para depois · o que depende de navegar pela loja (compra, busca) é conferido na revisão final",
         doing: "um agente corrige “O título da vitrine está menor”",
       },
       {
@@ -91,6 +92,27 @@ describe("onde a migração está", () => {
     expect(v.idle).toBeUndefined();
     expect(v.steps[v.step as number]).toBe("Componentes e páginas");
     expect(v.next).toBe("Outras páginas (componentes prontos, 1 página para conferir).");
+  });
+
+  it("the scores a screen draws: measured pages only, the ones in hand first, kept when none is", () => {
+    const measured = {
+      "/": { score: 92, groups: { visual: 85, behaviour: 100, seo: null }, target: 95, beforeRecording: true as const },
+      "/shirts": { score: 100, groups: { visual: 100, behaviour: 100, seo: 100 }, target: null },
+      "/shoes": { score: null, target: 95 },
+    };
+    const v = view({ inHand: ["/shirts"], measured });
+    expect(v.scores.map((s) => s.path)).toEqual(["/shirts", "/"]);
+    expect(v.scores[1]).toEqual({
+      ...{ name: "Página inicial", path: "/", score: 92, old: true },
+      groups: [
+        { name: "Visual", score: 85, target: 95 },
+        { name: "Funcionamento", score: 100, target: 100 },
+        { name: "SEO", score: null, target: 100 },
+      ],
+    });
+    expect(v.scores[0]?.groups.map((g) => g.target)).toEqual([null, null, null]);
+    expect(view({ measured }).scores.map((s) => s.path)).toEqual(["/", "/shirts"]);
+    expect(view({ inHand: ["/"] }).scores).toEqual([]);
   });
 
   it("a card accepted as it is, or left for later, is never counted as solved", () => {

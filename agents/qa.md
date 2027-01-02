@@ -218,7 +218,13 @@ rejecting.
 
 6. Record the outcome when you were given a `plan_dir` — you own this write, the
    orchestrator does not repeat it:
-   `parity plan verify <name> pass|fail|inconclusive --note "<one line>" --dir <plan_dir>`
+   `parity plan verify <name> pass|fail|inconclusive --page <path> --note "<one line>" --dir <plan_dir>`
+
+   This says how the COMPONENT compares with PRODUCTION. It is not your verdict on the PR, and the two often
+   differ: record it only when you compared this component's own element with production, and name that page in
+   `--page`. Equal to the base preview is not equal to production: a component that still differs by something
+   the PR did not touch is `fail`. A defect in another component, on another page or in page content is
+   never this component's `fail`: it goes in your blockers only. Did not compare the component itself → record nothing.
    The three map straight across: `identical` → `pass`, `differs` → `fail`,
    `inconclusive` → `inconclusive`. Do not collapse the third into `fail` — a
    `fail` settles the row and becomes an issue for a fixer, while an
