@@ -9,7 +9,7 @@ import {
 } from "../../src/commands/heatmap.ts";
 import type { BoxNode } from "../../src/engine/box-tree.ts";
 import type { GoldenPage } from "../../src/engine/golden-read.ts";
-import { type Placement, goldenSection } from "../../src/engine/golden-section.ts";
+import { type Placement, crop, goldenSection } from "../../src/engine/golden-section.ts";
 import type { PageCapture } from "../../src/types/schema.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
@@ -77,6 +77,22 @@ beforeEach(() => {
 afterEach(() => t.cleanup());
 
 describe("prod's side of one component, cut from the recording", () => {
+  it("takes the whole pixels that hold a fractional box, as Playwright does for the live side", () => {
+    const at = (y: number, height: number) => {
+      const [out, src] = [join(t.path, "c.png"), probe.side.screenshot as string];
+      const why = crop(src, out, { x: 10, y, width: 80, height }, 1);
+      return why ?? PNG.sync.read(readFileSync(out)).height;
+    };
+    expect(at(60, 40)).toBe(40);
+    expect(at(60, 40.38)).toBe(41);
+    expect(at(60.4, 40.2)).toBe(41);
+    expect(at(60.7, 40.6)).toBe(42);
+    // The last block of the page ends on a fraction past the frame: its edge, not a refusal.
+    expect(at(260, 40.38)).toBe(40);
+    expect(at(260, 42)).toMatch(/falls outside/);
+    expect(at(60, 0.2)).toMatch(/empty/);
+  });
+
   it("is the element's own box in the recorded frame, with its subtree rooted as a live read roots it", () => {
     const got = goldenSection(golden(), probe, "section.hero", paths());
     if ("why" in got) throw new Error(got.why);

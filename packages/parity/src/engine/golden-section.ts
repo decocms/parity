@@ -134,11 +134,17 @@ export function crop(
 ): string | null {
   const png = frames?.get(src) ?? PNG.sync.read(readFileSync(src));
   frames?.set(src, png);
-  const x = Math.round(r.x * dpr);
-  const y = Math.round(r.y * dpr);
-  const w = Math.round(r.width * dpr);
-  const h = Math.round(r.height * dpr);
-  if (w <= 0 || h <= 0) return "its box is empty in the recording";
+  // The whole pixels that hold the box, as Playwright takes a live element's (`enclosingIntRect`). Rounding the height
+  // instead gave 4872 px where the live side has 4873, and two sizes are never judged: always `inconclusive`.
+  const px = Math.floor(r.x + 1e-3);
+  const py = Math.floor(r.y + 1e-3);
+  const x = Math.round(px * dpr);
+  const y = Math.round(py * dpr);
+  // Up to the page's own edge: a box that ends on a fraction there has no next pixel to take.
+  const within = (to: number, edge: number) => (to - edge > 0 && to - edge <= dpr ? edge : to);
+  const w = within(Math.round(Math.ceil(r.x + r.width - 1e-3) * dpr), png.width) - x;
+  const h = within(Math.round(Math.ceil(r.y + r.height - 1e-3) * dpr), png.height) - y;
+  if (r.width * dpr < 0.5 || r.height * dpr < 0.5) return "its box is empty in the recording";
   if (x < 0 || y < 0 || x + w > png.width || y + h > png.height)
     return `its box (${x},${y} ${w}×${h}) falls outside the recorded ${png.width}×${png.height} frame`;
   const out = new PNG({ width: w, height: h });

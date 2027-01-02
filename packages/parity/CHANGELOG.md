@@ -112,6 +112,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A component with a fractional height gets a verdict from the recording.** Production's cut rounded the height
+  where the live side takes every pixel the box touches: one pixel apart, which was always `inconclusive`.
+* **A porter's stylesheet facts follow the page's order**, not the order the downloads ended.
+* **The hub's list of migrations says "Esperando você" or "Pausado" like the other screens**, not "Rodando" from the
+  log's last event.
 * **A visual fix is not refused for what its page already had.** Its heatmap now also reads the PR's base: what the PR
   added, or moved further from production, still refuses it; a 1px edge the base had too does not, and QA then says
   whether the card's own finding is gone. Before, a correct reorder came back twice for such an edge.

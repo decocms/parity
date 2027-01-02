@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   type FetchText,
+  SheetCache,
   factsLines,
   imageSize,
   linkGroups,
@@ -302,6 +303,24 @@ describe("portFacts", () => {
       /mobile markup: neither the recording nor a capture holds this component/,
     );
     expect(existsSync(join(f.dir, "facts.json"))).toBe(true);
+  });
+});
+
+describe("SheetCache", () => {
+  it("gives the sheets in the order asked, whichever download ends first: it is the cascade's order", async () => {
+    const t = makeTmpDir("sheets-");
+    try {
+      const wait: Record<string, number> = { a: 30, b: 15, c: 0 };
+      const slow: FetchText = async (u) => {
+        await new Promise((r) => setTimeout(r, wait[u]));
+        return { text: u };
+      };
+      await new SheetCache(t.path, slow).getAll(["c"], Number.POSITIVE_INFINITY);
+      const got = await new SheetCache(t.path, slow).getAll(["a", "b", "c"], Number.POSITIVE_INFINITY);
+      expect([...got.keys()]).toEqual(["a", "b", "c"]);
+    } finally {
+      t.cleanup();
+    }
   });
 });
 
