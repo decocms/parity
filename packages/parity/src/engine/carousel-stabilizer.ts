@@ -45,10 +45,12 @@ export const CAROUSEL_STABILIZER_INIT_SCRIPT = `
   // An autoplay is a repeating timer, and no library reads our flag: without this, the next tick moved a carousel
   // again between the pin below and the shot. Ticks are dropped while the flag is up, never the timer itself, so an
   // autoplay goes on after the release. Only slow ones: a fast timer is a page waiting for something to load.
+  // 2 s, above every wait parity itself does inside the page: the scroll waits 1.5 s at the bottom with the flag up,
+  // and holding that one left the page there, with its header photographed at the bottom.
   var repeat = window.setInterval;
   if (typeof repeat === 'function') {
     window.setInterval = function (fn, ms) {
-      if (typeof fn !== 'function' || !(ms >= 1500)) return repeat.apply(window, arguments);
+      if (typeof fn !== 'function' || !(ms >= 2000)) return repeat.apply(window, arguments);
       var args = Array.prototype.slice.call(arguments);
       args[0] = function () {
         if (!window.__parityCarouselStop) return fn.apply(this, arguments);
@@ -62,7 +64,7 @@ export const CAROUSEL_STABILIZER_INIT_SCRIPT = `
   var held = [];
   if (typeof once === 'function') {
     window.setTimeout = function (fn, ms) {
-      if (typeof fn !== 'function' || !(ms >= 1500) || !window.__parityCarouselStop) return once.apply(window, arguments);
+      if (typeof fn !== 'function' || !(ms >= 2000) || !window.__parityCarouselStop) return once.apply(window, arguments);
       var args = Array.prototype.slice.call(arguments);
       args[0] = function () {
         var self = this, given = arguments;

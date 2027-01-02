@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   found; what was found is `golden/consent.json`.
 * **A comparison with `--golden` takes the recording's capture rules.** Before, a recording made with `--block-writes` or
   `--keep-consent` was refused unless they were repeated. An option the recording was not made with is still refused.
+* **What 1% of a subscription's week is worth, measured and kept week by week.** Each agent credits its list price to the
+  organization's account that ran it, and each reading of Anthropic says how far that account's week moved. "Uso de LLM"
+  shows the US$ per 1%, each earlier week beside it, how much of a week this migration used, and R$ when the account's
+  monthly price is filled in. Under 3 points measured it says so. Kept in `.week-values.json` of the account store.
 * **Components are measured when their page is.** Only the verification of a whole round compared them, so many rounds in
   nearly every ported component still read "sem medição". After each measurement of a page, the hub now runs
   `parity plan audit` on that page's components that were never measured or changed since, beside the next step, for

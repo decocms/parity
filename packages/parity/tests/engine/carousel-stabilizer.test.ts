@@ -386,8 +386,10 @@ describe("an autoplay cannot move a carousel between the pin and the shot", () =
     p.pin();
     p.every(() => ran.push("poll"), 200);
     p.after(() => ran.push("debounce"), 300);
+    // The scroll's own wait at the bottom of the page, before it goes back to the top.
+    p.after(() => ran.push("scroll"), 1500);
     p.tick();
-    expect(ran).toEqual(["lazy content", "poll", "debounce"]);
+    expect(ran).toEqual(["lazy content", "poll", "debounce", "scroll"]);
   });
 
   it("sends slick's React build to its first slide, through the component that holds it", () => {

@@ -6,6 +6,7 @@
  * route) and `POST /api/shot`. `parity cockpit` adds the plan writes (`setComponentStatus`), offered
  * only when `/api/context` says `writes`.
  */
+import type { AccountWeek } from "../../../parity/src/llm/week-value.ts";
 import type { GoLiveList } from "./go-live-list.ts";
 import type { ApprovalItem, ApprovalsView } from "../../../parity/src/hub/approvals.ts";
 import type { ContractItem, ContractView } from "../../../parity/src/hub/contract.ts";
@@ -1346,6 +1347,10 @@ export interface AccountView {
   lastMachine: string | null;
   usage: AccountUsage;
   live: AccountLive | null;
+  /** What 1% of its week was worth, week by week, oldest first (parity's llm/week-value.ts); absent on an older hub. */
+  weeks?: AccountWeek[];
+  /** What its owner said it costs a month, in R$. */
+  brlMonth?: number | null;
   /** An organization's: why the hub passes over it now (`whyNot` in accounts.mjs); null = it may serve. */
   blocked?: string | null;
 }
