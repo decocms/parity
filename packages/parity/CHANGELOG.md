@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **An organization's Claude accounts stop before their real limit.** The safety margin of the plugin's hub, which only the
+  machine's own pool had: with 10, an account passes the work on at 90% of its week or of its 5-hour session, by Anthropic's
+  own reading. Set on the accounts screen, off (0) by default as before. An account's own share and the margin combine, the
+  lower one applies; with every account inside it the run waits for the first one back.
 * **The board says how much each card matters, on its face.** As the plugin's board did: a finding shows its severity
   ("Gravidade alta") and an owner's task its priority, in an icon and words, and the worst findings come first. A card
   nobody rated, a component to port included, shows nothing: an unrated finding no longer reads "Média".

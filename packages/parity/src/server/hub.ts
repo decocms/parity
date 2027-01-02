@@ -1486,7 +1486,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     }
     const subscription = org === opts.subscriptionOrg;
     if (!tool && !subscription && (kind === "login" || kind === "import")) return sendJson(res, 403, { error: SUBSCRIPTION_REFUSED });
-    const allowed = !kind || (!tool && kind === "import" && !id) ? ["POST"] : kind === "accounts" && id ? (tool ? ["DELETE"] : ["DELETE", "PUT"]) : kind === "probe" && id ? ["POST"] : [];
+    const allowed = !kind ? (tool ? ["POST"] : ["POST", "PUT"]) : !tool && kind === "import" && !id ? ["POST"] : kind === "accounts" && id ? (tool ? ["DELETE"] : ["DELETE", "PUT"]) : kind === "probe" && id ? ["POST"] : [];
     if (!allowed.includes(req.method ?? "")) return sendJson(res, 405, { error: "method not allowed" });
     let r: ReturnType<typeof store.view>;
     if (req.method === "DELETE") r = store.removeAccount(id as string);
@@ -1498,7 +1498,9 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       } catch {
         return sendJson(res, 400, { error: "the body must be JSON" });
       }
-      r = kind === "import" ? store.importLocal(body) : kind === "accounts" ? store.patchAccount(id as string, body) : store.addAccount(body);
+      r = kind === "import" ? store.importLocal(body) : kind === "accounts" ? store.patchAccount(id as string, body)
+        // The margin only: the allowances are for the estimate, which never judges an organization's account.
+        : req.method === "PUT" ? store.patchPool({ marginPct: (body as { marginPct?: unknown } | null)?.marginPct }) : store.addAccount(body);
     }
     return sendJson(res, r.status, r.status === 200 ? { ...view(), ...r.body } : r.body);
   }
