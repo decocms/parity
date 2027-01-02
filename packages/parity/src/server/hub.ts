@@ -1715,7 +1715,14 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (header !== undefined && header !== ev.event_id) return sendJson(res, 401, { error: "delivery id does not match the signed event" });
     if (!firstDelivery(chatFile, ev.event_id)) return sendJson(res, 200, { ok: true, duplicate: true });
     sendJson(res, 200, { ok: true });
-    void handleEvent(ev, { cfg, client: chatClient(cfg, opts.chatFetch), file: chatFile, dirOf: (id) => announced.find((x) => x.id === id)?.dir ?? null, link: hubLink, root: () => settings.get("publicUrl") ?? null, migrations: () => announced.map((x) => ({ id: x.id, name: byId.get(x.id)?.name ?? x.id, dir: x.dir })), wake: wakeSession }).catch((e) => console.error(`chat-bot: ${(e as Error).name}`));
+    void handleEvent(ev, { cfg, client: chatClient(cfg, opts.chatFetch), file: chatFile, dirOf: (id) => announced.find((x) => x.id === id)?.dir ?? null, link: hubLink, root: () => settings.get("publicUrl") ?? null, migrations: () => announced.map((x) => ({ id: x.id, name: byId.get(x.id)?.name ?? x.id, dir: x.dir })), wake: wakeSession, start: chatStart }).catch((e) => console.error(`chat-bot: ${(e as Error).name}`));
+  }
+
+  /** `retomar` said in the chat by someone its admin listed (`chat.mention`, `chat.allow`): the overview's button, without the click. */
+  async function chatStart(dir: string): Promise<{ ok: true } | { ok: false; running?: true; error: string }> {
+    const src = announced.find((x) => x.dir === dir);
+    if (!src) return { ok: false, error: "esta migração não está neste hub." };
+    return runs.has(resolve(dir)) ? { ok: false, running: true, error: "" } : startRunLoop(src);
   }
 
   /**
