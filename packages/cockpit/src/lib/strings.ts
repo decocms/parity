@@ -564,6 +564,8 @@ export const S = {
     centre: (stage: string | undefined, round: number | string, total: number) =>
       `${stage ? stageWord(stage) : "estágio não registrado"} · rodada ${round} de ${total}`,
     details: "Ver detalhes",
+    oldScore: "da gravação anterior, será medida de novo",
+    morePages: (n: number) => `e mais ${n} ${n > 1 ? "páginas com nota" : "página com nota"}`,
     hideDetails: "Ocultar detalhes",
     ready: (n: number, total: number, aside: number) => `${n} de ${total} ${total === 1 ? "página pronta" : "páginas prontas"}${aside ? ` (${aside} de fora)` : ""}`,
     now: "Agora: ",

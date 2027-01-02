@@ -3,6 +3,7 @@ import { Button } from "@ui/components/button.tsx";
 import type { HubOverview } from "../lib/hub.ts";
 import { S } from "../lib/strings.ts";
 import { LoopPanel } from "./hub-loop.tsx";
+import { GroupScores } from "./hub-page-scores.tsx";
 import { Section } from "./hub-parts.tsx";
 
 const W = S.where;
@@ -53,13 +54,17 @@ export function WhereSection({ hub }: { hub: HubOverview }) {
         {!!w?.now.length && (
           <div className="space-y-2">
             <b className="font-medium">{W.now}</b>
-            {w.now.map((p) => (
+            {w.now.map((p) => {
+              const scored = w.scores?.find((x) => x.path === p.path);
+              return (
               <div key={p.path} className="min-w-0 border-l border-border pl-3">
                 <p className="break-words"><b className="font-medium">{p.name}</b> <span className={muted}>{p.path}</span></p>
                 <p className="break-words">{p.doing}</p>
-                <p className={`text-xs ${muted}`}>{p.facts}</p>
+                {scored && <GroupScores row={scored} />}
+                <p className={`text-xs ${muted}`}>{(scored && p.rest) ?? p.facts}</p>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
         {w?.idle && <p>{w.idle}</p>}

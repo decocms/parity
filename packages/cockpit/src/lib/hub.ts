@@ -21,7 +21,7 @@ import type { LostCause } from "../../../parity/src/hub/data.ts";
 import type { SessionEntry, SessionsView } from "../../../parity/src/hub/sessions.ts";
 import type { Unpublished } from "../../../parity/src/hub/unpublished.ts";
 import type { ChatItem, SessionCall, SessionChat } from "../../../parity/src/hub/chat.ts";
-import type { WhereView } from "../../../parity/src/hub/where.ts";
+import type { PageScores, WhereView } from "../../../parity/src/hub/where.ts";
 import type { UsageSummary } from "../../../parity/src/llm/usage.ts";
 import type { AgentsReport } from "../../../parity/src/timeline/agents.ts";
 import type { Coverage, CoverageRow } from "../../../parity/src/migrate/coverage.ts";
@@ -853,6 +853,8 @@ export interface MigrationCard {
   run?: RunView["state"];
   scores: Array<{ score?: number }>;
   scoreOfRecord?: ScoreOfRecord;
+  /** The pages with a score, the ones in hand first; absent from an older hub. */
+  pageScores?: PageScores[];
   phases: PhaseStep[];
   counts: { openQuestions?: number; tasks?: Record<string, number> } | null;
   agents: number;

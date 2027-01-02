@@ -9,7 +9,7 @@ import type { ApprovalSeal } from "../hub/approval-seal.ts";
 import { approvalsView } from "../hub/approvals.ts";
 import { confirmContract, contractView } from "../hub/contract.ts";
 import { componentCard, warmCardPr, warmQueuePrs } from "../hub/card.ts";
-import { defaultOutput, hubOverview, newSince, readEventsOrThrow, readJsonl, requestBudget, roundText } from "../hub/data.ts";
+import { defaultOutput, newSince, readEventsOrThrow, readJsonl, requestBudget, roundText } from "../hub/data.ts";
 import { sessionsView } from "../hub/sessions.ts";
 import { overviewWithWhere } from "../hub/where.ts";
 import { unpublishedRead } from "../hub/unpublished.ts";
@@ -828,7 +828,7 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
   // The home list's read; the migration's own screen (`/api/hub`) is never served from it.
   const overviewOnce = memoizeBySignature(
     () => fileSignature(opts.dir, ["events.jsonl", "migration.json", "queue-sync.json", "inbox.jsonl", "migration-plan.json", "site-index.json"]),
-    () => hubOverview(opts.dir, output),
+    () => overviewWithWhere(opts.dir, output),
     SUMMARY_TTL_MS,
   );
 

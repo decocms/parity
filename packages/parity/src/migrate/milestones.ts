@@ -104,6 +104,14 @@ export const groupsSaid = (g: GroupScores, visual: number | null): string => {
   }).join(" · ");
 };
 
+/** The same, one by one, for a screen that draws them. `target: null` = none recorded. */
+export const groupRows = (g: GroupScores, visual: number | null) =>
+  PAGE_GROUPS.map((k) => ({
+    name: GROUP_SAID[k],
+    score: g[k],
+    target: visual === null ? null : groupTargets(visual)[k],
+  }));
+
 /** One page's latest measured score; `score: null` = never measured, or the measurement did not finish. */
 export interface PageReading {
   /** The average of `groups` (`averageOf`): shown, never compared with a target. */

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The scores of each page on the hub's home.** A migration whose pages were not all measured together showed only "—".
+  Its card now lists the measured pages with Visual, Funcionamento and SEO beside their targets, the pages in hand first,
+  and the overview draws the same instead of a line of text. A score of the previous recording says so.
 * **deco.chat works with a run the hub drives (#1256).** `retomar` starts the run as the overview's button does, with the
   same refusals, and says why when it does not. Free text says that nobody reads it there yet, and where to ask, instead
   of promising an answer that never came.
