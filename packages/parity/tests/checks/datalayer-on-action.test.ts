@@ -45,6 +45,12 @@ describe("datalayer-on-action", () => {
     expect(run([did("buy", ev("add_to_cart"))], [did("buy")]).status).toBe("fail");
   });
 
+  it("judges an event pushed once on load and again by the action: a product view by a variant", () => {
+    const view = ev("view_item", "ecommerce");
+    const r = run([did("variant", view)], [did("variant")], { prod: { dataLayer: [view] }, cand: { dataLayer: [view] } });
+    expect(r.issues.map((i) => i.id.split(":")[1])).toEqual(["missing"]);
+  });
+
   it("files an event pushed twice for one action, and missing keys", () => {
     const r = run([did("variant", add)], [did("variant", ev("acmeAdd"), ev("acmeAdd"))]);
     expect(r.issues.map((i) => i.id.split(":")[1])).toEqual(["duplicate", "shape"]);
@@ -57,8 +63,8 @@ describe("datalayer-on-action", () => {
     clean([did("buy", add, other)], [did("buy", add)], {
       prod: { dataLayerActionsAgain: [did("buy", add)] },
     });
-    // A carousel's impression in both loads' windows: production pushes it on load too.
-    clean([did("buy", add, other)], [did("buy", add)], { prod: { dataLayer: [other] } });
+    // A carousel's impression in the window of an action: production pushes it again and again on load too.
+    clean([did("buy", add, other)], [did("buy", add)], { prod: { dataLayer: [other, other] } });
     // Production repeats it; the candidate has one of its own.
     clean([did("buy", add, add)], [did("buy", add, add, add, ev("own"))]);
     // The cart opens by itself after buying on one side, and by a click on the other.

@@ -19,8 +19,9 @@ import { pairCaptures } from "./lib/pairing.ts";
  * exists is another check's finding. An action production never recorded, or that pushes nothing there, is not judged
  * and the summary says so.
  *
- * NOT findings: an event in only one of production's two loads; one that production also pushes when the page loads (an
- * impression by a carousel that moves, `datalayer-on-load`'s anyway); the cart's event pushed already by the buy button
+ * NOT findings: an event in only one of production's two loads; one that production pushes more than once when the page
+ * loads (an impression by a carousel that moves: it repeats by itself, with no action; one pushed once on load and again
+ * by the action, as a product view by a variant, is judged); the cart's event pushed already by the buy button
  * (the cart opens by itself on one side and by a click on the other); item keys of a clicked product, as the two lists
  * may show different ones.
  */
@@ -46,14 +47,18 @@ export interface SteadyAction {
 export function steadyActions(
   p: Pick<PageCapture, "dataLayer" | "dataLayerAgain" | "dataLayerActions" | "dataLayerActionsAgain">,
 ): SteadyAction[] {
-  const onLoad = new Set([...(p.dataLayer ?? []), ...(p.dataLayerAgain ?? [])].map((e) => e.event));
+  const repeats = new Set(
+    [p.dataLayer, p.dataLayerAgain].flatMap((load) =>
+      (load ?? []).map((e) => e.event).filter((name, i, all) => all.indexOf(name) !== i),
+    ),
+  );
   return (p.dataLayerActions ?? [])
     .filter((a) => a.done)
     .map(({ action, dataLayer }) => {
       const again = p.dataLayerActionsAgain?.find((a) => a.action === action && a.done);
       return {
         action,
-        events: steadyEvents(dataLayer, again?.dataLayer).filter((e) => !onLoad.has(e.event)),
+        events: steadyEvents(dataLayer, again?.dataLayer).filter((e) => !repeats.has(e.event)),
       };
     });
 }

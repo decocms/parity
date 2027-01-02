@@ -193,6 +193,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The `dataLayer` events of a visitor's actions: the review of #1277.** A slow page gets twice the wait before "pushes
+  nothing" is said, and an action ends when the pushes stop, so the next one does not get them. An event pushed once on
+  load and again by the action (a product view by a variant) is judged; only one that repeats by itself is not. A click
+  whose events cannot be told from the next page's says so. `--block-writes` keeps every action but buying.
 * **The hub answers while it compares a new recording with itself.** That comparison ran in the hub's own process, and
   each screen waited seconds for its data. It is now `parity golden measure <recording>`, in a process of its own.
 * **The overview of a migration shows the scores of every page measured.** They were drawn only for a page an agent was

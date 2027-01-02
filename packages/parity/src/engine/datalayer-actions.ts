@@ -1,7 +1,7 @@
 import type { Frame, Locator, Page, Route } from "playwright";
 import { productPathShape } from "../checks/lib/product-evidence.ts";
 import { type RoutesScope, inScope } from "../scope/routes.ts";
-import type { ActionEvents, DataLayerAction, DataLayerEvent } from "../types/schema.ts";
+import type { ActionEvents, DataLayerAction, DataLayerEvent, PageCapture } from "../types/schema.ts";
 import { pushesOf, trackPageDataLayer } from "./datalayer.ts";
 import { isCartUiVisible } from "./flows/cart-helpers.ts";
 import { readChoiceState } from "./flows/purchase-journey.ts";
@@ -25,7 +25,7 @@ import {
  * It cannot leave the page for another document: every such navigation is answered "no content", so neither the
  * checkout nor the product page is loaded. What the site's own router does in the page goes on.
  */
-export const ACTIONS_BUDGET_MS = 15_000;
+export const ACTIONS_BUDGET_MS = 20_000;
 /** How long what an action pushes is waited for. Buying waits for the cart's answer: many stores push after it. */
 const WAIT_MS: Record<DataLayerAction, number> = {
   "product-click": 1_500,
@@ -33,7 +33,35 @@ const WAIT_MS: Record<DataLayerAction, number> = {
   buy: 4_000,
   cart: 2_000,
 };
+/** A variant may fetch before it pushes, and a list on a cold server answers late: with nothing pushed yet, twice the wait. */
+const SLOW: readonly DataLayerAction[] = ["product-click", "variant"];
+/** After the wait, the pushes have to stop for this long (up to twice the wait), or the next action would get them. */
+const QUIET_MS = 500;
 const MAX_CHOICES = 3;
+
+/**
+ * Whether this page's actions are made, and which. On production only while it is recorded, never in a fix loop; on the
+ * candidate only where the recording has an event to compare. Null = nothing is clicked.
+ */
+export function actionsToProbe(o: {
+  /** Production's recorded page; null with a recording that has not this page, undefined with no recording. */
+  held?: Pick<PageCapture, "dataLayerActions"> | null;
+  /** The recording has an event of an action that production pushes every time. */
+  hasEvents: boolean;
+  recording: boolean;
+  isProduct: boolean;
+  tagsBlocked: boolean;
+  writesBlocked: boolean;
+  purchaseOff: boolean;
+}): { product: boolean; buy: boolean } | null {
+  // With the container loaded its pushes are mixed in.
+  if (!o.tagsBlocked || !(o.held === undefined ? o.recording : o.held && o.hasEvents)) return null;
+  return {
+    product: o.held ? !o.held.dataLayerActions?.some((a) => a.action === "product-click") : o.isProduct,
+    // Only buying writes: the other actions are made with the writes stopped too.
+    buy: !o.purchaseOff && !o.writesBlocked,
+  };
+}
 
 type Done = Omit<ActionEvents, "action">;
 const not = (reason: string): Done => ({ done: false, reason, dataLayer: [] });
@@ -94,8 +122,17 @@ export async function probeActions(
   ): Promise<{ events: DataLayerEvent[]; moved: boolean } | null> => {
     const read = trackPageDataLayer(page);
     const [from, wentOut] = [page.url(), left];
-    if (!(await click(l))) return null;
+    // Out of time: whoever asked has its answer, and nothing more is put in a cart.
+    if (over || !(await click(l))) return null;
+    const before = pushesOf(page).length;
     await page.waitForTimeout(WAIT_MS[action]);
+    const end = Date.now() + WAIT_MS[action];
+    for (let n = -1; Date.now() < end && !over; ) {
+      const now = pushesOf(page).length;
+      if (now === before ? !SLOW.includes(action) : now === n) break;
+      n = now;
+      await page.waitForTimeout(QUIET_MS);
+    }
     const events = await read();
     if (!events) return null;
     return { events, moved: page.url() !== from || left > wentOut };
@@ -120,7 +157,11 @@ export async function probeActions(
     page.on("framenavigated", navigated);
     const r = await act(links.nth(at), "product-click");
     page.off("framenavigated", navigated);
-    return r ? { done: true, dataLayer: r.events.slice(0, own) } : not("the product could not be clicked");
+    if (!r) return not("the product could not be clicked");
+    // A router that changes the address before the site tracks the click: which push is whose cannot be told.
+    if (own === 0 && r.events.length)
+      return not("the click's events could not be told from those of the page it opens");
+    return { done: true, dataLayer: r.events.slice(0, own) };
   };
 
   const variant = async (): Promise<Done> => {
