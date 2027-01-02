@@ -11,11 +11,18 @@
  */
 
 import { recountPassed } from "../checks/lib/counts.ts";
+import { captureKey } from "../checks/lib/pairing.ts";
 import { retiredCauseOf } from "../checks/lib/stack-causes.ts";
 import { MODULES, moduleOfCheck } from "../checks/modules.ts";
 import { TOLERANCES } from "../checks/tolerances.ts";
 import type { MigrationPlan } from "../migrate/plan.ts";
-import type { CheckResult, ExpectedDivergence, Issue, VisualDiffPage } from "../types/schema.ts";
+import type {
+  CheckResult,
+  ExpectedDivergence,
+  Issue,
+  PageCapture,
+  VisualDiffPage,
+} from "../types/schema.ts";
 import { namesComponent } from "./decision-match.ts";
 import type { ProductMatch } from "./product-identity.ts";
 
@@ -437,6 +444,126 @@ export function applyProdVariance(
     if (visual.status === "fail" && !blocking) visual.status = "warn";
   }
   return [...out.values()];
+}
+
+/** A finding production has against itself (#1264), measured on the recording's two loads (`migrate/prod-varies.ts`). */
+export interface ProdFinding {
+  check: string;
+  id: string;
+  /** Path of the page it was measured on, also for a finding that names none (the sitemap). */
+  page: string;
+  severity: Issue["severity"];
+  summary: string;
+  details?: string;
+  /** `both`: one load compared with itself has it too, so it is no difference. `differs`: only the second load has it. */
+  kind: "both" | "differs";
+}
+
+/** One finding of the candidate set aside because production has it against itself. In `report.prodVaries.findings`. */
+export interface ProdFindingSetAside {
+  id: string;
+  check: string;
+  page?: string;
+  kind: ProdFinding["kind"];
+  summary: string;
+  reason: string;
+}
+
+/** The page a finding is on: of a link that fails, the page that has the link, never the one it leads to. */
+export const findingPath = (i: Pick<Issue, "page" | "linkedFrom">): string | undefined =>
+  pathOfKey(i.linkedFrom ?? i.page) || undefined;
+
+/** Findings whose details are a list that names each thing by itself: part of production's own list is not worse. */
+const LISTS = /^(?:3p-scripts:missing:|seo:sitemap-priority-pages$)/;
+const linesOf = (details = "") => details.split("\n").filter((l) => l.trim());
+
+/** `CLS: prod=0.010, cand=0.200 (…)`, as `checks/web-vitals.ts` writes each metric that failed. */
+const vitalsOf = (details = "") =>
+  new Map(
+    [...details.matchAll(/^(LCP|FCP|TTFB|INP|CLS): prod=\S+, cand=([\d.]+)/gm)].map((m) => [
+      m[1] as string,
+      Number(m[2]),
+    ]),
+  );
+
+/**
+ * Chrome's "Failed to load resource" names no resource, and the id of a console finding hides its numbers: production's
+ * 404 of a pixel and the candidate's 500 of its own bundle are one id. So it is never recognised as production's.
+ */
+const NAMELESS = /^Failed to load resource/;
+/** The HTTP errors an error's own text names: of the numbers the id hides, the ones that make it another error. */
+const httpErrorsIn = (details = "") =>
+  (details.split("\n\nObserved on:")[0]?.match(/\b[45]\d\d\b/g) ?? []).join();
+
+/**
+ * Does production have `f` against itself, and at least this bad? `text` is `f`'s words with the candidate's origin
+ * read as production's: the one normalisation. Numbers are never normalised, so a count or a time that is not the
+ * same is another finding; the three kinds below are the ones where "no worse" can be told without guessing.
+ */
+function prodHas(f: Issue, own: ProdFinding[], paths: string[], text: (s: string) => string) {
+  const on = findingPath(f);
+  // One that names no page is known to be production's only where the page this run measured is the one it was seen on.
+  const pages = on ? [on] : paths;
+  const same = own.filter((n) => n.check === f.check && n.id === f.id && pages.includes(n.page));
+  // The id is the error itself, and the words also say on how many loads and flows it was seen.
+  if (f.check === "console-errors-baseline")
+    return NAMELESS.test(f.details ?? "")
+      ? undefined
+      : same.find((n) => httpErrorsIn(n.details) === httpErrorsIn(f.details));
+  const equal = same.filter((n) => n.severity === f.severity);
+  const details = text(f.details ?? "");
+  if (f.id.startsWith("vitals:")) {
+    const mine = [...vitalsOf(details)];
+    return equal.find((n) => {
+      const its = vitalsOf(n.details);
+      return mine.length > 0 && mine.every(([k, v]) => v <= (its.get(k) ?? Number.NEGATIVE_INFINITY));
+    });
+  }
+  if (LISTS.test(f.id)) {
+    const known = new Set(equal.flatMap((n) => linesOf(n.details)));
+    const mine = linesOf(details);
+    return mine.length > 0 && mine.every((l) => known.has(l)) ? equal[0] : undefined;
+  }
+  const words = equal.filter((n) => n.summary === text(f.summary) && (n.details ?? "") === details);
+  return pages.every((p) => words.some((n) => n.page === p)) ? words[0] : undefined;
+}
+
+/**
+ * A finding production has against itself (#1264) is not the candidate's defect: made `inconclusive` in place, before
+ * the score, the same way `applyProdVariance` does with a region, and returned so the report lists it. Only that
+ * finding, on that page, and never a worse one (`prodHas`); never a `critical` one.
+ */
+export function applyProdFindings(
+  checks: CheckResult[],
+  own: ProdFinding[],
+  run: { prodPages: PageCapture[]; candPages: PageCapture[] },
+): ProdFindingSetAside[] {
+  const origin = (p?: PageCapture) => (p && URL.canParse(p.url) ? new URL(p.url).origin : "");
+  const [prod, cand] = [origin(run.prodPages[0]), origin(run.candPages[0])];
+  const text = (s: string) => (cand && prod ? s.replaceAll(cand, prod) : s);
+  const paths = [...new Set(run.candPages.map((p) => pathOfKey(captureKey(p))))];
+  const out: ProdFindingSetAside[] = [];
+  for (const check of checks) {
+    const before = new Set(check.issues.filter((i) => !i.inconclusive).map((i) => i.page ?? i.id));
+    const had = out.length;
+    for (const issue of check.issues) {
+      if (issue.inconclusive || issue.severity === "critical") continue;
+      const n = prodHas(issue, own, paths, text);
+      if (!n) continue;
+      const reason =
+        n.kind === "both"
+          ? "production has this same finding itself"
+          : "production's second load has this finding against its first, and no less of it";
+      issue.inconclusive = true;
+      issue.details = `Not a defect of the candidate: ${reason} (two loads of the golden recording compared).${issue.details ? `\n\n${issue.details}` : ""}`;
+      out.push({
+        ...{ id: issue.id, check: check.name, kind: n.kind, summary: issue.summary, reason },
+        ...(issue.page ? { page: issue.linkedFrom ?? issue.page } : {}),
+      });
+    }
+    if (out.length > had) recountSetAside(check, before);
+  }
+  return out;
 }
 
 /** A check whose findings were set aside: `fail` resting on none drops to `warn`; a unit left with none is inconclusive. */

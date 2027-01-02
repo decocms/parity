@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A finding production has against itself no longer costs the new site points (#1264).** The recording holds two loads
+  of production; now the checks other than the visual one are also run over them, offline, and what they find is kept
+  in the recording's `prod-varies.json` (`findings`). A run against the recording sets the same finding on the same page
+  aside and lists it with the reason (`report.json` `prodVaries.findings`). A worse one still counts: another console
+  error, a larger layout shift, one more missing host, anything critical. A recording from before this sets nothing
+  aside until the recording step measures it again.
 * **The events a page pushes to `dataLayer` on load are recorded, compared and told to who ports (#1265).** A new site
   that pushed none of the names the store's container listens for scored 100. Each page capture of `run` now carries
   them (names and keys, never values), so a recording does too. The new check `datalayer-on-load` compares them page by

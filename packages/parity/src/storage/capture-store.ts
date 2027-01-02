@@ -22,6 +22,7 @@ import {
   PageCapture,
   ParityIgnore,
   ParityRc,
+  Severity,
   type StepCapture,
   Viewport,
 } from "../types/schema.ts";
@@ -135,6 +136,19 @@ const ProdVariesSchema = z
         })
         .passthrough(),
     ),
+    findings: z
+      .array(
+        z.object({
+          check: z.string(),
+          id: z.string(),
+          page: z.string(),
+          severity: Severity,
+          summary: z.string(),
+          details: z.string().optional(),
+          kind: z.enum(["both", "differs"]),
+        }),
+      )
+      .optional(),
   })
   .passthrough();
 

@@ -108,7 +108,7 @@ export async function replayRecording(
   const varies = rec.meta.prodVaries;
   const scored = scoreChecks(checks, ctx.ignore, {
     ...ctx,
-    ...(varies !== undefined ? { prodVaries: variesMap(varies) } : {}),
+    ...(varies !== undefined ? { prodVaries: variesMap(varies), prodFindings: varies?.findings } : {}),
   });
   return {
     checks,
@@ -120,7 +120,7 @@ export async function replayRecording(
     incomplete: unrecorded.size > 0,
     pagePairs,
     ...(varies !== undefined && scored.prodVaries
-      ? { prodVaries: prodVariesReport(varies, scored.prodVaries) }
+      ? { prodVaries: prodVariesReport(varies, scored.prodVaries, scored.prodFindings) }
       : {}),
     outcome: buildOutcome(checks, scored.allIssues, scored.verdict, getPackageVersion()),
   };

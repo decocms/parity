@@ -1578,6 +1578,25 @@ export const Run = z.object({
           reason: z.string().optional(),
         }),
       ),
+      /**
+       * The other checks (#1264): how many findings the recording has of production against itself, and the run's own
+       * that were set aside for being one of them. Absent = the recording was not measured for them.
+       */
+      findings: z
+        .object({
+          known: z.number(),
+          setAside: z.array(
+            z.object({
+              id: z.string(),
+              check: z.string(),
+              page: z.string().optional(),
+              kind: z.enum(["both", "differs"]),
+              summary: z.string(),
+              reason: z.string(),
+            }),
+          ),
+        })
+        .optional(),
     })
     .optional(),
   /**
