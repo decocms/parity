@@ -5,9 +5,22 @@
 import type { CheerioAPI } from "cheerio";
 import type { Platform } from "../../learned/platform.ts";
 import type { PageKind } from "../sitemap-discover.ts";
-import { decoAssetHosts, decoPageSections, decoSections, decoStructure } from "./deco.ts";
-import { faststoreCart, faststorePageSections } from "./faststore.ts";
-import { vtexAssetHosts, vtexCart, vtexIoPageSections, vtexLogin, vtexStructure } from "./vtex.ts";
+import {
+  decoAssetHosts,
+  decoPageSections,
+  decoRequests,
+  decoSections,
+  decoStructure,
+} from "./deco.ts";
+import { faststoreCart, faststorePageSections, faststoreRequests } from "./faststore.ts";
+import {
+  vtexAssetHosts,
+  vtexCart,
+  vtexIoPageSections,
+  vtexLogin,
+  vtexRequests,
+  vtexStructure,
+} from "./vtex.ts";
 
 /** The signals that a login is served by the platform, not by the storefront's own code. */
 export interface LoginAdapter {
@@ -246,3 +259,28 @@ export function platformSections(html: string): {
   }
   return null;
 }
+
+/** A request `--block-writes` is asked about: what the browser is about to send. */
+export interface GuardedRequest {
+  method: string;
+  url: string;
+  /** The body as text; null when there is none or the browser did not hand it over (a large upload). */
+  body: string | null;
+}
+
+/**
+ * A platform's own API, where a request's method says nothing: a read the storefront sends by POST (so
+ * `--block-writes` must let it pass, or the page measured loses its prices), or a write by GET.
+ */
+export interface RequestAdapter {
+  platform: Platform;
+  /** Null: not this platform's API, or nothing this adapter can tell from the request. */
+  kind: (r: GuardedRequest) => { kind: "read" | "write"; why: string } | null;
+}
+
+/** All of them, always, as `CART_ADAPTERS`: prod and cand are often different platforms over one backend. */
+export const REQUEST_ADAPTERS: readonly RequestAdapter[] = [
+  decoRequests,
+  vtexRequests,
+  faststoreRequests,
+];

@@ -1,13 +1,17 @@
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve as resolvePath } from "node:path";
 import type { Browser, BrowserContext, BrowserContextOptions, Page } from "playwright";
 import { chromium, devices } from "playwright";
 import type { Viewport } from "../types/schema.ts";
+import { BrowserPathError, type CaptureOptionSet } from "./capture-options.ts";
 import { CAROUSEL_STABILIZER_INIT_SCRIPT } from "./carousel-stabilizer.ts";
+import { keepConsentOn } from "./cookie-banner.ts";
 import { sinkBrowser } from "./datalayer.ts";
 import { gateNavigations } from "./noise.ts";
 import { type Scenario, scenarioCdpCommands } from "./scenarios.ts";
+import { guardWrites } from "./write-guard.ts";
 
 /**
  * Disable CSS animations + transitions to eliminate flake from in-flight motion
@@ -114,6 +118,8 @@ export interface LaunchOptions {
    * measures exactly that gap, would read every scroll lock as stable.
    */
   showScrollbars?: boolean;
+  /** `--block-writes` / `--keep-consent` / `--browser-path` (#1242), applied to the whole browser. */
+  capture?: CaptureOptionSet;
 }
 
 /**
@@ -201,6 +207,9 @@ async function connectSharedBrowser(opts: LaunchOptions): Promise<Browser | null
   const ws = process.env.PARITY_BROWSER_WS?.trim();
   if (!ws) return null;
   if (opts.showScrollbars || opts.slowMo || opts.headless === false) return null;
+  // The write guard pauses every request of the browser it is on, other commands' included; and a
+  // shared browser is not the one `--browser-path` names.
+  if (opts.capture?.blockWrites || opts.capture?.browserPath) return null;
   try {
     const b = await chromium.connect(ws, { timeout: 10_000 });
     CONNECTED.add(b);
@@ -214,6 +223,22 @@ async function connectSharedBrowser(opts: LaunchOptions): Promise<Browser | null
 }
 
 async function launchRawBrowser(opts: LaunchOptions): Promise<Browser> {
+  const raw = await openRawBrowser(opts);
+  // Before the first context exists, so no request of either side leaves unguarded.
+  try {
+    if (opts.capture?.blockWrites) await guardWrites(raw);
+  } catch (err) {
+    await raw.close().catch(() => undefined);
+    throw err;
+  }
+  if (opts.capture?.keepConsent) keepConsentOn(raw);
+  return raw;
+}
+
+async function openRawBrowser(opts: LaunchOptions): Promise<Browser> {
+  const browserPath = opts.capture?.browserPath;
+  if (browserPath && !existsSync(browserPath))
+    throw new BrowserPathError(browserPath, "no such file");
   const shared = await connectSharedBrowser(opts);
   if (shared) return shared;
   const doLaunch = () =>
@@ -231,6 +256,7 @@ async function launchRawBrowser(opts: LaunchOptions): Promise<Browser> {
         timeout: 30_000,
         ignoreDefaultArgs: opts.showScrollbars ? ["--hide-scrollbars"] : undefined,
         args: CHROMIUM_ARGS,
+        ...(browserPath ? { executablePath: browserPath } : {}),
       }),
       new Promise<never>((_, reject) =>
         setTimeout(() => reject(new Error("Chromium launch timeout (35 s)")), 35_000),
@@ -240,6 +266,8 @@ async function launchRawBrowser(opts: LaunchOptions): Promise<Browser> {
     return await doLaunch();
   } catch (err) {
     const msg = (err as Error).message ?? "";
+    // The caller named this browser: nothing else is tried, and nothing is downloaded in its place.
+    if (browserPath) throw new BrowserPathError(browserPath, msg);
     // Playwright TimeoutError or JS-level race timeout.
     // Common on macOS with headless-shell against localhost (issue #163).
     if (

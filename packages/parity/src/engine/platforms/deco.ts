@@ -1,8 +1,10 @@
 import * as cheerio from "cheerio";
 import { parseDecoPages } from "../../diff/sitemap.ts";
 import type {
+  GuardedRequest,
   PageSectionAdapter,
   PlatformSection,
+  RequestAdapter,
   SectionAdapter,
   StructureAdapter,
 } from "./index.ts";
@@ -77,4 +79,47 @@ export const decoStructure: StructureAdapter = {
     return out.length ? out : null;
   },
   routes: { path: "/live/invoke/website/loaders/pages.ts", parse: parseDecoPages },
+};
+
+/** The invoke keys of a request to deco's invoke route: one (`{"key": …}` or a path suffix), or a batch's. */
+function invokeKeys({ url, body }: GuardedRequest): string[] | null {
+  const path = URL.canParse(url) ? new URL(url).pathname : url;
+  if (!/\/(?:deco|live)\/invoke(?:\/|$)/.test(path)) return null;
+  const suffix = /\/(?:deco|live)\/invoke\/(.+)$/.exec(path)?.[1];
+  if (suffix) return [suffix];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body ?? "");
+  } catch {
+    return [];
+  }
+  if (!parsed || typeof parsed !== "object") return [];
+  const keyOf = (v: unknown) => {
+    const o = v as { key?: unknown; __resolveType?: unknown } | null;
+    const k = o?.key ?? o?.__resolveType;
+    return typeof k === "string" ? k : null;
+  };
+  const one = keyOf(parsed);
+  if (one) return [one];
+  // A batch: `{"a": {"key": …}, "b": {"key": …}}`. One value that names nothing makes it unreadable.
+  const all = Object.values(parsed).map(keyOf);
+  return all.every((k): k is string => k !== null) ? all : [];
+}
+
+/**
+ * deco's invoke route runs a block by its key, and the key says what the block is: `…/loaders/…` reads,
+ * `…/actions/…` writes (the cart's `addItems`, a newsletter). A page invokes loaders by POST on load, so
+ * a guard that stopped every POST would measure a shelf with no products.
+ */
+export const decoRequests: RequestAdapter = {
+  platform: "deco",
+  kind: (r) => {
+    const keys = invokeKeys(r);
+    if (keys === null || keys.length === 0) return null;
+    if (keys.some((k) => /(^|\/)actions\//.test(k)))
+      return { kind: "write", why: "a deco invoke of an action" };
+    if (keys.every((k) => /(^|\/)loaders\//.test(k)))
+      return { kind: "read", why: "a deco invoke of loaders" };
+    return null;
+  },
 };
