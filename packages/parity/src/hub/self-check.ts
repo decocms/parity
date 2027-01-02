@@ -35,6 +35,11 @@ export interface SelfCheckInput {
   interactions?: InteractionHint[];
   /** How many of production's openings (a drawer, a minicart) are placed on this row: recorded open. */
   opens?: number;
+  /**
+   * The target's `/__parity/bench` route, from the commit the task starts at (`repo-digest.ts`): null = it has none,
+   * and `parity bench` could not mount the component there. Undefined = not known, and the line stays.
+   */
+  benchRoute?: string | null;
 }
 
 /** A global component is on every page: these many are loaded, the rest are QA's page-level judgement. */
@@ -162,7 +167,7 @@ function toolsFor(o: SelfCheckInput, cand: string, first: string, root: string):
         `- The ${kind === "plp" ? "listing" : "product page"}'s structure (cards, prices, facets / variants, buy button; reads prod live): \`parity inventory --kind ${kind} --cand ${cand} --prod ${prod} --page ${q(page.path)}\``,
       );
   }
-  if (o.agent === "porter" && o.selector)
+  if (o.agent === "porter" && o.selector && o.benchRoute !== null)
     out.push(
       `- When no page of yours renders it yet (heatmap: 0 matches on your side), measure it alone, through the target's \`/__parity/bench\` route (skills/knowledge/parity/bench-harness.md): \`parity bench --component ${q(o.component)} --cand ${cand} --prod ${at(prod, first)} --prod-selector ${q(o.selector as string)}\``,
     );

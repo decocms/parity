@@ -200,7 +200,7 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
     selector: row?.selector,
     page: d.page,
     pages: d.page,
-    routes_file: join(dir, "routes.json"),
+    routes_file: existsSync(join(dir, "routes.json")) ? join(dir, "routes.json") : undefined,
     // Only a recording that is there: an agent told to pass `--golden` gets a gate that cannot judge (exit 2).
     golden_dir: goldenDir(dir, [d.page]),
     production_varies: varies?.fact,

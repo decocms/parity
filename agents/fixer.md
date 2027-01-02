@@ -229,6 +229,7 @@ measurement catch it.
   parks it, and files it.
 - Never force-push. Never skip pre-commit hooks.
 
+<!-- when target=tanstack-deco -->
 ## Deco v8 hard rules (target `tanstack-deco`, `frameworkMajor` 8)
 
 When the target is on `@decocms/blocks` 8 (`.deco/index.ts` exists), these are not style
@@ -245,6 +246,7 @@ opinions; the layout is in `${CLAUDE_PLUGIN_ROOT}/skills/target-tanstack-deco/SK
   server function answering cart, user or wishlist data; auth cookies HttpOnly and set on the
   server; `regionId` from the `vtex_segment` cookie.
 - Never strip `"use client"` to make a hook or browser-API component render.
+<!-- /when -->
 
 ## Servers are detached, waits are bounded
 

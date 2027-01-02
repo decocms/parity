@@ -1239,7 +1239,7 @@ export function reviewPrompt(
     source_dir: s.sourceDir,
     prod_url: state.source?.prodUrl ?? plan.url,
     pages: pagesOf(s, b.landed).join(", ") || undefined,
-    routes_file: join(dir, "routes.json"),
+    routes_file: existsSync(join(dir, "routes.json")) ? join(dir, "routes.json") : undefined,
     pr_number: b.pr,
     repo: state.target?.repo,
     head: d.sha,
@@ -1313,7 +1313,8 @@ export function porterPrompt(
     capture: captured?.file,
     prod_url: state.source?.prodUrl ?? plan.url,
     pages: pages.map((p) => p.path).join(", ") || "every page",
-    routes_file: join(dir, "routes.json"),
+    // Only a scope that is there: the route rules of its file are dropped without one (`agent-brief.ts`).
+    routes_file: existsSync(join(dir, "routes.json")) ? join(dir, "routes.json") : undefined,
     target: JSON.stringify({ name: target, dir: "the current directory" }),
     target_file: targetFile(targetDir, target, row) ?? "where the target's conventions put it",
     // A store nobody gave us the account of: its public APIs are where product, listing, search and cart come from.
@@ -1361,6 +1362,7 @@ export function porterPrompt(
       ...{ component: row.name, selector: row.selector, opens: row.opens?.length },
       pages: pages.map((p) => ({ path: p.path, kind: p.kind })),
       interactions: captured?.interactions,
+      benchRoute: d.repo?.digest ? d.repo.digest.benchRoute : undefined,
     }),
   ].join("\n");
 }
