@@ -175,6 +175,38 @@ describe("findCategoryUrl — footer links are not categories", () => {
   });
 });
 
+describe("findCategoryUrl — a menu no trigger opens", () => {
+  const ctx = (viewport: string) => ({ rc: {}, viewport, side: "prod" }) as unknown as FlowContext;
+  const closed = `
+    <header><a href="/login">Entrar</a>
+      <div hidden><a href="/">Início</a><a href="/produto-exemplo/p">Produto</a><a href="https://other.example.com/x">Fora</a>
+        <a href="/celulares">Celulares</a></div></header>
+    <footer><a href="/sobre">Sobre</a></footer>`;
+
+  it("takes the category from the closed menu, never the home, a product, another site or the login", async () => {
+    document.body.innerHTML = closed;
+    for (const v of ["mobile", "desktop"])
+      expect((await findCategoryUrl(domPage(), ctx(v)))?.url).toBe("https://www.acme.com/celulares");
+  });
+
+  it("prefers the one whose sub-categories are in the same menu to a campaign listed first", async () => {
+    document.body.innerHTML = `<header><div hidden><a href="/novidades">Cadastre-se</a><a href="/celulares?order=new">Celulares</a>
+      <a href="/celulares/linha-a">Linha A</a></div></header>`;
+    expect((await findCategoryUrl(domPage(), ctx("mobile")))?.url).toBe("https://www.acme.com/celulares?order=new");
+  });
+
+  it("false positive: a visible category still wins over the hidden ones", async () => {
+    document.body.innerHTML = `<header><div hidden><a href="/celulares">Celulares</a></div>
+      <nav><a href="/fones">Fones</a></nav></header>`;
+    expect((await findCategoryUrl(domPage(), ctx("desktop")))?.url).toBe("https://www.acme.com/fones");
+  });
+
+  it("no link but the login and the footer's is still no category", async () => {
+    document.body.innerHTML = `<header><a href="/login">Entrar</a></header><footer><a href="/sobre">Sobre</a></footer>`;
+    expect(await findCategoryUrl(domPage(), ctx("mobile"))).toBeNull();
+  });
+});
+
 describe("isCartMutationRequest", () => {
   const yes: Array<[string, string]> = [
     ["POST", "https://www.acme.com/live/invoke/vtex/actions/cart/addItems.ts"],
@@ -233,6 +265,13 @@ describe("findProductUrl — a loose selector must not open a PLP as the PDP", (
       <main><a href="/polo-exemplo-azul-0100000001/p">Polo Exemplo</a></main>`;
     const hit = await findProductUrl(domPage(), ctx(`a[href*="/p"]`));
     expect(hit?.url).toBe("https://www.acme.com/polo-exemplo-azul-0100000001/p");
+  });
+
+  it("a store with no <main> still gives a product, and not the one in its menu", async () => {
+    document.body.innerHTML = `<nav><a href="/lancamento/p">Lançamento</a></nav>
+      <div><a href="/fone-exemplo/p">Fone</a></div>`;
+    const hit = await findProductUrl(domPage(), { rc: {}, viewport: "desktop", side: "prod" } as unknown as FlowContext);
+    expect(hit?.url).toBe("https://www.acme.com/fone-exemplo/p");
   });
 
   it("false positive: a store whose product URLs follow no known shape still gets its first card", async () => {
