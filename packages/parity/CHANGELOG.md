@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **The board says how much each card matters, on its face.** As the plugin's board did: a finding shows its severity
   ("Gravidade alta") and an owner's task its priority, in an icon and words, and the worst findings come first. A card
   nobody rated, a component to port included, shows nothing: an unrated finding no longer reads "Média".
+* **Critical findings and tasks open "A fazer".** On a large plan they were after every component, behind "mais N".
+  They now have their own group at the top; the rest keeps the run's order.
 * **A cookie banner is out of the recording of production.** The pictures of `parity run` never accepted one, only
   `parity heatmap` did. They now do, after the first-visit probes, on both sides. "Aceitar e fechar" and its like in
   Portuguese, Spanish and English are found in a link or an input too, and in a notice that names only the privacy policy;

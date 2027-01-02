@@ -311,21 +311,23 @@ export interface Group {
 
 /**
  * Each lane's cards, grouped. "A fazer" keeps the run's order (the next one first); the other lanes too, so a lane
- * reads as the plan does. `by`: `step` groups by where a card belongs (setup, components, each page), `kind` by kind.
+ * reads as the plan does. Critical findings and owner tasks still to do come before all of it, in a group of their
+ * own: behind the plan's cards they were under "mais N". `by`: `step` groups by where a card belongs (setup, components, each page), `kind` by kind.
  * `limit` cards are drawn per lane; `hidden` says how many are left for "mais N".
  */
 export function laneGroups(rows: Row[], by: "step" | "kind", limit: number | Record<PlanLane, number>): Record<PlanLane, { count: number; groups: Group[]; hidden: number }> {
   const out = {} as Record<PlanLane, { count: number; groups: Group[]; hidden: number }>;
   for (const l of LANES) {
-    const mine = rows.filter((r) => r.lane === l).sort((a, b) => Number(b.next) - Number(a.next) || Number(b.working) - Number(a.working) || a.order - b.order);
+    const critical = (r: Row) => l === "todo" && r.rated?.priority === "urgent";
+    const mine = rows.filter((r) => r.lane === l).sort((a, b) => Number(critical(b)) - Number(critical(a)) || Number(b.next) - Number(a.next) || Number(b.working) - Number(a.working) || a.order - b.order);
     const shown = mine.slice(0, typeof limit === "number" ? limit : limit[l]);
     const groups: Group[] = [];
     const at = new Map<string, Group>();
     for (const r of shown) {
-      const key = by === "kind" ? r.kind : r.group;
+      const key = critical(r) ? "critical" : by === "kind" ? r.kind : r.group;
       let g = at.get(key);
       if (!g) {
-        g = { key, title: by === "kind" ? KIND_WORD[r.kind] : r.groupTitle, rows: [] };
+        g = { key, title: critical(r) ? "Críticos" : by === "kind" ? KIND_WORD[r.kind] : r.groupTitle, rows: [] };
         at.set(key, g);
         groups.push(g);
       }
