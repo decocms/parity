@@ -304,7 +304,7 @@ const leftOutKey = (i: LeftOut) => `${i.kind} ${i.page ?? ""} ${i.reason}`.toLow
 /** What the triages of `page` left for a person to decide, by round. */
 export const leftToOwner = (events: MigrationEvent[], page: string) =>
   events.flatMap((e) =>
-    e.type === "findings-left-out" && e.page === page && Array.isArray(e.items)
+    e.type === "findings-left-out" && normPath(String(e.page)) === page && Array.isArray(e.items)
       ? (e.items as LeftOut[])
           .filter((i) => i.kind === "blocked")
           .map((i) => ({ round: Number(e.round), reason: i.reason }))
