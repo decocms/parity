@@ -33,7 +33,7 @@ import { normPath } from "../migrate/coverage.ts";
 import { type GoldenPointer, goldenPages, replaceGolden } from "../migrate/golden.ts";
 import { readOpenStates } from "../migrate/open-states.ts";
 import { type MigrationPlan, loadPlan } from "../migrate/plan.ts";
-import { type ProdVaries, measureProdVaries, readProdVaries } from "../migrate/prod-varies.ts";
+import { type ProdVaries, type measureProdVaries, readProdVaries } from "../migrate/prod-varies.ts";
 import { capabilitiesOff, offOwner } from "../scope/capabilities.ts";
 import { filterInScope, resolveRoutesScope } from "../scope/routes.ts";
 import { stepProgress } from "../step-progress.ts";
