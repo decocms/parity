@@ -17,7 +17,6 @@ export interface GoLiveListItem {
 export interface GoLiveList {
   state: "ok" | "invalid";
   reason?: string;
-  proposed: boolean;
   items: GoLiveListItem[];
   holding: number;
   warning: number;
@@ -53,9 +52,6 @@ export function listHead(l: GoLiveList): { tone: "bad" | "warn" | "ok" | "neutra
     return { tone: "warn", text: `Nada segura o go-live; ${l.warning} item(ns) só avisa(m)` };
   return { tone: "ok", text: `${l.items.length} de ${l.items.length} itens feitos` };
 }
-
-export const PROPOSED_NOTE =
-  "Quais itens seguram o go-live é uma proposta: o dono ainda não respondeu. Tag manager, compra, formulários, redirects e indexação seguram; chat, pixels pequenos e velocidade só avisam.";
 
 /** Open items first (holding before warning), done ones last. */
 export function listOrder(items: GoLiveListItem[]): GoLiveListItem[] {

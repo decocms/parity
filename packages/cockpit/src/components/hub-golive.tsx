@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { type ExcludedItem, type HubOverview, type ReadinessItem, inHost, loadReadiness, raiseBudget } from "../lib/hub.ts";
 import { appTarget } from "../lib/app-screens.ts";
-import { type GoLiveList, PROPOSED_NOTE, listHead, listOrder, listStatusWord } from "../lib/go-live-list.ts";
+import { type GoLiveList, listHead, listOrder, listStatusWord } from "../lib/go-live-list.ts";
 import { excludedItems, groupReadiness, readinessAction, readinessHead, readinessLabel, readinessNotes, readinessReason, readinessSummary } from "../lib/readiness.ts";
 import { adminSeed, asksAdminToken } from "../lib/session.ts";
 import { S, type Tone } from "../lib/strings.ts";
@@ -90,7 +90,6 @@ function GoLiveListSection({ list }: { list: GoLiveList }) {
   return (
     <Section title="Lista de go-live" right="na virada">
       <StatusChip tone={head.tone} className="mb-2">{head.text}</StatusChip>
-      {list.proposed && <p className="mb-2 text-xs text-muted-foreground">{PROPOSED_NOTE}</p>}
       {list.items.length > 0 && (
         <ul className="divide-y divide-border">
           {listOrder(list.items).map((i) => (

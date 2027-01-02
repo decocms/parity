@@ -52,9 +52,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **A run the hub conducts has a go-live list, with the tag manager a task from its start.** On a local candidate a
   missing tag manager could not be judged, so no card opened and a run could reach go-live with no analytics. The hub now
   writes into the QA checklist's cutover section the items production has (tag manager, purchase, forms, redirects,
-  indexing, speed, chat, small pixels), each with who does it and what proves it; production not read is "could not
-  tell". The tag manager is a card, installed to load only on the store's real address. Tag manager, purchase, forms,
-  redirects and indexing hold go-live, and the rest only warn: a proposal the owner has not answered, kept as data. The
+  indexing, speed, chat, small pixels) and, in every migration, Deco Analytics, each with who does it and what proves it; production not read is "could not
+  tell". The tag manager is a card, installed to load only on the store's real address. Speed and chat
+  only warn; every other item holds go-live. The
   go-live screen shows the list apart from the scores, and an empty list is never ready. A running migration gets it at
   its next step.
 * **An organization's Claude accounts stop before their real limit.** The safety margin of the plugin's hub, which only the
