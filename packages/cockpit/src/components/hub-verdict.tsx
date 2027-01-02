@@ -3,7 +3,7 @@ import { Button } from "@ui/components/button.tsx";
 import type { HubOverview } from "../lib/hub.ts";
 import { S } from "../lib/strings.ts";
 import { LoopPanel } from "./hub-loop.tsx";
-import { GroupScores } from "./hub-page-scores.tsx";
+import { GroupScores, PageScoreList } from "./hub-page-scores.tsx";
 import { Section } from "./hub-parts.tsx";
 
 const W = S.where;
@@ -20,6 +20,8 @@ export function WhereSection({ hub }: { hub: HubOverview }) {
   const drawing = <LoopPanel loop={loop} phase={s?.phase} />;
   if (!loop?.setup.done) return <Section title={S.section.where}>{drawing}</Section>;
   const pages = s?.currentPages?.join(", ") || s?.currentPage;
+  // The pages in hand carry theirs below. A paused run has none in hand, and the screen read as "never measured".
+  const scores = w?.scores?.filter((x) => !w.now.some((p) => p.path === x.path)) ?? [];
   return (
     <Section title={S.section.where}>
       <div className="space-y-3 text-sm">
@@ -67,6 +69,7 @@ export function WhereSection({ hub }: { hub: HubOverview }) {
             })}
           </div>
         )}
+        {scores.length > 0 && <PageScoreList rows={scores} />}
         {w?.idle && <p>{w.idle}</p>}
         {!w && pages && <p><b className="font-medium">{W.now}</b>{pages}</p>}
         {w?.next && <p><b className="font-medium">{W.next}</b>{w.next}</p>}
