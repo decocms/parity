@@ -8,11 +8,16 @@ import {
   chatClient,
   chatConfig,
   chatTick,
+  clearChatCheck,
+  explainChatStatus,
   firstDelivery,
   handleEvent,
+  parseChatRoomLink,
   parseReply,
   readChat,
   readChatState,
+  recordChatCheck,
+  recordInbound,
   signEvent,
   testChat,
   verifyEvent,
@@ -530,6 +535,83 @@ describe("chat bot", () => {
       );
     });
 
+    it("one question whose own text is huge still fits in a post (no endless 413)", async () => {
+      const huge = "é".repeat(2_000);
+      // question text, blocks and 500 options of multibyte text: each clipped by characters, still far over 14 KB in bytes
+      const parked = parkQuestion(dir, {
+        code: "agent",
+        kind: "judgement",
+        phase: "parity",
+        question: huge,
+        options: Array.from({ length: 500 }, () => huge),
+        applied: "none",
+        blocks: huge,
+      });
+      expect(parked.ok).toBe(true);
+      await tick();
+      const lines = chat.posts().filter((c) => c.body.thread);
+      expect(lines).toHaveLength(1);
+      expect(Buffer.byteLength(JSON.stringify(lines[0]?.body))).toBeLessThan(16 * 1024);
+      expect(String(lines[0]?.body.text)).toContain("Responda nesta thread");
+      expect(readChatState(file).error).toBeUndefined();
+    });
+
+    /** One tick held at its first network call, with `during` run while it waits. */
+    const midTick = async (status: number, during: () => void, now = NOW) => {
+      const held: ChatFetch = async (url, init) => {
+        during();
+        chat.script.push({ status });
+        return chat.f(url, init);
+      };
+      await chatTick({ cfg: CFG, client: chatClient(CFG, held), file, watched, link: () => null, now: () => now });
+    };
+
+    it("what the settings page and a delivery wrote during a tick survives it", async () => {
+      park("judgement", "q?", ["a"]);
+      const check = { ok: true, status: 200, at: NOW };
+      const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      await midTick(400, () => {
+        recordChatCheck(file, check, undefined);
+        recordInbound(file, NOW + 1);
+      });
+      expect(readChatState(file)).toMatchObject({ lastCheck: check, lastInboundAt: NOW + 1, error: { status: 400 } });
+      log.mockRestore();
+    });
+
+    it("a refusal of the old values does not hold back the new ones, nor does a test of them count", async () => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      park("judgement", "q?", ["a"]);
+      await midTick(401, () => clearChatCheck(file));
+      const st = readChatState(file);
+      expect(st.error).toBeUndefined();
+      expect(st.waitUntil).toBe(0);
+      recordChatCheck(file, { ok: true, status: 200, at: NOW }, undefined); // started before the change
+      expect(readChatState(file).lastCheck).toBeUndefined();
+      await tick(NOW + 60_000); // tried at once
+      expect(readChatState(file).posted).toHaveLength(1);
+      log.mockRestore();
+    });
+
+    it("another room starts over: a new thread, and the open question is asked there; the same room does not", async () => {
+      park("judgement", "q?", ["a"]);
+      await tick();
+      await tick(NOW + 60_000);
+      expect(chat.posts()).toHaveLength(2); // the opener and the question, once
+      const two = fakeChat(); // the other room's own lines and threads
+      const cfg = { ...CFG, room: "room-two" };
+      const f: ChatFetch = (url, init) => {
+        expect(url).toContain("/rooms/room-two/");
+        return two.f(url.replace("room-two", CFG.room), init);
+      };
+      const inTwo = (now: number) =>
+        chatTick({ cfg, client: chatClient(cfg, f), file, watched, link: () => null, now: () => now });
+      await inTwo(NOW + 120_000);
+      await inTwo(NOW + 180_000);
+      expect(two.calls.map((c) => c.path)).toEqual(["post", "thread", "post"]);
+      expect(two.posts().at(-1)?.body.text).toContain("q?");
+      expect(Object.keys(readChatState(file).messages)).toHaveLength(1); // a reply in the old room finds nothing
+    });
+
     it("a final 4xx backs off, records the status (no token, no url) and is logged with the bot id", async () => {
       const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
       park("judgement", "q?", ["a"]);
@@ -835,6 +917,37 @@ describe("chat bot", () => {
       expect(r.ok).toBe(false);
       expect(JSON.stringify(r)).not.toContain(CFG.token);
       expect(JSON.stringify(r)).not.toContain("chat.example.test");
+    });
+  });
+
+  describe("parseChatRoomLink", () => {
+    it.each([
+      ["https://chat.example.test/b/room-1", "https://chat.example.test", "room-1"],
+      ["  https://chat.example.test/b/room_2/ ", "https://chat.example.test", "room_2"],
+      ["https://chat.example.test/b/abc?x=1#y", "https://chat.example.test", "abc"],
+    ])("%s", (link, url, room) => {
+      expect(parseChatRoomLink(link)).toEqual({ ok: true, url, room });
+    });
+    it.each([
+      "http://chat.example.test/b/room-1",
+      "https://chat.example.test",
+      "https://chat.example.test/b/",
+      "https://chat.example.test/x/room-1",
+      "https://chat.example.test/b/a/b",
+      "room-1",
+      "",
+    ])("refuses %j", (link) => {
+      expect(parseChatRoomLink(link).ok).toBe(false);
+    });
+  });
+
+  describe("explainChatStatus", () => {
+    it("says what each refusal means, and never returns an empty explanation", () => {
+      expect(explainChatStatus(401)).toContain("token errado");
+      expect(explainChatStatus(404)).toContain("não instalado nesta sala");
+      expect(explainChatStatus(0)).toContain("não respondeu");
+      for (const s of [0, 400, 401, 403, 404, 413, 429, 500, 503])
+        expect(explainChatStatus(s).length).toBeGreaterThan(10);
     });
   });
 });

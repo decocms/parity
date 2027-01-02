@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **deco.chat is connected step by step (from #891).** Settings has a **deco.chat** tab: paste the room's link (the hub
+  derives the address and the room), install the bot with the address shown, paste what deco.chat answered, test, and
+  say who is mentioned in each migration. One line on top says *Conectado*, *Não testado*, *Incompleto* (which step),
+  *Com erro* (in words) or *Desligado* (several organizations on one hub). With sign-in, steps 1 to 4 are the
+  operator's and an admin of the organization sets the mentions of its own migrations. Changing the room starts new
+  threads there and asks the open questions again. New values are tried at once, even when a post with the old ones was
+  still on its way, and one question always fits in a post (see `docs/hub.md`).
 * **Captures that do not write to the store: `--block-writes`, `--keep-consent`, `--browser-path` (#1242).** On `run`
   (and so `run --record`), `heatmap` and `section`, off by default. `--block-writes` stops requests that write before they
   leave the browser, on both sides, including a beacon sent when the page closes and a service worker's own requests;
