@@ -1159,7 +1159,9 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const stop = new AbortController();
     measuring.set(dir, { id, stop });
     // No credential: `--llm none` calls no model, and neither command touches git.
-    const extra = kind === "scenarios" ? { scenarios, ...(cut.left.length ? { left: cut.left } : {}), ...((c) => (c ? { commit: c } : {}))(candidateCommit(dir)) } : {};
+    // The commit of every kind, not only scenarios: a reading's heatmap says which commit it measured (docs/hub.md).
+    const commit = candidateCommit(dir);
+    const extra = { ...(kind === "scenarios" ? { scenarios, ...(cut.left.length ? { left: cut.left } : {}) } : {}), ...(commit ? { commit } : {}) };
     measureNow(dir, { id, kind, scope, pages, by: who ? (who.email ?? who.id) : "admin", ...extra }, args, parityProcess(dir), stop.signal)
       .then((r) => console.error(`hub: measurement ${src.id} ${id}: ${r.outcome}${r.reason ? `: ${r.reason}` : ""}`))
       .finally(() => measuring.delete(dir));

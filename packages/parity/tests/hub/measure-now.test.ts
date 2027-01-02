@@ -699,6 +699,9 @@ describe("measure now: scenarios", () => {
       ],
     });
     expect(candidateCommit(dir)).toBe("0123456789");
+    // The preview a pane shows, by its address: another origin is another commit, an unknown one is none.
+    expect(candidateCommit(dir, "https://other.example.com/p/x")).toBe("abc1234def");
+    expect(candidateCommit(dir, "https://nobody.example.com/")).toBeUndefined();
   });
 
   it("the hub's gate: admin only, ids from the registry, a held page refused, the URLs never from the body", async () => {

@@ -225,9 +225,12 @@ export function askedScenarios(v: unknown): string[] | { refused: string } {
   return r.ok ? r.scenarios.map((s) => s.id) : { refused: r.reason };
 }
 
-/** The commit the candidate serves, when the hub started it (`previews.json`); otherwise nobody knows it. */
-export function candidateCommit(dir: string): string | undefined {
-  const cand = candidateOf(readJson<Json>(join(dir, "migration.json")) ?? {});
+/**
+ * The commit the candidate serves, when the hub started it (`previews.json`); otherwise nobody knows it.
+ * `url`: another preview than the migration's candidate (the one a pane shows). Only compared, never fetched.
+ */
+export function candidateCommit(dir: string, url?: string): string | undefined {
+  const cand = url || candidateOf(readJson<Json>(join(dir, "migration.json")) ?? {});
   const origin = (u: string) => {
     try {
       return new URL(u).origin;

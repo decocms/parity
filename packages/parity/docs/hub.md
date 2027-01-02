@@ -319,6 +319,29 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
   of both sides taken by `POST /api/shot` (headless browser, only the prod and cand hosts, saved
   as `.parity/hub-shots/s-<id>.png` and referenced in the inbox line). A failed shot still files
   the task.
+- **Heatmap** (Side by side toolbar, beside *Annotate*; #1244, after #857). It lays the newest measured visual diff
+  of the page and device over the *Site novo* pane, with a transparency slider. It follows the pane's scroll and
+  takes no click: the site and *Annotate* work under it. It is always a past measurement, and the line under the
+  toolbar says which one: when it was measured, the run, how much of the page differed, and the candidate's commit
+  (the same "Medido em … · site novo no commit …" line as Cenários). The commit is known for a reading the hub took
+  (*Medir agora*, which records it for every kind since #1244); a `parity run` started elsewhere says "commit do site
+  novo não conhecido". When the preview in the pane serves another commit, the screen says the heatmap is of an
+  earlier version. A page the run did not compare says so instead of a percentage. No measurement for the page and
+  device says "Nada foi medido", never an empty overlay. It lines up only at the device's own width: with a custom
+  width (`w`) it is not drawn, and the line says why. Opened from a component's card, it says the heatmap is the
+  whole page's: the hub keeps no measurement of one component with its run and commit. Off by default and not in
+  the URL; not shown inside an MCP host (no network there).
+  Behind it, `GET /api/heatmap?page=<path>&viewport=mobile|tablet|desktop[&cand=<url>]`: the newest run, by the
+  report's timestamp, among the migration's runs (`<output>/runs`, `<dir>/runs`) and the hub's readings
+  (`<dir>/readings/runs`), whose `visualDiff.results` has a `heatmapPath` for that page and viewport; another page
+  or viewport is never borrowed. It answers the PNG with `x-parity-run`, `x-parity-run-at`, `x-parity-pct-diff` (a
+  fraction), `x-parity-verdict`, `x-parity-commit` (when recorded) and `x-parity-commit-now` (the commit of the
+  preview at `cand`, matched by origin against `.parity/previews.json`, never fetched), each URI-encoded. The file
+  is read only from that run's own `screenshots/`, by the basename of the stored path, which must look like
+  `heatmap-*-diff.png`; its real path (symlinks resolved) must stay inside that directory, up to 40 MB. A `page`
+  that is not a plain path or an unknown `viewport` is a 400; nothing measured is a 404 `nothing was measured for
+  <page> (<viewport>)`. Scoped like every migration route: another organization's migration answers as one that
+  does not exist.
 - **Design.** A migration with `.parity/design/source.fig` gets a **Design** pane in Side by side: a frame
   picker over the file's top-level frames and the frame drawn from the file itself. It is a third pane beside
   prod and the candidate; with no production URL it stands in for prod ("The hub has no production URL or
