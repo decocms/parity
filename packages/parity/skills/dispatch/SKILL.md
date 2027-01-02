@@ -103,7 +103,7 @@ A card with `"from": "go-live-list"` is a task the hub put on the run from the g
 Page {{page}} is judged in three groups, each with its own target: `visual` (how it looks), `behaviour` (what works) and `seo`. Every group has to reach its own. Below target: {{below}}. Their average is {{score}}: it only shows progress. The score in `run` is the whole run's: both are right.
 
 <!-- part: measured-triage -->
-It is all here: there is no command to run for it. Every issue in `issues_of_this_page` costs the score of its `group`, in any stage: file a finding with the issue's id in its `details`, or say in `deferred` why not. An issue with `missingFromPlan` is a link to a page the plan does not have: file it on this page, and name that path in `details` as missing from the plan. What production's recording shows and the new site lacks (a pop-up, a widget) is a finding, never a question: the new site is to have it, unless a decision on record left it out. `blocked` is for a choice production cannot answer.
+It is all here: there is no command to run for it. Every issue in `issues_of_this_page` costs the score of its `group`, in any stage: file a finding with the issue's id in its `details`, or say in `deferred` why not. An issue with `missingFromPlan` is a link to a page the plan does not have: file it on this page, and name that path in `details` as missing from the plan. What production's recording shows and the new site lacks (a pop-up, a widget) is a finding, never a question: the new site is to have it, unless a decision on record left it out or it is under `judged_at_go_live`. `blocked` is for a choice production cannot answer.
 
 <!-- part: cards-now -->
 ## Where each card stands

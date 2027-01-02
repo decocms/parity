@@ -391,7 +391,7 @@ export function loadRouterInput(
       capabilities: resolveCapabilities(dir),
       qaOwedSince: qaOwed(events, row.path),
       recordingReplacedAt: goldenReplacedAtMs(state),
-      leftToOwner: leftToOwner(events, row.path),
+      leftToOwner: leftToOwner(events, normPath(row.path)),
     },
     results: {
       // A run with no readable time cannot be placed before or after a fix, so it proves nothing.
