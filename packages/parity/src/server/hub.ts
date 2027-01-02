@@ -46,6 +46,7 @@ import {
 import { capacityView, machineCapacity } from "../hub/milestones.ts";
 import { agentsOnHub, setMachineRules } from "../hub/machines.ts";
 import { askDrift, driftView, liveOnly, runDriftNow } from "../hub/drift-now.ts";
+import { askGoldenAgain, goldenAgainView, runGoldenAgain } from "../hub/golden-again.ts";
 import { leaseHolder } from "../hub/run-router-input.ts";
 import { askedScenarios, candidateCommit, inlineImages, measureArgs, measureNow, measureRefusal, measureView, pagesOf, readingRun, scenarioPages } from "../hub/measure-now.ts";
 import { parityProcess } from "../hub/page-loop.ts";
@@ -999,6 +1000,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (rest === "/api/loop/run/pause") return runLoopRoute(req, res, mig, "pause");
     if (rest === "/api/measure-now" || rest.startsWith("/api/measure-now/")) return measureRoute(req, res, mig, rest);
     if (rest === "/api/drift-now") return driftRoute(req, res, mig);
+    if (rest === "/api/golden-again") return goldenAgainRoute(req, res, mig);
     if (rest === "/api/sessions/ask") return askRoute(req, res, mig);
     const who = people.get(req);
     return mig.route(req, res, rest, url, scope, isAdmin(req), who && (who.email ?? who.id), undefined, mayAdmin(req));
@@ -1142,6 +1144,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const scenarios = kind === "scenarios" ? askedScenarios(b.scenarios) : [];
     if (!Array.isArray(scenarios)) return sendJson(res, 400, { error: scenarios.refused });
     if (live) return sendJson(res, 409, { error: "uma medição desta migração já roda: espere ela acabar ou pare-a" });
+    // It would read the recording while the new one takes its place.
+    if (recordingAgain.has(dir)) return sendJson(res, 409, { error: "a loja atual está sendo gravada de novo: meça quando a gravação acabar" });
     const all = pagesOf(dir, scope, typeof b.page === "string" ? b.page : undefined);
     if (typeof all === "string") return sendJson(res, 409, { error: all });
     // The scenario pass visits five pages at most, across page kinds (`scenarioPages`): the rest are recorded as left out.
@@ -1195,6 +1199,40 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   }
 
   /**
+   * "Gravar a loja atual de novo" (#1236, `src/hub/golden-again.ts`), as "Trazer mudanças da origem": the ask is
+   * recorded, and taken at once when no run loop goes; while one goes, its router takes it at the round's end, where no
+   * page's agent is at work. While the hub records, neither a measurement nor a run starts: both would read the
+   * recording as the new one takes its place.
+   */
+  const recordingAgain = new Map<string, string>();
+  async function goldenAgainRoute(req: IncomingMessage, res: ServerResponse, mig: Migration) {
+    const src = viewOf(req).local.find((s) => s.id === mig.id);
+    if (!src) return sendJson(res, 409, { error: "a gravação roda só numa migração desta máquina" });
+    const dir = resolve(src.dir);
+    const run = runs.has(dir) || !!leaseHolder(dir);
+    const held = existsSync(join(dir, "golden", "context.json"));
+    if (req.method === "GET") return sendJson(res, 200, { ...goldenAgainView(dir, recordingAgain.get(dir), run), canAsk: mayAdmin(req), held, run });
+    if (req.method !== "POST") return sendJson(res, 405, { error: "GET or POST" }, { allow: "GET, POST" });
+    if (!adminOn(req)) return sendJson(res, 403, { error: "gravar a loja de novo está desligado: inicie o hub com --admin-token (ou PARITY_HUB_ADMIN_TOKEN)" });
+    if (!isAdmin(req)) return sendJson(res, 403, { error: signIn ? "só administradores fazem isto: sua conta acompanha a migração" : "the admin token is required to record production (x-parity-admin)" });
+    // The first recording is the setup's: a second one is of something that exists.
+    if (!held) return sendJson(res, 409, { error: "a loja atual ainda não foi gravada: a primeira gravação é feita no preparo da migração" });
+    if (recordingAgain.has(dir)) return sendJson(res, 409, { error: "a loja atual já está sendo gravada de novo" });
+    const who = people.get(req);
+    // A second click while one waits gives back the same ask: one recording.
+    const { id } = askGoldenAgain(dir, who ? (who.email ?? who.id) : "admin");
+    if (run) return sendJson(res, 202, { asked: id, waiting: true });
+    if (measuring.has(dir)) return sendJson(res, 202, { asked: id, waiting: true, why: "uma medição roda: clique de novo quando ela acabar" });
+    recordingAgain.set(dir, id);
+    // `golden-again.lock` keeps a run started meanwhile from taking the same ask; it waits for this one's end.
+    runGoldenAgain({ dir, id }, { parity: parityProcess(dir) })
+      .then((r) => console.error(`hub: production recorded again ${src.id} ${id}: ${r?.status ?? "not taken"}${r?.reason ? `: ${r.reason}` : ""}`))
+      .catch((e) => console.error(`hub: production recorded again ${src.id} ${id} failed: ${(e as Error).message}`))
+      .finally(() => recordingAgain.delete(dir));
+    return sendJson(res, 202, { started: id });
+  }
+
+  /**
    * The run loop's start, after the caller's gate (an admin: the role, or the admin token): its route, and a launch that starts the run
    * (`start: true`). One body, so the one-click start skips no check the button on the overview makes.
    * `accounts`: what is missing is an account of the organization, which the person connects in the settings.
@@ -1202,6 +1240,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   async function startRunLoop(src: LocalSource): Promise<{ ok: true } | { ok: false; error: string; accounts?: true }> {
     const dir = resolve(src.dir);
     if (runs.has(dir)) return { ok: false, error: "the run loop already runs in this hub" };
+    // Its pages' agents would read the recording while the new one takes its place (`golden-again.ts`).
+    if (recordingAgain.has(dir)) return { ok: false, error: "a loja atual está sendo gravada de novo: retome quando a gravação acabar" };
     const refused = runStartRefusal(dir);
     if (refused) return { ok: false, error: refused };
     const { credential, tools, git, missing } = signIn ? orgAccounts.forLoop(src.orgId) : { credential: undefined, tools: undefined, git: undefined, missing: () => undefined };

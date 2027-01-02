@@ -1179,6 +1179,41 @@ goes: click again to read now); **nada mudou na origem**; **N cards em <pages>**
 changed"); a question that waits for the owner, by id. A live-only source has no commits: the control is not offered,
 and one line says why. The control is in the web app only.
 
+### Recording production again (#1236)
+
+Production is recorded once, in the setup, and kept. When that recording is wrong (an older one holds a cookie banner
+over the page, which the recorder now accepts) or the store changed under a long migration, an admin asks for a new one
+beside **Trazer mudanças da origem**, with the same gate: **Gravar a loja atual de novo**. Before the click the block says
+what it does and what it does not: the pages are recorded again beside the recording in use, which is replaced only when
+the new one ends with at least the same pages; every page is then measured again; no component is ported again and no
+decision is lost. It also says how long the last recording took, from its start and end on the log.
+
+The ask is an event, `golden-again-ask {id, by}`, taken once exactly as the source drift's (`src/hub/golden-again.ts`):
+at once by the hub when no run loop goes (a paused run included); with one, by the run router as a step of the run
+(`golden-again`) at a round boundary, every page of the round closed or between the go-live's steps. At that boundary no
+page's agent is at work, so none reads the recording while it is swapped: the run waits for the recording. While the
+hub records, **Medir agora** and the run's start are refused for that migration, for the same reason. Both consumers
+take the ask under `.parity/golden-again.lock`. The record is `golden-again-start {id}` and `golden-again-end {id,
+status, reason, …}`; the setup's `golden-start`/`golden-end` are not written, so the setup's step neither fails nor
+starts over.
+
+The new recording is made in a scratch folder of its own and adopted by `replaceGolden` (two renames) only when it holds
+a page and at least as many of the plan's pages as the one in use. A recording that fails, or holds fewer pages, leaves
+the old one in place, and the screen says **a gravação anterior continua em uso** with the reason (the pages it lost are
+named). A recording that replaces the old one stamps `state.golden.replacedAt`.
+
+What depends on the recording, and how each follows it:
+
+| Reader | Follows the new recording |
+| --- | --- |
+| Recorded openings (`open-states`) and production against itself (`prod-varies`) | By itself: both are recorded into the new folder before it is adopted, and move with it. |
+| Porters' facts and their cache (`port-facts.ts`) | By itself: the cache key holds the recording's `context.json` time. |
+| A joined computer's copy (#1157) | By itself: its identity (`goldenId`) is the folder's and its context's inode, both new. A task already running keeps its own read-only copy; the next task fetches the new one. A container on the hub gets it in its task. |
+| The page gate, the closing run, the measurements (`--golden`) | By itself: they read `.parity/golden` at each run. |
+| A page's reading and score | Not by itself: a reading taken before `replacedAt` carries `beforeRecording: true`. The overview says "medida na gravação anterior da loja"; a milestone shows the number as not measured, and never at target; the readiness score item is unknown until the page is measured again; a run that compared every page before it is not the milestone's "together" run. |
+| Closed pages and plan rows | Kept. A replaced recording opens a round with no page (`round-start` carries `golden: [<id>]`), whose verification measures every page of the milestone against the new recording: a page below target is sent back, the others stay closed. |
+| `liveKind`, plan decisions, `as-is`/`upgrade` | Untouched: they are of the source and of people, not of production's pictures. |
+
 ### What the loop records about parity itself (#606)
 
 When a page loop or the run loop ends, the hub reads its own record (`events.jsonl`) and writes to
@@ -2628,6 +2663,7 @@ Two appends, one screenshot and (behind the admin token) a launch or a design up
 | confirm the run contract (`POST /api/contract/confirm`, **admin token**; signed in: an owner or admin of the organization) | `<dir>/migration.json` (`autonomy`, and `stage`, `budget`, `qa.fixMode`, `intake`, and `target.platform`, `target.repo` as `owner/name`, `target.commerce`, `target.hosting` where state had none) + `state-set` and `contract-confirmed {by, mode, revision, decisions}` events | body `{"revision"}` from `GET /api/contract`, which shows source, scope, budget and autonomy (`mode` included: a recorded one wins over the intake's) with where each value comes from (`state`, `intake`, `default`, `unset`; a null PR limit that is not `unset` is "no limit"), `canConfirm` (false through another hub) and `open`: what still needs the owner. Refused (409) when the contract, or anything in the intake, changed since it was shown, when an item is open (no intake, an invalid one, a source nobody settled), or when it is already confirmed; a value already in state is kept. `autonomy.decisions` is `owner` unless the intake said `delegated`. Until it is confirmed (`autonomy.mode: autonomous` + `confirmedAt`) the run does not go on by itself. An agent cannot confirm it: the dispatch policy refuses `parity state … autonomy` and this route, and `parity state` writes no `autonomy` with `PARITY_AGENT` set. The cockpit's "Contrato da execução" section shows and confirms it |
 | measure now (`POST /api/measure-now` `{kind: "parity"\|"cache"\|"scenarios", scope: "page"\|"milestone", page?, scenarios?}`, **admin token**; signed in: an admin; `POST /api/measure-now/stop`) | `<dir>/readings/runs/<run>/` + `measure-now-start` and `measure-now-end` events | a run in its own folder, read by nothing that scores (see "Measuring on demand"); refused (409) with the reason when a page asked is held by its loop, the machine has no room, another measurement runs, or the record has no candidate. `GET /api/measure-now` (anyone the hub lets in) returns `{asks, canAsk}`. A migration on this machine only. No CLI verb and no MCP tool |
 | bring the source's changes in (`POST /api/drift-now`, **admin token**; signed in: an admin) | `drift-ask`, `drift-now-start`, `drift-now-end` events; cards through `parity qa file`; `source.reconciledTo` | read at once with no run loop going; with one, `202 {asked, waiting: true}` and its router reads it at the round's end (see "Bringing the source's changes in mid-run"); refused (409) on a live-only source or while a reading runs. `GET /api/drift-now` (anyone the hub lets in) returns `{asks, canAsk, liveOnly, run}`. A migration on this machine only. No CLI verb and no MCP tool |
+| record production again (`POST /api/golden-again`, **admin token**; signed in: an admin) | `golden-again-ask`, `golden-again-start`, `golden-again-end` events; `.parity/golden` and `state.golden` (with `replacedAt`) when the new one replaces it | recorded at once with no run loop going; with one, `202 {asked, waiting: true}` and its router records it at the round's end (see "Recording production again"); refused (409) while no recording exists yet or one is being made. `GET /api/golden-again` returns `{asks, recordedAt, last, canAsk, held, run}`. A migration on this machine only. No CLI verb (`parity golden replace` installs a recording made by hand) |
 | turn a capability on or off (`PUT /api/capabilities`, **admin token**) | `<dir>/capabilities.json` (atomic) + a `capabilities-changed {by: "hub", from, to}` event | body `{"enabled":{"perf":false},"reason":"…"}`: only what changes, and a reason to turn anything off. `GET /api/capabilities` (hub token, MCP `CAPABILITIES`) returns `none\|valid\|invalid` with each state and its source (a default's reason also as a `reasonCode`: `login-test-none`, `cms-content-off`, `content-site`), and over HTTP `canEdit` (false through another hub: a remote migration is read-only there); `POST /api/capabilities/preview` answers `{stops, starts}` for the same body and writes nothing. An invalid file is a 409 on both: the hub never replaces it. The cockpit's "Capacidades da migração" section edits it; semantics in [capabilities.md](capabilities.md) |
 
 The budget is the owner's: it needs the same `x-parity-admin` token as launching (the hub token

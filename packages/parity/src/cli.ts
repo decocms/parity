@@ -2658,6 +2658,11 @@ program
     "--no-resolve-deferred",
     "Do not resolve deferred (htmx hx-get + intersect/revealed/load) sections; the HTML keeps their placeholders",
   )
+  .option(
+    "--fresh",
+    "Read production live even when the migration keeps a read of the same page younger than 15 minutes. Without it, inside a migration a page of production (source.prodUrl) read cleanly is reused, and stderr and `reused` say from when; a candidate or any other URL is always read.",
+    false,
+  )
   .option("--json", "Emit one-line JSON instead of pretty text", false)
   .action(async (opts) => {
     process.exit(await htmlCommand(opts));
@@ -2786,10 +2791,16 @@ program
     "Where to write the screenshots and heatmaps",
     "./parity-output/heatmap",
   )
+  .option(
+    "--fresh",
+    "Measure again even when the migration's .parity/measure-cache/ holds this answer. Without it, production's cut of the component from the same recording is reused, and so is a whole viewport whose candidate is a hub preview at the same commit (only for the porter's or fixer's own run; QA and the hub's gate always measure the candidate). Every reused answer says so on stderr and in `reused`, with when it was measured.",
+    false,
+  )
   .option("--json", "Emit one-line JSON instead of pretty text", false)
   .action(async (opts) => {
     process.exit(
       await heatmapCommand({
+        fresh: opts.fresh,
         prod: opts.prod,
         golden: opts.golden,
         cand: opts.cand,

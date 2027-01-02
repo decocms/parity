@@ -65,6 +65,30 @@ describe("page scores from runs measured with --golden", () => {
     expect(all()).toEqual({ page: "10", coverage: ["covered"], site: "10" });
   });
 
+  it("a reading from before production was recorded again says so; one after it, and one with no new recording, do not", () => {
+    const recorded = (replacedAt?: string) =>
+      json(join(dir, "migration.json"), {
+        golden: {
+          ...{ path: "golden", recordedAt: "2026-11-01T00:00:00.000Z", prodUrl: RECORDED },
+          ...(replacedAt ? { replacedAt } : {}),
+        },
+      });
+    run("10", { prodUrl: RECORDED, golden: { dir: join(dir, "golden"), recordedAt: "x" } });
+    // The first recording: nothing was measured against another one (false positive).
+    expect(score()).toMatchObject({ runId: "10" });
+    expect(score()?.beforeRecording).toBeUndefined();
+    recorded("2026-11-15T00:00:00.000Z");
+    expect(score()).toMatchObject({
+      runId: "10",
+      score: expect.any(Number),
+      beforeRecording: true,
+    });
+    // Measured again after it: the number stands for the new recording.
+    run("20", { prodUrl: RECORDED, golden: { dir: join(dir, "golden"), recordedAt: "x" } });
+    expect(score()).toMatchObject({ runId: "20" });
+    expect(score()?.beforeRecording).toBeUndefined();
+  });
+
   it("still skips a run against some other site, recorded or not (false positive)", () => {
     // Another site, live.
     run("10", { prodUrl: "https://other.example.net" });

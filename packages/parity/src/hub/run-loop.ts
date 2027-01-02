@@ -314,6 +314,8 @@ export async function runRunLoop(
         ...(d.drift ? { drift: d.drift } : {}),
         // The owner's tasks it works (`owner-tasks.ts`), for the same reason.
         ...(d.tasks ? { tasks: d.tasks } : {}),
+        // The new recordings of production it measures again (`golden-again.ts`), for the same reason.
+        ...(d.golden ? { golden: d.golden } : {}),
         by: runId,
         reason: d.reason,
       });

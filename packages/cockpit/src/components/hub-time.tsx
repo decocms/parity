@@ -202,6 +202,7 @@ function TargetBlock({ a }: { a: NonNullable<MilestoneView["attainment"]> }) {
               <span className="min-w-0">
                 <span className="block truncate font-mono">{r.path}</span>
                 {r.said && <span className="block text-muted-foreground">{r.said}</span>}
+                {r.beforeRecording && <span className="block text-tone-warn">{mm.beforeRecording}</span>}
               </span>
               <span className={`shrink-0 tabular-nums ${r.state === "below" ? "font-semibold text-tone-bad" : r.state === "unmeasured" ? "text-muted-foreground" : "text-tone-ok"}`}>{r.score === null ? mm.notMeasured : r.score}</span>
             </li>
