@@ -9,6 +9,7 @@ import { stagnation } from "../commands/loop.ts";
 import { loadMilestones } from "../commands/milestones.ts";
 import { findGate, recorded } from "../commands/route.ts";
 import { oneLine } from "../commands/summary.ts";
+import { brief } from "../agent-runtime/redact.mjs";
 import type { MigrationEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { groupOfFinding } from "../checks/modules.ts";
@@ -102,11 +103,14 @@ function stepsOf(dir: string, events: MigrationEvent[], own: RouterRun[]): Route
         stopMs: stop && Date.parse(stop.ts),
         outcome,
         ...(said?.missing ? { missing: said.missing } : {}),
+        ...(outcome === "changes" && stop?.reason ? { why: brief(stop.reason, 300) } : {}),
       },
     ];
   });
   return [...steps, ...own.filter((r) => !taken.has(r.id))];
 }
+const reasonsOf = (v: unknown) =>
+  Array.isArray(v) && v.length ? brief(v.join("; "), 300) : undefined;
 const WRITES_OWN = new Set(["route-check", "file-findings"]);
 
 /** What the log says ran: agents from start/stop, commands from theirs, and the steps a person did. */
@@ -130,7 +134,7 @@ function runsOf(
   );
   const alive = liveRule(events, now);
   const verdicts = events.filter((e) => e.type === "review-verdict");
-  const unchanged = new Set(events.flatMap((e) => (e.type === "no-change" ? [e.id] : [])));
+  const unchanged = new Map(events.flatMap((e) => (e.type === "no-change" ? [[e.id, e]] : [])));
   const agents = pairRuns(events)
     .runs.filter((r) => !paused.has(r.id))
     .map((r): RouterRun => {
@@ -153,6 +157,8 @@ function runsOf(
             : r.ok
               ? "ok"
               : "failed";
+      const still = r.id ? unchanged.get(r.id) : undefined;
+      const why = still?.reason ?? (outcome === "changes" && reasonsOf(v?.reasons));
       return {
         id: r.key,
         step: r.agent.replace(/^parity:/, ""),
@@ -171,7 +177,9 @@ function runsOf(
         ...(outcome === "changes" && Array.isArray(v?.keys) && v.keys.length
           ? { findings: v.keys.map(String) }
           : {}),
-        ...(r.id && unchanged.has(r.id) ? { noChange: true } : {}),
+        // With a PR it is another fact: the commit that was refused still stands.
+        ...(still ? (still.pr ? { stood: true } : { noChange: true }) : {}),
+        ...(why ? { why: String(why) } : {}),
       };
     });
   const own = events.flatMap((e): RouterRun[] => {

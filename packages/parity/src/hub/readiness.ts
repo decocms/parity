@@ -220,6 +220,10 @@ function judged(dir: string, opts: ReadinessOptions): Readiness {
   if (waiting.length)
     add({ id: "waiting-links", label: "Nenhum link à espera de página", status: "fail", detail: `link(s) para página(s) ainda não migrada(s): ${waiting.join(", ")}` });
 
+  const late: Array<{ page: string; urls: number }> = (!scoped && full.find((x) => x.r.seo?.sitemap)?.r.seo.sitemap.waiting) || [];
+  if (late.length)
+    add({ id: "waiting-sitemap", label: "Nenhuma URL do sitemap à espera de página", status: "fail", detail: `URLs do sitemap de prod que faltam, de página(s) não migrada(s) quando foram medidas: ${late.map((w) => `${w.page} (${w.urls})`).join(", ")}` });
+
   // 2. open high/critical cards
   const onScope = (c: { page?: string }) => !opts.pages || (c.page !== undefined && opts.pages.includes(c.page));
   const hot = queue.filter((c) => OPEN.has(c.status) && (c.severity === "high" || c.severity === "critical") && onScope(c));

@@ -28,6 +28,7 @@ import {
 } from "../migrate/app-decisions.ts";
 import { loadInventory } from "../migrate/inventory.ts";
 import { openStatesFact } from "../migrate/open-states-plan.ts";
+import { withOpenings } from "../migrate/open-states-show.ts";
 import {
   type MigrationPlan,
   type PlanComponent,
@@ -1430,7 +1431,7 @@ async function factsFor(
   const page = s.plan.pages.find((p) =>
     p.components?.some((c) => names.some((n) => key(n) === key(c))),
   )?.path;
-  return portFacts({
+  const facts = await portFacts({
     ...{ dir, component: row.name, selector: row.selector ?? undefined, page },
     ...{
       captureFile: captureOf(dir, row)?.file,
@@ -1438,6 +1439,9 @@ async function factsFor(
     },
     prodUrl: s.state.source?.prodUrl ?? s.plan.url,
   });
+  // What opens from it, shown from the recording (offline, made fresh each time: it reads only files on disk).
+  const opens = row.opens?.map((o) => o.id) ?? [];
+  return opens.length ? withOpenings(facts, dir, join(dir, "golden"), opens) : facts;
 }
 
 /**

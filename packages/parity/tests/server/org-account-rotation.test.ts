@@ -82,6 +82,64 @@ describe("which of an organization's accounts works now", () => {
     await expect.poll(label).toBe("mine");
   });
 
+  it("stops a margin before the real limit, of the week and of the five hours, and waits for the first back", async () => {
+    add("acme", "mine");
+    const store = orgs().of(ORG);
+    const read = async (a: [number, number], b: [number, number]) => {
+      used = { [SUB("acme")]: a, [SUB("mine")]: b };
+      t += 3 * 60_000;
+      for (const l of ["acme", "mine"]) expect((await orgs().of(ORG).probe(l)).status).toBe(200);
+    };
+    await read([0.95, 0.95], [0, 0]);
+    // Off by default, as the plugin's.
+    expect([store.view().body.marginPct, label()]).toEqual([0, "acme"]);
+    expect(store.patchPool({ marginPct: 10 }).status).toBe(200);
+    await read([0.89, 0.89], [0, 0]);
+    expect(label()).toBe("acme");
+    await read([0.1, 0.9], [0, 0]);
+    expect([label(), screen().current]).toEqual(["mine", "mine"]);
+    expect(screen().skipped).toEqual([{ label: "acme", why: "margin-week" }]);
+    // Both inside it: the run is told when the first is back, and then that one works.
+    await read([0.1, 0.9], [0.9, 0.1]);
+    const back = t + 2 * HOUR;
+    expect(got()).toEqual({
+      error: expect.stringContaining("margem de segurança"),
+      earliestAt: new Date(back).toISOString(),
+    });
+    expect(orgs().forLoop(ORG).missing() ?? "").not.toContain("nenhuma conta do Claude");
+    t = back;
+    expect(label()).toBe("mine");
+  });
+
+  it("the stricter of an account's own share and the margin applies", async () => {
+    add("acme", "mine");
+    orgs().of(ORG).patchPool({ marginPct: 20 });
+    const why = async (cap5h: number, h5: number) => {
+      used[SUB("acme")] = [h5, 0];
+      rule("acme", { cap5h });
+      t += 3 * 60_000;
+      await orgs().of(ORG).probe("acme");
+      return screen().skipped[0]?.why;
+    };
+    expect(await why(50, 0.5)).toBe("cap-5h");
+    expect(await why(90, 0.79)).toBeUndefined();
+    expect(await why(90, 0.8)).toBe("margin-5h");
+  });
+
+  it("invents no reading: an account nobody read is used, and an API key has no window to stop before", async () => {
+    add("acme");
+    orgs().of(ORG).patchPool({ marginPct: 99 });
+    expect(label()).toBe("acme");
+    const store = orgs("org_other").of("org_keys");
+    expect(store.addAccount({ label: "key", token: "sk-ant-api03-FAKE-KEY-0001" }).status).toBe(200);
+    expect(store.patchPool({ marginPct: 99 }).status).toBe(200);
+    expect((await store.probe("key")).status).toBe(200);
+    expect(orgs("org_other").credentialFor("org_keys")).toMatchObject({ label: "key" });
+    // Inside the margin it is not used at all, so 100 would be no account, ever.
+    for (const marginPct of [100, -1, "5", undefined])
+      expect(store.patchPool({ marginPct }).status).toBe(400);
+  });
+
   it("an account that met its limit rests until the reset said, and the next takes over", () => {
     add("acme", "mine");
     const c = got();
