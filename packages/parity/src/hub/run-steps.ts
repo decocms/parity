@@ -18,6 +18,7 @@ import { runConventions } from "./conventions.ts";
 import { readEvents, readJson } from "./data.ts";
 import { runDiscovery } from "./discovery.ts";
 import { runDriftNow } from "./drift-now.ts";
+import { runOwnerTasks } from "./owner-tasks.ts";
 import { runFrameworkUpgrade } from "./framework-upgrade.ts";
 import { PERF_BRANCH, runPerfOptimization } from "./go-live-perf.ts";
 import { runGoLiveSources } from "./go-live-sources.ts";
@@ -285,6 +286,10 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
       "drift-now": (signal) =>
         guarded("drift-now", () =>
           runDriftNow({ dir, signal }, { parity: parityProcess(dir, a.credential) }),
+        ),
+      "owner-tasks": (signal) =>
+        guarded("owner-tasks", () =>
+          runOwnerTasks({ dir, signal }, { parity: parityProcess(dir, a.credential) }),
         ),
       "perf-optimization": (signal) =>
         guarded(

@@ -171,7 +171,7 @@ export interface HubOverview {
     /** The run `score` came from (#816); absent from an older server. */
     scoreRun?: string | null;
   };
-  /** The newest owner request to raise the round budget: `requested` until the run applies it. */
+  /** The newest owner request to raise the round budget: applied at once; `requested` is one an older hub only recorded. */
   budgetRequest?: { fixRounds: number; ts: string; status: "requested" | "applied" } | null;
 }
 export interface ReadinessItem {

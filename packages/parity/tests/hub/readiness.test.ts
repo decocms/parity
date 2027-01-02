@@ -349,14 +349,18 @@ describe("budget request", () => {
   });
   afterEach(() => tmp.cleanup());
 
-  it("writes the contract's inbox line and the event", () => {
+  it("applies the new total at once, and writes the contract's inbox line and the event", () => {
     const r = requestBudget(dir, 14, "mais dois ciclos de perf", "hub");
     expect(r.ok).toBe(true);
     const line = JSON.parse(readFileSync(join(dir, "inbox.jsonl"), "utf8").trim());
     expect(line).toMatchObject({ kind: "budget", fixRounds: 14, reason: "mais dois ciclos de perf", from: "owner", via: "hub" });
     expect(typeof line.text).toBe("string"); // inbox readers drop a line with no text
-    const ev = JSON.parse(readFileSync(join(dir, "events.jsonl"), "utf8").trim());
-    expect(ev).toMatchObject({ type: "budget-request", fixRounds: 14, from: "owner", via: "hub" });
+    const events = readFileSync(join(dir, "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(events).toMatchObject([
+      { type: "budget-request", fixRounds: 14, from: "owner", via: "hub" },
+      { type: "state-set", key: "budget", by: "owner" },
+    ]);
+    expect(JSON.parse(readFileSync(join(dir, "migration.json"), "utf8")).budget).toEqual({ fixRounds: 14, used: 10 });
   });
 
   it("refuses a total that is not above the current budget", () => {

@@ -845,6 +845,56 @@ describe("what must hold", () => {
     });
   });
 
+  describe("a writer that left the refused commit as it was", () => {
+    const on = { cards: ["C"] };
+    const cards = [card("C", { pr: "9" })];
+    const refused = [
+      run("f1", "fixer", 1, "ok", on),
+      run("b1", "build", 3, "ok", on),
+      run("r1", "reviewer", 5, "changes", { ...on, why: "the order is wrong" }),
+    ];
+    const stood = { ...on, stood: true, why: "the order is production's" };
+
+    it("is not judged again: a person is asked once, with both reasons", () => {
+      const runs = [...refused, run("f2", "fixer", 7, "ok", stood)];
+      const d = go({ cards, runs });
+      expect(line(d)).toBe("park card C");
+      const said = d.do === "park" ? d.question.question : "";
+      expect(said).toContain("the order is wrong");
+      expect(said).toContain("the order is production's");
+      expect(d.facts).toMatchObject({ step: "reviewer", verdict: "r1", stood: "f2" });
+      // Open, it is not asked again; "retry" has the commit judged from the start.
+      expect(go({ cards, runs, questions: [parked("card C")] as never }).do).not.toBe("park");
+      const again = [answered("card C", "retry", 9)] as never;
+      expect(line(go({ cards, runs, questions: again }))).toBe("run build [C] #1");
+    });
+
+    it("a commit that moved is judged again (false positive)", () => {
+      const runs = [...refused, run("f2", "fixer", 7, "ok", on)];
+      expect(line(go({ cards, runs }))).toBe("run build [C] #1");
+    });
+
+    it("one that ended with no word changed nothing either: sent once more, then a person", () => {
+      const silent = (id: string, at: number) => run(id, "fixer", at, "unreported", { ...on, stood: true });
+      expect(line(go({ cards, runs: [...refused, silent("f2", 7)] }))).toBe("dispatch fixer [C] r0 #2");
+      const two = [...refused, silent("f2", 7), silent("f3", 9)];
+      expect(line(go({ cards, runs: two }))).toBe("park card C");
+    });
+
+    it("a conflict its writer left as it was is a person's too", () => {
+      const light = [card("C", { pr: "9", route: steps("fixer", "build", "merge") })];
+      const runs = [
+        ...refused.slice(0, 2),
+        run("rc", "route-check", 5, "ok", on),
+        run("m1", "merge", 7, "changes", { ...on, why: "it conflicts" }),
+      ];
+      expect(line(go({ cards: light, runs }))).toBe("dispatch fixer [C] r0 #1");
+      expect(line(go({ cards: light, runs: [...runs, run("f2", "fixer", 9, "ok", stood)] }))).toBe(
+        "park card C",
+      );
+    });
+  });
+
   it("a retry of one card of a PR starts the count again for the runs its cards share", () => {
     const both = { cards: ["a", "b"] };
     const cards = [card("a", { pr: "7" }), card("b", { pr: "7" })];
@@ -1095,6 +1145,16 @@ describe("a page worked beside this one", () => {
     const runs = [there("x", "fixer", { cards: ["C-1"] })];
     for (const page of ["/", "/p"])
       expect(go({ page, plan: p, cards: [both], runs })).toBe("wait agents [x]");
+  });
+
+  it("the owner's task goes first and past the round's five cards; a sixth finding waits (false positive)", () => {
+    const runs = ["1", "2", "3", "4", "5"].map((n) =>
+      run(`f${n}`, "fixer", 1, "ok", { page: "/", cards: [`K${n}`] }),
+    );
+    const found = card("C-1");
+    expect(go({ cards: [found], runs })).not.toContain("dispatch fixer");
+    const asked = card("t-1", { from: "owner", severity: "high" });
+    expect(go({ cards: [found, asked], runs })).toBe("dispatch fixer [t-1] r0 #1");
   });
 
   it("does not spend this page's five cards of the round, nor start its triage again by moving the round", () => {

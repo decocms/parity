@@ -9,6 +9,7 @@
  */
 import { useMemo, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
+import { agoText } from "../lib/accounts.ts";
 import { componentSeries } from "../lib/component-series.ts";
 import type { HomeState } from "../lib/home.ts";
 import { type HubEvent, type HubOverview, type LibComponent, type MilestonesReport, type PlanOverview, type Question, type UsageSummary, pendingTasks } from "../lib/hub.ts";
@@ -53,6 +54,7 @@ export function ThreeQuestions({ hub, home, questions, ms, onRefresh, resume }: 
   const open = questions.filter((q) => q.status === "open").length;
   const v = buildVerdict(hub, open, ms);
   const b = hub.state?.budget;
+  const raised = hub.budgetRequest;
   const steps = home.steps ?? [];
   const now = steps.findIndex((s) => s.state === "running");
   const last = hhmm(hub.runState.lastEventAt);
@@ -97,6 +99,7 @@ export function ThreeQuestions({ hub, home, questions, ms, onRefresh, resume }: 
       <Cell title={Q.blocks}>
         <Head>{block.head}</Head>
         {block.sub && <Line>{block.sub}</Line>}
+        {raised?.status === "applied" && Date.now() - Date.parse(raised.ts) < 3_600_000 && <Line>{Q.raised(raised.fixRounds, agoText(raised.ts))}</Line>}
         {(block.answer || starts || (b?.fixRounds && (budgetOut || home.kind === "working"))) && (
           <div className="mt-3 flex flex-wrap gap-2">
             {starts && a && resume && <Button variant="brand" data-tap data-testid="blocks-action" disabled={resume.busy} onClick={resume.go}>{a.label}</Button>}

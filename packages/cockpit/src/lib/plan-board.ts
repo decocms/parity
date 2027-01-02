@@ -5,7 +5,7 @@
  * Web app only, like `scenario-verdict.ts`: the MCP bundle is at its size budget and never imports this (App.tsx hands
  * the board to the Quadro screen through `EmptyNote`), so the host keeps the board it had.
  */
-import type { BoardCard } from "./studio-board.ts";
+import { type BoardCard, byPriority } from "./studio-board.ts";
 import { KIND_LABEL } from "./home.ts";
 import { PERSONAS, agentKey } from "./personas.ts";
 import { source } from "./api.ts";
@@ -209,6 +209,8 @@ export interface Row {
   /** What the card drawer resolves it by, where it has one (a component, a task, a finding). */
   ref?: string;
   status?: string;
+  /** A finding or an owner task as the queue rated it, for its chip; a plan card has none. */
+  rated?: Pick<BoardCard, "kind" | "lane" | "priority">;
   /** Lower-cased words the search reads. */
   text: string;
 }
@@ -224,7 +226,7 @@ function groupTitle(c: PlanCard): string {
 
 /**
  * Plan cards and the queue's (owner tasks, findings) as one list. The queue's component cards are dropped: the plan
- * has every component already, in its place.
+ * has every component already, in its place. What matters most comes first among them.
  */
 export function rowsOf(plan: PlanBoardData, queue: BoardCard[]): Row[] {
   const byId = new Map(plan.cards.map((c) => [c.id, c]));
@@ -254,6 +256,7 @@ export function rowsOf(plan: PlanBoardData, queue: BoardCard[]): Row[] {
   const base = plan.cards.length;
   queue
     .filter((q) => q.kind !== "component")
+    .sort(byPriority)
     .forEach((q, i) =>
       rows.push({
         id: q.id,
@@ -272,6 +275,7 @@ export function rowsOf(plan: PlanBoardData, queue: BoardCard[]): Row[] {
         hidden: q.hidden,
         ref: q.ref,
         status: q.status,
+        rated: q,
         text: `${q.title} ${q.ref} ${q.tags.join(" ")}`.toLowerCase(),
       }),
     );

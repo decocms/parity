@@ -96,6 +96,7 @@ export const STEP_NAMES: Record<string, string> = {
   verification: "Verificação da rodada",
   "go-live-sources": "Conferência antes do go-live",
   "drift-now": "Mudanças da loja atual",
+  "owner-tasks": "Suas tarefas",
   "perf-optimization": "Otimização de desempenho",
   "go-live": "Go-live",
 };

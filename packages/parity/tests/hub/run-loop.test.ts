@@ -4,6 +4,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type CapacityInputs, decideCapacity } from "../../src/commands/capacity.ts";
 import { emitEvent } from "../../src/events.ts";
+import { runOwnerTasks } from "../../src/hub/owner-tasks.ts";
+import { appendTask, readTasks } from "../../src/task/inbox.ts";
 import { readJsonl } from "../../src/hub/data.ts";
 import { claimLock, newRec } from "../../src/hub/dir-lock.ts";
 import { runPerfOptimization } from "../../src/hub/go-live-perf.ts";
@@ -255,10 +257,84 @@ describe("the candidate's URL", () => {
   });
 });
 
+describe("the owner's task, from the inbox to the agents that do and judge it", () => {
+  const START = [
+    ...["page / #1", "close /", "page /b #1", "close /b"],
+    ...["owner-tasks #1", "reopen /b", "round 1 [/b]", "page /b #1"],
+  ];
+  /** Both pages at target, one task sent; what the run decided, and the agents it sent. */
+  async function sent() {
+    s.scores.splice(0, 1, 100);
+    const text = "Deixe o botão da vitrine verde";
+    const { id } = appendTask(s.dir, text, "web", { page: "/b" });
+    const out = await run({
+      steps: {
+        "owner-tasks": (signal) => runOwnerTasks({ dir: s.dir, signal }, { parity: s.deps.parity }),
+      },
+    });
+    const jobs = s.tasks.flatMap((t) => ("agent" in t.job ? [t.job] : []));
+    for (const j of jobs) expect(j.prompt).toContain("## The owner asked for this");
+    const task = readTasks(s.dir).tasks.find((t) => t.id === id);
+    return { out, task, agents: jobs.map((j) => j.agent) };
+  }
+
+  it("already as asked: QA says so, and the task ends with that reason", async () => {
+    twoPages();
+    s.github.find = async () => null;
+    s.agents.fixer = [() => 'PARITY_RESULT: {"ok": true, "files_changed": []}'];
+    const { out, task, agents } = await sent();
+    expect(out.decisions).toEqual([...START, "close /b", "verification #1", ...GO_LIVE]);
+    expect(agents).toEqual(["fixer", "qa"]);
+    expect(task).toMatchObject({ status: "done", reason: expect.stringContaining("já está") });
+  });
+
+  it("a change: the reviewer and QA judge it, and a page at its target does not close over it", async () => {
+    twoPages();
+    const { out, task, agents } = await sent();
+    // The merge waits for a person here: the page stays open, whatever it measures, and so does the task.
+    expect(out.decisions).toEqual(START);
+    expect(out.end).toBe("waiting");
+    expect(agents).toEqual(["fixer", "reviewer", "qa"]);
+    expect(s.called.map((a) => a[0])).not.toContain("heatmap");
+    expect(task?.status).toBe("queued");
+  });
+});
+
 describe("pages in sequence", () => {
   const planNow = () => JSON.parse(readFileSync(join(s.dir, "migration-plan.json"), "utf8"));
   const events = (type: string) =>
     readJsonl<Record<string, unknown>>(join(s.dir, "events.jsonl")).filter((e) => e.type === type);
+
+  it("a page a measurement shows production has and the plan lacks is added, and worked in the same run", async () => {
+    twoPages();
+    s.scores.splice(0, s.scores.length, 100);
+    const measuring = s.commands.run?.[0] as (a: string[]) => { exit: number };
+    let first = true;
+    s.commands.run = [
+      (args) => {
+        const r = measuring(args);
+        if (!first) return r;
+        first = false;
+        const file = "runs/p-1/report.json";
+        const report = JSON.parse(readFileSync(join(s.dir, file), "utf8"));
+        const gone = {
+          ...{ id: "nav:broken:/stores", severity: "high", category: "functional", page: "/::mobile" },
+          ...{ check: "nav-links-health", waitsFor: "/stores" },
+          summary: 'Link de nav "/stores" retornou HTTP 404 no candidato (prod: 200) — regressão',
+        };
+        s.put(file, { ...report, issues: [gone] });
+        return r;
+      },
+    ];
+    const before = planNow().pages.map((p: { path: string }) => p.path);
+    const out = await run();
+    expect(events("plan-page-added")).toMatchObject([{ page: "/stores", runId: "p-1" }]);
+    expect(planNow().pages.map((p: { path: string }) => p.path)).toEqual([...before, "/stores"]);
+    expect(out.decisions).toContain("page /stores #1");
+    expect(out.decisions.indexOf("page /stores #1")).toBeLessThan(
+      out.decisions.indexOf("verification #1"),
+    );
+  });
 
   it("writes a page done with its measurement, moves the milestone on once it is verified, and reopens a page a later run has below target", async () => {
     twoPages({

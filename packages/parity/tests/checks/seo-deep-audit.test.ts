@@ -142,6 +142,57 @@ describe("seoDeepAudit", () => {
     expect(r.issues.find((i) => i.id === "seo:sitemap-url-count")).toBeDefined();
   });
 
+  describe("addresses of pages not migrated yet", () => {
+    const sitemap = (host: string, paths: string[]) => ({
+      status: 200,
+      body: `<?xml version="1.0"?><urlset>${paths.map((p) => `<url><loc>https://${host}${p}</loc></url>`).join("")}</urlset>`,
+    });
+    const products = Array.from({ length: 50 }, (_, i) => `/p${i}/p`);
+    const audit = async (prod: string[], cand: string[], waitingPaths?: Record<string, string>) => {
+      ({ restore } = mockFetch((url) => {
+        if (url === "https://x.com/sitemap.xml") return sitemap("x.com", prod);
+        if (url === "https://other.example/sitemap.xml") return sitemap("other.example", cand);
+        return { status: 404, body: "" };
+      }));
+      const page = { html: HTML_OK };
+      const ctx = makeContext({
+        prodPages: [makePageCapture({ url: "https://x.com/", side: "prod", ...page })],
+        candPages: [makePageCapture({ url: "https://other.example/", side: "cand", ...page })],
+      });
+      const r = await seoDeepAudit({ ...ctx, waitingPaths });
+      const of = (id: string) => r.issues.find((i) => i.id === `seo:sitemap-${id}`);
+      return { r, count: of("url-count"), waiting: of("waiting") };
+    };
+    const pending = Object.fromEntries(products.map((p) => [p, "/shirt/p"]));
+
+    it("wait, and are said: the check is no pass", async () => {
+      const { r, count, waiting } = await audit(["/", "/a", ...products], ["/", "/a"], pending);
+      expect(count).toBeUndefined();
+      expect(waiting).toMatchObject({ inconclusive: true, details: "/shirt/p: 50 URL(s)" });
+      expect(r.status).not.toBe("pass");
+      expect(r.data?.seo).toMatchObject({
+        sitemap: { prodCount: 52, candCount: 2, waiting: [{ page: "/shirt/p", urls: 50 }] },
+      });
+    });
+
+    it("one that belongs to no pending page still counts, and is the only one named", async () => {
+      const { count } = await audit(["/", "/a", "/gone", ...products], ["/", "/a"], pending);
+      expect(count?.summary).toContain("33% menos URLs que prod (2 vs 3");
+      expect(count?.details?.split("\n").slice(1)).toEqual(["https://x.com/gone"]);
+    });
+
+    it("with no pending page every one counts", async () => {
+      const { count, waiting } = await audit(["/", "/a", ...products], ["/", "/a"]);
+      expect(count?.summary).toContain("(2 vs 52)");
+      expect(waiting).toBeUndefined();
+    });
+
+    it("a candidate with no sitemap at all is a finding whatever waits", async () => {
+      const { r } = await audit(["/", ...products], [], pending);
+      expect(r.issues.map((i) => i.id)).toContain("seo:sitemap-missing");
+    });
+  });
+
   it("flags Product JSON-LD missing in cand as HIGH", async () => {
     ({ restore } = mockFetch({
       "/robots.txt": { status: 404, body: "" },

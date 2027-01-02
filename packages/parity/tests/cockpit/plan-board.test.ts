@@ -173,6 +173,20 @@ describe("a card in a shop person's words, the raw id under details", () => {
     expect(all).toHaveLength(CARDS.length + 1);
     expect(all.at(-1)).toMatchObject({ kind: "fix", lane: "doing", group: "findings" });
   });
+
+  it("findings keep the queue's rating and come worst first; a plan card has none", () => {
+    const q = [undefined, "low", "urgent"].map((priority, i) => ({
+      ...{ id: `h:${i}`, kind: "hunter", title: `f${i}`, ref: `f-${i}`, lane: "triage", priority },
+      ...{ tags: [], agents: [], hidden: false, pages: [] },
+    })) as BoardCard[];
+    const all = rowsOf(board(CARDS), q);
+    expect(all.slice(CARDS.length).map((r) => r.rated?.priority)).toEqual([
+      "urgent",
+      undefined,
+      "low",
+    ]);
+    expect(all.slice(0, CARDS.length).every((r) => r.rated === undefined)).toBe(true);
+  });
 });
 
 describe("lanes, groups and the tail", () => {

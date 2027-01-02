@@ -104,6 +104,10 @@ export interface RouterRun {
   findings?: string[];
   /** A writer's only: it ended well having changed nothing, because it found no defect. Its word, until QA looks. */
   noChange?: boolean;
+  /** A writer's only: it was sent a refusal, and left the PR at the very commit that was refused. */
+  stood?: boolean;
+  /** Why it refused, or why it changed nothing, in its own words: for the person who has to decide between the two. */
+  why?: string;
   /**
    * Started by a page loop of this process, and not ended: running by construction. No age makes it a ghost,
    * or a laptop that slept past `AGENT_STALE_MS` with a fixer open would start a second one on the same card.
@@ -677,6 +681,23 @@ export function route(state: RouterState, results: RouterResults): Decision {
     );
   };
 
+  /** The writer changed nothing and says it is right: the gate and it disagree on one commit, and neither will move. */
+  const disagree = (
+    cards: RouterCard[],
+    no: RouterRun,
+    sent: RouterRun[],
+    pr: string | undefined,
+  ): Step | null => {
+    const w = sent.find((r) => r.stood && r.outcome === "ok");
+    return w
+      ? giveUp(
+          cards,
+          `${no.step} refused PR ${pr} (${no.why ?? "no reason recorded"}), and the ${w.step} sent to fix it changed nothing (${w.why ?? "it gave no reason"}), so the same commit is not judged again`,
+          { step: no.step, verdict: no.id, stood: w.id },
+        )
+      : null;
+  };
+
   /**
    * The next step of a change that exists: its gates in route order, the policy check, the merge.
    * `carried` is every card in the PR: another page's, or one accepted since, still decides which
@@ -696,6 +717,8 @@ export function route(state: RouterState, results: RouterResults): Decision {
     const writes = own.filter(
       (r) =>
         WRITERS.has(r.step) &&
+        // Nothing was written: every verdict on this commit stands, the refusal too.
+        !r.stood &&
         (r.outcome === "ok" || (pr !== undefined && r.outcome === "unreported")),
     );
     const writtenAt = latest(writes.map((r) => r.stopMs));
@@ -750,6 +773,8 @@ export function route(state: RouterState, results: RouterResults): Decision {
         const died = after.filter(
           (r) => WRITERS.has(r.step) && r.startMs >= (last.stopMs ?? NEVER),
         );
+        const stuck = disagree(cards, last, died, pr);
+        if (stuck) return stuck;
         if (died.length >= MAX_ATTEMPTS)
           return giveUp(
             cards,
@@ -825,6 +850,8 @@ export function route(state: RouterState, results: RouterResults): Decision {
       const died = after.filter(
         (r) => WRITERS.has(r.step) && r.startMs >= (conflict.stopMs ?? NEVER),
       );
+      const stuck = disagree(cards, conflict, died, pr);
+      if (stuck) return stuck;
       if (no > MAX_ATTEMPTS || died.length >= MAX_ATTEMPTS)
         return giveUp(cards, `PR ${pr} conflicted with the base branch ${no} times`, {
           step: "merge",
@@ -935,7 +962,8 @@ export function route(state: RouterState, results: RouterResults): Decision {
       });
       continue;
     }
-    if (!startedNow.has(idOf(c)) && room-- <= 0) {
+    // The owner's task is no finding of a triage: the cap does not hold it, or a page at its target would close on it.
+    if (!startedNow.has(idOf(c)) && c.from !== "owner" && room-- <= 0) {
       waiting++;
       defer(c, `over the ${MAX_CARDS_PER_ROUND} cards of round ${round}: it goes in the next one`);
     } else ready.push({ ...c, status: "todo" });

@@ -222,6 +222,13 @@ export function closeNotThere(dir: string, cards: RouterCard[]): void {
       }),
     ),
   );
+  // No PR will close the owner's task (`parity queue sync` does, on a merge), so its card does here.
+  for (const c of cards)
+    if (c.from === "owner")
+      emitEvent(dir, "task-status", {
+        ...{ task: idOf(c), status: "done", by: "page-loop" },
+        reason: "Nada mudou: o agente e o QA olharam a página e ela já está como você pediu.",
+      });
 }
 
 /** A writer that says it ended well and lists no file it changed. A list left out says nothing. */
