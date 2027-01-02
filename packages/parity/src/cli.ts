@@ -50,6 +50,7 @@ import {
 } from "./commands/design.ts";
 import { driftCommand } from "./commands/drift.ts";
 import { milestonesCommand } from "./commands/milestones.ts";
+import { decoFieldCommand } from "./commands/deco-field.ts";
 import { portPageCommand } from "./commands/deco-port-page.ts";
 import { depsCommand } from "./commands/deps.ts";
 import { readinessCommand } from "./commands/readiness.ts";
@@ -3424,6 +3425,20 @@ program
       .option("--json", "Emit the report as one line of JSON", false)
       .action((block, opts) => {
         process.exit(portPageCommand(block, opts));
+      }),
+  )
+  .addCommand(
+    new Command("field")
+      .description(
+        "Read or change ONE field of a content block in a decofile (a `.deco/blocks/*.json`, or a file of many blocks: start the path with the block's name). Without --set/--text it prints the field's value. A field the file does not have is refused with the fields that are there; only that value's bytes change, and the result is checked to differ from the file in that value alone. Exit 0 read or written; 2 refused, nothing written.",
+      )
+      .argument("<file>", "The decofile or block file")
+      .argument("<path>", "The field: dotted (sections.0.props.title) or a JSON pointer (/Header - Desktop/logo)")
+      .option("--set <json>", "The new value, as JSON ('\"text\"', 3, true, {…})")
+      .option("--text <string>", "The new value, as a string, without JSON quoting")
+      .option("--json", "Emit one line of JSON: {ok, file, path, before, after} or {ok: false, refused}", false)
+      .action((file, path, opts) => {
+        process.exit(decoFieldCommand(file, path, opts));
       }),
   );
 

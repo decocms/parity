@@ -144,6 +144,7 @@ viewports; the hand-written scripts it replaces took a 27 s median, 79 s at p90)
 | Several elements or pages? | ONE call: repeat `--select '<a>' --select '<b>'` and `--page <p1> --page <p2>` (one browser, one load per page). Never a shell loop over probe |
 | Does this click work, what blocks it? | `--click '<css>'` or `--click 'text:<visible text>'` |
 | What markup does a page or element have, and how does it differ from prod? | not probe: `parity html --url <url> [--selector '<css>']`, or `--prod <url> --cand <url> --selector '<css>' --diff`, instead of a hand `curl` + grep. It is the DOM after load, deferred sections resolved; what the server sends before any script is still `curl` |
+| Which CSS rules apply to an element, in order, and which one wins each property? | not probe: `parity css-trace --url <url> --selector '<css>' [--filter color,padding]` (`Wins:` names the rule per property), instead of a script over the stylesheets |
 
 ```
 parity probe --cand <cand_url> --golden <golden_dir> --page <path> --links --console --match 'hydrat|mismatch'
@@ -302,6 +303,10 @@ Server logs and pid files go under `.parity/jobs/`, never into `.parity/worktree
    content differs. With `register_as`, the hub writes the content too: register under that key and
    keep its fields' names. To see it on a page, use the bench route, or a temporary page file in a
    `wip` commit of the self check: it is never in the commit you hand over.
+   <!-- when target=tanstack-deco,faststore-deco-file -->
+   To read or change one field of a saved block, run `parity deco field <file> <path> [--set <json> | --text <s>]`,
+   never a script of your own: it refuses a field the block does not have and leaves every other byte as it was.
+   <!-- /when -->
 5. **color-contrast decisions are not yours** — if a contrast ratio is unclear,
    add a `// TODO: verify color-contrast with Design` comment and move on.
 6. **Add a stable selector to each section's root element** —

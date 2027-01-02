@@ -130,10 +130,16 @@ viewports; the hand-written scripts it replaces took a 27 s median, 79 s at p90)
 | Several elements or pages? | ONE call: repeat `--select '<a>' --select '<b>'` and `--page <p1> --page <p2>` (one browser, one load per page). Never a shell loop over probe |
 | Does this click work, what blocks it? | `--click '<css>'` or `--click 'text:<visible text>'` |
 | What markup does a page or element have, and how does it differ from prod? | not probe: `parity html --url <url> [--selector '<css>']`, or `--prod <url> --cand <url> --selector '<css>' --diff`, instead of a hand `curl` + grep. It is the DOM after load, deferred sections resolved; what the server sends before any script is still `curl` |
+| Which CSS rules apply to an element, in order, and which one wins each property? | not probe: `parity css-trace --url <url> --selector '<css>' [--filter color,padding]` (`Wins:` names the rule per property), instead of a script over the stylesheets |
 
 ```
 parity probe --cand <cand_url> --golden <golden_dir> --page <path> --links --console --match 'hydrat|mismatch'
 ```
+<!-- when target=tanstack-deco,faststore-deco-file -->
+A text, link or image that lives in a saved block (`.deco/blocks/*.json`) is changed with `parity deco field <file>
+<path> --set <json>` (or `--text <s>`), never a script of your own: it refuses a field the block does not have and
+leaves every other byte as it was.
+<!-- /when -->
 
 Take prod from `--golden <golden_dir>` when the dispatch prompt gives one, so the production site
 is not hit in a fix loop. With no `golden_dir` there is no recording: use `--prod <prod_url>` instead, never

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+* **`parity deco field <file> <path>` reads or changes one field of a content block.** Agents wrote a script for it each
+  time. A field the block does not have is refused with the fields it has, and only that value's bytes change: the file
+  keeps its indentation, key order and escapes. Exit 2 writes nothing.
+* **`parity css-trace` says which rule wins each property.** The rules are numbered in the order the cascade applies
+  them, and `Wins:` (`winners` in `--json`) names, per property, the declaration that wins it. The element's `style`
+  attribute is now read, after its rules. An ancestor's rule no longer wins a property the element itself declares,
+  in `css-trace` and in `parity section`'s CSS source.
+
 ### Changed
 
 * **Every Claude account shows its own limits.** Only the one in use did. Each subscription of the organization now shows its
