@@ -207,7 +207,7 @@ export function wantedItems(
       has === null
         ? `Não deu para saber se a loja tem isto: ${k.read ? "a leitura da produção foi parcial" : "a produção não foi lida"} (${k.from}). Confira na produção; se a loja não tem, registre feito com essa nota.`
         : ALWAYS.has(kind)
-          ? "Obrigatório em toda migração, a loja atual tendo ou não: sem ele o site novo entra no ar sem medição da deco."
+          ? "Obrigatório em toda migração, a loja atual tendo ou não: sem ele o site novo entra no ar sem a nossa medição."
           : `A produção tem${ids} (${k.from}).`;
     return [
       {
