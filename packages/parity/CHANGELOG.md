@@ -180,6 +180,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The hub answers while it compares a new recording with itself.** That comparison ran in the hub's own process, and
+  each screen waited seconds for its data. It is now `parity golden measure <recording>`, in a process of its own.
 * **The overview of a migration shows the scores of every page measured.** They were drawn only for a page an agent was
   working on, so a paused run read as never measured.
 * **An endless carousel is photographed on its first real slide.** The pin went to translate 0, which is a copy of the
