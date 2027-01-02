@@ -37,19 +37,22 @@ describe("what a triage left out", () => {
           { kind: "blocked", reason: "is the banner as-is?" },
         ],
       },
+      // Asked again is said again, with its round: the page's question carries it.
+      { round: 2, count: 1, items: [{ kind: "blocked", reason: "is the banner as-is?" }] },
     ]);
     expect(leftToOwner(readEvents(tmp.path), "/")).toEqual([
       { round: 1, reason: "is the banner as-is?" },
+      { round: 2, reason: "is the banner as-is?" },
     ]);
     expect(leftToOwner(readEvents(tmp.path), "/p")).toEqual([]);
     const many = Array.from({ length: 30 }, (_, i) => `item ${i} ${"x".repeat(500)}`);
     const third = triage(3, { deferred: many });
     sayLeftOut(tmp.path, third, "/", 3);
-    const items = events()[1]?.items as Array<{ reason: string }>;
-    expect([events()[1]?.count, items.length, items[0]?.reason.length]).toEqual([30, 20, 240]);
+    const items = events()[2]?.items as Array<{ reason: string }>;
+    expect([events()[2]?.count, items.length, items[0]?.reason.length]).toEqual([30, 20, 240]);
     // The ten that had no room are said by the next filing that still has them.
     sayLeftOut(tmp.path, third, "/", 4);
-    expect(events()[2]?.count).toBe(10);
+    expect(events()[3]?.count).toBe(10);
   });
 
   it("nothing left out is no event", () => {

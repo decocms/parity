@@ -1350,6 +1350,9 @@ describe("a page whose open cards all wait for a person", () => {
     ];
     const told = go({ ...twice, leftToOwner }, at(5));
     expect(told.do === "park" && told.question.cause).toMatchObject({ reason: "the pop-up: port or leave?" });
+    const many = Array.from({ length: 9 }, (_, i) => ({ round: 1, reason: `choice ${i}` }));
+    const long = go({ ...twice, leftToOwner: many }, at(5));
+    expect(long.do === "park" && long.question.cause?.reason).toMatch(/choice 4; and more$/);
     // Production was recorded again since: measured against the new recording first, never triaged on the old one.
     expect(line(go({ ...twice, recordingReplacedAt: min(7) }, at(5)))).toBe("run measure [] #1");
     expect(line(go({ ...twice, recordingReplacedAt: min(7) }, at(8)))).toBe(
@@ -1797,6 +1800,13 @@ describe("QA follows on the page after porting's merge (#1078)", () => {
     expect(line(route(base({ ...owed, runs: [cardQa] }), measured(at)))).toBe(
       "dispatch qa [] r0 #1",
     );
+  });
+
+  it("a new recording of production does not ask for the site's QA again", () => {
+    const state = { ...owed, runs: [pageQa("q1", 6, "ok")], recordingReplacedAt: min(7) };
+    const later = { reading: { ...at.reading, atMs: min(8) } };
+    expect(line(route(base(state), measured(at)))).toBe("run measure [] #1");
+    expect(line(route(base(state), measured(later)))).toBe("stop target");
   });
 
   it("waits for a QA in flight; a refusal or two without a verdict are a person's", () => {

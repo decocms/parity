@@ -313,7 +313,10 @@ export const leftToOwner = (events: MigrationEvent[], page: string) =>
 
 /** Left-out items in one event. The rest are counted, and said by the next filing that still has them. */
 const MAX_LEFT_OUT = 20;
-/** Said once per page: a triage repeats in each round what it does not draft. */
+/**
+ * Said once per page: a triage repeats in each round what it does not draft. Not what it leaves for a person: that is
+ * asked with its round (`leftToOwner`), so a round that asks it again says it again.
+ */
 export function sayLeftOut(dir: string, issues: string, page: string, round: number): void {
   const said = new Set(
     readEvents(dir).flatMap((e) =>
@@ -322,7 +325,7 @@ export function sayLeftOut(dir: string, issues: string, page: string, round: num
         : [],
     ),
   );
-  const items = leftOut(issues).filter((i) => !said.has(leftOutKey(i)));
+  const items = leftOut(issues).filter((i) => i.kind === "blocked" || !said.has(leftOutKey(i)));
   if (!items.length) return;
   emitEvent(dir, "findings-left-out", {
     ...{ page, round, count: items.length, items: items.slice(0, MAX_LEFT_OUT) },
