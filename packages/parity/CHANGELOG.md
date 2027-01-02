@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **A run the hub conducts has a go-live list, with the tag manager a task from its start.** On a local candidate a
+  missing tag manager could not be judged, so no card opened and a run could reach go-live with no analytics. The hub now
+  writes into the QA checklist's cutover section the items production has (tag manager, purchase, forms, redirects,
+  indexing, speed, chat, small pixels), each with who does it and what proves it; production not read is "could not
+  tell". The tag manager is a card, installed to load only on the store's real address. Tag manager, purchase, forms,
+  redirects and indexing hold go-live, and the rest only warn: a proposal the owner has not answered, kept as data. The
+  go-live screen shows the list apart from the scores, and an empty list is never ready. A running migration gets it at
+  its next step.
 * **Every Claude account shows its own limits.** Only the one in use did. Each subscription of the organization now shows its
   week and its 5-hour session as Anthropic measures them, with when each resets, read when the screen opens.
 * **The hub lends its Claude account to the computers that work for it, again.** As the plugin's hub did: a joined computer

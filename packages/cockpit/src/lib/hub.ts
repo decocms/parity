@@ -6,6 +6,7 @@
  * route) and `POST /api/shot`. `parity cockpit` adds the plan writes (`setComponentStatus`), offered
  * only when `/api/context` says `writes`.
  */
+import type { GoLiveList } from "./go-live-list.ts";
 import type { ApprovalItem, ApprovalsView } from "../../../parity/src/hub/approvals.ts";
 import type { ContractItem, ContractView } from "../../../parity/src/hub/contract.ts";
 import type { QuestionWords } from "../../../parity/src/hub/question-words.ts";
@@ -198,6 +199,8 @@ export interface Readiness {
   excluded?: ExcludedItem[];
   /** Standalone QA only: the profile it was judged under, where runs were read, and what went wrong reading `qa.json`. */
   standalone?: { profile: string; site?: string; output: string; alsoFound?: string; error?: string };
+  /** A migration's go-live list (cutover items with who and proof), shown apart from the scores. */
+  goLiveList?: GoLiveList;
 }
 export interface SiteIndexSummary {
   scanned: number;
