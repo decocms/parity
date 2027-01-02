@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   type FetchText,
@@ -9,10 +9,12 @@ import {
   mediaAppliesAt,
   parseCss,
   portFacts,
+  portFactsApart,
   stylesComponent,
   tree,
 } from "../../src/hub/port-facts.ts";
 import { porterPrompt } from "../../src/hub/porting.ts";
+import { runProcess } from "../../src/hub/worker.ts";
 import { saveCheckContext, saveFetchLog } from "../../src/storage/capture-store.ts";
 import { makeContext } from "../helpers/make-context.ts";
 import { makePageCapture } from "../helpers/make-page-capture.ts";
@@ -449,5 +451,68 @@ describe("the porter's brief", () => {
     expect(after).toContain(`- ${join(facts.dir, "styles.css")}: production's CSS`);
     expect(after).not.toContain("text-decoration");
     expect(after.length - before.length).toBeLessThan(1500);
+  });
+});
+
+describe("facts made in a process of their own (the hub keeps answering)", () => {
+  let tmp: ReturnType<typeof makeTmpDir>;
+  let here: ReturnType<typeof makeTmpDir>;
+  beforeEach(() => {
+    tmp = makeTmpDir();
+    here = makeTmpDir();
+  });
+  afterEach(() => {
+    tmp.cleanup();
+    here.cleanup();
+  });
+  /** A capture entry and nothing else: no recording, no production address, so nothing is read live. */
+  const input = () => {
+    const captureFile = join(tmp.path, "briefs", "port-footer.json");
+    mkdirSync(join(tmp.path, "briefs"), { recursive: true });
+    writeFileSync(
+      captureFile,
+      JSON.stringify({ selector: "footer.acme-footer", html: footer("x") }),
+    );
+    return { dir: tmp.path, component: "Footer", page: "/", captureFile };
+  };
+  const cli = resolve(__dirname, "../../src/cli.ts");
+
+  it("`parity port-facts` prints what `portFacts` returns in this process, file for file", async () => {
+    const i = input();
+    const apart = await portFactsApart(i, (args, signal, o) =>
+      runProcess(["bun", cli, ...args], { cwd: tmp.path, env: process.env, signal, ...o }),
+    );
+    expect(apart.files.length).toBe(3);
+    const made = apart.files.map((f) => [f.path, readFileSync(f.path, "utf8")]);
+    const mine = await portFacts({ ...i, dir: here.path });
+    expect(mine.files.map((f) => f.holds)).toEqual(apart.files.map((f) => f.holds));
+    expect(mine.missing).toEqual(apart.missing);
+    expect(mine.files.map((f) => readFileSync(f.path, "utf8"))).toEqual(made.map(([, t]) => t));
+  }, 60_000);
+
+  it("a process that dies is a line with its reason, never facts of nothing", async () => {
+    const asked: string[][] = [];
+    const f = await portFactsApart(
+      { ...input(), fetchText: async () => ({ error: "x" }) },
+      async (args) => {
+        asked.push(args);
+        return { exit: 1, out: "", err: "Error: out of memory" };
+      },
+    );
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.slice(0, 2)).toEqual(["port-facts", "--input"]);
+    // What crosses is data: the fetch and the clock stay in this process.
+    expect(Object.keys(JSON.parse(asked[0]?.[2] as string))).not.toContain("fetchText");
+    expect(f.files).toEqual([]);
+    expect(f.missing).toEqual([
+      "none: the process that makes them (parity port-facts) exited 1: Error: out of memory",
+    ]);
+    const cut = await portFactsApart(input(), async () => ({
+      exit: null,
+      out: '{"dir":',
+      err: "",
+    }));
+    expect(cut.missing[0]).toMatch(/did not run to an end: \{"dir":$/);
+    expect(factsLines(cut).join("\n")).toContain("did not run to an end");
   });
 });

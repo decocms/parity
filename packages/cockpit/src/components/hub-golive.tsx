@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { type ExcludedItem, type HubOverview, type ReadinessItem, inHost, loadReadiness, raiseBudget } from "../lib/hub.ts";
 import { appTarget } from "../lib/app-screens.ts";
+import { type GoLiveList, PROPOSED_NOTE, listHead, listOrder, listStatusWord } from "../lib/go-live-list.ts";
 import { excludedItems, groupReadiness, readinessAction, readinessHead, readinessLabel, readinessNotes, readinessReason, readinessSummary } from "../lib/readiness.ts";
 import { adminSeed, asksAdminToken } from "../lib/session.ts";
 import { S, type Tone } from "../lib/strings.ts";
@@ -83,6 +84,34 @@ function GroupHead({ tone, label, n, note }: { tone: Tone; label: string; n: num
   );
 }
 
+/** The go-live list, apart from the scores: what is missing, who does it, and whether it holds go-live. */
+function GoLiveListSection({ list }: { list: GoLiveList }) {
+  const head = listHead(list);
+  return (
+    <Section title="Lista de go-live" right="na virada">
+      <StatusChip tone={head.tone} className="mb-2">{head.text}</StatusChip>
+      {list.proposed && <p className="mb-2 text-xs text-muted-foreground">{PROPOSED_NOTE}</p>}
+      {list.items.length > 0 && (
+        <ul className="divide-y divide-border">
+          {listOrder(list.items).map((i) => (
+            <li key={i.id} className="py-2.5 text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`font-medium ${i.status === "done" ? "text-muted-foreground" : ""}`}>{i.label}</span>
+                <StatusChip tone={i.status === "done" ? "ok" : i.status === "fail" ? "bad" : i.holds ? "bad" : "warn"}>{listStatusWord(i.status)}</StatusChip>
+                <span className="text-xs text-muted-foreground">{i.holds ? "segura o go-live" : "só avisa"}</span>
+              </div>
+              {i.who && <div className="text-xs text-muted-foreground">Quem faz: {i.who}</div>}
+              {i.proof && <div className="text-xs text-muted-foreground">O que prova: {i.proof}</div>}
+              {!i.known && i.detail && <div className="text-xs text-tone-warn">{i.detail}</div>}
+              {i.note && <div className="text-xs text-muted-foreground">Nota: {i.note}</div>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
 /** The go-live checklist, grouped by what the owner can do: blocking (with its action), never measured, ok (collapsed). */
 export function GoLive({ hub, onOpen }: { hub: HubOverview; onOpen?: (link: string) => void }) {
   const r = usePoll(loadReadiness, `${hub.summaries.length}|${hub.state?.phase}`);
@@ -91,6 +120,7 @@ export function GoLive({ hub, onOpen }: { hub: HubOverview; onOpen?: (link: stri
   const excluded = r ? excludedItems(r) : [];
   const notes = r ? readinessNotes(r) : [];
   return (
+    <>
     <Section title={S.ready.title} right={r ? readinessSummary(r) : undefined}>
       {r === null ? <ReadFailed /> : !r || !g || !head ? <div aria-busy aria-label={S.ready.reading} className="space-y-2"><Skeleton className="h-10" /><Skeleton className="h-10" /><Skeleton className="h-10" /></div> : (
         <>
@@ -129,5 +159,7 @@ export function GoLive({ hub, onOpen }: { hub: HubOverview; onOpen?: (link: stri
         </>
       )}
     </Section>
+    {r?.goLiveList && <GoLiveListSection list={r.goLiveList} />}
+    </>
   );
 }

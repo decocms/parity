@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **`parity deco field <file> <path>` reads or changes one field of a content block.** Agents wrote a script for it each
+  time. A field the block does not have is refused with the fields it has, and only that value's bytes change: the file
+  keeps its indentation, key order and escapes. Exit 2 writes nothing.
+* **`parity css-trace` says which rule wins each property.** The rules are numbered in the order the cascade applies
+  them, and `Wins:` (`winners` in `--json`) names, per property, the declaration that wins it. The element's `style`
+  attribute is now read, after its rules. An ancestor's rule no longer wins a property the element itself declares,
+  in `css-trace` and in `parity section`'s CSS source.
 * **`parity open-states show <id>`: one recorded opening, as a port needs it.** A porter of a side menu read the
   recording's box tree and HTML with its own scripts and grepped every stylesheet for the classes it saw. This prints it
   once, from the recording alone: what opens and closes it, the panel against the viewport, an outline with sizes and
@@ -17,6 +24,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **The hub answers while it prepares a port, and sends far less with it.** A component's facts are made in a process
+  of their own, a task for a joined computer carries its component's part of the capture and not all of it, and
+  applying a plan redo reuses what its preview read while nothing it read from changed.
+* **A run the hub conducts has a go-live list, with the tag manager a task from its start.** On a local candidate a
+  missing tag manager could not be judged, so no card opened and a run could reach go-live with no analytics. The hub now
+  writes into the QA checklist's cutover section the items production has (tag manager, purchase, forms, redirects,
+  indexing, speed, chat, small pixels), each with who does it and what proves it; production not read is "could not
+  tell". The tag manager is a card, installed to load only on the store's real address. Tag manager, purchase, forms,
+  redirects and indexing hold go-live, and the rest only warn: a proposal the owner has not answered, kept as data. The
+  go-live screen shows the list apart from the scores, and an empty list is never ready. A running migration gets it at
+  its next step.
 * **An organization's Claude accounts stop before their real limit.** The safety margin of the plugin's hub, which only the
   machine's own pool had: with 10, an account passes the work on at 90% of its week or of its 5-hour session, by Anthropic's
   own reading. Set on the accounts screen, off (0) by default as before. An account's own share and the margin combine, the

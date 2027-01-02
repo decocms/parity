@@ -23,6 +23,7 @@ import { openSteps } from "../steps/ledger.ts";
 import { defaultOutput, readJson } from "./data.ts";
 import { alive, claimLock, newRec, releaseLock, withWriteLock } from "./dir-lock.ts";
 import { recordFeedbackSignals } from "./feedback-signals.ts";
+import { syncGoLiveList } from "./go-live-list.ts";
 import { endMarked, hubMark } from "./hub-mark.ts";
 import { addMissingPages } from "./missing-pages.ts";
 import { patchState } from "./page-loop-record.ts";
@@ -374,6 +375,11 @@ export async function runRunLoop(
         halt.abort(new Error("the run's lease was taken or removed"));
         break;
       }
+      // The go-live list and the tag manager's card, before the decision that may pick up its card. A checklist
+      // it cannot read is never overwritten, and it holds nothing here: the go-live screen and gate say it.
+      try {
+        syncGoLiveList({ dir });
+      } catch {}
       const read = () =>
         (deps.input ?? loadRunInput)(dir, {
           now: now(),

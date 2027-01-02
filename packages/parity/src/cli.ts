@@ -50,6 +50,7 @@ import {
 } from "./commands/design.ts";
 import { driftCommand } from "./commands/drift.ts";
 import { milestonesCommand } from "./commands/milestones.ts";
+import { decoFieldCommand } from "./commands/deco-field.ts";
 import { portPageCommand } from "./commands/deco-port-page.ts";
 import { depsCommand } from "./commands/deps.ts";
 import { readinessCommand } from "./commands/readiness.ts";
@@ -1834,6 +1835,19 @@ program
     process.exit(await workerTaskCommand());
   });
 
+// One component's facts for its porter (`hub/port-facts.ts`), made in a process of their own so the hub keeps
+// answering while two pages of megabytes and production's stylesheets are parsed. Hidden: the porting loop runs it.
+program
+  .command("port-facts", { hidden: true })
+  .description("Make ONE component's port facts from --input (JSON) and print them as one JSON line.")
+  .requiredOption("--input <json>", "What `portFacts` takes, as JSON")
+  .action(async (opts) => {
+    const { portFacts } = await import("./hub/port-facts.ts");
+    const line = `${JSON.stringify(await portFacts(JSON.parse(opts.input)))}\n`;
+    // Out first, then exit: a keep-alive socket of a download would otherwise hold the process open.
+    process.stdout.write(line, () => process.exit(0));
+  });
+
 program
   .command("site")
   .description("Whole-site maps built in the background while a migration runs.")
@@ -3428,6 +3442,20 @@ program
       .option("--json", "Emit the report as one line of JSON", false)
       .action((block, opts) => {
         process.exit(portPageCommand(block, opts));
+      }),
+  )
+  .addCommand(
+    new Command("field")
+      .description(
+        "Read or change ONE field of a content block in a decofile (a `.deco/blocks/*.json`, or a file of many blocks: start the path with the block's name). Without --set/--text it prints the field's value. A field the file does not have is refused with the fields that are there; only that value's bytes change, and the result is checked to differ from the file in that value alone. Exit 0 read or written; 2 refused, nothing written.",
+      )
+      .argument("<file>", "The decofile or block file")
+      .argument("<path>", "The field: dotted (sections.0.props.title) or a JSON pointer (/Header - Desktop/logo)")
+      .option("--set <json>", "The new value, as JSON ('\"text\"', 3, true, {…})")
+      .option("--text <string>", "The new value, as a string, without JSON quoting")
+      .option("--json", "Emit one line of JSON: {ok, file, path, before, after} or {ok: false, refused}", false)
+      .action((file, path, opts) => {
+        process.exit(decoFieldCommand(file, path, opts));
       }),
   );
 

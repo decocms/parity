@@ -1110,6 +1110,14 @@ no page loop and takes none.
 - **Once**: each task's `task-status` is its record. A try killed between the card and that event finds the card on the
   queue. Two tries in a row that could not file ask a person (`run: owner-tasks`), and the tasks keep waiting.
 
+### The go-live list in a run the hub drives
+
+Before each decision the run loop brings the go-live list in line with what it knows of production (`inventory.json`):
+the QA checklist's `cutover` items with who does each, what proves it and whether it holds go-live, and the tag manager
+as a card of the run on the plan's home page. It is bookkeeping with no decision of its own. The go-live screen shows the
+list under *Lista de go-live*, apart from the scores, in `/api/readiness`'s `goLiveList`, and says that which items hold
+is a proposal. Rules and defaults: `docs/qa-checklist.md`, "The go-live list (hub)".
+
 ### Bringing the source's changes in mid-run (#907)
 
 What `/parity:reconcile` did in the plugin. Beside **Medir agora**, with the same gate (an admin: the role, or the
@@ -2340,7 +2348,7 @@ The doors, each behind the machine credential:
 
 | Route | What |
 | --- | --- |
-| `POST /m/<id>/api/worker/join` | What it has: name, memory, cores, whether it has a browser, the roles it takes, tasks at once, its parity version. Answers `{worker, leaseMs}`. Another parity version is a 409: the task line is the hub's internal types. |
+| `POST /m/<id>/api/worker/join` | What it has: name, memory, cores, whether it has a browser, the roles it takes, tasks at once, its parity version, and (additive) `packageManagers` on its PATH and whether Claude Code's `sandbox` starts there (Linux: bubblewrap and socat). Answers `{worker, leaseMs}`. Another parity version is a 409: the task line is the hub's internal types. |
 | `POST /m/<id>/api/worker/poll` | `{worker, waitMs, room}`. `room` is what it measures now (`cores`, `load1`, `availableGB`, `totalGB`, `swapUsedGB`, `swapTotalGB`, `freeDiskGB`), as at join, and the hub judges it by that computer's mode; `{full: true}` at once when it has no room for one more. Held open up to 25 s. A task comes as bytes (the same line and bundles a container gets on stdin) with its lease in `x-parity-lease`; nothing is a 204; `{leave: true}` when the screen removed it; 410 when the hub forgot it (a restart), and it joins again. |
 | `POST /m/<id>/api/worker/renew` | `{worker, lease}`. A 410 means the lease ended: the worker stops the task. |
 | `POST /m/<id>/api/worker/deliver` | `{worker, lease, output}`: the result, the agent's own lines, and its commits as a bundle. 409 for an answer under a lease that ended. |
@@ -2381,7 +2389,11 @@ take its role and, when it needs one, have a browser; a tie goes to the joined o
 An agent with a shell or a Playwright tool needs a browser (it can run `parity`), and so does a command that names a
 browser or parity. Otherwise, or when no worker is joined, or when the task cannot be handed over (no API key, a brief
 that names files a container would not get), it runs on the hub's own worker, and `worker-kept-here` says why for the
-last case. A task waiting for a busy worker goes to the hub's own when the last worker that could take it leaves, or
+last case. A computer is sent no task that needs a tool it said it lacks: a writer, or a command that names it, needs the
+migration's `conventions.packageManager`; an agent on a login the hub lends or on that computer's own needs the sandbox
+(one through the relay holds no credential, and runs without it). One that said nothing (an older worker) is routed as
+before. What each lacks shows on the computers' screen (`lacks` in the view), and a task that only a tool kept from a
+joined computer runs on the hub's, with a `worker-kept-here` that names the tool. A task waiting for a busy worker goes to the hub's own when the last worker that could take it leaves, or
 when the hub's machine has room before any of them does. The checks of a ported component wait for no
 computer: with every joined one busy they run on the hub's own.
 

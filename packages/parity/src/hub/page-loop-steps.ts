@@ -64,6 +64,8 @@ export interface StepContext {
   previewWhy?: string;
   /** What `parity summary` printed for the run a triage is about. */
   measured?: string;
+  /** The brief's `repo_digest` line (`repo-digest.ts`), for the agents in `DIGEST_TOLD`. */
+  repo?: string;
 }
 
 /** Far above a real summary (under 1 KB for one page), far below what crowds a brief. */
@@ -208,7 +210,7 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
     selector: row?.selector,
     page: d.page,
     pages: d.page,
-    routes_file: join(dir, "routes.json"),
+    routes_file: existsSync(join(dir, "routes.json")) ? join(dir, "routes.json") : undefined,
     // Only a recording that is there: an agent told to pass `--golden` gets a gate that cannot judge (exit 2).
     golden_dir: goldenDir(dir, [d.page]),
     production_varies: varies?.fact,
@@ -251,6 +253,7 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
     ...Object.entries(facts).flatMap(([k, v]) =>
       v === undefined || v === null ? [] : [`${k}: ${v}`],
     ),
+    ...(x.repo ? [x.repo] : []),
     ...(x.measured
       ? [
           "",
@@ -294,6 +297,9 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
     ...(!triage && x.rows.some((r) => r.from === "owner")
       ? ["", skillPart("dispatch", "owner-request")]
       : []),
+    ...(!triage && x.rows.some((r) => r.from === "go-live-list")
+      ? ["", skillPart("dispatch", "go-live-task")]
+      : []),
     ...(d.agent === "qa" && d.facts.noChange ? ["", skillPart("dispatch", "not-there")] : []),
     ...(before.length ? ["", "What came back from the last attempt:", ...before] : []),
     "",
@@ -316,6 +322,8 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
  * too: what it does not card is what nobody fixes, and what it cards for a rotating banner is a fixer sent to chase it.
  */
 const VARIES_TOLD = new Set(["fixer", "qa", "triager"]);
+/** The agents that open the target's code: they get its digest (`repo-digest.ts`) instead of rereading its files. */
+export const DIGEST_TOLD = new Set(["fixer", "qa", "reviewer"]);
 
 /**
  * Production's own variation on `page` (#908): the fact for the brief, and the part that says what to do with it

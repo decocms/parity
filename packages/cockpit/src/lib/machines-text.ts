@@ -65,7 +65,7 @@ export const ruleText = (l: MachineLimits): string =>
   })[l.rule];
 
 /** How many more tasks fit now, and what holds the number: its ceiling or what is free. `null` = nobody can say. */
-export function fitText(m: Partial<Capacity> & Partial<Pick<OtherMachine, "silent" | "leaving" | "limitedUntil" | "commandsOnly">>): { more: number | null; text: string } {
+export function fitText(m: Partial<Capacity> & Partial<Pick<OtherMachine, "silent" | "leaving" | "limitedUntil" | "commandsOnly" | "lacks">>): { more: number | null; text: string } {
   if (m.silent) return { more: null, text: "parou de responder: fora da conta até voltar" };
   if (m.leaving) return { more: 0, text: "sai assim que terminar a tarefa atual" };
   const { limits: l, params: p, inputs } = m;
@@ -89,6 +89,18 @@ export function fitText(m: Partial<Capacity> & Partial<Pick<OtherMachine, "silen
   const who = m.commandsOnly ? ", só de rodar código (a conta do hub não pode ser emprestada)" : "";
   const rest = m.limitedUntil ? `; a conta dele chegou ao limite de uso, e volta a pegar agentes em ${new Date(m.limitedUntil).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : "";
   return { more, text: `${more === 1 ? "cabe mais 1" : `cabem mais ${more}`} agora${who}: o limite é ${by}${rest}` };
+}
+
+/** Which tasks it is not sent, and what it would need to take them; null = it lacks nothing it said. */
+export function lacksText(m: Pick<OtherMachine, "lacks">): string | null {
+  const l = m.lacks;
+  if (!l || !(l.packageManager || l.sandbox)) return null;
+  return [
+    l.packageManager && `não tem o ${l.packageManager}: não recebe tarefas que instalam, constroem ou conferem o site (instale o ${l.packageManager} nele e conecte de novo)`,
+    l.sandbox && "não tem o sandbox do Claude Code: não recebe agentes que rodam com a conta emprestada ou com a dele (no Linux, instale bubblewrap e socat e conecte de novo)",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export const tasksText = (m: Partial<Capacity>): string | null =>
