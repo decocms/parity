@@ -1,7 +1,11 @@
+import { chmodSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { joinWorker, transportRefusal } from "../../src/commands/worker-join.ts";
+import { joinWorker, toolsHere, transportRefusal } from "../../src/commands/worker-join.ts";
+import { capsOf } from "../../src/server/hub-workers.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const CREDENTIAL = `pmt_0123abcd.${"s".repeat(32)}`;
 
@@ -133,4 +137,61 @@ describe("parity worker join: where the credential may go", () => {
       await new Promise<void>((done) => hub.close(() => done()));
     }
   }, 20_000);
+});
+
+describe("parity worker join: what this computer says it has", () => {
+  const bin = (names: string[]) => {
+    const t = makeTmpDir("worker-tools-");
+    for (const n of names) {
+      writeFileSync(join(t.path, n), "#!/bin/sh\n");
+      chmodSync(join(t.path, n), 0o755);
+    }
+    // Not executable: it is not on the PATH as a program.
+    writeFileSync(join(t.path, "yarn"), "");
+    return t;
+  };
+
+  it("names the package managers on its PATH, and the sandbox only where bubblewrap starts beside socat", () => {
+    const t = bin(["pnpm", "bwrap", "socat"]);
+    try {
+      const ran: string[][] = [];
+      const starts = (argv: string[]) => ran.push(argv) > 0;
+      expect(toolsHere({ path: t.path, platform: "linux", starts })).toEqual({
+        packageManagers: ["pnpm"],
+        sandbox: true,
+      });
+      expect(ran).toHaveLength(1);
+      expect(ran[0]?.[0]).toBe("bwrap");
+      // Installed and stopped at start (AppArmor, no user namespace): no sandbox.
+      expect(toolsHere({ path: t.path, platform: "linux", starts: () => false }).sandbox).toBe(
+        false,
+      );
+      expect(toolsHere({ path: t.path, platform: "darwin", starts: () => false }).sandbox).toBe(
+        true,
+      );
+    } finally {
+      t.cleanup();
+    }
+    const none = bin(["bwrap"]);
+    try {
+      expect(toolsHere({ path: none.path, platform: "linux", starts: () => true })).toEqual({
+        packageManagers: [],
+        sandbox: false,
+      });
+    } finally {
+      none.cleanup();
+    }
+  });
+
+  it("the hub reads what it said, and nothing for an older worker that said nothing", () => {
+    const said = capsOf({
+      ...{ name: "pc", browser: true, roles: [] },
+      packageManagers: ["pnpm", "rm -rf", 3],
+      sandbox: false,
+    });
+    expect(said).toMatchObject({ packageManagers: ["pnpm"], sandbox: false });
+    const older = capsOf({ name: "pc", browser: true, roles: [] });
+    expect(older).not.toHaveProperty("packageManagers");
+    expect(older).not.toHaveProperty("sandbox");
+  });
 });

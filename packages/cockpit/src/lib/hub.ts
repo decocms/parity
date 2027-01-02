@@ -560,6 +560,8 @@ export interface OtherMachine extends Partial<Omit<Capacity, "others">> {
   leaving?: "after" | "now" | null;
   limitedUntil?: string;
   commandsOnly?: true;
+  /** What it said it lacks for this migration's tasks (`JoinedView.lacks`): the hub sends it none that need it. */
+  lacks?: { packageManager?: string; sandbox?: true };
 }
 export interface MachineInputs {
   cores: number | null;

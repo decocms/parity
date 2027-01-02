@@ -13,7 +13,7 @@ import {
   removeJoinedWorker,
 } from "../lib/hub.ts";
 import { SETUP_STEPS } from "../lib/home.ts";
-import { J, fitText, hasText, tasksText } from "../lib/machines-text.ts";
+import { J, fitText, hasText, lacksText, tasksText } from "../lib/machines-text.ts";
 import { readOnly } from "../lib/session.ts";
 import { agentName } from "./agent-avatar.tsx";
 import { Elapsed, Section, StatusChip } from "./hub-parts.tsx";
@@ -49,9 +49,11 @@ function Room({
   why = J.waiting,
 }: { m: Parameters<typeof fitText>[0]; idle: boolean; why?: string }) {
   const fit = fitText(m);
+  const lacks = lacksText(m);
   return (
     <div className="mt-1 text-xs text-muted-foreground">
       <p>{hasText(m)}</p>
+      {lacks && <p className="text-tone-warn" data-testid="lacks">{lacks}</p>}
       <p>
         {[tasksText(m), fit.text, idle && (fit.more ?? 0) > 0 ? why : null]
           .filter(Boolean)

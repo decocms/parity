@@ -19,7 +19,7 @@ import {
   loadSettings,
   saveSettings,
 } from "../lib/hub.ts";
-import { J, MODE, fitText, hasText, joinCommands, joinDefault, ruleText, tasksText } from "../lib/machines-text.ts";
+import { J, MODE, fitText, hasText, joinCommands, joinDefault, lacksText, ruleText, tasksText } from "../lib/machines-text.ts";
 import { Pick } from "./hub-add-account.tsx";
 import { StatusChip } from "./hub-parts.tsx";
 import { usePoll } from "./hub-time.tsx";
@@ -84,6 +84,7 @@ export function MachineCard({ id, name, live, ms, actions, children }: { id: str
           </div>
           {live && !live.silent && <p className="text-meta mt-1">{hasText(live)}</p>}
           {fit && !live.silent && <p className="mt-1 text-sm" data-testid="fit">{fit.text}</p>}
+          {live && !live.silent && lacksText(live) && <p className="mt-1 text-sm text-tone-warn" data-testid="lacks">{lacksText(live)}</p>}
           {children}
         </div>
         {actions}
