@@ -205,10 +205,18 @@ export const CAROUSEL_STABILIZER_INIT_SCRIPT = `
         if (!parent || track.children.length < 2) continue;
         if (sent.some(function (el) { return el.contains(track); })) continue;
         var m = /^matrix\\(1, 0, 0, 1, (-?[\\d.]+), 0\\)$/.exec(getComputedStyle(track).transform);
-        if (!m || Number(m[1]) === 0) continue;
+        if (!m) continue;
         var ox = getComputedStyle(parent).overflowX;
         if (ox !== 'hidden' && ox !== 'clip') continue;
         if (track.scrollWidth <= parent.clientWidth) continue;
+        // An endless track opens with copies of its last slides, and one that fills a slide only once it was seen has
+        // them empty until a whole turn went by: at translate 0 two captures of one page then disagree. Where the slides
+        // say they are slides (ARIA's carousel pattern) and the copies do not, slide 0 is the first that says it.
+        var first = Array.prototype.find.call(track.children, function (c) {
+          return c.getAttribute && c.getAttribute('aria-roledescription') === 'slide';
+        });
+        var rest = first ? track.children[0].offsetLeft - first.offsetLeft : 0;
+        if (Math.abs(Number(m[1]) - rest) < 1) continue; // offsetLeft is whole pixels
         // With dots beside it, its own first dot: the pin alone left the dots on the slide the page was at.
         var dots = parent.parentElement && parent.parentElement.querySelector('[class*="Dots"], [class*="dots"]');
         if (dots && dots.children.length > 1 && !dots.querySelector('a[href]')) {
@@ -217,7 +225,7 @@ export const CAROUSEL_STABILIZER_INIT_SCRIPT = `
           continue;
         }
         track.style.transition = 'none';
-        track.style.transform = 'none';
+        track.style.transform = rest ? 'translateX(' + rest + 'px)' : 'none';
         counts.generic++;
       }
     } catch (_) {}
