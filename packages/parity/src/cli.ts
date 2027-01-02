@@ -155,7 +155,11 @@ import { runCommand } from "./commands/run.ts";
 import { sectionCommand } from "./commands/section.ts";
 import { serveCommand } from "./commands/serve.ts";
 import { statesCommand } from "./commands/states.ts";
-import { openStatesCompareCommand, openStatesRecordCommand } from "./commands/open-states.ts";
+import {
+  openStatesCompareCommand,
+  openStatesRecordCommand,
+  openStatesShowCommand,
+} from "./commands/open-states.ts";
 import { stressCommand } from "./commands/stress.ts";
 import {
   studioCommentCommand,
@@ -1829,6 +1833,19 @@ program
   .action(async () => {
     const { workerTaskCommand } = await import("./hub/worker-task.ts");
     process.exit(await workerTaskCommand());
+  });
+
+// One component's facts for its porter (`hub/port-facts.ts`), made in a process of their own so the hub keeps
+// answering while two pages of megabytes and production's stylesheets are parsed. Hidden: the porting loop runs it.
+program
+  .command("port-facts", { hidden: true })
+  .description("Make ONE component's port facts from --input (JSON) and print them as one JSON line.")
+  .requiredOption("--input <json>", "What `portFacts` takes, as JSON")
+  .action(async (opts) => {
+    const { portFacts } = await import("./hub/port-facts.ts");
+    const line = `${JSON.stringify(await portFacts(JSON.parse(opts.input)))}\n`;
+    // Out first, then exit: a keep-alive socket of a download would otherwise hold the process open.
+    process.stdout.write(line, () => process.exit(0));
   });
 
 program
@@ -3965,6 +3982,21 @@ program
       .option("--json", "One line of JSON", false)
       .action(async (opts) => {
         process.exit(await openStatesCompareCommand(opts));
+      }),
+  )
+  .addCommand(
+    new Command("show")
+      .description(
+        "One recorded opening, as a port needs it, from the recording only (no browser, no network): what opens and closes it, the panel's box against the viewport and its picture; an outline of the open panel with sizes relative to it and only the styles that are not the default or inherited (equal siblings once, with a count and each one's text and href); its links by level; the recording's CSS rules for its classes, media queries kept, most-used first. Bounded, and it says what it left out. Exit 0 shown, 2 the id is not recorded or did not open at --viewport (the recorded ids are listed).",
+      )
+      .argument("<id>", "The opening's id (open-states.json, a plan row's opens)")
+      .option("--dir <dir>", "<target>/.parity (its golden/ is the recording; its briefs/facts/cache holds the stylesheets)")
+      .option("--recording <dir>", "A recording elsewhere")
+      .option("--viewport <vp>", "mobile or desktop (default: the first it opened at, the phone first)")
+      .option("--within <text or key>", "Narrow the outline and the CSS to one part: a text in it, a box-tree key or #n from the outline")
+      .option("--json", "One line of JSON", false)
+      .action((id, opts) => {
+        process.exit(openStatesShowCommand(id, opts));
       }),
   );
 

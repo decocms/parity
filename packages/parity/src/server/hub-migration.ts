@@ -23,6 +23,7 @@ import { readToolUsage } from "../commands/tools.ts";
 import { amountOf, ceilingView, setCeiling } from "../hub/run-ceiling.ts";
 import { capacityView, milestonesReport } from "../hub/milestones.ts";
 import { readiness } from "../hub/readiness.ts";
+import { withGoLiveList } from "../qa/go-live-list.ts";
 import { routesPreviewFor, routesScopeView } from "../commands/routes.ts";
 import { decideApp } from "../migrate/app-decisions.ts";
 import { loadCoverage } from "../migrate/coverage.ts";
@@ -235,7 +236,8 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
     if (path === "/api/tools" && req.method === "GET") return sendJson(res, 200, toolsOnce());
     if (path === "/api/milestones" && req.method === "GET") return sendJson(res, 200, milestonesReport(opts.dir, { output, outputIsDefault }));
     if (path === "/api/capacity" && req.method === "GET") return sendJson(res, 200, capacityView(opts.dir));
-    if (path === "/api/readiness" && req.method === "GET") return sendJson(res, 200, readiness(opts.dir, { output, outputIsDefault }));
+    // A migration's go-live list, beside the reading and never in it: the screen shows it apart from the scores.
+    if (path === "/api/readiness" && req.method === "GET") return sendJson(res, 200, withGoLiveList(opts.dir, readiness(opts.dir, { output, outputIsDefault })));
     if (path === "/api/scenarios" && req.method === "GET") return sendJson(res, 200, scenarioMatrix(opts.dir, output, url.searchParams.get("run") ?? undefined));
     if (path === "/api/qa/checklist" && req.method === "GET") return sendJson(res, 200, checklistView(opts.dir, { cand: opts.candUrl, output }));
     if (path === "/api/qa/checklist/evidence" && (req.method === "GET" || req.method === "HEAD")) {

@@ -98,10 +98,6 @@ export function portingGit(repoDir: string) {
     return r.ok ? r.out : null;
   };
 
-  /** Every file `sha` tracks, from the repository's root (`repo-digest.ts`). */
-  const files = async (sha: string) =>
-    (await must(["ls-tree", "-r", "-z", "--name-only", sha])).split("\0").filter(Boolean);
-
   /** The merge of `branch` into the batch, when the facts allow one. `file` = where the target keeps the component. */
   async function prepare(o: {
     batch: string;
@@ -262,6 +258,10 @@ export function portingGit(repoDir: string) {
     // Still unknown is "not in it": the component lands again, which is never wrong, only slower.
     return isAncestor(sha, head);
   }
+
+  /** Every file path in `sha`'s tree. */
+  const files = async (sha: string) =>
+    (await must(["ls-tree", "-r", "--name-only", "-z", sha])).split("\0").filter(Boolean);
 
   /** What the target's gates judge: two commits with one tree get one verdict, a merge made again after a kill too. */
   const tree = (sha: string) => must(["rev-parse", `${sha}^{tree}`]);

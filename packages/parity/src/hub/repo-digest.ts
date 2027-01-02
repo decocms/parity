@@ -16,6 +16,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getTarget } from "../migrate/targets/index.ts";
+import { benchRouteIn } from "./porting-router.ts";
 
 /** The commit's files and their text: `portingGit`'s, so no new call of `git` is made here. */
 export interface RepoTree {
@@ -58,7 +59,6 @@ const REGISTRIES = [
 const COMPONENT = /^src\/components\/.+\.[jt]sx$/;
 /** Sections are what gets ported, each by its own task; generated files, tests and stories are not what a port reuses. */
 const NOT_SHARED = /\/sections\/|\.gen\.|\.test\.|\.spec\.|\.stories\.|\.d\.ts$/;
-const BENCH = /(^|\/)__parity([./]|\/.*\/)bench/;
 const BENCH_LINE = /^bench_route: (.+)$/m;
 
 export const digestFile = (dir: string, sha: string) => join(dir, "briefs", "repo", `${sha}.md`);
@@ -260,7 +260,7 @@ export async function repoDigest(
   const files = await tree.files(sha);
   if (!files.length) throw new Error(`the commit ${sha.slice(0, 12)} lists no file`);
   const has = new Set(files);
-  const bench = files.find((f) => BENCH.test(f)) ?? null;
+  const bench = benchRouteIn(files) ?? null;
   const locks = LOCKS.filter(([f]) => has.has(f)).map(([f, pm]) => `${pm} (${f})`);
   const target = o.target ? getTarget(o.target) : undefined;
   const regs = [...new Set([...(target?.landing?.registries ?? []), ...REGISTRIES])].filter((f) =>

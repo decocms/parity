@@ -102,6 +102,8 @@ End your reply with one prefixed line:
 The defect is not there, or the card is wrong: change nothing, open no PR, and end with
 `"ok": true, "pr_url": null, "files_changed": []` and what you checked in `signal`. QA then looks at
 the page itself, and closes the card or sends it back to you with what it saw.
+Sent back on a PR you find right as it is: commit nothing, and say in `signal` why the refusal is wrong. The same
+commit is not judged again: a person reads both reasons.
 
 `component` is what the hub photographs when your task ends: your component's root
 element on your side (one element, e.g. `[data-section="acme-header"]`) and a page

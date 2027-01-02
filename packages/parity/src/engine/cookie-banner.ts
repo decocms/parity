@@ -28,21 +28,40 @@ const LOOSE_ACCEPT_SELECTOR = 'button:has-text("Aceitar")';
  * Self-contained because it runs inside the page via `page.evaluate`.
  */
 export function clickConsentButtonByText(): boolean {
-  const LABEL = /^(continuar e fechar|aceitar e fechar|continuar|fechar|entendi|ok)$/i;
+  const LABEL = /^(continuar|fechar|entendi|ok)$/i;
+  // Says both halves, in pt, es or en: "Aceitar e fechar", "Accept all & close". Whole label, never a part of it:
+  // "Aceitar oferta" and "Fechar pedido" do something else.
+  const ACCEPT_AND_CLOSE =
+    /^(aceitar|aceito|concordar|concordo|continuar|entendi|aceptar|acepto|accept|agree|continue|got it)( (todos|todas|tudo|todo|all))?( (os |las |los )?cookies)? (e|y|and|&) (fechar|cerrar|close)$/i;
   // Cookie wording only: "ao continuar você aceita a política de privacidade"
   // sits on newsletter and checkout modals too, and their "Continuar"/"OK"
-  // would change the page under measurement.
-  const CONSENT = /cookie/i;
+  // would change the page under measurement. A label that says it accepts AND closes may sit in a notice that
+  // names only the privacy policy.
+  const COOKIE = /cookie/i;
+  const PRIVACY = /cookie|privacidad|privacy|lgpd|gdpr/i;
   const MAX_DEPTH = 4;
   const MAX_BANNER_TEXT = 1_500;
-  for (const b of Array.from(document.querySelectorAll<HTMLElement>("button, [role='button']"))) {
-    if (!LABEL.test((b.textContent ?? "").replace(/\s+/g, " ").trim())) continue;
+  const BUTTONS = "button, [role='button'], input[type='button'], a";
+  for (const b of Array.from(document.querySelectorAll<HTMLElement>(BUTTONS))) {
+    // Letters only: an "×" or an arrow beside the words is not part of the label.
+    const label = (b.textContent || b.getAttribute("value") || "")
+      .replace(/[^\p{L}&]+/gu, " ")
+      .trim();
+    const both = ACCEPT_AND_CLOSE.test(label);
+    if (!both && !LABEL.test(label)) continue;
+    // A link that goes somewhere is no button: it would leave the page under measurement.
+    if (b.matches("a") && !/^(#.*|javascript:.*)?$/i.test(b.getAttribute("href") ?? "")) continue;
     if (b.checkVisibility && !b.checkVisibility()) continue;
     let el = b.parentElement;
     for (let d = 0; el && d < MAX_DEPTH; d++, el = el.parentElement) {
       const text = el.textContent ?? "";
       if (text.length > MAX_BANNER_TEXT) break;
-      if (CONSENT.test(text)) {
+      if ((both ? PRIVACY : COOKIE).test(text)) {
+        // A bare "Fechar" (a cart's) beside a cookie notice that has a button of its own is not that notice's.
+        const other = Array.from(el.children).some(
+          (c) => !c.contains(b) && COOKIE.test(c.textContent ?? "") && c.querySelector(BUTTONS),
+        );
+        if (!both && other) break;
         b.click();
         return true;
       }

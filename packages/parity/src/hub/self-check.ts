@@ -8,8 +8,18 @@
  * on loading at all, bounded to two corrections. It approves nothing: QA's verdict is the only approval, and an
  * author's green is never copied into it.
  */
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import {
+  copyFileSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { type PlanComponent, key } from "../migrate/plan.ts";
 import type { InteractionHint, MigrationBundle } from "../types/migrate.ts";
 import { readJson } from "./data.ts";
@@ -197,6 +207,55 @@ export function captureOf(
   if (!found) return null;
   const file = join(dir, "briefs", `port-${slugOf(row.name)}.json`);
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify({ ...found.entry, paths_are_under: found.at }, null, 2));
+  const part = capturePart(found.at, found.entry, join(dir, "briefs", `port-${slugOf(row.name)}`));
+  writeFileSync(file, JSON.stringify({ ...found.entry, paths_are_under: part }, null, 2));
   return { file, interactions: found.entry.interactions ?? [] };
+}
+
+/**
+ * The component's part of a capture, in a folder of its own: each file its entry names under the capture, linked at
+ * the same relative path, and the manifest's few fields a reader of the entry takes (`port-facts.ts`). The brief
+ * names this folder and not the capture's: a task for a joined computer ships every file under a folder its brief
+ * names (`shipBrief`), and the capture of a large store is ~90 MB of every component's pictures, sent again with each
+ * task. Made anew each time and swapped in whole, so it never holds another capture's files; its manifest says it
+ * is a part, so nothing reads it as the capture.
+ */
+function capturePart(at: string, entry: object, to: string): string {
+  const root = resolve(at);
+  const names = new Set<string>();
+  // Every string of the entry that is a file under the capture, whatever field holds it: a field added later
+  // still ships. An absolute one is shipped on its own already, a relative one only through this folder.
+  const walk = (v: unknown) => {
+    if (typeof v === "string") {
+      if (v.length > 1024 || /[\n<]/.test(v) || isAbsolute(v)) return;
+      const p = resolve(root, v);
+      if (p.startsWith(root + sep) && statSync(p, { throwIfNoEntry: false })?.isFile())
+        names.add(relative(root, p));
+    } else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === "object") Object.values(v).forEach(walk);
+  };
+  walk(entry);
+  const tmp = `${to}.${process.pid}.tmp`;
+  rmSync(tmp, { recursive: true, force: true });
+  for (const n of names) {
+    mkdirSync(dirname(join(tmp, n)), { recursive: true });
+    try {
+      linkSync(join(root, n), join(tmp, n));
+    } catch {
+      copyFileSync(join(root, n), join(tmp, n));
+    }
+  }
+  const bundle = readJson<Partial<MigrationBundle>>(join(root, "manifest.json"));
+  mkdirSync(tmp, { recursive: true });
+  writeFileSync(
+    join(tmp, "manifest.json"),
+    JSON.stringify({
+      part: `one component's files of the capture taken ${bundle?.timestamp ?? "at an unknown time"} (${names.size}), not the capture: its other components, pages and theme are not here`,
+      ...{ url: bundle?.url, timestamp: bundle?.timestamp },
+      ...{ viewport: bundle?.viewport, viewports: bundle?.viewports },
+    }),
+  );
+  rmSync(to, { recursive: true, force: true });
+  renameSync(tmp, to);
+  return to;
 }

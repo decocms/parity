@@ -79,6 +79,7 @@ export const EVENT_WORDS: Record<string, string> = {
   "nav-strategy-end": "estratégia de navegação decidida",
   "nav-strategy-start": "decidindo a navegação",
   "perf-opt-step": "passo de otimização de velocidade",
+  "plan-page-added": "página que faltava entrou no plano",
   "plan-redone": "o plano foi refeito",
   "port-batch": "lote de portes",
   "port-gates": "verificações do porte",

@@ -16,9 +16,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   them, and `Wins:` (`winners` in `--json`) names, per property, the declaration that wins it. The element's `style`
   attribute is now read, after its rules. An ancestor's rule no longer wins a property the element itself declares,
   in `css-trace` and in `parity section`'s CSS source.
+* **`parity open-states show <id>`: one recorded opening, as a port needs it.** A porter of a side menu read the
+  recording's box tree and HTML with its own scripts and grepped every stylesheet for the classes it saw. This prints it
+  once, from the recording alone: what opens and closes it, the panel against the viewport, an outline with sizes and
+  only the styles that matter (equal siblings once, with a count), the links by level, and the recording's CSS for its
+  classes, most-used first. Bounded, and it says what it left out. A porter's facts hold it for each opening of its row.
 
 ### Changed
 
+* **The hub answers while it prepares a port, and sends far less with it.** A component's facts are made in a process
+  of their own, a task for a joined computer carries its component's part of the capture and not all of it, and
+  applying a plan redo reuses what its preview read while nothing it read from changed.
+* **A run the hub conducts has a go-live list, with the tag manager a task from its start.** On a local candidate a
+  missing tag manager could not be judged, so no card opened and a run could reach go-live with no analytics. The hub now
+  writes into the QA checklist's cutover section the items production has (tag manager, purchase, forms, redirects,
+  indexing, speed, chat, small pixels), each with who does it and what proves it; production not read is "could not
+  tell". The tag manager is a card, installed to load only on the store's real address. Tag manager, purchase, forms,
+  redirects and indexing hold go-live, and the rest only warn: a proposal the owner has not answered, kept as data. The
+  go-live screen shows the list apart from the scores, and an empty list is never ready. A running migration gets it at
+  its next step.
+* **An organization's Claude accounts stop before their real limit.** The safety margin of the plugin's hub, which only the
+  machine's own pool had: with 10, an account passes the work on at 90% of its week or of its 5-hour session, by Anthropic's
+  own reading. Set on the accounts screen, off (0) by default as before. An account's own share and the margin combine, the
+  lower one applies; with every account inside it the run waits for the first one back.
+* **The board says how much each card matters, on its face.** As the plugin's board did: a finding shows its severity
+  ("Gravidade alta") and an owner's task its priority, in an icon and words, and the worst findings come first. A card
+  nobody rated, a component to port included, shows nothing: an unrated finding no longer reads "Média".
+* **Critical findings and tasks open "A fazer".** On a large plan they were after every component, behind "mais N".
+  They now have their own group at the top; the rest keeps the run's order.
+* **A cookie banner is out of the recording of production.** The pictures of `parity run` never accepted one, only
+  `parity heatmap` did. They now do, after the first-visit probes, on both sides. "Aceitar e fechar" and its like in
+  Portuguese, Spanish and English are found in a link or an input too, and in a notice that names only the privacy policy;
+  "Fechar pedido", "Aceitar oferta" and a cart's "Fechar" are not clicked. A recording made before keeps its banner, and so
+  does the candidate measured against it.
+* **The sitemap waits for the pages not migrated yet.** Production's addresses missing on the candidate do not count while
+  their page is `pending`, by the rule of the links: they are named with their number, never as a pass. One that belongs to
+  no such page counts, and the final verification counts them all.
+* **A page production has and the plan lacks is added to the plan.** A header or footer link that answers 404 on the
+  candidate became a card, and nobody built the page. The run now adds it as `pending`, inside `routes.json`, and works it;
+  rows already there, `skipped` included, are not touched.
 * **Every Claude account shows its own limits.** Only the one in use did. Each subscription of the organization now shows its
   week and its 5-hour session as Anthropic measures them, with when each resets, read when the screen opens.
 * **The hub lends its Claude account to the computers that work for it, again.** As the plugin's hub did: a joined computer
@@ -55,6 +91,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A visual fix is not refused for what its page already had.** Its heatmap now also reads the PR's base: what the PR
+  added, or moved further from production, still refuses it; a 1px edge the base had too does not, and QA then says
+  whether the card's own finding is gone. Before, a correct reorder came back twice for such an edge.
+* **A commit that was refused is judged once.** When the fixer sent back changes nothing, the build, review and QA ran again
+  on the same commit, four times on one PR. The hub now asks you once, with why it was refused and why nothing changed.
+* **The deterministic check answers for a component the plan does not have.** A card often names an element, which is no row
+  of the plan. The check now uses the selector in the card's finding, else compares the whole page with the PR's base. It
+  refuses what the PR added there; a page left as it was is no pass: QA looks.
 * **A task you send becomes work in a run the hub conducts.** It was only recorded. At the end of the round it is now a
   high-priority card on its page, with your text, selector, viewport and screenshot; an agent does it, and the reviewer and
   QA hold it to what you asked. One with no page the run can work comes back `deferred`, with what to do.

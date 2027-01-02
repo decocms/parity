@@ -32,6 +32,7 @@ import {
   LANE_GUIDE,
   LANE_LABEL,
   type Lane,
+  type Priority,
   applyFilters,
   badgeRepeatsStatus,
   groupByLane,
@@ -59,14 +60,16 @@ const TYPE_ICON: Record<CardType, { Icon: typeof Circle; label: string }> = {
   hunter: { Icon: AlertOctagon, label: S.board.type.hunter },
 };
 
-const PRIORITY_ICON = {
-  urgent: { Icon: AlertOctagon, cls: "text-tone-bad" },
-  high: { Icon: ArrowNarrowUp, cls: "text-tone-warn" },
-  medium: { Icon: Equal, cls: "text-muted-foreground" },
-  low: { Icon: ArrowNarrowDown, cls: "text-muted-foreground" },
-} as const;
+const PRIORITY_ICON = { urgent: AlertOctagon, high: ArrowNarrowUp, medium: Equal, low: ArrowNarrowDown } as const;
 
 const PRIORITY_TONE = { urgent: "bad", high: "bad", medium: "warn", low: "neutral" } as const;
+/** How much a card matters, in an icon and words, so colour is never the only sign. Nothing for a card nobody rated; quiet once it is done. */
+export function PriorityChip({ c }: { c: { kind: string; lane: string; priority?: Priority } }) {
+  if (!c.priority) return null;
+  const Icon = PRIORITY_ICON[c.priority];
+  return <StatusChip tone={c.lane === "done" ? "neutral" : PRIORITY_TONE[c.priority]} dot={<Icon aria-hidden className="size-3.5" />}>{S.board.rated(c.kind, S.board.priority[c.priority])}</StatusChip>;
+}
+
 const PILL = "inline-flex items-center rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground";
 
 /** The agent on a card, as Studio's assignee avatar: the persona's face. */
@@ -103,7 +106,6 @@ function BadgeView({ c }: { c: BoardCard }) {
 
 function Card({ c, onOpen }: { c: BoardCard; onOpen?: (c: BoardCard) => void }) {
   const T = TYPE_ICON[c.kind];
-  const P = PRIORITY_ICON[c.priority];
   const attention = c.badge === "failed";
   // Every card opens: queue cards (upgrade batches, hunter findings, drift) resolve in the hub too.
   const Wrap = onOpen ? "button" : "div";
@@ -122,9 +124,9 @@ function Card({ c, onOpen }: { c: BoardCard; onOpen?: (c: BoardCard) => void }) 
         {c.agents.length > 0 && <Loading02 className="size-3.5 shrink-0 animate-spin text-primary" aria-label={S.board.agentRunning} />}
       </div>
       {c.stale && <span className="text-xs text-tone-warn" data-stale={c.stale}>{S.board.staleQueue(c.stale)}</span>}
-      {(c.status || c.kind === "hunter") && (
+      {(c.status || c.priority) && (
         <div className="flex flex-wrap items-center gap-1.5">
-          {c.kind === "hunter" && <StatusChip tone={PRIORITY_TONE[c.priority]}>{S.board.priority[c.priority]}</StatusChip>}
+          <PriorityChip c={c} />
           {c.status && <StatusChip tone={statusTone(c.status)} title={badgeRepeatsStatus(c) ? c.badgeText : undefined}>{statusWord(c.status)}</StatusChip>}
         </div>
       )}
@@ -136,7 +138,6 @@ function Card({ c, onOpen }: { c: BoardCard; onOpen?: (c: BoardCard) => void }) 
       )}
       <div className="flex items-center gap-2 text-muted-foreground">
         <T.Icon className="size-3.5" aria-label={T.label} />
-        <P.Icon className={`size-3.5 ${P.cls}`} aria-label={S.board.priority[c.priority]} />
         {c.badge && !badgeRepeatsStatus(c) && <BadgeView c={c} />}
         <span className="ml-auto"><Agents agents={c.agents} card={c.title} /></span>
       </div>
@@ -164,15 +165,14 @@ function ListView({ by, onOpen }: { by: Record<Lane, BoardCard[]>; onOpen?: (c: 
           <ul className="divide-y divide-border overflow-hidden rounded-xl bg-card shadow-edge">
             {by[l].map((c) => {
               const T = TYPE_ICON[c.kind];
-              const P = PRIORITY_ICON[c.priority];
               return (
-                <li key={c.id} onClick={onOpen ? () => onOpen(c) : undefined} className={`flex items-center gap-2 px-3 py-2 text-sm ${onOpen ? "cursor-pointer hover:bg-accent/40" : ""}`}>
+                <li key={c.id} onClick={onOpen ? () => onOpen(c) : undefined} className={`flex items-center gap-2 px-3 py-2 text-sm max-sm:flex-wrap ${onOpen ? "cursor-pointer hover:bg-accent/40" : ""}`}>
                   <T.Icon className="size-3.5 shrink-0 text-muted-foreground" aria-label={T.label} />
-                  <span className={`min-w-0 flex-1 truncate ${c.kind === "component" ? "font-mono text-xs" : ""}`} title={c.title}>{c.title}</span>
+                  <span className={`min-w-0 flex-1 truncate max-sm:basis-[85%] ${c.kind === "component" ? "font-mono text-xs" : ""}`} title={c.title}>{c.title}</span>
                   {c.tags.slice(0, 2).map((t) => <span key={t} className={`${PILL} hidden sm:inline-flex`}>{t}</span>)}
                   {c.status && <StatusChip tone={statusTone(c.status)} title={badgeRepeatsStatus(c) ? c.badgeText : undefined}>{statusWord(c.status)}</StatusChip>}
                   {c.badge && !badgeRepeatsStatus(c) && <BadgeView c={c} />}
-                  <P.Icon className={`size-3.5 shrink-0 ${P.cls}`} />
+                  <PriorityChip c={c} />
                   <Agents agents={c.agents} card={c.title} />
                 </li>
               );

@@ -44,6 +44,11 @@ You receive:
   `parity open-states compare` (below). `closedEmpty` with no opening means the
   row only shows after something opens it and nobody recorded what: find it on
   the live page before porting a shell.
+  Each opening is already shown in your facts (`open-<id>.<viewport>.txt`): trigger,
+  close behaviour, an outline with sizes and non-default styles, links by level, the CSS
+  that applies. For another viewport or one part, run `parity open-states show <id> --dir
+  <target>/.parity [--viewport desktop] [--within "<text>"|#n]`; never script over
+  `golden/open-states/*.box.json` or grep the stylesheets by hand.
 - **"Read these first"**: files parity already made for this component, both viewports: its markup as a
   tree, production's CSS for its classes per media query with `@font-face`, its links as data, its images'
   sizes, the store's JS behind its form. Read them before anything else; do not rebuild them with scripts.

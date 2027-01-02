@@ -1111,6 +1111,7 @@ describe("hub: sign in with Studio", () => {
       "golden",
       "inventory",
       "nav-strategy",
+      "owner-tasks",
       "perf-optimization",
       "plan",
       "porting",

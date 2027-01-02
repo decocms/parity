@@ -157,6 +157,7 @@ attributed by agent name inside the run's window, which two concurrent agents of
 - `run-loop-start {id, by}` / `run-loop-end {id, end, why?, reason}` — one `parity loop run --run`. `id` names its decisions in `.parity/steps/<id>.jsonl`; `end` is `stop | waiting | paused | stuck | failed`. `run-loop-wait {id, for: "limit", until?, reason}` — it waits on the usage limit, with the lease held, until `until` (ISO; the reset time on record, or the next probe). A phase it moves writes `phase-change {phase, from, by: "run-loop", reason}`. `run-step-start {id, step, attempt}` — it starts one of its steps (`inventory`, `target-repo`, `template`, porting…); the step's own end event is its record, and this start is what times it (the hub's first screen lists the setup steps with it).
 - `approval-resolved {id, kind, decision, agent, sealed?}` / `approval-refused {id, why, agent}` — a dispatch took the yes to approval `id` (spent; `sealed: true` when the hub checked a person's seal), or, with sign-in, did not take a yes (no seal, another hub's, already used, of another migration or question, for another call, or not `approve`) and asked again. Neither is the authority: with sign-in what is spent lives in the hub's memory.
 - `step-start {id, step, cards, page, round}` / `step-stop {id, step, page, outcome, reason?}` — a command of that loop (`build`, `gate`, `deterministic`, `route-check`, `measure`, `file-findings`). `outcome`: `ok | changes | inconclusive | failed | lost | aborted`; an `aborted` one counts as no attempt.
+- `no-change {id, agent, cards, page, pr?, sha?, reason?}` — a writer of that loop changed nothing. Without `pr`: it found no defect, and QA looks. With `pr`: it was sent a refusal and left the PR at `sha`, the commit that was refused, so no gate judges it again and a person is asked.
 - `nav-strategy-end {status, reason?, by?, spa?, reload?, cards?, unlisted?, questionId?, dispatchId?}` — one `runNavStrategy`; `status` is `decided | skipped | waiting | failed`. `by`: whose modes they are, `source` (production as measured, or the owner's answer) or `agent`. `unlisted`: files with an `<a>` that `spa-strategist` did not name, left as they are.
 - `findings-filed {round?, source?, file, created, regressions, updated, unproven}` — one per real `parity qa file --yes --dir <.parity>`. `created + regressions` are the cards the board had no fingerprint for (or had closed): the round's new findings, across every earlier round and source, which `parity loop stagnation` reads. `unproven` counts the findings the proof gate held.
 - `findings-left-out {page, round, count, items: [{kind: deferred|blocked, page?, reason}], text}` — what the triage of a page saw and did not draft, emitted when the hub files it. 20 items at most, `count` is all of them; an item said once for a page is not said again.
@@ -2397,6 +2398,9 @@ parity open-states record --recording <target>/.parity/golden --plan-dir <target
 
 # the same openings on a candidate
 parity open-states compare --dir <target>/.parity --cand http://localhost:3000 [--only side-drawer] [--json]
+
+# one recorded opening, as a port needs it (the recording only: no browser, no network)
+parity open-states show menu-abrir-menu --dir <target>/.parity [--viewport desktop] [--within "<text>"|#n] [--json]
 ```
 
 `record` visits the first page of each kind of the plan (four at most), each viewport of the recording, at most
@@ -2420,6 +2424,28 @@ level; the panel's size and box tree; the facts. A verdict per opening and viewp
 Exit 0 every one the same, 1 one differs, 2 nothing compared or one not judged. With `--dir` the result is merged
 into `<dir>/open-states-compare.json` and the candidate's pictures go to `<dir>/open-states/cand/` (the hub shows
 them). `--only` takes opening ids or plan rows (a row's `opens`).
+
+`show` reads one opening from the recording and prints what a port builds from, so nobody scripts over
+`open-states/<id>.<viewport>.box.json` and greps stylesheets by hand:
+
+1. what opens it (click or hover, on which trigger), how it closes (Escape, a click outside, focus), the panel's box
+   against the viewport and the path of its picture;
+2. an outline of the open panel: each element that matters (text, link, button, image, input, a box with a background
+   or a border, a flex or grid row), indented, with its size and position relative to the panel and only the styles
+   that are not the initial value or inherited unchanged. Wrappers that carry nothing are looked through. Equal
+   siblings are shown once, `×20, each like this:`, then each one's text and href. `#n` numbers a node;
+3. the links by level, in order (level 1 is one line when the outline already lists it in that order);
+4. the recording's CSS rules whose selectors name the panel's classes: deduplicated, `@media`/`@supports` kept with
+   the viewports a width query holds at, ordered by how many elements in the panel they match. A rule matching 0 is
+   a state the recording does not show (`.is-open`) or an ancestor outside the panel. The classes no rule names are
+   listed. Stylesheets come from the page the opening was recorded on: its `<style>` blocks, and the linked sheets
+   the porting step cached in `<dir>/briefs/facts/cache`. A linked sheet neither holds is counted as not read.
+
+Each part is bounded, and what a bound left out is listed under "Left out" with how to narrow: `--within` takes a
+text in the panel (the part that text heads), a box-tree key or `#n`, and narrows the outline, the levels and the CSS.
+An id that is not recorded, a viewport where it did not open or a `--within` that matches nothing is exit 2 with the
+recorded ids listed, never an empty success. A porter's facts hold this output for each opening of its row
+(`briefs/facts/<row>/open-<id>.<viewport>.txt`).
 
 ## `parity overlay` — does opening a drawer move the page?
 
@@ -2696,7 +2722,8 @@ region as its own finding.
 every difference main already carries (a theme colour, mirrored `space-x` margins). With
 `--base <the base branch's preview>` the base goes through the same capture against prod, and a
 viewport is `differs` only on findings cand has and base does not (matched by element + property;
-a finding with no element, by type and a coarse position). Findings both share are counted as
+a finding with no element, by type and a coarse position), or on a length, or the component's place, now 1px or
+more further from prod than on base. Findings both share are counted as
 `absolute.preExisting` and never blamed; prod's own verdict stays on each viewport under `absolute`
 for the page-level question. Not-attributable is never a pass: an unreadable base, or a pixel
 difference no finding names, is `inconclusive`. When base and cand both have a size prod does not, the

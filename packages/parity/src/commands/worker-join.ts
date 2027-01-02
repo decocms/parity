@@ -20,9 +20,18 @@
  * SIGINT once: it takes no more work, finishes what it has, gives the answers and leaves. Twice (or SIGTERM): it gives
  * its tasks back at once, so the hub hands them to another worker, and leaves. Either way it removes what it made.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  constants,
+  accessSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { availableParallelism, tmpdir, totalmem } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { localCredentialFile } from "../agent-runtime/hub-lease.mjs";
 import { CREDENTIAL, type DispatchInput, type DispatchResult } from "../hub/dispatch.ts";
@@ -53,6 +62,8 @@ export interface JoinOptions {
   /** Tests: the agent, whether a browser is here, and how long a poll waits. */
   dispatch?: (input: DispatchInput) => Promise<DispatchResult>;
   probeBrowser?: () => Promise<boolean>;
+  /** Tests: the package managers and the sandbox this machine has (`toolsHere`). */
+  probeTools?: () => Tools;
   waitMs?: number;
   env?: NodeJS.ProcessEnv;
   log?: (line: string) => void;
@@ -110,6 +121,57 @@ async function hasBrowser(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export interface Tools {
+  packageManagers: string[];
+  sandbox: boolean;
+}
+
+/** Whether `name` is an executable file in a directory of `path`. Read, never run: nothing of it starts. */
+function onPath(name: string, path: string): boolean {
+  return path
+    .split(delimiter)
+    .filter(Boolean)
+    .some((d) => {
+      try {
+        accessSync(join(d, name), constants.X_OK);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+}
+
+/**
+ * What this machine has of what a task needs, said at join so the hub sends it only what it can run: a task without its
+ * package manager, or an agent on a login whose shell cannot be sandboxed, failed here after its code came across.
+ * The sandbox is Claude Code's: on Linux bubblewrap and socat (code.claude.com/docs/en/sandbox-setup), and bubblewrap
+ * has to start (AppArmor or a missing user namespace stop it with the package installed); on macOS it is built in.
+ */
+export function toolsHere(
+  o: {
+    path?: string;
+    platform?: NodeJS.Platform;
+    starts?: (argv: string[]) => boolean;
+  } = {},
+): Tools {
+  const path = o.path ?? process.env.PATH ?? "";
+  const platform = o.platform ?? process.platform;
+  const starts =
+    o.starts ??
+    ((argv: string[]) =>
+      spawnSync(argv[0] as string, argv.slice(1), { stdio: "ignore", timeout: 10_000 }).status ===
+      0);
+  const linux =
+    platform === "linux" &&
+    onPath("bwrap", path) &&
+    onPath("socat", path) &&
+    starts(["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "true"]);
+  return {
+    packageManagers: ["bun", "npm", "pnpm", "yarn"].filter((x) => onPath(x, path)),
+    sandbox: platform === "darwin" || linux,
+  };
 }
 
 class Gone extends Error {}
@@ -225,6 +287,12 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
 
   let worker = "";
   let leaseMs = 90_000;
+  // Once: what is installed does not change while it is joined, and a second join says the same.
+  const tools = (o.probeTools ?? toolsHere)();
+  if (!tools.sandbox)
+    log(
+      "worker: Claude Code's sandbox cannot start here (on Linux: bubblewrap and socat): the hub sends no agent that runs on a login it lends or on this computer's own",
+    );
   const join_ = async () => {
     const r = await post("join", {
       name: o.name, // Unset, the hub calls it by the name its credential was registered with.
@@ -235,6 +303,7 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
       parallel,
       version: getPackageVersion(),
       room: roomNow(),
+      ...tools,
       takesLent: true,
       ...(mine ? { ownAccount: true } : {}),
     });

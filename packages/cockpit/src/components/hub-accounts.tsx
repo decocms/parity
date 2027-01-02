@@ -23,6 +23,7 @@ import {
   DAY_NAMES,
   ESTIMATE_NOTE,
   MARGIN_NOTE,
+  ORG_MARGIN_NOTE,
   PLAN_LABEL,
   ROUTING_NOTE,
   SOURCE_LABEL,
@@ -370,18 +371,31 @@ const OPERATOR_ONLY = <p className="text-meta">Só quem opera este hub vê as co
 
 const hm = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 
+/** How long before its real limit an account stops being used: the machine's pool and an organization's accounts each have one. */
+function MarginForm({ value, max, disabled, run }: { value: number; max: number; disabled: boolean; run: Run }) {
+  const [margin, setMargin] = useState<string | null>(null);
+  return (
+    <form className="flex flex-wrap items-center gap-2 text-foreground" onSubmit={(e) => { e.preventDefault(); void run("PUT", "", { marginPct: Number(margin ?? value) }, "Margem salva."); }}>
+      <label htmlFor="margin">Margem antes do limite</label>
+      <Input id="margin" type="number" min={0} max={max} value={margin ?? String(value)} onChange={(e) => setMargin(e.target.value)} disabled={disabled} className="tnum w-20" />
+      <span>%</span>
+      <Button size="sm" variant="outline" type="submit" disabled={disabled}>Salvar</Button>
+    </form>
+  );
+}
+
 /** Reasons that end by themselves. */
-const RESTING = new Set<string>(["limited", "outside-window", "cap-5h", "cap-week"]);
+const RESTING = new Set<string>(["limited", "outside-window", "cap-5h", "cap-week", "margin-5h", "margin-week"]);
 
 /** One subscription's week and 5-hour session as Anthropic measured them: its last reading, with its time, never an estimate. */
-function AccountUse({ a }: { a: AccountView }) {
+function AccountUse({ a, margin }: { a: AccountView; margin: number }) {
   if (!isSubscriptionSource(a.source) || a.live?.invalid) return null;
   if (!a.live) return <p className="text-meta mt-3">Uso da semana e das 5 horas: lendo na Anthropic…</p>;
   return (
     <div className="mt-3 grid gap-2" data-testid={`use-${a.label}`}>
       <div className="grid gap-3 sm:grid-cols-2 sm:gap-6">
-        <Meter label="Semana" pct={null} cap={a.capWeek} used={0} real={a.live.d7} />
-        <Meter label="Sessão de 5 horas" pct={null} cap={a.cap5h} used={0} real={a.live.h5} />
+        <Meter label="Semana" pct={null} cap={Math.min(a.capWeek, 100 - margin)} used={0} real={a.live.d7} />
+        <Meter label="Sessão de 5 horas" pct={null} cap={Math.min(a.cap5h, 100 - margin)} used={0} real={a.live.h5} />
       </div>
       <p className="text-meta">lido na Anthropic às {hm(a.live.at)}</p>
     </div>
@@ -458,7 +472,7 @@ export function OrgAccounts({ admin, text: given }: { admin: string; text: OrgCr
                   {use?.current === a.label && <StatusChip tone="info">em uso</StatusChip>}
                 </div>
                 <p className="text-meta mt-0.5 sm:truncate">{[claude ? (isSubscriptionSource(a.source) ? "assinatura" : "API key") : text.unit, lastUsedText({ ...a, lastMachine: null }), expiresText(a.expiresAt), ...(claude ? [capText(a), ...rulesText(a), a.roles.length > 0 && `só para ${a.roles.map(roleName).join(", ")}`] : []), skipped.get(a.label) && `não usada: ${skipped.get(a.label)}`].filter(Boolean).join(" · ")}</p>
-                {canWrite && claude && <AccountUse a={a} />}
+                {canWrite && claude && <AccountUse a={a} margin={view.marginPct ?? 0} />}
               </div>
               {canWrite && (
                 <div className="flex shrink-0 items-center gap-0.5">
@@ -477,6 +491,13 @@ export function OrgAccounts({ admin, text: given }: { admin: string; text: OrgCr
         </ul>
       )}
       {claude && view.accounts.length > 0 && <p className="text-meta">{!canWrite && `Quem muda é um admin de ${me()?.org.name}. `}Com várias, o hub usa primeiro a que tem horário próprio, enquanto ele está aberto, e depois as outras em ordem de nome. Quando uma chega ao limite, ele passa para a próxima sozinho.</p>}
+      {/* An API key has no week and no 5-hour session: nothing to stop before. */}
+      {claude && view.accounts.some((a) => isSubscriptionSource(a.source)) && (
+        <div className="grid gap-1.5 text-sm" data-testid="org-margin">
+          <MarginForm value={view.marginPct ?? 0} max={99} disabled={!canWrite} run={run} />
+          <p className="text-meta">{ORG_MARGIN_NOTE}</p>
+        </div>
+      )}
       {edited && <EditSheet org key={edited.label} a={edited} plans={view.plans} tiers={view.tiers} onClose={() => setEditing(null)} run={(body) => run("PUT", `/accounts/${edited.label}`, body, "Conta atualizada.")} />}
       {text.note && <p className="text-meta">{text.note}</p>}
       <AddAccountDialog org={text} open={adding} onOpenChange={setAdding} admin={admin} plans={view.plans} onAdded={(v, label) => { setView(v); setMsg({ ok: true, text: `Credencial “${label}” adicionada.` }); setAdding(false); }} />
@@ -498,7 +519,6 @@ export function AccountsTab({ s, admin, onUnlock }: { s: AccountsState; admin: s
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
-  const [margin, setMargin] = useState<string | null>(null);
   // "Adicionar conta" while locked opens the unlock dialog; once the token is accepted, carry on to the form it was for.
   const [wantAdd, setWantAdd] = useState(false);
   useEffect(() => {
@@ -544,12 +564,7 @@ export function AccountsTab({ s, admin, onUnlock }: { s: AccountsState; admin: s
         <CollapsibleContent className="surface-inset mt-2 grid gap-3 p-3 text-muted-foreground">
           <p>{ESTIMATE_NOTE}</p>
           <p>{ROUTING_NOTE}</p>
-          <form className="flex flex-wrap items-center gap-2 text-foreground" onSubmit={(e) => { e.preventDefault(); void run("PUT", "", { marginPct: Number(margin ?? view.marginPct ?? 0) }, "Margem salva."); }}>
-            <label htmlFor="margin">Margem antes do limite</label>
-            <Input id="margin" type="number" min={0} max={100} value={margin ?? String(view.marginPct ?? 0)} onChange={(e) => setMargin(e.target.value)} disabled={!canWrite} className="tnum w-20" />
-            <span>%</span>
-            <Button size="sm" variant="outline" type="submit" disabled={!canWrite}>Salvar</Button>
-          </form>
+          <MarginForm value={view.marginPct ?? 0} max={100} disabled={!canWrite} run={run} />
           <p>0 = trocar só quando o limite for observado. {MARGIN_NOTE}</p>
         </CollapsibleContent>
       </Collapsible>

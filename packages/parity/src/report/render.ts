@@ -1787,6 +1787,11 @@ function renderSeoSitemapCard(sitemap: NonNullable<Run["seo"]>["sitemap"]): stri
       </tbody>
     </table>
     ${
+      sitemap.waiting?.length
+        ? `<div class="seo-sub">Missing in cand, waiting for pages not migrated yet (not counted now, counted in the final verification): ${sitemap.waiting.map((w) => `<code>${esc(w.page)}</code> ${w.urls}`).join(", ")}</div>`
+        : ""
+    }
+    ${
       sitemap.onlyProdSample.length > 0
         ? `<div class="seo-sub">URLs em prod e ausentes em cand (amostra ${sitemap.onlyProdSample.length}):
             <ul class="seo-list">${sitemap.onlyProdSample.map((u) => `<li><code>${esc(u)}</code></li>`).join("")}</ul>

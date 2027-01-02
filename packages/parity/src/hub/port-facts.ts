@@ -105,6 +105,44 @@ export async function portFacts(i: PortFactsInput): Promise<PortFacts> {
   }
 }
 
+/** `parity <args>` as its own process: `parityProcess` in the hub, a script in tests. */
+export type RunParity = (
+  args: string[],
+  signal: AbortSignal,
+  o?: { timeoutMs?: number },
+) => Promise<{ exit: number | null; out: string; err?: string }>;
+
+/**
+ * The same facts, made in a process of their own (`parity port-facts`). Parsing two recorded pages of megabytes and
+ * production's stylesheets is seconds of work that never yields: done in the hub's process, it answered nobody for
+ * up to a second at a time, for each port. What the process prints is what `portFacts` returns; one that dies or
+ * prints no facts is a line saying why, never a list of none.
+ */
+export async function portFactsApart(
+  i: PortFactsInput,
+  parity: RunParity,
+  signal: AbortSignal = new AbortController().signal,
+): Promise<PortFacts> {
+  // The fetch and the clock are this process's own: the other one reads production and the time itself.
+  const { fetchText: _, now: __, ...input } = i;
+  const ran = await parity(["port-facts", "--input", JSON.stringify(input)], signal, {
+    timeoutMs: FACT_BOUNDS.budgetMs + 60_000,
+  });
+  try {
+    const f = JSON.parse(ran.out) as PortFacts;
+    if (typeof f.dir === "string" && Array.isArray(f.files) && Array.isArray(f.missing)) return f;
+  } catch {
+    // Said below.
+  }
+  const how = ran.exit === null ? "did not run to an end" : `exited ${ran.exit}`;
+  const said = (ran.err || ran.out).trim().slice(-400) || "it printed nothing";
+  return {
+    dir: join(i.dir, "briefs", "facts", slugOf(i.component)),
+    files: [],
+    missing: [`none: the process that makes them (parity port-facts) ${how}: ${said}`],
+  };
+}
+
 async function make(i: PortFactsInput, out: string): Promise<PortFacts> {
   const entry = i.captureFile ? readJson<CaptureEntry>(i.captureFile) : null;
   const selector = i.selector ?? entry?.selector;
@@ -812,7 +850,7 @@ export function parseCss(css: string): CssNode[] {
 }
 
 /** Split at top-level commas (not inside `:is(a, b)`). */
-function splitList(s: string): string[] {
+export function splitList(s: string): string[] {
   const out: string[] = [];
   let depth = 0;
   let start = 0;
@@ -864,16 +902,21 @@ const bare = (selector: string) => selector.replace(/::?[\w-]+(\((?:[^()]|\([^()
 /** Does `selector` match in the component, as it stands in its page (ancestors included)? null = cannot be judged. */
 function matches(selector: string, within: cheerio.Cheerio<never>[]): boolean | null {
   if (!within.length) return null;
-  const at = selector
-    .replace(/::[\w-]+(\([^)]*\))?/g, "")
-    .replace(/:(before|after|hover|focus[\w-]*|active|visited|link|target|checked|-[\w-]+)\b/g, "")
-    .replace(/:(not|is|where)\(\s*\)/g, "");
+  const at = matchable(selector);
   try {
     // `is`, not `find`: `find` looks for the ancestors inside the component too.
     return within.some((els) => els.is(at));
   } catch {
     return null;
   }
+}
+
+/** The selector a static document can be asked about: pseudo-elements and interaction states dropped. */
+export function matchable(selector: string): string {
+  return selector
+    .replace(/::[\w-]+(\([^)]*\))?/g, "")
+    .replace(/:(before|after|hover|focus[\w-]*|active|visited|link|target|checked|-[\w-]+)\b/g, "")
+    .replace(/:(not|is|where)\(\s*\)/g, "");
 }
 
 const unescapeCss = (s: string) => s.replace(/\\(.)/g, "$1");

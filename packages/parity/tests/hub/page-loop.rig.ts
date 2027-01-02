@@ -25,7 +25,11 @@ export const roomyInput: typeof loadRouterInput = (dir, page, o) =>
     }),
   });
 const CONFIRMED = "2026-01-01T00:00:00.000Z";
-const HEAD = { branch: "parity/x", sha: "a".repeat(40) };
+/** A head per writer that ran: `a…`, then `b…`. */
+const headAfter = (writers: number) => ({
+  branch: "parity/x",
+  sha: "abcdef".charAt(Math.max(0, writers - 1) % 6).repeat(40),
+});
 
 export const card = (id: string, extra: object = {}) => ({
   ...{ id, title: `card ${id}`, status: "todo", severity: "high", page: "/", component: "Shelf" },
@@ -164,7 +168,7 @@ export function site(state: object = {}, pages = ["/"]) {
   const github: GitHub & { merged: () => void } = {
     sync: async () => {},
     find: async () => (writers ? 7 : null),
-    head: async () => HEAD,
+    head: async () => headAfter(writers),
     preview: async () => ({ url: "https://pr-7.example.com" }),
     merged() {
       const cards = Object.fromEntries(
