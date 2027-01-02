@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Captures that do not write to the store: `--block-writes`, `--keep-consent`, `--browser-path` (#1242).** On `run`
+  (and so `run --record`), `heatmap` and `section`, off by default. `--block-writes` stops requests that write before they
+  leave the browser, on both sides, including a beacon sent when the page closes and a service worker's own requests;
+  reads by POST (GraphQL queries, deco loader invokes, a VTEX shipping simulation) pass, and a POST it cannot tell is
+  stopped, named, and makes a match inconclusive. It refuses the flows that exist to write, and `run` leaves the vitals
+  out. `--keep-consent` never clicks the cookie banner. `--browser-path` uses that Chromium or gives `inconclusive`. The
+  report's `captureOptions` lists the options and the requests stopped, by host and path; it is absent without them.
 * **`parity open-states show <id>`: one recorded opening, as a port needs it.** A porter of a side menu read the
   recording's box tree and HTML with its own scripts and grepped every stylesheet for the classes it saw. This prints it
   once, from the recording alone: what opens and closes it, the panel against the viewport, an outline with sizes and
