@@ -57,6 +57,20 @@ import { runFlow } from "../engine/flows.ts";
 import { promptForModuleSelection } from "../engine/interactive-module-prompt.ts";
 import { disableInteractive, isInteractiveMode } from "../engine/interactive-selector-prompt.ts";
 import { fetchHomeHtml, runSelectorDiscoveryPass } from "../engine/selector-discovery-pass.ts";
+import {
+  BrowserPathError,
+  type CaptureOptionSet,
+  type CaptureOptionsRecord,
+  WRITING_FLOWS,
+  captureOptionsLines,
+  captureOptionsOf,
+  captureOptionsRecord,
+  describeCaptureOptions,
+  recordedRules,
+  rulesMismatch,
+  stoppedReadReason,
+} from "../engine/capture-options.ts";
+import { type StoppedRequest, mergeStops, writeGuardOf } from "../engine/write-guard.ts";
 import { discoverPagesFromSitemap } from "../engine/sitemap-discover.ts";
 import { emitMeasure } from "../measure-event.ts";
 import { SCORE_VERSION, computeVerdict } from "../engine/verdict.ts";
@@ -168,6 +182,10 @@ import {
 } from "../util/timing.ts";
 
 export interface RunOptions {
+  /** `--block-writes` / `--keep-consent` / `--browser-path` (#1242): see engine/capture-options.ts. */
+  blockWrites?: boolean;
+  keepConsent?: boolean;
+  browserPath?: string;
   prod: string;
   cand: string;
   flows: string;
@@ -737,6 +755,16 @@ async function runCommandInner(
   }
   const opts = applyPreset(rawOpts);
   if (goldenRec) opts.prod = goldenRec.meta.prodUrl;
+  const capture = captureOptionsOf(opts);
+  // Both sides get the same options, and a golden is prod's side, captured once.
+  const ruleGap = goldenRec ? rulesMismatch(goldenRec.meta.captureOptions, capture) : null;
+  if (ruleGap) {
+    console.error(
+      chalk.red(`  --golden ${opts.golden}: ${ruleGap}. Record prod again with the same options.`),
+    );
+    return 2;
+  }
+  if (capture) console.log(chalk.dim(`  capture options: ${describeCaptureOptions(capture)}`));
   // Before any capture: finding out the directory is taken after a multi-minute run would
   // either lose the run or tempt overwriting someone's recording.
   if (opts.record) {
@@ -880,6 +908,12 @@ async function runCommandInner(
     console.log(chalk.yellow(`  INCONCLUSIVE: ${moduleDropReason}`));
   }
 
+  // The guard pauses every request for a round trip to this process, one side's far more than the
+  // other's: a vitals delta would measure the guard. The module is left out, and says so.
+  if (capture?.blockWrites) {
+    opts.skip = opts.skip ? `${opts.skip},vitals` : "vitals";
+    console.log(chalk.dim("  --block-writes: the vitals module is not measured (see docs/cli.md)"));
+  }
   const selection = resolveSelection({ only: opts.only, skip: opts.skip });
   if (selection.errors.length > 0) {
     console.error(chalk.red("  --only/--skip: invalid value(s):"));
@@ -969,6 +1003,20 @@ async function runCommandInner(
         ),
       );
     }
+  }
+
+  // A flow that exists to write (a cart, a login, a checkout) cannot run with its writes stopped and
+  // still mean anything, nor run without the guard the caller asked for: it is refused, before any load.
+  const writing = capture?.blockWrites
+    ? flows.filter((f) => (WRITING_FLOWS as readonly string[]).includes(f))
+    : [];
+  if (writing.length) {
+    console.error(
+      chalk.red(
+        `  --block-writes: flow(s) ${writing.join(",")} exist to write and are refused. Pass --flows without them (e.g. --flows homepage,plp,pdp,search).`,
+      ),
+    );
+    return 2;
   }
 
   const pagesScopeWarning = pagesFlowsScopeWarning(opts, flows);
@@ -1095,6 +1143,7 @@ async function runCommandInner(
     primaryViewport,
     pins,
     Boolean(goldenRec),
+    capture,
   );
   if (!preflight.ok) {
     console.error(chalk.red("\n  ✖ pre-flight falhou:"));
@@ -1145,6 +1194,7 @@ async function runCommandInner(
       refreshSelectors: opts.refreshSelectors === true,
       homeHtml: prodHomeHtml,
       parityDir,
+      capture,
     });
   }
 
@@ -1178,6 +1228,8 @@ async function runCommandInner(
 
   const spinner = ora("Launching browser…").start();
   let browser: Browser | null = null;
+  /** `--block-writes` / `--keep-consent` / `--browser-path`: what the report says of them (#1242). */
+  let captureRecord: CaptureOptionsRecord | undefined;
   const allFlowCaptures: FlowCapture[] = [];
   const allPageCaptures: PageCapture[] = [];
 
@@ -1398,7 +1450,7 @@ async function runCommandInner(
     // Reuse the discovery/live-validation browser when present, otherwise
     // launch a fresh one. Assigning to `browser` here means the SIGINT/timeout
     // `shutdown` handler and the outer `finally` both close it (issue #167).
-    browser = discoveryBrowser ?? (await launchBrowser({ headless: true }));
+    browser = discoveryBrowser ?? (await launchBrowser({ headless: true, capture }));
 
     if (opts.warmup) {
       const warmupSpinner = ora("Warmup: bustando cache em prod + cand…").start();
@@ -2156,6 +2208,7 @@ async function runCommandInner(
           platform,
           // Its replay sets aside what this run sets aside.
           ...(goldenRec ? { prodVaries: goldenVaries } : {}),
+          ...(recordedRules(capture) ? { captureOptions: recordedRules(capture) } : {}),
         });
         recordedOk = true;
       } catch (err) {
@@ -2248,7 +2301,10 @@ async function runCommandInner(
           allPageCaptures,
         )
       : undefined;
-    const verdict = verdictForPagePairs(scored, pagePairs);
+    captureRecord = captureOptionsRecord(capture, browser);
+    if (captureRecord?.stopped)
+      captureRecord.stopped = mergeStops(preflight.stopped, captureRecord.stopped);
+    const verdict = verdictForStoppedReads(verdictForPagePairs(scored, pagePairs), captureRecord);
     // Record a module an automatic profile decision dropped so a report
     // reader — human or agent — can tell "e2e was not run" apart from "e2e
     // found nothing" (#409, #417: inconclusive is a state, not an absence).
@@ -2388,6 +2444,7 @@ async function runCommandInner(
           : undefined,
       selectionReason: opts.why,
       siteKind,
+      ...(captureRecord ? { captureOptions: captureRecord } : {}),
       moduleVerdicts: moduleVerdicts.length > 0 ? moduleVerdicts : undefined,
       ...(notCovered.length ? { notCovered } : {}),
       ...(products.length ? { products } : {}),
@@ -2450,6 +2507,10 @@ async function runCommandInner(
     });
 
     printSummary(run, reportWhere, { promotedCount, deprecatedCount, platform });
+    for (const l of captureOptionsLines(captureRecord)) console.log(chalk.dim(`  ${l}`));
+    const stoppedRead = stoppedReadReason(captureRecord);
+    if (stoppedRead && run.verdict.status === "inconclusive")
+      console.log(chalk.yellow(`  ${stoppedRead}`));
     if (run.golden) {
       const age = goldenAge(run.golden.recordedAt);
       const say = age.warn ? chalk.yellow : chalk.dim;
@@ -2765,6 +2826,18 @@ export function verdictForPagePairs(
   return { ...verdict, status: "inconclusive", score: 0, rawScore: undefined };
 }
 
+/**
+ * `--block-writes` stopped a request it cannot tell from a read: a `pass` would be a claim about a
+ * page that may have been measured without what that request loads, on both sides alike.
+ */
+export function verdictForStoppedReads(
+  verdict: Verdict,
+  rec: CaptureOptionsRecord | undefined,
+): Verdict {
+  if (verdict.status !== "pass" || !stoppedReadReason(rec)) return verdict;
+  return { ...verdict, status: "inconclusive", score: 0, rawScore: undefined };
+}
+
 /** Plain-text requested-vs-measured table for the terminal. */
 export function formatPagePairTable(rows: PagePairMeasurement[]): string {
   const shown = (u: string | null) => {
@@ -2838,6 +2911,8 @@ async function runWithConcurrency<T>(
 interface PreflightResult {
   ok: boolean;
   errors: string[];
+  /** With `--block-writes`: what the pre-flight's own browser stopped (it loads prod too). */
+  stopped?: StoppedRequest[];
 }
 
 /**
@@ -2851,6 +2926,7 @@ async function preflightCheck(
   pins: Record<Side, SidePin>,
   /** `--golden`: prod is not going to be loaded by this run, so it is not probed either. */
   skipProd = false,
+  capture?: CaptureOptionSet,
 ): Promise<PreflightResult> {
   const spinner = ora("Pre-flight: verificando URLs…").start();
   const errors: string[] = [];
@@ -2860,7 +2936,11 @@ async function preflightCheck(
   // Cloudflare Managed Challenge / Turnstile) pass the pre-flight the same
   // way the real measurement passes do — the headless browser resolves the
   // JS challenge; a plain fetch always gets blocked by it.
-  const browser = await launchBrowser({ headless: true }).catch(() => null);
+  const browser = await launchBrowser({ headless: true, capture }).catch((err) => {
+    // The browser the caller named is the only one: no fetch fallback stands in for it.
+    if (err instanceof BrowserPathError) errors.push(err.message);
+    return null;
+  });
 
   async function probeWithBrowser(label: Side, url: string): Promise<void> {
     // Pinned like the measurement: a fallback cookie can route to a build
@@ -2927,7 +3007,9 @@ async function preflightCheck(
     }
   }
 
-  await Promise.all([skipProd ? undefined : probe("prod", prodUrl), probe("cand", candUrl)]);
+  if (!errors.length)
+    await Promise.all([skipProd ? undefined : probe("prod", prodUrl), probe("cand", candUrl)]);
+  const stopped = writeGuardOf(browser)?.stopped();
   await browser?.close().catch(() => {});
 
   if (errors.length > 0) {
@@ -2935,7 +3017,7 @@ async function preflightCheck(
     return { ok: false, errors };
   }
   spinner.succeed("Pre-flight OK");
-  return { ok: true, errors: [] };
+  return { ok: true, errors: [], ...(stopped ? { stopped } : {}) };
 }
 
 /**

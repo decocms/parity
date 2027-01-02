@@ -12,6 +12,7 @@ import {
 } from "../llm/discover-selectors.ts";
 import type { ParityRc, Viewport } from "../types/schema.ts";
 import { launchBrowser, newContext, userAgentFor } from "./browser.ts";
+import type { CaptureOptionSet } from "./capture-options.ts";
 import { validateSelectors } from "./validate-selectors.ts";
 
 /**
@@ -101,7 +102,13 @@ function pickSelectorSubset(
 
 async function runLiveSelectorValidation(
   discovered: DiscoveredSelectors,
-  ctx: { homeUrl: string; plpUrl?: string; pdpUrl?: string; viewport: Viewport },
+  ctx: {
+    homeUrl: string;
+    plpUrl?: string;
+    pdpUrl?: string;
+    viewport: Viewport;
+    capture?: CaptureOptionSet;
+  },
 ): Promise<{
   validated: Partial<Record<keyof DiscoveredSelectors, boolean>>;
   failed: (keyof DiscoveredSelectors)[];
@@ -110,7 +117,7 @@ async function runLiveSelectorValidation(
 } | null> {
   let browser: Browser | null = null;
   try {
-    browser = await launchBrowser({ headless: true });
+    browser = await launchBrowser({ headless: true, capture: ctx.capture });
     const context = await newContext(browser, { viewport: ctx.viewport });
     const page = await context.newPage();
 
@@ -181,6 +188,8 @@ export interface SelectorDiscoveryPassOptions {
   quiet?: boolean;
   /** The run's migration folder (`--plan-dir`): its recorded stacks pick the prompt's parts. */
   parityDir?: string;
+  /** `run`'s `--block-writes` / `--keep-consent` / `--browser-path`: the browser made here is the run's. */
+  capture?: CaptureOptionSet;
 }
 
 /**
@@ -283,6 +292,7 @@ export async function runSelectorDiscoveryPass(
       plpUrl,
       pdpUrl,
       viewport,
+      capture: opts.capture,
     });
 
     if (validation) {

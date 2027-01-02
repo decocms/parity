@@ -182,6 +182,7 @@ import { setRegistry } from "./timeline/registry.ts";
 import { usageCommand } from "./commands/usage.ts";
 import { varianceCommand } from "./commands/variance.ts";
 import { vitalsCommand } from "./commands/vitals.ts";
+import { captureOptionsOf } from "./engine/capture-options.ts";
 import { isNoiseProfileName, NOISE_PROFILE_NAMES, setNoiseProfile } from "./engine/noise.ts";
 import { stepCollector } from "./engine/probe-steps.ts";
 import { loadParityRc } from "./ignore/parser.ts";
@@ -459,6 +460,9 @@ program
     "--profile <type>",
     "Site kind: commerce | content. Scopes modules/flows/CEP. `content` (blog/custom site with no storefront) drops the e2e purchase journey, scopes flows to the homepage, and skips CEP. When omitted: qa.json `site`, then .parity/migration.json `siteProfile`, then .parityrc.json `profile`, then detection on the prod home. The source that decided is printed and written to report.json `siteKind`. Issues #254/#255.",
   )
+  .addOption(captureOption("block-writes"))
+  .addOption(captureOption("keep-consent"))
+  .addOption(captureOption("browser-path"))
   .action(async (opts, cmd: Command) => {
     // `--flows purchase-journey` equals the default: only commander knows whether it was typed.
     opts.flowsGiven = opts.flow !== undefined || cmd.getOptionValueSource("flows") === "cli";
@@ -2696,6 +2700,27 @@ program
   });
 
 /** Commander collector for `--prod-cookie`: validates here so a typo exits 2 instead of throwing mid-capture. */
+/**
+ * `--block-writes`, `--keep-consent`, `--browser-path` (#1242): one definition for every command that
+ * compares against production, so the three read the same on `run`, `heatmap` and `section`.
+ */
+function captureOption(name: "block-writes" | "keep-consent" | "browser-path"): Option {
+  if (name === "block-writes")
+    return new Option(
+      "--block-writes",
+      "Stop requests that write (a cart, a newsletter, a beacon) before they leave the browser, on both sides. Reads by POST (GraphQL queries, deco loader invokes, a VTEX shipping simulation) pass; a POST it cannot tell is stopped and named, and then a match is inconclusive. Refuses the flows that exist to write. `run` does not measure the vitals with it. See docs/cli.md.",
+    );
+  if (name === "keep-consent")
+    return new Option(
+      "--keep-consent",
+      "Never click the cookie banner: keep the consent state the caller set up (a storage state, a cookie). Default: accepted, as always.",
+    );
+  return new Option(
+    "--browser-path <file>",
+    "Use this Chromium. Missing or not starting = inconclusive (exit 2); no other browser is launched or downloaded.",
+  );
+}
+
 function collectCookie(value: string, prev: string[]): string[] {
   if (value.indexOf("=") <= 0) throw new InvalidArgumentError("expected name=value");
   return [...prev, value];
@@ -2772,6 +2797,9 @@ program
     "Where to write the screenshots and heatmaps",
     "./parity-output/heatmap",
   )
+  .addOption(captureOption("block-writes"))
+  .addOption(captureOption("keep-consent"))
+  .addOption(captureOption("browser-path"))
   .option("--json", "Emit one-line JSON instead of pretty text", false)
   .action(async (opts) => {
     process.exit(
@@ -2791,6 +2819,7 @@ program
         repo: opts.repo,
         outDir: opts.outDir,
         json: opts.json,
+        capture: captureOptionsOf(opts),
       }),
     );
   });
@@ -2880,6 +2909,9 @@ program
     "--plan-dir <dir>",
     "Run dir holding migration-plan.json. Its component rows are the only place the prod-side spelling of a component (`site/sections/Hero/HeroBannerV2.tsx`) and the cand-side one (`HeroSlideshow`) are written down together, so reading it lets the label pass pair nodes whose markup does not agree. Without it, unlabelled nodes fall back to the structural path.",
   )
+  .addOption(captureOption("block-writes"))
+  .addOption(captureOption("keep-consent"))
+  .addOption(captureOption("browser-path"))
   .option("--json", "Emit one-line JSON instead of pretty text", false)
   .action(async (opts, cmd) => {
     let fromTask: ReturnType<typeof sectionArgsFromTask> | null = null;
@@ -2927,6 +2959,7 @@ program
         wait: opts.wait,
         outDir: opts.outDir,
         json: opts.json,
+        capture: captureOptionsOf(opts),
       }),
     );
   });
