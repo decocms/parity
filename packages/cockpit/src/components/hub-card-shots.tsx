@@ -56,12 +56,52 @@ function Side({ label, shot, capture, name, onBig }: { label: string; shot?: Sho
   );
 }
 
+/** Two pictures subtracted by the browser: black is equal. Grey first, so a colour change weighs like any other. */
+export const HEAT_FILTER = "grayscale(1) brightness(3)";
+export const HEAT_TINT = { background: "#ff3b30", mixBlendMode: "multiply" } as const;
+
+function PairHeat({ prod, cand, name }: { prod: string; cand: string; name: string }) {
+  const [n, setN] = useState<{ prod?: [number, number]; cand?: [number, number] }>({});
+  // Each at its own size on one scale: stretched to the same width, two sizes would differ everywhere.
+  const w = Math.max(n.prod?.[0] ?? 0, n.cand?.[0] ?? 0);
+  const h = Math.max(n.prod?.[1] ?? 0, n.cand?.[1] ?? 0);
+  const img = (side: "prod" | "cand", src: string) => (
+    <img
+      src={src}
+      alt={side === "prod" ? `${W.heat}: ${name}` : ""}
+      onLoad={(e) => {
+        const { naturalWidth, naturalHeight } = e.currentTarget;
+        setN((o) => ({ ...o, [side]: [naturalWidth, naturalHeight] }));
+      }}
+      className="absolute left-0 top-0 max-w-none"
+      style={{ width: w ? `${(100 * (n[side]?.[0] ?? w)) / w}%` : "100%", ...(side === "cand" ? { mixBlendMode: "difference" } : {}) }}
+    />
+  );
+  const size = (s?: [number, number]) => (s ? `${s[0]}×${s[1]}` : "?");
+  return (
+    <figure data-testid="pair-heat">
+      <figcaption className="mb-1 text-xs text-muted-foreground">
+        {W.heatNote}{n.prod && n.cand && size(n.prod) !== size(n.cand) && <span className="text-tone-warn"> {W.heatSizes(size(n.prod), size(n.cand))}</span>}
+      </figcaption>
+      <div className="relative isolate overflow-hidden rounded-md border border-border bg-black" style={{ aspectRatio: w && h ? `${w} / ${h}` : "4 / 1" }}>
+        <div className="absolute inset-0 isolate" style={{ filter: HEAT_FILTER }}>{img("prod", prod)}{img("cand", cand)}</div>
+        <div className="pointer-events-none absolute inset-0" style={HEAT_TINT} />
+      </div>
+    </figure>
+  );
+}
+
 /** The pair of one attempt at one viewport, with when, who and which attempt. Shared by the card and the session. */
 export function ShotPair({ a, vp, name, capture }: { a: Attempt; vp: Vp; name: string; capture?: string }) {
   const [big, setBig] = useState<{ src: string; alt: string } | null>(null);
   const at = (side: "prod" | "cand") => a.shots.find((s) => s.side === side && s.viewport === vp);
   const cand = at("cand");
   // A task with nothing to photograph (no commit, no preview) says it once, not once per side.
+  const prod = at("prod");
+  const prodSrc = prod?.file ? shotUrl(prod.file) : prod?.from === "capture" ? capture : undefined;
+  // A whole page over one component would be red everywhere and say nothing.
+  const heatOk = !!prodSrc && !!cand?.file && (prod?.target === "page") === (cand.target === "page") && !!prod?.open === !!cand.open;
+  const [heat, setHeat] = useState(false);
   const none = !a.shots.some((s) => s.file) && cand?.why && cand.why !== "not-found";
   return (
     <div className="space-y-2" data-testid="shot-pair">
@@ -75,6 +115,8 @@ export function ShotPair({ a, vp, name, capture }: { a: Attempt; vp: Vp; name: s
           <Side label={W.cand} shot={cand} name={name} onBig={(src, alt) => setBig({ src, alt })} />
         </div>
       )}
+      {heatOk && <Button size="xs" variant={heat ? "secondary" : "outline"} aria-pressed={heat} onClick={() => setHeat(!heat)}>{W.heat}</Button>}
+      {heatOk && heat && <PairHeat key={`${prodSrc}|${cand?.file}`} prod={prodSrc as string} cand={shotUrl(cand?.file as string)} name={name} />}
       {big && <Big {...big} onClose={() => setBig(null)} />}
     </div>
   );

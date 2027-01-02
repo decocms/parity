@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { type HubEvent, type LibComponent, type Preview, addTask, loadPaneOrigin, takeShot } from "../lib/hub.ts";
 import { NoPreview } from "./hub-empty.tsx";
 import { type ElLike, resolveComponent } from "../lib/resolve.ts";
 import { type AnchoredNote, ComparePanes } from "./compare-panes.tsx";
 import { DesignPane, useDesignPages } from "./design-pane.tsx";
-import { canCompare, panesApart } from "../lib/session.ts";
+import { L, type LiveRead, liveDoor, readLive } from "../lib/live-words.ts";
+import { notPorted } from "../lib/progress.ts";
+import { canCompare, panesApart, readOnly } from "../lib/session.ts";
+import { CardAdmin } from "./hub-card-shots.tsx";
 import { S } from "../lib/strings.ts";
 import { Empty } from "./hub-parts.tsx";
 
@@ -17,7 +20,49 @@ const join = (origin: string, path: string) => {
   }
 };
 
-export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onRescan, pages, page, onPage, focus, library, onTaskCreated, onOpenTasks, runStatus, events }: {
+const LIVE_POLL_MS = 3_000;
+/**
+ * The new site started for whoever looks, at the migration's branch: the same disposable server as "Ver e testar".
+ * `url` is set while it is up and was asked for here. Polling is what keeps it up, so leaving the screen lets it stop.
+ */
+function useSiteLive(watch: boolean) {
+  const admin = useContext(CardAdmin);
+  const [asked, setAsked] = useState(false);
+  const [read, setRead] = useState<LiveRead | null>(null);
+  const [refused, setRefused] = useState<{ error: string; code?: string } | null>(null);
+  const on = asked || watch;
+  useEffect(() => {
+    if (!on) return;
+    const t = setInterval(() => void readLive("", true).then((r) => r && setRead(r)), LIVE_POLL_MS);
+    return () => clearInterval(t);
+  }, [on]);
+  const start = async (wait = false) => {
+    setAsked(true);
+    setRefused(null);
+    const r = await liveDoor("start", admin, { site: true, wait });
+    if ("error" in r) setRefused(r);
+    else setRead(await readLive("", true));
+  };
+  const live = asked ? read?.live : undefined;
+  return { may: !!admin && !readOnly(), start, drop: () => setAsked(false), asked, live, refused, lastMs: read?.lastMs ?? null, url: live?.state === "up" && !refused ? (live.url ?? null) : null };
+}
+
+/** Why there is no whole site to look at, and the one door to get it. */
+function SiteBar({ s, why }: { s: ReturnType<typeof useSiteLive>; why: string }) {
+  const { live, refused } = s;
+  const moving = live?.state === "starting" || live?.state === "waiting";
+  const said = refused ? (refused.code === "busy" ? L.busy(refused.error) : refused.code === "no-branch" ? L.state({ state: "failed", why: "no-branch", component: "", branch: "", sha: null, by: "", startedAt: "" }, 0, null) : refused.error) : live ? L.state(live, Date.now(), s.lastMs) : why;
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-sm" role="status" data-testid="site-live">
+      <span className="min-w-0 flex-1">{said}</span>
+      {s.may ? (
+        !moving && <Button size="xs" variant="brand" title={L.site.hint} onClick={() => void s.start(live?.state === "no-room")}>{live?.state === "no-room" ? L.waitRoom : L.site.start}</Button>
+      ) : <span className="text-xs text-muted-foreground">{L.readOnly}</span>}
+    </div>
+  );
+}
+
+export function SideBySide({ prodUrl, candUrl: pickedUrl, previews, candId, onCand, onRescan, pages, page, onPage, focus, library, onTaskCreated, onOpenTasks, runStatus, events }: {
   /** The run's state, to say WHY there is no preview (a stopped run starts none). */
   runStatus?: string;
   /** The log, for the step the run is on when there is no preview yet. */
@@ -38,6 +83,16 @@ export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onResca
   onTaskCreated: () => void;
   onOpenTasks: () => void;
 }) {
+  const picked = previews.find((p) => p.id === candId);
+  const site = useSiteLive(picked?.worktree === "preview-live");
+  const candUrl = site.url ?? pickedUrl;
+  const pick = (id: string) => {
+    site.drop();
+    onCand(id);
+  };
+  // `main` is the whole site too, and so is a deployed candidate somebody configured.
+  const whole = !!site.url || !!picked?.site || picked?.id === "main" || picked?.id === "cand";
+  const bar = whole ? null : <SiteBar s={site} why={pickedUrl ? L.site.other : L.site.down} />;
   // Per-submit status, counted rather than overwritten: with two notes in flight, the second
   // one's success must not wipe the first one's failure.
   const [inflight, setInflight] = useState(0);
@@ -107,7 +162,10 @@ export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onResca
   if (!candUrl)
     return (
       // In V1 the hub makes the previews: the advice is when one comes, never a command to run by hand.
-      <NoPreview events={events ?? null} runStatus={runStatus ?? null} onRescan={onRescan} rescan={S.side.rescan} />
+      <div>
+        {bar}
+        <NoPreview events={events ?? null} runStatus={runStatus ?? null} onRescan={onRescan} rescan={S.side.rescan} />
+      </div>
     );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -120,7 +178,8 @@ export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onResca
         </label>
         <label className="flex items-center gap-2 text-xs text-muted-foreground">
           Candidato
-          <select value={candId ?? ""} onChange={(e) => onCand(e.target.value)} className="max-w-[40vw] rounded-md border border-input bg-background px-2 py-1 text-xs text-foreground">
+          <select value={site.url ? (previews.find((p) => p.url === site.url)?.id ?? "") : (candId ?? "")} onChange={(e) => pick(e.target.value)} className="max-w-[40vw] rounded-md border border-input bg-background px-2 py-1 text-xs text-foreground">
+            {site.url && !previews.some((p) => p.url === site.url) && <option value="">{L.cand}</option>}
             {previews.map((p) => <option key={p.id} value={p.id} disabled={!p.up}>{p.label}{p.up ? "" : " · parado"}</option>)}
           </select>
         </label>
@@ -132,6 +191,8 @@ export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onResca
           {!inflight && !failed && !created && !panesApart() && <span className="hidden text-muted-foreground sm:block">Toque em Annotate e clique em um elemento</span>}
         </span>
       </div>
+      {bar}
+      {notPorted(page, library, events ?? []) && <p className="border-b border-border px-3 py-2 text-sm text-tone-warn" role="status" data-testid="not-ported">{S.pages.notStarted}</p>}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <div className="flex min-h-[55%] min-w-0 flex-1 flex-col md:min-h-0">
           {/* Keyed by URL on purpose: a new page must drop the open note card and the annotate mode of

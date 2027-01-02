@@ -39,7 +39,7 @@ import { agentsAtWork } from "../migrate/plan-redo.ts";
 import { liveProgress } from "../step-progress.ts";
 import { readTasks } from "../task/inbox.ts";
 import { wakeSession } from "../task/wake.ts";
-import { liveSay, liveStart, liveStop, liveView } from "../hub/component-live.ts";
+import { SITE, liveSay, liveStart, liveStop, liveView } from "../hub/component-live.ts";
 import { readPreviews } from "../hub/preview-run.ts";
 import { findHeatmap } from "../hub/heatmap.ts";
 import { candidateCommit } from "../hub/measure-now.ts";
@@ -135,6 +135,12 @@ const SUMMARY_TTL_MS = 15_000;
 
 export const isRemote = (s: LocalSource | RemoteSource): s is RemoteSource => "url" in s;
 
+/** The compared site has the pane's origin to itself (hub-compare.ts): served at its root, for this device. */
+export interface AtRoot {
+  mobile: boolean;
+  scrollTo?: string;
+}
+
 export interface Migration {
   id: string;
   name: string;
@@ -145,7 +151,7 @@ export interface Migration {
   /** `admin`: the request may do what the admin does (see hub.ts). `by`: who is signed in, when the hub knows. Only local migrations act on them. */
   /** `cockpit`: the request came to the panes' own origin (hub-compare.ts), and this is the hub's, which frames it. */
   /** `mayAdmin`: a screen may offer an admin control (hub.ts's `mayAdmin`): without sign-in a read carries no admin token, so `admin` is always false on it. */
-  route(req: IncomingMessage, res: ServerResponse, path: string, url: URL, scope: string, admin?: boolean, by?: string, cockpit?: string, mayAdmin?: boolean): Promise<void>;
+  route(req: IncomingMessage, res: ServerResponse, path: string, url: URL, scope: string, admin?: boolean, by?: string, cockpit?: string, mayAdmin?: boolean, atRoot?: AtRoot): Promise<void>;
   /** The overview the home cards are drawn from (`/api/hub`'s body); null = unreachable. */
   summary(): Promise<Record<string, unknown> | null>;
   /** The tool `name` with `args`, for the MCP endpoint; the result in the tools/call shape. */
@@ -179,7 +185,7 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
   // Candidate previews move ports every round: found by looking, on every refresh. The allow-list is
   // exactly the origins found so far (each in both loopback spellings), never a port range.
   const tracker = previewTracker(
-    () => discoverPreviews({ planDir: opts.dir, state: readState() as Record<string, unknown> | null, candUrl: opts.candUrl }),
+    () => discoverPreviews({ planDir: opts.dir, running: readPreviews(opts.dir), state: readState() as Record<string, unknown> | null, candUrl: opts.candUrl }),
     probePort,
   );
   // The hub's own previews (preview-run.ts) are on record with their port: the live one opens before any rescan.
@@ -216,6 +222,7 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
     by = "hub",
     cockpit?: string,
     mayAdmin = false,
+    atRoot?: AtRoot,
   ): Promise<void> => {
     // Signed in, the same unscoped address is another organization's after a switch: the browser must not answer for it.
     const cached = (s: number) => (by === "hub" ? `private, max-age=${s}` : "no-store");
@@ -559,14 +566,16 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
       }
       const who = by === "hub" ? "hub admin token" : by;
       if (path === "/api/live/stop") return sendJson(res, 200, { stopped: await liveStop(opts.dir) });
-      if (typeof body.component !== "string" || !body.component) return sendJson(res, 400, { error: "component is required" });
+      // `site`: the migration's branch whole, to see a page. Said by name, so a lost `component` is still a 400.
+      const site = path === "/api/live/start" && body.site === true;
+      if (!site && (typeof body.component !== "string" || !body.component)) return sendJson(res, 400, { error: "component is required" });
       if (path === "/api/live/start") {
-        const r = await liveStart(opts.dir, { component: body.component, by: who, wait: body.wait === true }, { repoDir: dirname(opts.dir) });
+        const r = await liveStart(opts.dir, { component: site ? SITE : String(body.component), by: who, wait: body.wait === true }, { repoDir: dirname(opts.dir) });
         return "error" in r ? sendJson(res, r.status, { error: r.error, code: r.code }) : sendJson(res, 202, r.live);
       }
       if (body.verdict !== "ok" && body.verdict !== "problem") return sendJson(res, 400, { error: "verdict is ok or problem" });
       const r = liveSay(opts.dir, {
-        ...{ component: body.component, verdict: body.verdict, by: who },
+        ...{ component: String(body.component), verdict: body.verdict, by: who },
         ...(typeof body.text === "string" ? { text: body.text.slice(0, 4_000) } : {}),
         ...(typeof body.width === "number" ? { width: body.width } : {}),
         ...(typeof body.sha === "string" ? { sha: body.sha } : {}),
@@ -619,7 +628,7 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
     if (pm) {
       const t = new URL(`${pm[1]}://${pm[2]}${pm[3] ?? "/"}${url.search}`);
       if (t.host !== pm[2] || !allowProxy(t.host)) return send(res, 403, "host not allowed", "text/plain");
-      return forward(t.toString(), assetPrefixFor(scope, t), false);
+      return atRoot ? forward(t.toString(), "", atRoot.mobile, atRoot.scrollTo) : forward(t.toString(), assetPrefixFor(scope, t), false);
     }
 
     if (path.startsWith("/api/tool/") && req.method === "POST") {

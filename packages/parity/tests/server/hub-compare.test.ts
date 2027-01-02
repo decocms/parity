@@ -4,7 +4,7 @@ import { type IncomingHttpHeaders, type Server, createServer, request } from "no
 import { createServer as createTls } from "node:https";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { type Browser, type Page, chromium } from "playwright";
+import { type Browser, type Frame, type Page, chromium } from "playwright";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { compareAddress } from "../../src/server/hub-compare.ts";
 import { type HubOptions, startHub } from "../../src/server/hub.ts";
@@ -226,7 +226,7 @@ describe("hub: the compared sites on an origin of their own", () => {
     const { origin } = JSON.parse(
       (await c.ask("/api/pane", { "sec-fetch-site": "same-origin" })).body,
     );
-    expect(origin).toMatch(new RegExp(`^http://[0-9a-f]{32}\\.localhost:${port}$`));
+    expect(origin).toBe(`http://*.localhost:${port}`);
     expect((await c.ask("/")).headers["content-security-policy"]).toContain(
       `frame-src 'self' http://*.localhost:${port};`,
     );
@@ -235,7 +235,9 @@ describe("hub: the compared sites on an origin of their own", () => {
     expect([refused.status, JSON.parse(refused.body).code]).toEqual([403, "proxy"]);
 
     const at = await c.grant("alpha", alpha.candUrl);
-    expect(new URL(at).origin).toBe(origin);
+    expect(new URL(at).origin).toMatch(
+      new RegExp(`^http://[0-9a-f]{32}\\.localhost:${port}$`),
+    );
     const entered = await c.ask(at);
     expect(entered.headers["referrer-policy"]).toBe("no-referrer");
     expect(entered.headers["set-cookie"]).toEqual([
@@ -244,6 +246,7 @@ describe("hub: the compared sites on an origin of their own", () => {
       ),
     ]);
     const open = new URL(entered.headers.location as string, at).href;
+    expect(open).toBe(`${new URL(at).origin}/`); // the site's own address, on that host
     const secrets = [
       new URL(at).searchParams.get("grant") as string,
       ...[...c.jars.values()].flatMap((j) => [...j.values()]),
@@ -270,11 +273,9 @@ describe("hub: the compared sites on an origin of their own", () => {
       "x-frame-options",
     ])
       expect(proxied.headers[h], h).toBeUndefined();
-    // The site's cookie survives in a cross-site frame, under its own prefix; one named like the hub's is dropped.
+    // The site's cookie survives in a cross-site frame, on the site's own path; one named like the hub's is dropped.
     expect(proxied.headers["set-cookie"]).toEqual([
-      expect.stringMatching(
-        /^sid=1; HttpOnly; Path=\/c\/[0-9a-f]{32}\/p\/http\/127\.0\.0\.1:\d+\/; Secure; SameSite=None; Partitioned$/,
-      ),
+      "sid=1; Path=/; HttpOnly; Secure; SameSite=None; Partitioned",
     ]);
   });
 
@@ -445,12 +446,12 @@ describe("hub: the compared sites on an origin of their own", () => {
     // Alpha's own member, alpha's cookie and path, on zebra's host: the storage there is another organization's.
     const own = [...(c.jars.get(new URL(at).hostname) ?? [])].map((x) => x.join("=")).join("; ");
     const zebraHost = new URL(await other.grant("zebra", zebra.candUrl)).host;
-    expect((await c.ask(at, { host: zebraHost, cookie: own })).status).toBe(404);
+    expect((await c.ask(at, { host: zebraHost, cookie: own })).status).toBe(403);
     // With zebra's own cookie, carried to alpha's host under alpha's name.
     const [, value] = [
       ...([...other.jars].find(([h]) => h.endsWith(".localhost"))?.[1] ?? []),
     ][0] as [string, string];
-    const key = /\/c\/([0-9a-f]+)/.exec(at)?.[1];
+    const key = new URL(at).hostname.split(".")[0];
     expect((await other.ask(at, { cookie: `parity_hub_pane_${key}=${value}` })).status).toBe(403);
     expect(seen).toEqual([]);
   });
@@ -460,45 +461,72 @@ describe("hub: the compared sites on an origin of their own", () => {
     await start({ migrations: [alpha] });
     await c.signIn();
     const at = await c.open("alpha", alpha.candUrl);
-    const base = at.replace(/\/proxy\?.*$/, "");
-    const host = new URL(alpha.candUrl).host;
+    const base = new URL(at).origin;
+    const key = new URL(at).hostname.split(".")[0];
     for (const u of [
       studio.url,
       `${c.hub}/api/hub`,
       "http://169.254.169.254/",
       "file:///etc/passwd",
     ])
-      expect([400, 403], u).toContain(
-        (await c.ask(`${base}/proxy?url=${encodeURIComponent(u)}`)).status,
-      );
-    expect((await c.ask(`${base}/p/http/${new URL(studio.url).host}/`)).status).toBe(403);
-    expect((await c.ask(`${base}/p/http/${host}/away`)).status).toBe(403);
-    expect((await c.ask(`${base}/p/http/${host}/sw.js`)).status).toBe(200);
-    expect(
-      (await c.ask(`${base}/p/http/${host}/sw.js`, { "service-worker": "script" })).status,
-    ).toBe(404);
+    {
+      // A link out of the site: another host of its own, which then answers only for a listed site.
+      const linked = await c.ask(`${base}/c/${key}/proxy?url=${encodeURIComponent(u)}`);
+      const enter = linked.headers.location as string;
+      expect(new URL(enter).origin, u).not.toBe(base);
+      const entered = await c.ask(enter);
+      const there = await c.ask(new URL(entered.headers.location as string, enter).href);
+      expect([400, 403], u).toContain(there.status);
+    }
+    expect(seen).toEqual([]);
+    // No site under a prefix on a host that one site has to itself.
+    expect((await c.ask(`${base}/c/${key}/p/http/${new URL(alpha.candUrl).host}/`)).status).toBe(404);
+    expect((await c.ask(`${base}/away`)).status).toBe(403);
+    expect((await c.ask(`${base}/sw.js`)).status).toBe(200);
+    expect((await c.ask(`${base}/sw.js`, { "service-worker": "script" })).status).toBe(404);
     seen = [];
-    const own = new URL(at).origin;
     for (const [origin, status] of [
-      [own, 200],
+      [base, 200],
       [c.hub, 403],
       ["null", 403],
       ["", 403],
     ] as const)
       expect(
-        (await c.ask(`${base}/p/http/${host}/cart`, origin ? { origin } : {}, "POST", "x")).status,
+        (await c.ask(`${base}/cart`, origin ? { origin } : {}, "POST", "x")).status,
         origin,
       ).toBe(status);
     expect(seen).toHaveLength(1);
-    // A URL a site builds at run time lands on the root, and goes back under the pane it came from.
-    const back = await c.ask("/assets/x.js", {
-      host: new URL(own).host,
-      referer: `${base}/p/http/${host}/`,
-    });
-    expect([back.status, back.headers.location]).toEqual([
-      307,
-      `${new URL(base).pathname}/p/http/${host}/assets/x.js`,
+    // Every path is the site's, also the ones the hub uses elsewhere; the walk's report is not for it.
+    seen = [];
+    for (const p of ["/api/hub", "/p/x", "/proxy?url=x", "//two", "/a%2Fb?q=%20"])
+      expect((await c.ask(base + p)).status, p).toBe(200);
+    expect((await c.ask(`${base}/__parity/scrolled?ok=1`, {}, "POST")).status).toBe(204);
+    expect(seen.map((s) => s.url)).toEqual([
+      "/api/hub",
+      "/p/x",
+      "/proxy?url=x",
+      "//two",
+      "/a%2Fb?q=%20",
     ]);
+    // An address of the site that looks like another host's stays on this one.
+    expect(new URL(await c.open("alpha", `${alpha.candUrl}/evil.example/`)).origin).toBe(base);
+  });
+
+  it("with one fixed host the sites stay under their prefix, and a URL built at run time goes back under it", async () => {
+    const alpha = await migration("alpha", A.id);
+    const p = await freePort();
+    await start({ migrations: [alpha], port: p, compareUrl: `http://localhost:${p}` });
+    await c.signIn();
+    const at = await c.open("alpha", alpha.candUrl);
+    const under = `${new URL(at).pathname.replace(/\/proxy$/, "")}/p/http/${new URL(alpha.candUrl).host}`;
+    const r = await c.ask(at);
+    expect(r.body).toContain(`<base href="${under}/">`);
+    expect(r.headers["set-cookie"]).toEqual([
+      `sid=1; HttpOnly; Path=${under}/; Secure; SameSite=None; Partitioned`,
+    ]);
+    const own = new URL(at).origin;
+    const back = await c.ask(`${own}/assets/x.js`, { referer: `${own}${under}/` });
+    expect([back.status, back.headers.location]).toEqual([307, `${under}/assets/x.js`]);
   });
 
   it("another hub's migration opens the same way, and that hub is asked with its token only", async () => {
@@ -635,7 +663,7 @@ describe("hub: the compared sites on an origin of their own", () => {
       }
     }
   };
-  const frame = (p: Page, mig: string, url: string) =>
+  const frame = (p: Page, mig: string, url: string, q = "") =>
     p.evaluate(
       ([src]) => {
         const f = document.createElement("iframe");
@@ -643,7 +671,7 @@ describe("hub: the compared sites on an origin of their own", () => {
         f.src = src as string;
         document.body.append(f);
       },
-      [`/m/${mig}/api/pane?url=${encodeURIComponent(url)}`],
+      [`/m/${mig}/api/pane?url=${encodeURIComponent(url)}${q}`],
     );
   const report = async (where: string) => {
     await vi.waitFor(() => expect(seen.some((s) => s.url === where)).toBe(true), {
@@ -747,6 +775,72 @@ describe("hub: the compared sites on an origin of their own", () => {
       });
     }, 60_000);
   }
+
+  it("in Chromium, each compared site is at its own path and keeps its own cookies: first load, reload, links, mobile", async () => {
+    const alpha = await migration("alpha", A.id);
+    const prodUrl = await site("production");
+    // Drawn by path after load, like a header that is transparent on the home only.
+    page = `<h1></h1><a id="rel" href="/shop?c=1#top">shop</a><a id="abs" href="${alpha.candUrl}about">about</a><a id="other" href="${prodUrl}cart">production</a>
+      <script>document.querySelector("h1").textContent=location.pathname==="/"?"home":"inner";
+      document.cookie="who="+document.title+"; path=/";
+      history.pushState(1,"",${JSON.stringify(alpha.candUrl)}.slice(0,-1)+location.pathname+"?spa=1");</script>`;
+    await browse("loopback", [{ ...alpha, prodUrl }], A.id, true, async (p) => {
+      const drawn = (f: Page | Frame) =>
+        f.evaluate(() => [
+          document.querySelector("h1")?.textContent,
+          location.pathname + location.hash,
+          document.baseURI === location.href,
+          document.cookie,
+        ]);
+      const open = async (url: string, q = "") => {
+        await frame(p, "alpha", url, q);
+        const f = p.frames().at(-1) as Frame;
+        await f.waitForSelector("#other");
+        return f;
+      };
+      const cand = await open(alpha.candUrl);
+      const prod = await open(prodUrl);
+      // As when opened directly.
+      const direct = await p.context().newPage();
+      await direct.goto(alpha.candUrl);
+      expect(await drawn(direct)).toEqual(["home", "/", true, "who=alpha"]);
+      expect(await drawn(cand)).toEqual(["home", "/", true, "who=alpha"]);
+      expect(await drawn(prod)).toEqual(["home", "/", true, "who=production"]);
+      expect(new URL(cand.url()).host).not.toBe(new URL(prod.url()).host);
+      // `pushState` with the site's own origin spelled out is kept, as a path here.
+      expect(new URL(cand.url()).search).toBe("?spa=1");
+
+      const go = async (f: Frame, act: () => Promise<unknown>) =>
+        Promise.all([f.waitForNavigation({ waitUntil: "load" }), act()]);
+      await go(cand, () => cand.evaluate(() => location.reload()));
+      expect(await drawn(cand)).toEqual(["home", "/", true, "who=alpha"]);
+      const host = new URL(cand.url()).host;
+      await go(cand, () => cand.click("#rel"));
+      expect(await drawn(cand)).toEqual(["inner", "/shop", true, "who=alpha"]);
+      await go(cand, () => cand.click("#abs"));
+      expect([await drawn(cand), new URL(cand.url()).host]).toEqual([
+        ["inner", "/about", true, "who=alpha"],
+        host,
+      ]);
+      // A link from the new site to production opens production, on production's host.
+      await go(cand, () => cand.click("#other"));
+      expect(await drawn(cand)).toEqual(["inner", "/cart", true, "who=production"]);
+      expect(new URL(cand.url()).host).toBe(new URL(prod.url()).host);
+
+      // The device holds across a reload and a link, and goes back.
+      const phone = await open(alpha.candUrl, "&viewport=mobile");
+      seen = [];
+      await go(phone, () => phone.evaluate(() => location.reload()));
+      await go(phone, () => phone.click("#rel"));
+      await open(alpha.candUrl);
+      const agents = seen.filter((s) => !s.url.includes("favicon"));
+      expect(agents.map((s) => /iPhone/.test(String(s.headers["user-agent"])))).toEqual([
+        true,
+        true,
+        false,
+      ]);
+    });
+  }, 60_000);
 
   it("in Chromium, what one organization's site stored is not there for another's", async () => {
     const [alpha, zebra] = [await migration("alpha", A.id), await migration("zebra", B.id)];

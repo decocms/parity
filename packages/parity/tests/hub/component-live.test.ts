@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   IDLE_MS,
   LIVE_KEY,
+  SITE,
   type LiveDeps,
   type LiveSession,
   blockProps,
@@ -152,6 +153,22 @@ describe("the live preview of a finished component", () => {
       ["up", 65_000],
     ]);
     expect(liveView(dir, "AcmeHeader").lastMs).toBe(65_000);
+  });
+
+  it("a page is seen on the migration's branch, whole, and the same person gets the newer commit", async () => {
+    const r = rig(dir);
+    expect(await liveStart(dir, { component: SITE, by: "ana" }, r.deps)).toMatchObject({ ok: true });
+    expect(readEvents(dir).find((e) => e.type === "component-live")).toMatchObject({ branch: MAIN, sha: SHA_A });
+    r.answer(up());
+    await waitFor(() => live(dir)?.state === "up");
+    // The branch moved while ana looked: for bia ana is there, for ana it is her own screen.
+    r.deps.remote = async (b) => (b === MAIN ? SHA_B : null);
+    expect(await liveStart(dir, { component: SITE, by: "bia" }, r.deps)).toMatchObject({
+      code: "busy",
+      error: expect.stringMatching(/ana is looking at the site \(/),
+    });
+    expect(await liveStart(dir, { component: SITE, by: "ana" }, r.deps)).toMatchObject({ ok: true });
+    expect(r.calls).toEqual([`${LIVE_KEY}@${SHA_A}`, `${LIVE_KEY}@${SHA_B}`]);
   });
 
   it("two people on the same commit share one preview; another commit waits for the first person to leave", async () => {

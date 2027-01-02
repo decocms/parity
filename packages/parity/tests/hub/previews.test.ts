@@ -62,6 +62,45 @@ describe("discoverPreviews", () => {
   });
 });
 
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { defaultPreview } from "../../../cockpit/src/lib/hub.ts";
+import { readPreviews } from "../../src/hub/preview-run.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+describe("the preview of the migration's branch", () => {
+  it("has a name a person can read, comes before a task's, and is the one opened", () => {
+    const tmp = makeTmpDir("previews-site-");
+    try {
+      const wt = join(tmp.path, "worktrees");
+      mkdirSync(wt, { recursive: true });
+      const rec = (key: string, branch: string, dir: string) => ({ key, kind: "x", branch, port: 1, url: "", cwd: join(wt, dir), log: "", at: "" });
+      writeFileSync(
+        join(tmp.path, "previews.json"),
+        JSON.stringify({ previews: [rec("branch:parity/migration", "parity/migration", "preview-branch-x"), rec("live", "parity/component-hero", "preview-live")] }),
+      );
+      const list = discoverPreviews({
+        planDir: tmp.path,
+        state: { target: { branch: "parity/migration" } },
+        running: readPreviews(tmp.path),
+        listeners: () => [
+          { port: 1, cwd: join(wt, "component-hero-1") },
+          { port: 2, cwd: join(wt, "preview-live") },
+          { port: 3, cwd: join(wt, "preview-branch-x") },
+        ],
+      });
+      expect(list.map((p) => [p.label, p.site ?? false])).toEqual([
+        ["site da migração · parity/migration", true],
+        ["component-hero-1", false],
+        ["preview-live", false],
+      ]);
+      expect(defaultPreview([...list].reverse())?.url).toBe("http://127.0.0.1:3");
+      expect(defaultPreview(list.map((p) => ({ ...p, up: !p.site })))?.label).toBe("component-hero-1");
+    } finally {
+      tmp.cleanup();
+    }
+  });
+});
+
 import { previewTracker } from "../../src/hub/previews.ts";
 describe("previewTracker", () => {
   it("keeps a preview that stopped as down, and re-scans every call", async () => {
