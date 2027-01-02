@@ -43,7 +43,8 @@ export interface BoardCard {
   prAt?: string;
   /** migration.json's lagging status when GitHub says otherwise: shown, never hidden. */
   stale?: string;
-  priority: Priority;
+  /** What the record says: a finding's severity, an owner task's priority. Absent = nobody rated it, and the card says nothing. */
+  priority?: Priority;
   tags: string[];
   /** The agents on it right now: Studio's assignee avatar. */
   agents: string[];
@@ -157,7 +158,6 @@ export function buildCards(input: BoardInput): BoardCard[] {
       badge,
       // A badge already says verified / as-is / upgrade / failed; without one, say where it stands.
       status: badge ? undefined : agents.length ? "working" : lane === "in_review" ? "ported" : s?.status ?? c.status ?? "pending",
-      priority: "medium",
       tags: [c.scope === "global" ? "global" : "page"],
       agents,
       hidden: Boolean(hidden),
@@ -207,7 +207,7 @@ export function buildCards(input: BoardInput): BoardCard[] {
       prUrl: h.prUrl,
       prAt: h.prAt,
       stale: h.queueStatus,
-      priority: SEVERITY[String(h.severity)] ?? "medium",
+      priority: SEVERITY[String(h.severity)],
       tags: [...(h.from ? [h.from] : []), ...(h.note ? [h.note] : [])],
       agents: [],
       hidden: false,
@@ -248,6 +248,8 @@ export function applyFilters(cards: BoardCard[], f: Filters): BoardCard[] {
 }
 
 const RANK: Record<Priority, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
+/** What matters most first; an unrated card sorts with the medium ones. */
+export const byPriority = (a: Pick<BoardCard, "priority">, b: Pick<BoardCard, "priority">) => RANK[a.priority ?? "medium"] - RANK[b.priority ?? "medium"];
 
 /** Cards by lane; inside a lane, working ones first, then priority, then name. */
 export function groupByLane(cards: BoardCard[]): Record<Lane, BoardCard[]> {
@@ -257,7 +259,7 @@ export function groupByLane(cards: BoardCard[]): Record<Lane, BoardCard[]> {
     out[l].sort(
       (a, b) =>
         Number(b.agents.length > 0) - Number(a.agents.length > 0) ||
-        RANK[a.priority] - RANK[b.priority] ||
+        byPriority(a, b) ||
         a.title.localeCompare(b.title),
     );
   }

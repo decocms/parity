@@ -21,6 +21,7 @@ import type {
   Severity,
 } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
+import { normPath } from "../migrate/coverage.ts";
 import { pairCaptures } from "./lib/pairing.ts";
 import { STAGING_NOTE, isCandOnStagingHost } from "./lib/staging.ts";
 import { TOLERANCES } from "./tolerances.ts";
@@ -51,6 +52,7 @@ interface SeoState {
   prodBaseUrl: string;
   candBaseUrl: string;
   scope?: RoutesScope | null;
+  waitingPaths?: CheckContext["waitingPaths"];
 }
 
 export async function seoDeepAudit(ctx: CheckContext): Promise<CheckResult> {
@@ -66,6 +68,7 @@ export async function seoDeepAudit(ctx: CheckContext): Promise<CheckResult> {
     prodBaseUrl: originOf(sample.prod.url),
     candBaseUrl: originOf(sample.cand.url),
     scope: ctx.scope,
+    waitingPaths: ctx.waitingPaths,
   };
 
   const staging = isCandOnStagingHost(ctx.prodPages, ctx.candPages, ctx.candIsProduction);
@@ -503,6 +506,22 @@ async function checkRobotsTxt(state: SeoState): Promise<Issue[]> {
   return out;
 }
 
+/** Production's addresses missing on cand, by path (the hosts differ): those that count, and those that wait. */
+function missingFromSitemap(state: SeoState, prodUrls: string[], candUrls: string[]) {
+  const onCand = new Set(candUrls.map(normPath));
+  const missing = prodUrls.filter((u) => !onCand.has(normPath(u)));
+  const pageOf = (u: string) => state.waitingPaths?.[normPath(u)];
+  const byPage = new Map<string, number>();
+  for (const u of missing) {
+    const page = pageOf(u);
+    if (page) byPage.set(page, (byPage.get(page) ?? 0) + 1);
+  }
+  return {
+    counted: missing.filter((u) => !pageOf(u)),
+    waiting: [...byPage].map(([page, urls]) => ({ page, urls })),
+  };
+}
+
 async function checkSitemap(state: SeoState, candPages: PageCapture[]): Promise<Issue[]> {
   const out: Issue[] = [];
   // decoFallback:false — the audit must see the TRUE sitemap state. With the
@@ -545,15 +564,30 @@ async function checkSitemap(state: SeoState, candPages: PageCapture[]): Promise<
   }
   if (prodUrls.length === 0) return out;
 
-  const diff = diffSitemap(prodUrls, candUrls);
-  if (diff.countPct < TOLERANCES.network.sitemapCountDrop.value) {
+  const { counted, waiting } = missingFromSitemap(state, prodUrls, candUrls);
+  const waits = waiting.reduce((n, w) => n + w.urls, 0);
+  const expected = prodUrls.length - waits;
+  const drop = expected > 0 ? (candUrls.length - expected) / expected : 0;
+  if (waits > 0) {
+    // Said, and not judged: these addresses were not compared, which is no pass.
+    out.push({
+      id: "seo:sitemap-waiting",
+      severity: "low",
+      inconclusive: true,
+      category: "seo",
+      check: "seo-deep-audit",
+      summary: `${waits} de ${prodUrls.length} URL(s) do sitemap de prod faltam em cand e esperam páginas ainda não migradas: não contam agora, contam quando a página for migrada e na verificação final`,
+      details: waiting.map((w) => `${w.page}: ${w.urls} URL(s)`).join("\n"),
+    });
+  }
+  if (drop < TOLERANCES.network.sitemapCountDrop.value) {
     out.push({
       id: "seo:sitemap-url-count",
       severity: "medium",
       category: "seo",
       check: "seo-deep-audit",
-      summary: `sitemap cand tem ${(Math.abs(diff.countPct) * 100).toFixed(0)}% menos URLs que prod (${diff.candCount} vs ${diff.prodCount})`,
-      details: `Exemplos faltando em cand (primeiros 20):\n${diff.onlyProdSample.join("\n")}`,
+      summary: `sitemap cand tem ${(Math.abs(drop) * 100).toFixed(0)}% menos URLs que prod (${candUrls.length} vs ${expected}${waits ? `, fora ${waits} de páginas ainda não migradas` : ""})`,
+      details: `Exemplos faltando em cand (primeiros 20):\n${counted.slice(0, 20).join("\n")}`,
     });
   }
 
@@ -580,7 +614,9 @@ async function checkSitemap(state: SeoState, candPages: PageCapture[]): Promise<
       })
       .filter((p): p is string => !!p),
   );
-  const missingPriority = [...candHostedPaths].filter((p) => !sitemapPaths.has(p));
+  const missingPriority = [...candHostedPaths].filter(
+    (p) => !sitemapPaths.has(p) && !state.waitingPaths?.[normPath(p)],
+  );
   if (missingPriority.length > 0) {
     out.push({
       id: "seo:sitemap-priority-pages",
@@ -687,6 +723,7 @@ async function checkSitemapStructured(
     resolveSitemapUrls(state.candBaseUrl, undefined, { decoFallback: false, scope: state.scope }),
   ]);
   const diff = diffSitemap(prodUrls, candUrls);
+  const { waiting } = missingFromSitemap(state, prodUrls, candUrls);
   return {
     issues,
     sitemap: {
@@ -698,6 +735,7 @@ async function checkSitemapStructured(
       countPct: diff.countPct,
       onlyProdSample: diff.onlyProdSample,
       onlyCandSample: diff.onlyCandSample,
+      ...(waiting.length ? { waiting } : {}),
     },
   };
 }

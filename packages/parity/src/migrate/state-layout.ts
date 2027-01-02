@@ -141,6 +141,7 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   file("migration-plan.json", "`parity plan *`, `capture`, `design`; the only committed artifact", "parity plan status --json", {
     noDuplicate: "migration-plan.local.json, a `plan` key in migration.json — merge with `parity plan merge`",
   }),
+  internal("plan-redo-reading.json", "`parity plan redo` (src/migrate/plan-redo.ts): the declared sections its last preview read from the recording, kept for the apply and read again whenever the recording, the plan's pages, the capture or the route list changed"),
   file("intake.json", "`parity migrate new` / the intake wizard", "parity state get intake.json --json", {
     noDuplicate: "the `intake` key of migration.json, which is a pointer only",
   }),

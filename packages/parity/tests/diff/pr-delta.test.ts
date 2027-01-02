@@ -48,6 +48,53 @@ describe("viewportDelta", () => {
     expect(d).toMatchObject({ verdict: "identical", preExisting: 1, introduced: [] });
   });
 
+  const moved = (key: string, prop: string, deltaPx: number, type: HotspotFinding["type"] = "offset") =>
+    finding(key, prop, {
+      type,
+      nodes: [
+        {
+          ...{ key, label: null, tag: "div", rect: { x: 0, y: 0, width: 10, height: 10 } },
+          deltas: [{ key, label: null, prop, prod: "0", cand: `${deltaPx}`, deltaPx, weight: 1 }],
+        },
+      ],
+    });
+
+  it("the 1px a reorder leaves was in the base's bigger difference on that element (false positive)", () => {
+    const before = moved("main>div[1]", "rect.offsetY", 400);
+    before.nodes[0]?.deltas.push({ ...moved("main>div[1]", "rect.width", -1).nodes[0]!.deltas[0]! });
+    const left = moved("main>div[1]", "rect.width", -1, "size");
+    expect(findingKey(left)).not.toBe(findingKey(before));
+    const d = viewportDelta(vp("differs", [before]), vp("differs", [left]));
+    expect(d).toMatchObject({ verdict: "identical", preExisting: 1, introduced: [] });
+    // The same 1px on an element the base had right is the PR's.
+    const other = moved("main>div[2]", "rect.width", -1, "size");
+    expect(viewportDelta(vp("differs", [before]), vp("differs", [other]))).toMatchObject({
+      ...{ verdict: "differs", introduced: [other] },
+    });
+  });
+
+  it("a difference the PR made bigger is the PR's; one it made smaller is not", () => {
+    const by = (px: number) => vp("differs", [moved("h1", "rect.offsetX", px)]);
+    expect(viewportDelta(by(1), by(40)).verdict).toBe("differs");
+    expect(viewportDelta(by(-1), by(40)).verdict).toBe("differs");
+    expect(viewportDelta(by(40), by(1)).verdict).toBe("identical");
+    // Under a pixel more is how the edge was drawn, not a move.
+    expect(viewportDelta(by(3), by(3.4)).verdict).toBe("identical");
+  });
+
+  it("a component pushed out of its place is the PR's, though no finding shows it in the crop", () => {
+    const at = (x: number, findings = [themeColor]) =>
+      ({
+        ...vp("differs", findings),
+        placement: {
+          ...{ prod: { x: 0, width: 100 }, cand: { x, width: 100 }, named: [] },
+          judged: Math.abs(x) > 1 ? [`it starts ${x}px right`] : [],
+        },
+      }) as unknown as HeatmapViewportResult;
+    expect(viewportDelta(at(0), at(24))).toMatchObject({ verdict: "differs", preExisting: 1 });
+    expect(viewportDelta(at(24), at(24)).verdict).toBe("identical");
+  });
+
   it("a finding only cand has is the PR's, next to a pre-existing one", () => {
     const d = viewportDelta(vp("differs", [themeColor]), vp("differs", [themeColor, fontFace]));
     expect(d.verdict).toBe("differs");

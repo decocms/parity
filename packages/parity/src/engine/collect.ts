@@ -1268,6 +1268,11 @@ export interface CaptureOptions {
    * wait. Adds `gateProbe` (page height after the scroll, interactive element count). Default false.
    */
   lean?: boolean;
+  /**
+   * Accept a cookie banner once the first-visit probes are read, so it is not in the screenshot (`PageCapture.consent`
+   * says what came of it). Only the visual pass asks: `parity heatmap`, which judges the same pixels, always did.
+   */
+  dismissCookies?: boolean;
   /** With `lean`: scroll depth in viewport heights (0 = to the end). Default: the gate's fixed depth. */
   scrollDepthViewports?: number;
 }
@@ -1393,6 +1398,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
       pairKey: opts.pairKey,
       ...(clickProbe ? { clickProbe } : {}),
       ...(fixedElements ? { fixedElements } : {}),
+      ...(consent ? { consent } : {}),
       ...(fontFaces ? { fontFaces } : {}),
       ...(firstViewport ? { firstViewport } : {}),
       ...(serverHtml ? { serverHtml } : {}),
@@ -1417,6 +1423,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
   let vitalsFullPage: WebVitals | null = null;
   let clickProbe: ClickProbe | undefined;
   let fixedElements: FixedElementsProbe | undefined;
+  let consent: PageCapture["consent"];
   let fontFaces: FontFacesProbe | undefined;
   let firstViewport: FirstViewportProbe | undefined;
   let serverHtml: string | null = null;
@@ -1469,6 +1476,14 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
           ),
         ])
       : undefined;
+
+  /** See `CaptureOptions.dismissCookies`. What is fixed to the screen is read again: the frame no longer has the banner. */
+  const acceptConsent = async (): Promise<void> => {
+    if (!opts.dismissCookies || !response) return;
+    const clicked = await acceptCookieBanner(page).catch(() => false);
+    if (clicked) consent = { clicked, fixedElements: await readFixedElementsCapped() };
+    else consent ??= { clicked };
+  };
 
   /** One evaluate (waits up to 1.5s for fonts.ready inside), raced like the others. */
   const readFontFacesCapped = async (): Promise<FontFacesProbe | undefined> =>
@@ -1614,6 +1629,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
           firstViewport = await readFirstViewportCapped();
           serverHtml = await readServerHtmlCapped();
         });
+        await stage("consent", acceptConsent);
 
         // Auto-scroll to trigger lazy-loaded content (images, sections, analytics)
         if (opts.scrollToLoad !== false && remaining() > 3_000) {
@@ -1731,6 +1747,8 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     }
 
     if (!opts.skipScreenshot) {
+      // Again: some banners only show after a scroll or a few seconds.
+      await stage("consent", acceptConsent);
       // Pin every detected carousel to slide 0 BEFORE the screenshot so
       // prod and cand capture the same frame (issue #22). Race against a
       // 3s cap — if the page's JS queue is wedged, we'd rather take a

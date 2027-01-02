@@ -93,6 +93,8 @@ process.exit(
     root: env.DRIVE_ROOT,
     dispatch: agent,
     probeBrowser: async () => true,
+    // The agent is a fake: what this machine has installed (a CI runner has no bubblewrap) is not what is tested here.
+    probeTools: () => ({ packageManagers: ["bun", "npm", "pnpm", "yarn"], sandbox: true }),
     waitMs: 1_000,
     parallel: Number(env.DRIVE_PARALLEL || 1),
     ownAccount: !!env.DRIVE_OWN_ACCOUNT,

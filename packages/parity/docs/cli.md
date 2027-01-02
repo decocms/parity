@@ -34,7 +34,7 @@
 | `parity console` | Sub-10s capture of console errors/warnings + network failures for one URL |
 | `parity html` | Dump page/selector HTML or unified diff prod×cand (prettier + jsdiff). Resolves deferred (htmx `hx-get` + `intersect`/`revealed`/`load`) sections first so they are not placeholders; `--no-resolve-deferred` keeps the raw load. Inside a migration a clean read of production is reused for 15 minutes, said on stderr and in `reused`; `--fresh` reads it again |
 | `parity css-modules` | Scan a FastStore/CSS-Modules source tree for module classes passed as literal strings (`"a--half"` instead of `styles["a--half"]`) — silently dead styles. Exit 1 on findings, 2 when nothing was scanned |
-| `parity css-trace` | Inspect which CSS rules affect a DOM element; single-URL rule listing or prod×cand computed-style diff |
+| `parity css-trace` | Which CSS rules apply to an element, numbered in the order the cascade applies them (the element's `style` attribute after its rules, then its ancestors' rules), and per property the declaration that **wins** it (`Wins:`; `winners` in `--json`): the last one, `!important` first, the element's own before its nearest ancestor's. `--filter` names the properties; one no rule declares is said with its computed value. Single URL, or prod×cand with a computed-style diff |
 | `parity heatmap` | Is the candidate PIXEL-IDENTICAL to prod — `identical` / `differs` / `inconclusive`. Zero tolerance, every viewport, no LLM, no flag to loosen it; `--golden <dir>` reads prod's frames from a recording ([below](#parity-heatmap--the-zero-tolerance-gate), [`--golden`](#--golden-on-section-heatmap-and-locate)) |
 | `parity section` | Focused prod×cand diff of a section: HTML + screenshot + computed styles, plus an opt-in numeric box-tree diff (`--box-tree`). `--all` turns on every facet (box-tree + heatmap + CSS source + LLM-ready Markdown prompt) — `parity fix` is a deprecated alias for `section --all`. `--task <dir>` takes the prod/cand pair, page and exact frame size from a cockpit task. `--golden <dir>` reads prod's HTML facet from a recording ([`--golden`](#--golden-on-section-heatmap-and-locate)) |
 | `parity ab-detect` | Is prod A/B-testing a component? N fresh sessions, a structural hash of `--selector` (or the page) per session, plus the experiment signals each saw. Exit 0 no A/B, 1 A/B detected or possible (same structure, differing signals), 2 inconclusive ([below](#prod-runs-an-ab-test-parity-ab-detect---prod-cookie-487)) |
@@ -66,6 +66,7 @@
 | `parity preview` | The previews the hub serves itself when nothing deploys the target: `up` builds and serves one commit (default the caller's HEAD) for production, on loopback, on the URL the hub reserved for that key, refreshed in place when the commit moves; `down` stops it (by pid and directory); `list` names the commit each serves. Exit 0 served, 1 its install, build or start failed (the log's end is printed), 2 not started. With no place on the machine, `up` waits for one by itself for `--wait <seconds>` (default 60, one line says so), then exits 2 and says what to do; `--no-wait` answers at once ([hub.md](hub.md#previews-the-hub-serves-itself)) |
 | `parity exec` | Run ONE command and keep its whole output out of the caller's context: stdout+stderr go to `.parity/logs/<id>.log`; printed are the exit code, the time, every error/warning line with its line number, the last 20 lines and the log path. Deterministic, no LLM; the runner subagent uses it ([below](#parity-exec--a-long-log-never-enters-an-agents-context)) |
 | `parity deco port-page` | Port ONE CMS page block from a v7 source into a v8 target, deterministically: unwrap the `Lazy`/`SingleDeferred`/`Deferred` wrappers, apply the legacy type renames, rejoin strings spread into numeric keys, report `ids: [null]`, copy the saved blocks it references under the same name, remove the keys `deco check` calls `unknown field`. Exit 0 written and checked clean, 1 needs a decision (never a pass), 2 nothing written ([below](#parity-deco-port-page--the-hygiene-a-porter-improvised)) |
+| `parity deco field` | Read or change ONE field of a content block in a decofile: `parity deco field .deco/blocks/Hero.json cta.label [--set <json> \| --text <s>]` (a JSON pointer, `/Header v1.2/logo`, for a key with a dot). A field the file does not have is refused with the fields it has; only that value's bytes change, checked before it is written. Exit 0 read or written, 2 refused and nothing written ([below](#parity-deco-field--one-field-of-a-block)) |
 | `parity loop state` | Is the run draining for a context restart? Reads the `loop.json` next to the nearest `.parity/migration.json` (the file the Stop hook writes); exit 0 not draining, 1 draining (dispatch nothing), 2 unreadable |
 | `parity loop stagnation` | The round-level stagnation gate: did the last 2 rounds file any card the board had never seen (`findings-filed` from `parity qa file --dir --round`), and did the score rise (or any of the `groups` of the `score` event)? Exit 0 moving, 1 stagnant (nothing new, score flat), 2 cannot judge (a round with no filing or no score). Not the Stop hook's `noProgress`, which counts turns with no progress event |
 | `parity loop page <path> [--run]` | Experimental: the hub's loop for one page of the plan. Without `--run` it prints what the router would do next and starts nothing. With `--run` it starts paid model sessions, pushes branches and opens PRs, files cards, and parks a question for each step only a person may do. Where people sign in on the hub, an agent's call that needs an approval is refused here and never parked: only a loop the hub started takes a person's sealed yes ([hub.md](hub.md), "Who can say yes"). Exit 0 stopped at its target (or only looked), 1 ended before it, 2 could not run. See [migrate.md](migrate.md) |
@@ -156,6 +157,7 @@ attributed by agent name inside the run's window, which two concurrent agents of
 - `run-loop-start {id, by}` / `run-loop-end {id, end, why?, reason}` — one `parity loop run --run`. `id` names its decisions in `.parity/steps/<id>.jsonl`; `end` is `stop | waiting | paused | stuck | failed`. `run-loop-wait {id, for: "limit", until?, reason}` — it waits on the usage limit, with the lease held, until `until` (ISO; the reset time on record, or the next probe). A phase it moves writes `phase-change {phase, from, by: "run-loop", reason}`. `run-step-start {id, step, attempt}` — it starts one of its steps (`inventory`, `target-repo`, `template`, porting…); the step's own end event is its record, and this start is what times it (the hub's first screen lists the setup steps with it).
 - `approval-resolved {id, kind, decision, agent, sealed?}` / `approval-refused {id, why, agent}` — a dispatch took the yes to approval `id` (spent; `sealed: true` when the hub checked a person's seal), or, with sign-in, did not take a yes (no seal, another hub's, already used, of another migration or question, for another call, or not `approve`) and asked again. Neither is the authority: with sign-in what is spent lives in the hub's memory.
 - `step-start {id, step, cards, page, round}` / `step-stop {id, step, page, outcome, reason?}` — a command of that loop (`build`, `gate`, `deterministic`, `route-check`, `measure`, `file-findings`). `outcome`: `ok | changes | inconclusive | failed | lost | aborted`; an `aborted` one counts as no attempt.
+- `no-change {id, agent, cards, page, pr?, sha?, reason?}` — a writer of that loop changed nothing. Without `pr`: it found no defect, and QA looks. With `pr`: it was sent a refusal and left the PR at `sha`, the commit that was refused, so no gate judges it again and a person is asked.
 - `nav-strategy-end {status, reason?, by?, spa?, reload?, cards?, unlisted?, questionId?, dispatchId?}` — one `runNavStrategy`; `status` is `decided | skipped | waiting | failed`. `by`: whose modes they are, `source` (production as measured, or the owner's answer) or `agent`. `unlisted`: files with an `<a>` that `spa-strategist` did not name, left as they are.
 - `findings-filed {round?, source?, file, created, regressions, updated, unproven}` — one per real `parity qa file --yes --dir <.parity>`. `created + regressions` are the cards the board had no fingerprint for (or had closed): the round's new findings, across every earlier round and source, which `parity loop stagnation` reads. `unproven` counts the findings the proof gate held.
 - `findings-left-out {page, round, count, items: [{kind: deferred|blocked, page?, reason}], text}` — what the triage of a page saw and did not draft, emitted when the hub files it. 20 items at most, `count` is all of them; an item said once for a page is not said again.
@@ -1676,6 +1678,21 @@ file is reported `unchanged` only when it ends up byte-identical to what was the
 Every source file is parsed before any is written (an invalid one is exit 2 with the target untouched). With no check available a rerun does NOT rewrite a file that is a pruned variant of the source: it is kept and reported `kept (unchecked)`, since re-pruning is impossible. A rewrite lists each key it brought back as `key-restored`. `--prune-from` is validated before anything is written (no `problems` array is exit 2). Paths in the forms `a[0]`, `a["key"]`
 are understood; one that cannot be located is reported as not removed.
 
+## `parity deco field` — one field of a block
+
+```bash
+parity deco field .deco/blocks/Hero.json title                      # prints the value, as JSON
+parity deco field .deco/blocks/Hero.json cta.label --text "Comprar"  # a string
+parity deco field .deco/blocks/Hero.json slides.0 --set '{"image": "https://example.com/c.webp", "alt": "C"}'
+parity deco field .decofile.json "/Header v1.2/logo" --text a.svg    # a file of many blocks: the block's name first
+```
+
+What agents did with a throwaway script. The file is edited as text at that one value, so indentation, key order,
+escapes and the final newline stay as they were; an object or list is written indented as the file is at that line.
+The new file is parsed and compared with the old one with only that value changed before it is written. A path the
+file does not have is refused, with the fields that are there, and nothing is written (exit 2): a typo never adds a
+key that no section reads. `--json` prints `{ok, file, path, before, after}` or `{ok: false, refused}`.
+
 ## `parity capacity` — may one more agent start?
 
 The orchestrator used to dispatch "up to 5" agents whatever the machine was doing.
@@ -2416,6 +2433,9 @@ parity open-states record --recording <target>/.parity/golden --plan-dir <target
 
 # the same openings on a candidate
 parity open-states compare --dir <target>/.parity --cand http://localhost:3000 [--only side-drawer] [--json]
+
+# one recorded opening, as a port needs it (the recording only: no browser, no network)
+parity open-states show menu-abrir-menu --dir <target>/.parity [--viewport desktop] [--within "<text>"|#n] [--json]
 ```
 
 `record` visits the first page of each kind of the plan (four at most), each viewport of the recording, at most
@@ -2439,6 +2459,28 @@ level; the panel's size and box tree; the facts. A verdict per opening and viewp
 Exit 0 every one the same, 1 one differs, 2 nothing compared or one not judged. With `--dir` the result is merged
 into `<dir>/open-states-compare.json` and the candidate's pictures go to `<dir>/open-states/cand/` (the hub shows
 them). `--only` takes opening ids or plan rows (a row's `opens`).
+
+`show` reads one opening from the recording and prints what a port builds from, so nobody scripts over
+`open-states/<id>.<viewport>.box.json` and greps stylesheets by hand:
+
+1. what opens it (click or hover, on which trigger), how it closes (Escape, a click outside, focus), the panel's box
+   against the viewport and the path of its picture;
+2. an outline of the open panel: each element that matters (text, link, button, image, input, a box with a background
+   or a border, a flex or grid row), indented, with its size and position relative to the panel and only the styles
+   that are not the initial value or inherited unchanged. Wrappers that carry nothing are looked through. Equal
+   siblings are shown once, `×20, each like this:`, then each one's text and href. `#n` numbers a node;
+3. the links by level, in order (level 1 is one line when the outline already lists it in that order);
+4. the recording's CSS rules whose selectors name the panel's classes: deduplicated, `@media`/`@supports` kept with
+   the viewports a width query holds at, ordered by how many elements in the panel they match. A rule matching 0 is
+   a state the recording does not show (`.is-open`) or an ancestor outside the panel. The classes no rule names are
+   listed. Stylesheets come from the page the opening was recorded on: its `<style>` blocks, and the linked sheets
+   the porting step cached in `<dir>/briefs/facts/cache`. A linked sheet neither holds is counted as not read.
+
+Each part is bounded, and what a bound left out is listed under "Left out" with how to narrow: `--within` takes a
+text in the panel (the part that text heads), a box-tree key or `#n`, and narrows the outline, the levels and the CSS.
+An id that is not recorded, a viewport where it did not open or a `--within` that matches nothing is exit 2 with the
+recorded ids listed, never an empty success. A porter's facts hold this output for each opening of its row
+(`briefs/facts/<row>/open-<id>.<viewport>.txt`).
 
 ## `parity overlay` — does opening a drawer move the page?
 
@@ -2715,7 +2757,8 @@ region as its own finding.
 every difference main already carries (a theme colour, mirrored `space-x` margins). With
 `--base <the base branch's preview>` the base goes through the same capture against prod, and a
 viewport is `differs` only on findings cand has and base does not (matched by element + property;
-a finding with no element, by type and a coarse position). Findings both share are counted as
+a finding with no element, by type and a coarse position), or on a length, or the component's place, now 1px or
+more further from prod than on base. Findings both share are counted as
 `absolute.preExisting` and never blamed; prod's own verdict stays on each viewport under `absolute`
 for the page-level question. Not-attributable is never a pass: an unreadable base, or a pixel
 difference no finding names, is `inconclusive`. When base and cand both have a size prod does not, the

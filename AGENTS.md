@@ -185,6 +185,10 @@ root/
   hook enforces it during an active migration.
 - **Never load more than one skill reference per turn** in the orchestrator. Pass
   extra reference *paths* in the agent prompt instead.
+- A part of an agent file that applies only to some migrations is fenced
+  `<!-- when source=figma -->` … `<!-- /when -->` (keys `source`, `target`, `routes`): the hub
+  leaves it out of a dispatch where it does not apply (`src/hub/agent-brief.ts`). A command
+  named outside a fence is read on every turn of every task of that role.
 - When dispatching `porter` or `fixer`, always pass the **target repo's**
   `conventions.rules` + `gates`. Parity's conventions are not the target's.
 - **`source.snapshot` is written once and never overwritten.** It is the source

@@ -28,7 +28,7 @@ import {
 import { flag, oneOf, pickFrom, setOf, text } from "../lib/url-state.ts";
 import { useUrlState } from "../lib/use-url-state.ts";
 import { Skeleton, StatusChip } from "./hub-parts.tsx";
-import { StudioBoard } from "./studio-board.tsx";
+import { PriorityChip, StudioBoard } from "./studio-board.tsx";
 
 export interface WorkProps {
   cards: BoardCard[];
@@ -60,6 +60,7 @@ function Card({ r, onOpen }: { r: Row; onOpen?: (r: Row) => void }) {
         {r.working && <Loading02 className="size-3.5 shrink-0 animate-spin text-primary" aria-label="fazendo agora" />}
         {r.next && <StatusChip tone="info">próximo</StatusChip>}
       </div>
+      {r.rated?.priority && <div><PriorityChip c={r.rated} /></div>}
       {r.lines.map((l) => (
         <p key={l} className="text-xs leading-snug text-muted-foreground">{l}</p>
       ))}

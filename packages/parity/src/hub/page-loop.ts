@@ -12,6 +12,7 @@
  *
  * Nothing starts this on its own: `parity loop page <path> --run` does.
  */
+import { brief } from "../agent-runtime/redact.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { hostname } from "node:os";
@@ -72,7 +73,9 @@ import {
 } from "./page-loop-record.ts";
 import {
   AGENT_LIMITS,
+  DIGEST_TOLD,
   type StepContext,
+  baseOnly,
   baselineArgs,
   branchFor,
   buyBrief,
@@ -101,6 +104,7 @@ import {
 } from "./preview-run.ts";
 import { queueOf } from "./queue-overlay.ts";
 import { prNumbers } from "./queue.ts";
+import { digestFor } from "./repo-digest.ts";
 import { loadRouterInput } from "./router-input.ts";
 import {
   type Decision,
@@ -395,6 +399,37 @@ export async function runPageLoop(
     }
   }
 
+  /**
+   * The writer a refusal was sent to left the PR's head at the very commit that was refused: judging it again pays for
+   * the same answer, so the router asks a person. The branch is read too: GitHub may name the old head for a moment
+   * after a push. Unread, nothing is said, and the head is judged as before.
+   */
+  async function sayStood(
+    d: Extract<Action, { do: "dispatch" }>,
+    id: string,
+    x: StepContext,
+    said: Json,
+  ): Promise<void> {
+    const refusal = d.refs.find((r) => r.startsWith("dispatch:"))?.slice(9);
+    const judged =
+      x.events.find(
+        (e) => (e.type === "step-start" || e.type === "judge-head") && e.id === refusal && e.sha,
+      )?.sha ?? readQuestions(dir).find((q) => q.id === refusal)?.sha;
+    if (!judged) return;
+    try {
+      if ((await deps.github.head(x.pr as number)).sha !== judged) return;
+      const tip = x.branch && (await portingGit(repoDir).tip(x.branch).catch(() => null));
+      if (tip && tip !== judged) return;
+    } catch {
+      return;
+    }
+    const why = [said.signal, said.blocked].find((w) => typeof w === "string" && w);
+    emitEvent(dir, "no-change", {
+      ...{ id, agent: d.agent, cards: d.cards, page: d.page, pr: x.pr, sha: judged },
+      reason: why && brief(why, 300),
+    });
+  }
+
   async function agent(
     d: Extract<Action, { do: "dispatch" }>,
     id: string,
@@ -424,7 +459,21 @@ export async function runPageLoop(
         return closeAgent(dir, by, "failed", `the measurement could not be read (${why})`);
       }
     }
-    const known = { ...x, measured };
+    // The commit its worktree starts from: the PR's head, else the base it branches from.
+    const base: string | undefined = x.state.target?.branch;
+    const at = DIGEST_TOLD.has(d.agent)
+      ? (x.sha ??
+        (base
+          ? await portingGit(repoDir)
+              .remote(base)
+              .catch(() => null)
+          : null))
+      : undefined;
+    const repo =
+      at === undefined
+        ? undefined
+        : (await digestFor(dir, portingGit(repoDir), at, x.state.target?.platform)).line;
+    const known = { ...x, measured, repo };
     // A help, never a condition: when it breaks, the agent starts as it did before it existed.
     const pack = await cardPack(d, known, packIo).catch((e) => {
       console.error(`[page-loop] ${d.page}: no card pack for ${id}: ${(e as Error).message}`);
@@ -466,6 +515,7 @@ export async function runPageLoop(
     // Without it the router reads "ended with no PR", which is a failed attempt.
     if (write && !x.pr && out.status === "done" && foundNothing(resultOf(out.text)))
       emitEvent(dir, "no-change", { id, agent: d.agent, cards: d.cards, page: d.page });
+    if (write && x.pr) await sayStood(d, id, x, resultOf(out.text));
     closeAgent(dir, by, out.status, out.reason);
     // Stored with the fix, beside its dispatch: what the author measured, never an approval (QA's is the only one).
     if (SELF_CHECKERS.has(d.agent))
@@ -570,7 +620,8 @@ export async function runPageLoop(
               ? { outcome: "ok" }
               : { outcome: "changes", reason: r.output?.slice(-500) }
             : { outcome: r.status === "lost" ? "lost" : "failed", reason: r.reason };
-      } else
+      } else {
+        let left: string | undefined;
         for (const [n, args] of plan.parity.entries()) {
           const r = await deps.parity(args, signal);
           said = verdictOfExit(r, plan.json);
@@ -582,11 +633,16 @@ export async function runPageLoop(
               console.error(`[page-loop] ${d.page}: ${id} was not kept: ${(e as Error).message}`);
             }
           // The fixer this sends back starts from these findings, not from a new search.
+          const on = args.includes("--selector") ? args[args.indexOf("--selector") + 1] : undefined;
           if (d.step === "deterministic" && said.outcome === "changes")
-            said.reason = heatmapBrief(r.out, args[args.indexOf("--selector") + 1]) ?? said.reason;
+            said.reason = heatmapBrief(r.out, on) ?? said.reason;
+          // Kept until the other components are read: a regression in one of them is still a refusal.
+          if (plan.heldToProd && said.outcome === "ok") left ??= baseOnly(r.out, on);
           if (d.step === "checkout-test") said.reason = buyBrief(r.out) ?? said.reason;
           if (said.outcome !== "ok") break;
         }
+        if (left && said.outcome === "ok") said = { outcome: "inconclusive", reason: left };
+      }
       if (d.step === "measure") {
         // A page below its target also exits 1. What counts is whether there is a new reading of it.
         const reading = load().results.reading;
@@ -666,7 +722,9 @@ export async function runPageLoop(
     if (r.status === "stopped") return;
     if (r.status === "refused" && r.conflict) {
       const reason = `${r.reason}, which moved meanwhile. Merge origin/${x.state.target?.branch ?? "<the base branch>"} into the PR's branch, keep both sides' work, and push`;
-      startStep(dir, { id, step: "merge", cards: d.cards, page: d.page, round: d.round });
+      startStep(dir, {
+        ...{ id, step: "merge", cards: d.cards, page: d.page, round: d.round, sha: x.sha },
+      });
       return stopStep(dir, { id, step: "merge", page: d.page, outcome: "changes", reason });
     }
     if (r.status !== "merged") return handOver(d, pr, r.reason);

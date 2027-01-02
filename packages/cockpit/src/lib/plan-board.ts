@@ -5,7 +5,7 @@
  * Web app only, like `scenario-verdict.ts`: the MCP bundle is at its size budget and never imports this (App.tsx hands
  * the board to the Quadro screen through `EmptyNote`), so the host keeps the board it had.
  */
-import type { BoardCard } from "./studio-board.ts";
+import { type BoardCard, byPriority } from "./studio-board.ts";
 import { KIND_LABEL } from "./home.ts";
 import { PERSONAS, agentKey } from "./personas.ts";
 import { source } from "./api.ts";
@@ -209,6 +209,8 @@ export interface Row {
   /** What the card drawer resolves it by, where it has one (a component, a task, a finding). */
   ref?: string;
   status?: string;
+  /** A finding or an owner task as the queue rated it, for its chip; a plan card has none. */
+  rated?: Pick<BoardCard, "kind" | "lane" | "priority">;
   /** Lower-cased words the search reads. */
   text: string;
 }
@@ -224,7 +226,7 @@ function groupTitle(c: PlanCard): string {
 
 /**
  * Plan cards and the queue's (owner tasks, findings) as one list. The queue's component cards are dropped: the plan
- * has every component already, in its place.
+ * has every component already, in its place. What matters most comes first among them.
  */
 export function rowsOf(plan: PlanBoardData, queue: BoardCard[]): Row[] {
   const byId = new Map(plan.cards.map((c) => [c.id, c]));
@@ -254,6 +256,7 @@ export function rowsOf(plan: PlanBoardData, queue: BoardCard[]): Row[] {
   const base = plan.cards.length;
   queue
     .filter((q) => q.kind !== "component")
+    .sort(byPriority)
     .forEach((q, i) =>
       rows.push({
         id: q.id,
@@ -272,6 +275,7 @@ export function rowsOf(plan: PlanBoardData, queue: BoardCard[]): Row[] {
         hidden: q.hidden,
         ref: q.ref,
         status: q.status,
+        rated: q,
         text: `${q.title} ${q.ref} ${q.tags.join(" ")}`.toLowerCase(),
       }),
     );
@@ -307,21 +311,23 @@ export interface Group {
 
 /**
  * Each lane's cards, grouped. "A fazer" keeps the run's order (the next one first); the other lanes too, so a lane
- * reads as the plan does. `by`: `step` groups by where a card belongs (setup, components, each page), `kind` by kind.
+ * reads as the plan does. Critical findings and owner tasks still to do come before all of it, in a group of their
+ * own: behind the plan's cards they were under "mais N". `by`: `step` groups by where a card belongs (setup, components, each page), `kind` by kind.
  * `limit` cards are drawn per lane; `hidden` says how many are left for "mais N".
  */
 export function laneGroups(rows: Row[], by: "step" | "kind", limit: number | Record<PlanLane, number>): Record<PlanLane, { count: number; groups: Group[]; hidden: number }> {
   const out = {} as Record<PlanLane, { count: number; groups: Group[]; hidden: number }>;
   for (const l of LANES) {
-    const mine = rows.filter((r) => r.lane === l).sort((a, b) => Number(b.next) - Number(a.next) || Number(b.working) - Number(a.working) || a.order - b.order);
+    const critical = (r: Row) => l === "todo" && r.rated?.priority === "urgent";
+    const mine = rows.filter((r) => r.lane === l).sort((a, b) => Number(critical(b)) - Number(critical(a)) || Number(b.next) - Number(a.next) || Number(b.working) - Number(a.working) || a.order - b.order);
     const shown = mine.slice(0, typeof limit === "number" ? limit : limit[l]);
     const groups: Group[] = [];
     const at = new Map<string, Group>();
     for (const r of shown) {
-      const key = by === "kind" ? r.kind : r.group;
+      const key = critical(r) ? "critical" : by === "kind" ? r.kind : r.group;
       let g = at.get(key);
       if (!g) {
-        g = { key, title: by === "kind" ? KIND_WORD[r.kind] : r.groupTitle, rows: [] };
+        g = { key, title: critical(r) ? "Críticos" : by === "kind" ? KIND_WORD[r.kind] : r.groupTitle, rows: [] };
         at.set(key, g);
         groups.push(g);
       }

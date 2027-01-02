@@ -14,6 +14,7 @@ import { capacityView, milestonesReport } from "./milestones.ts";
 import { wordsOf } from "./question-words.ts";
 import { answerResumesRun } from "./run-start.ts";
 import { readiness } from "./readiness.ts";
+import { withGoLiveList } from "../qa/go-live-list.ts";
 import { scenarioMatrix } from "./scenarios.ts";
 import { sessionsView } from "./sessions.ts";
 import { unpublishedRead } from "./unpublished.ts";
@@ -124,7 +125,7 @@ export function hubTools(
       description:
         "Go-live readiness from files on disk: each item pass | fail | unknown (never measured, NOT a pass) with its detail and evidence. `ready` only when every item passes. Read-only; there is deliberately no tool that changes the round budget.",
       inputSchema: NONE,
-      handler: () => json(readiness(dir, { output: ctx.output, outputIsDefault: ctx.outputIsDefault })),
+      handler: () => json(withGoLiveList(dir, readiness(dir, { output: ctx.output, outputIsDefault: ctx.outputIsDefault }))),
     },
     {
       name: "CAPABILITIES",

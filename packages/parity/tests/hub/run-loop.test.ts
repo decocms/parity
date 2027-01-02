@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -237,6 +237,49 @@ describe("replay", () => {
   });
 });
 
+describe("the go-live list", () => {
+  it("is written at the run's next step, and the tag manager's card is on the queue before the first page", async () => {
+    twoPages();
+    s.scores.splice(0, 1, 71, 100, 100);
+    writeFileSync(
+      join(s.dir, "inventory.json"),
+      JSON.stringify({
+        ...{
+          version: 1,
+          finishedAt: "2027-01-01T00:00:00Z",
+          status: "complete",
+          kinds: { home: { read: 1 } },
+        },
+        ...{ routes: [], sections: [], attention: [] },
+        apps: [
+          {
+            vendor: "gtm",
+            hosts: [
+              {
+                host: "www.googletagmanager.com",
+                kind: "script",
+                url: "https://www.googletagmanager.com/gtm.js?id=GTM-ABC123",
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const first = await run();
+    // No decision of its own: the run goes as it did.
+    expect(first.decisions).toEqual(["page / #1", "page /b #1", "close /b"]);
+    const items = JSON.parse(readFileSync(join(s.dir, "qa", "checklist.json"), "utf8")).items;
+    expect(items.map((i: { id: string }) => i.id)).toEqual([
+      "golive-tag-manager",
+      "golive-indexing",
+      "golive-speed",
+    ]);
+    expect(
+      state().queue.filter((c: { id: string }) => c.id === "golive-tag-manager"),
+    ).toMatchObject([{ page: "/", from: "go-live-list" }]);
+  });
+});
+
 describe("the candidate's URL", () => {
   it("parks for it when nothing recorded it, and records the address a person answers", async () => {
     twoPages({ parity: { target: 95 } });
@@ -304,6 +347,37 @@ describe("pages in sequence", () => {
   const planNow = () => JSON.parse(readFileSync(join(s.dir, "migration-plan.json"), "utf8"));
   const events = (type: string) =>
     readJsonl<Record<string, unknown>>(join(s.dir, "events.jsonl")).filter((e) => e.type === type);
+
+  it("a page a measurement shows production has and the plan lacks is added, and worked in the same run", async () => {
+    twoPages();
+    s.scores.splice(0, s.scores.length, 100);
+    const measuring = s.commands.run?.[0] as (a: string[]) => { exit: number };
+    let first = true;
+    s.commands.run = [
+      (args) => {
+        const r = measuring(args);
+        if (!first) return r;
+        first = false;
+        const file = "runs/p-1/report.json";
+        const report = JSON.parse(readFileSync(join(s.dir, file), "utf8"));
+        const gone = {
+          ...{ id: "nav:broken:/stores", severity: "high", category: "functional", page: "/::mobile" },
+          ...{ check: "nav-links-health", waitsFor: "/stores" },
+          summary: 'Link de nav "/stores" retornou HTTP 404 no candidato (prod: 200) — regressão',
+        };
+        s.put(file, { ...report, issues: [gone] });
+        return r;
+      },
+    ];
+    const before = planNow().pages.map((p: { path: string }) => p.path);
+    const out = await run();
+    expect(events("plan-page-added")).toMatchObject([{ page: "/stores", runId: "p-1" }]);
+    expect(planNow().pages.map((p: { path: string }) => p.path)).toEqual([...before, "/stores"]);
+    expect(out.decisions).toContain("page /stores #1");
+    expect(out.decisions.indexOf("page /stores #1")).toBeLessThan(
+      out.decisions.indexOf("verification #1"),
+    );
+  });
 
   it("writes a page done with its measurement, moves the milestone on once it is verified, and reopens a page a later run has below target", async () => {
     twoPages({

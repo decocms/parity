@@ -153,7 +153,7 @@ export type OrgCredential =
 /** The same for its tools. `secrets`: the tokens in `env`, by variable, for whoever must keep them out of a record. */
 export type OrgTools = { env: ChildEnv; secrets: Record<string, string> } | { error: string };
 /** What an organization may do with its own: add, check, remove. Machines, leases and sign-ins are the operator's. */
-export type OrgAccounts = Pick<Accounts, "dir" | "view" | "addAccount" | "patchAccount" | "removeAccount" | "probe" | "precheck" | "addLoggedIn" | "importLocal">;
+export type OrgAccounts = Pick<Accounts, "dir" | "view" | "addAccount" | "patchAccount" | "patchPool" | "removeAccount" | "probe" | "precheck" | "addLoggedIn" | "importLocal">;
 
 /** Read by the hub and by `parity loop page`, which is another process on the same store. */
 export const SUBSCRIPTION_ORG_ENV = "PARITY_HUB_SUBSCRIPTION_ORG";
@@ -235,6 +235,8 @@ const PASSED_OVER: Record<string, string> = {
   "outside-window": "fora do horário dela",
   "cap-5h": "chegou à parte da sessão de 5h que ela pode usar",
   "cap-week": "chegou à parte da semana que ela pode usar",
+  "margin-5h": "perto do limite da sessão de 5h (margem de segurança)",
+  "margin-week": "perto do limite da semana (margem de segurança)",
 };
 /** The same accounts without the agents and models each is kept for: "is there one at all?" names neither. */
 const anyone = (m: PoolMeta): PoolMeta => ({
@@ -582,7 +584,9 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
       const meta = readMeta(dir);
       if ("marginPct" in b) {
-        if (typeof b.marginPct !== "number" || !(b.marginPct >= 0 && b.marginPct <= 100)) return err(400, "marginPct: um número de 0 a 100");
+        // An organization's account inside the margin is not used at all: a margin of 100 would be no account, ever.
+        const max = o.org ? 99 : 100;
+        if (typeof b.marginPct !== "number" || !(b.marginPct >= 0 && b.marginPct <= max)) return err(400, `marginPct: um número de 0 a ${max}`);
         meta.marginPct = b.marginPct;
       }
       if ("allowances" in b) {
@@ -599,6 +603,8 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       }
       prepare();
       writeMeta(dir, meta);
+      // As a share is: judged by Anthropic's reading, so have one before the next agent asks.
+      if (o.org && meta.marginPct > 0) for (const l of listLabels(dir)) if (meta.accounts[l]?.source !== "apiKey") void this.probe(l).catch(() => {});
       audit("pool-updated", {});
       return ok();
     },
@@ -846,7 +852,7 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
             const reason = whyNot({ label, meta, limits, now: now(), request, live });
             const a = accounts[label];
             // Read again for the next agent (`probe` holds itself to one call in two minutes): this one goes by the last.
-            if (a?.cap5h || a?.capWeek) void this.probe(label).catch(() => {});
+            if (a?.cap5h || a?.capWeek || (meta.marginPct > 0 && isSubscription(token))) void this.probe(label).catch(() => {});
             if (reason) {
               back = Math.min(back, backAt({ label, reason, meta, limits, now: now(), live }));
               why.push(`"${label}": ${PASSED_OVER[reason] ?? reason}`);

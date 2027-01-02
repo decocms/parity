@@ -103,6 +103,12 @@ describe("what an author is told to measure", () => {
     );
     expect(rich.join("\n")).toContain("parity inventory --kind pdp");
     expect(rich.join("\n")).toContain("parity bench --component 'Hero'");
+    // A target whose commit has no bench route cannot mount the component: `bench` is not named. Not known: it stays.
+    const bench = (benchRoute?: string | null) =>
+      extras({ benchRoute }).some((l) => l.includes("parity bench"));
+    expect(bench(null)).toBe(false);
+    expect(bench(undefined)).toBe(true);
+    expect(bench("src/routes/__parity.bench.tsx")).toBe(true);
   });
 
   it("with nothing to measure on, or with the switch off, it is never a pass", () => {

@@ -131,6 +131,8 @@ const seen = {
   record: [] as string[][],
   measure: [] as string[][],
   porters: [] as Array<{ component: string; prompt: string }>,
+  /** The bench route's one dispatch, before the ports (`porting.ts`'s `addBench`). */
+  bench: [] as string[],
 };
 const reset = () => {
   for (const k of Object.keys(seen) as Array<keyof typeof seen>) seen[k].length = 0;
@@ -203,7 +205,16 @@ const pageGitHub: GitHub = {
 };
 
 /** A porter: the file its brief names, and the keys it is told to register, as the target's skill says. */
+const BENCH = "src/app/%5F%5Fparity/bench/page.tsx";
 async function porter(i: DispatchInput) {
+  if (i.prompt.startsWith("target: the bench route")) {
+    seen.bench.push(i.prompt);
+    put(i.cwd, BENCH, "export default function Bench() { return null }\n");
+    git(i.cwd, "add", "-A");
+    git(i.cwd, "commit", "-qm", "bench route");
+    git(i.cwd, "push", "-q", "origin", "HEAD");
+    return 'PARITY_RESULT: {"ok": true, "notes": "bench route"}';
+  }
   const component = String(i.task?.component);
   seen.porters.push({ component, prompt: i.prompt });
   const file =
@@ -463,6 +474,9 @@ describe("a VTEX IO store seen only from outside, into faststore-deco-file (#908
 
     // ---- each porter's brief names the recorded production, and never a source file ---------------------------------
     expect(seen.porters.length).toBeGreaterThanOrEqual(3);
+    // The target had no bench route: one dispatch added it before the ports, and each porter is told it is there.
+    expect(seen.bench).toHaveLength(1);
+    for (const p of seen.porters) expect(p.prompt, p.component).toContain(`bench_route: ${BENCH}`);
     for (const p of seen.porters) {
       expect(p.prompt, p.component).toMatch(
         /^source_dir: none: build it from the capture and the live page$/m,

@@ -50,6 +50,7 @@ import {
 } from "./commands/design.ts";
 import { driftCommand } from "./commands/drift.ts";
 import { milestonesCommand } from "./commands/milestones.ts";
+import { decoFieldCommand } from "./commands/deco-field.ts";
 import { portPageCommand } from "./commands/deco-port-page.ts";
 import { depsCommand } from "./commands/deps.ts";
 import { readinessCommand } from "./commands/readiness.ts";
@@ -154,7 +155,11 @@ import { runCommand } from "./commands/run.ts";
 import { sectionCommand } from "./commands/section.ts";
 import { serveCommand } from "./commands/serve.ts";
 import { statesCommand } from "./commands/states.ts";
-import { openStatesCompareCommand, openStatesRecordCommand } from "./commands/open-states.ts";
+import {
+  openStatesCompareCommand,
+  openStatesRecordCommand,
+  openStatesShowCommand,
+} from "./commands/open-states.ts";
 import { stressCommand } from "./commands/stress.ts";
 import {
   studioCommentCommand,
@@ -1830,6 +1835,19 @@ program
     process.exit(await workerTaskCommand());
   });
 
+// One component's facts for its porter (`hub/port-facts.ts`), made in a process of their own so the hub keeps
+// answering while two pages of megabytes and production's stylesheets are parsed. Hidden: the porting loop runs it.
+program
+  .command("port-facts", { hidden: true })
+  .description("Make ONE component's port facts from --input (JSON) and print them as one JSON line.")
+  .requiredOption("--input <json>", "What `portFacts` takes, as JSON")
+  .action(async (opts) => {
+    const { portFacts } = await import("./hub/port-facts.ts");
+    const line = `${JSON.stringify(await portFacts(JSON.parse(opts.input)))}\n`;
+    // Out first, then exit: a keep-alive socket of a download would otherwise hold the process open.
+    process.stdout.write(line, () => process.exit(0));
+  });
+
 program
   .command("site")
   .description("Whole-site maps built in the background while a migration runs.")
@@ -3436,6 +3454,20 @@ program
       .action((block, opts) => {
         process.exit(portPageCommand(block, opts));
       }),
+  )
+  .addCommand(
+    new Command("field")
+      .description(
+        "Read or change ONE field of a content block in a decofile (a `.deco/blocks/*.json`, or a file of many blocks: start the path with the block's name). Without --set/--text it prints the field's value. A field the file does not have is refused with the fields that are there; only that value's bytes change, and the result is checked to differ from the file in that value alone. Exit 0 read or written; 2 refused, nothing written.",
+      )
+      .argument("<file>", "The decofile or block file")
+      .argument("<path>", "The field: dotted (sections.0.props.title) or a JSON pointer (/Header - Desktop/logo)")
+      .option("--set <json>", "The new value, as JSON ('\"text\"', 3, true, {…})")
+      .option("--text <string>", "The new value, as a string, without JSON quoting")
+      .option("--json", "Emit one line of JSON: {ok, file, path, before, after} or {ok: false, refused}", false)
+      .action((file, path, opts) => {
+        process.exit(decoFieldCommand(file, path, opts));
+      }),
   );
 
 program
@@ -3961,6 +3993,21 @@ program
       .option("--json", "One line of JSON", false)
       .action(async (opts) => {
         process.exit(await openStatesCompareCommand(opts));
+      }),
+  )
+  .addCommand(
+    new Command("show")
+      .description(
+        "One recorded opening, as a port needs it, from the recording only (no browser, no network): what opens and closes it, the panel's box against the viewport and its picture; an outline of the open panel with sizes relative to it and only the styles that are not the default or inherited (equal siblings once, with a count and each one's text and href); its links by level; the recording's CSS rules for its classes, media queries kept, most-used first. Bounded, and it says what it left out. Exit 0 shown, 2 the id is not recorded or did not open at --viewport (the recorded ids are listed).",
+      )
+      .argument("<id>", "The opening's id (open-states.json, a plan row's opens)")
+      .option("--dir <dir>", "<target>/.parity (its golden/ is the recording; its briefs/facts/cache holds the stylesheets)")
+      .option("--recording <dir>", "A recording elsewhere")
+      .option("--viewport <vp>", "mobile or desktop (default: the first it opened at, the phone first)")
+      .option("--within <text or key>", "Narrow the outline and the CSS to one part: a text in it, a box-tree key or #n from the outline")
+      .option("--json", "One line of JSON", false)
+      .action((id, opts) => {
+        process.exit(openStatesShowCommand(id, opts));
       }),
   );
 

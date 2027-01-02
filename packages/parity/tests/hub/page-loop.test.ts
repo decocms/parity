@@ -13,6 +13,7 @@ import {
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { routeCheckCommand } from "../../src/commands/route.ts";
+import { MATCHES_PROD } from "../../src/diff/pr-delta.ts";
 import { readJsonl } from "../../src/hub/data.ts";
 import { dispatch } from "../../src/hub/dispatch.ts";
 import { setGates } from "../../src/hub/page-loop-record.ts";
@@ -192,6 +193,53 @@ describe("replay", () => {
   });
 });
 
+describe("a fixer that changes nothing on a refused PR", () => {
+  const refuse = () => 'PARITY_RESULT: {"approved": false, "blockers": ["the shelf is 1px lower"]}';
+  const NOTHING =
+    'PARITY_RESULT: {"ok": true, "files_changed": [], "signal": "the base has that 1px too"}';
+
+  it("its commit is judged once: the person gets why it was refused and why nothing changed", async () => {
+    s = site({ queue: [card("C-1")] });
+    s.agents.reviewer = [refuse];
+    s.agents.fixer?.push(() => NOTHING);
+    s.github.head = async () => ({ branch: "parity/x", sha: "a".repeat(40) });
+    const out = await loop();
+    expect(short(out.decisions).slice(0, 5)).toEqual([
+      "fixer [C-1] r0 #1",
+      "build [C-1] r0 #1",
+      "reviewer [C-1] r0 #1",
+      "fixer [C-1] r0 #1",
+      GAVE_UP,
+    ]);
+    // The loop goes on with the page, and never with this card.
+    expect(short(out.decisions).slice(5).join()).not.toContain("C-1");
+    const asked = readQuestions(s.dir).filter((q) => q.blocks === "card C-1");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.question).toContain("the shelf is 1px lower");
+    expect(asked[0]?.question).toContain("the base has that 1px too");
+    expect(s.events("no-change")[0]).toMatchObject({ pr: 7, sha: "a".repeat(40) });
+  });
+
+  it("a head nobody could read is no proof that nothing changed", async () => {
+    s = site({ queue: [card("C-1")] });
+    s.agents.reviewer?.unshift(refuse);
+    const head = s.github.head;
+    let writing = false;
+    s.agents.fixer?.push(() => {
+      writing = true;
+      return NOTHING;
+    });
+    s.github.head = async (pr) => {
+      if (!writing) return head(pr);
+      writing = false;
+      throw new Error("gh is down");
+    };
+    const out = await loop();
+    expect(short(out.decisions).slice(3, 5)).toEqual(["fixer [C-1] r0 #1", "build [C-1] r0 #1"]);
+    expect(s.events("no-change")).toEqual([]);
+  });
+});
+
 describe("what the gate compares with", () => {
   const taken = () => s.called.filter((a) => a[0] === "gate" && a.includes("--update-baseline"));
 
@@ -275,12 +323,12 @@ describe("what one card's agents share (#1081)", () => {
     const [first, again] = prompts("fixer");
     const judged = [...prompts("reviewer"), ...prompts("qa")];
     expect(judged).toHaveLength(3);
-    for (const p of judged) {
-      expect(p).toContain("at the head you judge, aaaaaaaa");
+    for (const [i, p] of judged.entries()) {
+      expect(p).toContain(`at the head you judge, ${i ? "bbbbbbbb" : "aaaaaaaa"}`);
       expect(p).toContain("- modified +1 -0 src/Shelf.tsx");
     }
     // One read of GitHub for the head, whoever judges it.
-    expect(compared).toEqual([`trunk...${"a".repeat(40)}`]);
+    expect(compared).toEqual(["a", "b"].map((c) => `trunk...${c.repeat(40)}`));
     expect(first).not.toContain("What this card already has");
     expect(again).toContain("Your last attempt was refused at aaaaaaaa");
   });
@@ -402,13 +450,16 @@ describe("how the buy path is walked for a card", () => {
 
 describe("what the deterministic step holds a card to", () => {
   const argv = (kinds: Array<string | undefined>, state: object, id?: string) => {
+    return (planned(kinds, state, id) as { parity: string[][] }).parity[0]?.join(" ");
+  };
+  const planned = (kinds: Array<string | undefined>, state: object, id?: string) => {
     const d = { do: "run", step: "deterministic", page: "/", round: 0 } as never;
     const x = {
       ...{ dir: "/x/.parity", state, preview: "http://pr.localhost:1", rows: [] },
       plan: { url: "https://example.com", components: [{ name: "Footer", selector: "footer" }] },
       cards: kinds.map((kind) => ({ component: "Footer", kind, ...(id ? { id } : {}) })),
     } as never;
-    return (planStep(d, x) as { parity: string[][] }).parity[0]?.join(" ");
+    return planStep(d, x);
   };
   const main = { parity: { preview: "http://main.localhost:1" } };
 
@@ -417,7 +468,6 @@ describe("what the deterministic step holds a card to", () => {
       expect(argv(kinds, main)).toContain("--base http://main.localhost:1/ --selector footer");
     // A missing accessible name in the same PR as the head tags: the section's fonts are not what it is about.
     expect(argv(["logic", "content"], main, "triage:content:/:name")).toContain("--base");
-    expect(argv(["logic", "content"], main, "triage:visual:/:order")).not.toContain("--base");
     // No base to read: production alone, which only refuses more.
     expect(argv(["logic"], {})).not.toContain("--base");
   });
@@ -442,13 +492,45 @@ describe("what the deterministic step holds a card to", () => {
     expect(JSON.stringify(step("main-seal"))).toContain(".seal");
     // The plan's own name wins over another row's live one.
     expect(JSON.stringify(step("Shelf"))).toContain(".shelf");
-    // A check's name is no component: nothing to compare, said as such.
+    // A check's name is no component, and with no base its whole page says nothing: said as such.
     expect(step("navigation")).toHaveProperty("inconclusive");
   });
 
-  it("a card about how the section looks, or of no known kind, answers to production itself", () => {
-    for (const kinds of [["style"], ["logic", "style"], ["content"], ["cls-fallback"], [undefined]])
-      expect(argv(kinds, main)).not.toContain("--base");
+  it("a card about how the section looks, or of no known kind, is refused for the PR's own, and not passed by the base", () => {
+    const held = (kinds: Array<string | undefined>, state: object, id?: string) =>
+      (planned(kinds, state, id) as { heldToProd?: boolean }).heldToProd;
+    for (const kinds of [["style"], ["logic", "style"], ["content"], ["cls-fallback"], [undefined]]) {
+      expect(argv(kinds, main)).toContain("--base http://main.localhost:1/");
+      expect(held(kinds, main)).toBe(true);
+    }
+    expect(held(["logic", "content"], main, "triage:visual:/:order")).toBe(true);
+    expect(held(["logic"], main)).toBe(false);
+  });
+
+  it("a component the plan lacks is looked for in the finding, then on the whole page against the base", () => {
+    s = site({ queue: [] });
+    const of = (finding: object) => {
+      s.put("qa/triage.json", [{ id: "x", ...finding }]);
+      return planStep(
+        { do: "run", step: "deterministic", page: "/", round: 0 } as never,
+        {
+          ...{ dir: s.dir, state: main, preview: "http://pr.localhost:1" },
+          rows: [{ id: "C-1", findings: "qa/triage.json#x" }],
+          plan: { url: "https://example.com", components: [{ name: "Hero", selector: ".hero" }] },
+          cards: [{ id: "C-1", component: "navigation", kind: "logic" }],
+        } as never,
+      ) as { parity: string[][]; heldToProd: boolean };
+    };
+    const named = of({ verify: "parity section --selector 'nav > ul.menu' --viewport mobile" });
+    expect(named.parity[0]?.join(" ")).toContain("--selector nav > ul.menu --out-dir");
+    expect(named.heldToProd).toBe(false);
+    expect(of({ details: "Selector: #menu\nViewport: mobile" }).parity[0]).toContain("#menu");
+    const page = of({ verify: "bun run build" });
+    expect(page.parity).toHaveLength(1);
+    expect(page.parity[0]).not.toContain("--selector");
+    expect(page.parity[0]?.join(" ")).toContain("--base http://main.localhost:1/");
+    // The page being as it was says nothing about the card, whatever its kind.
+    expect(page.heldToProd).toBe(true);
   });
 });
 
@@ -573,6 +655,8 @@ describe("what a step's ending reads back as", () => {
             queue: [card("C-1", { ...pr, route: LIGHT })],
             ...(step === "deterministic" ? { gates: { 7: GATED } } : {}),
           };
+  const heatmap = (verdict: string, reason: string) =>
+    JSON.stringify({ verdict, viewports: [{ label: "mobile", verdict, reason, findings: [] }] });
   const cases: Array<[string, { exit: number | null; out?: string }, string, string]> = [
     // step, how the command ended, the recorded outcome, what the router did next
     ["build", { exit: 0 }, "ok", "reviewer"],
@@ -585,12 +669,15 @@ describe("what a step's ending reads back as", () => {
     ["gate", { exit: 0, out: "" }, "failed", "gate [C-1] r0 #2"],
     ["deterministic", { exit: 0 }, "ok", "route-check"],
     ["deterministic", { exit: 1 }, "changes", "fixer"],
+    ["deterministic", { exit: 0, out: heatmap("identical", MATCHES_PROD) }, "ok", "route-check"],
+    // Only what the base had is left: no refusal and no pass, QA says whether the card's own finding is gone.
+    ["deterministic", { exit: 0, out: heatmap("identical", "1 on base") }, "inconclusive", "qa"],
     // Nothing was compared: the QA agent looks, and it is not passed over.
     ["deterministic", { exit: 2 }, "inconclusive", "qa"],
     // It exits 0 and writes no verdict: that is not one.
     ["route-check", { exit: 0 }, "ok", "route-check [C-1] r0 #2"],
   ];
-  expect(cases).toHaveLength(12);
+  expect(cases).toHaveLength(14);
   for (const [step, ended, outcome, then] of cases)
     it(`${step}: exit ${ended.exit} ${ended.out ?? ""} is ${outcome}, then ${then}`, async () => {
       s = site(at(step));
@@ -613,6 +700,22 @@ describe("what a step's ending reads back as", () => {
       // The same bad ending twice is a question, not a third try.
       if (then.includes("#2")) expect(out.decisions[2]).toBe(GAVE_UP);
     });
+
+  it("deterministic: what the base had in one component does not hide a regression in the next", async () => {
+    const other = card("C-2", { ...pr, route: LIGHT, component: "menu", findings: "qa/f.json#x" });
+    s = site({ queue: [card("C-1", { ...pr, route: LIGHT }), other], gates: { 7: GATED } });
+    s.put("qa/f.json", [{ id: "x", verify: "parity section --selector .menu" }]);
+    s.commands.heatmap = [
+      () => ({ exit: 0, out: heatmap("identical", "1 on base") }),
+      () => ({ exit: 1, out: heatmap("differs", "1 new finding(s) vs base") }),
+    ];
+    await loop();
+    expect(s.called.filter((a) => a[0] === "heatmap").length).toBeGreaterThan(1);
+    expect(s.events("step-stop")[0]).toMatchObject({
+      ...{ step: "deterministic", outcome: "changes" },
+      reason: expect.stringContaining(".menu: differs"),
+    });
+  });
 
   it("route-check: what it finds missing is added to the route", async () => {
     s = site(at("route-check"));
@@ -911,6 +1014,11 @@ describe("what an agent is told", () => {
       "fixer [nav] r1 #2",
       "park card nav",
     ]);
+    // The fixer reads the target's code, the triager does not: only the fixer is handed its digest.
+    const fixers = briefs("fixer");
+    expect(fixers).toHaveLength(2);
+    for (const b of fixers) expect(b).toMatch(/^repo_digest: /m);
+    expect(briefs("triager").join("\n")).not.toContain("repo_digest:");
     answerQuestion(s.dir, "q-router-1", "as-is", { by: "user" });
     const over = await loop();
     expect(over).toMatchObject({ end: "stop", why: "owner", decisions: [] });
@@ -1342,11 +1450,12 @@ describe("the hub's own merge (#1078)", () => {
       contract: { merge: { by: "hub", repo: "acme/store", base: "trunk" } },
     },
   };
-  const merger = (head = SHA) => {
+  const merger = (head?: string) => {
     const merged: Array<[string, number, string]> = [];
     const m: NonNullable<PageLoopDeps["merger"]> = {
       read: async () => ({
-        ...{ repo: "acme/store", base: "trunk", head, state: "open" as const, mergeable: true },
+        ...{ repo: "acme/store", base: "trunk", state: "open" as const, mergeable: true },
+        head: head ?? (await s.github.head(7)).sha,
         ...{ defaultBranch: "main", checks: [] },
       }),
       merge: async (repo, n, sha) => {

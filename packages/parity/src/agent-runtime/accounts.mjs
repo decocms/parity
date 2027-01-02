@@ -281,7 +281,8 @@ const readShare = (w, now) => (!w ? null : Date.parse(w.resetAt ?? "") <= now ? 
 
 // Why `label` cannot be used right now, or null. Order: parked, role, model, limited, window.
 // `live` is what the last check of the account read ({ h5, d7 }); with it the caps judge the whole account, whoever
-// used it, and without it the estimate.
+// used it, and without it the estimate. `meta.marginPct` stops it that much before the real limit, on a reading only:
+// where there is none (the machine's pool), `selectAccount` avoids the account by the estimate instead.
 export function whyNot({ label, meta, limits, now, request, rows, live }) {
   const a = meta?.accounts?.[label];
   if (a) {
@@ -294,11 +295,20 @@ export function whyNot({ label, meta, limits, now, request, rows, live }) {
   if ((Date.parse(limits?.limited?.[label] ?? "") || 0) > now) return "limited";
   if (a?.window && !inWindow(a.window, now)) return "outside-window";
   // With no reading, caps judge the ESTIMATE (see the header), which stops late when others use the account.
-  if (a && (a.cap5h || a.capWeek)) {
+  const top = 100 - (meta?.marginPct ?? 0);
+  if (a && (a.cap5h || a.capWeek || (live && top < 100))) {
     const e = estimate({ type: a.type, meta, rows, now });
-    const over = (read, guess, cap) => Boolean(cap) && (read ?? (e.allowance ? guess : 0)) >= cap / 100;
-    if (over(readShare(live?.h5, now), e.pct5h, a.cap5h)) return "cap-5h";
-    if (over(readShare(live?.d7, now), e.pctWeek, a.capWeek)) return "cap-week";
+    // The stricter of the account's own cap and the margin is the one that stops it, and the one named.
+    const over = (w, guess, cap = 100) => {
+      const read = readShare(w, now);
+      if (cap <= top) return cap < 100 && (read ?? (e.allowance ? guess : 0)) >= cap / 100 && "cap";
+      return read !== null && read >= top / 100 && "margin";
+    };
+    // The week first: an account over both is back only when its week is, not at the next 5h reset.
+    const week = over(live?.d7, e.pctWeek, a.capWeek);
+    if (week) return `${week}-week`;
+    const session = over(live?.h5, e.pct5h, a.cap5h);
+    if (session) return `${session}-5h`;
   }
   return null;
 }
@@ -311,8 +321,8 @@ export const hasCaps = (meta) => Object.values(meta?.accounts ?? {}).some((a) =>
 // When an account passed over for `reason` may serve again (ms); Infinity = not by waiting.
 export function backAt({ label, reason, meta, limits, now, live }) {
   if (["parked", "expired", "role", "model"].includes(reason)) return Number.POSITIVE_INFINITY;
-  if (reason === "cap-5h" || reason === "cap-week") {
-    const reset = Date.parse((reason === "cap-5h" ? live?.h5 : live?.d7)?.resetAt ?? "");
+  if (/^(cap|margin)-/.test(reason)) {
+    const reset = Date.parse((reason.endsWith("-5h") ? live?.h5 : live?.d7)?.resetAt ?? "");
     return reset > now ? reset : now + CAP_RECHECK_MS;
   }
   const t = Math.max(Date.parse(limits?.limited?.[label] ?? "") || 0, now);
