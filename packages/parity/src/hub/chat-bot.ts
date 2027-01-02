@@ -7,6 +7,7 @@ import type { WakeResult } from "../task/wake.ts";
 import { asksNewMigration, classify, nameMatch, statusBlock } from "./chat-talk.ts";
 import { readEvents, runState } from "./data.ts";
 import { wordsLine } from "./question-words.ts";
+import { messageReader } from "./session-ask.ts";
 
 /**
  * The parity bot in deco.chat: one thread per migration where the bot posts parked questions,
@@ -745,6 +746,8 @@ export interface InboundDeps {
   migrations: () => { id: string; name: string; dir: string }[];
   /** Nudges the migration's idle session: the one resume the hub has (`wakeSession`). Tests inject it. */
   wake: (dir: string) => WakeResult;
+  /** Starts the run the hub itself drives: the button's own function, so its refusals are the same. */
+  start: (dir: string) => Promise<{ ok: true } | { ok: false; running?: true; error: string }>;
 }
 
 /** Remembers a line of ours that is not a question, so a reply to it is never read as an answer. */
@@ -873,7 +876,7 @@ async function talk(
   post: Post,
   inThread: { id: string; name: string; dir: string } | null,
   migs: { id: string; name: string; dir: string }[],
-): Promise<"ignored" | "hub-link" | "status" | "queued" | "resumed" | "denied"> {
+): Promise<"ignored" | "hub-link" | "status" | "queued" | "resumed" | "denied" | "refused"> {
   const hub = d.root();
   let target = inThread;
   if (!target) {
@@ -927,7 +930,10 @@ async function talk(
     return "status";
   }
 
-  const run = readEvents(target.dir).length ? runState(readEvents(target.dir)).status : "no-events";
+  const events = readEvents(target.dir);
+  const run = events.length ? runState(events).status : "no-events";
+  // The hub's code drives this one: there is no session to wake and none that reads a message (session-ask.ts).
+  const byHub = events.some((e) => e.type === "run-loop-start") && !messageReader(events, "orchestrator", target.dir);
   if (intent === "resume") {
     const handle = cleanHandle(msg.from?.handle);
     const allowed = [...new Set([...(cfg.allow ?? []), ...(cfg.mention ?? [])].map(cleanHandle))];
@@ -939,6 +945,18 @@ async function talk(
       ).catch(() => undefined);
       await finish();
       return "denied";
+    }
+    if (byHub) {
+      const r = await d.start(target.dir);
+      await say(
+        r.ok
+          ? `Retomando a migração (pedido de ${by}).`
+          : r.running
+            ? "A migração já está rodando; nada a retomar."
+            : `Não retomei: ${clip(r.error, 400)}${link ? ` Hub: ${link}` : ""}`,
+      ).catch(() => undefined);
+      await finish();
+      return r.ok || r.running ? "resumed" : "refused";
     }
     if (run === "running" || run === "waiting") {
       await say("A migração já está rodando; nada a retomar.").catch(() => undefined);
@@ -955,6 +973,14 @@ async function talk(
     ).catch(() => undefined);
     await finish();
     return "resumed";
+  }
+
+  if (byHub) {
+    await say(
+      `Quem conduz esta migração é o hub, e nenhum agente lê mensagens daqui ainda: não registrei o seu texto. Por aqui dá para pedir \`status\`, \`retomar\` e responder perguntas.${link ? ` Para perguntar ou pedir algo, use o hub: ${link}` : ""}`,
+    ).catch(() => undefined);
+    await finish();
+    return "refused";
   }
 
   // Anything else is for the agent: queued as data, answered later with `parity chat say`.

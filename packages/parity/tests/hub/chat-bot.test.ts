@@ -113,6 +113,8 @@ describe("chat bot", () => {
   let status: ChatWatched["runStatus"];
   let woke: string[];
   let wakeResult: WakeResult;
+  let started: string[] = [];
+  let startResult: { ok: true } | { ok: false; running?: true; error: string } = { ok: true };
   const watched = async (): Promise<ChatWatched[]> => [
     {
       id: "mig-a",
@@ -152,6 +154,10 @@ describe("chat bot", () => {
     link: (id: string) => `https://hub.example.test/m/${id}/`,
     root: () => "https://hub.example.test/",
     migrations: () => [{ id: "mig-a", name: "Alpha", dir }],
+    start: async (d: string) => {
+      started.push(d);
+      return startResult;
+    },
     wake: (d: string): WakeResult => {
       woke.push(d);
       return wakeResult;
@@ -864,6 +870,53 @@ describe("chat bot", () => {
         wakeResult = "no-pane";
         await say("retomar", { from: { kind: "person", name: "A", handle: "alice" } });
         expect(lastText()).toContain("Não há uma sessão aberta");
+      });
+    });
+
+    describe("a run the hub drives", () => {
+      const byHub = () => {
+        started = [];
+        inThread();
+        writeFileSync(
+          join(dir, "events.jsonl"),
+          `${JSON.stringify({ ts: new Date().toISOString(), type: "run-loop-start" })}\n`,
+        );
+      };
+      const alice = { from: { kind: "person", name: "Alice", handle: "alice" } };
+
+      it("free text is not promised an answer nobody gives, and is not stored", async () => {
+        byHub();
+        expect(await say("por que o header está diferente?", alice)).toBe("refused");
+        expect(lastText()).toContain("nenhum agente lê mensagens");
+        expect(inbox()).toEqual([]);
+        expect(woke).toEqual([]);
+      });
+
+      it("retomar starts the hub's run and says the refusal it gives", async () => {
+        byHub();
+        startResult = { ok: true };
+        expect(await say("retomar", alice)).toBe("resumed");
+        expect(lastText()).toContain("Retomando");
+        startResult = { ok: false, error: "o teto de gasto acabou" };
+        expect(await say("retomar", alice)).toBe("refused");
+        expect(lastText()).toContain("Não retomei: o teto de gasto acabou");
+        startResult = { ok: false, running: true, error: "" };
+        await say("retomar", alice);
+        expect(lastText()).toContain("já está rodando");
+        expect([started.length, woke]).toEqual([3, []]);
+      });
+
+      it("someone who is not listed starts nothing", async () => {
+        byHub();
+        expect(await say("retomar", { from: { kind: "person", name: "alice", handle: "mallory" } })).toBe("denied");
+        expect(started).toEqual([]);
+      });
+
+      it("FALSE POSITIVE: with an orchestrator session open, the message still goes to it", async () => {
+        byHub();
+        writeFileSync(join(dir, "pane.json"), "{}");
+        expect(await say("e a home?", alice)).toBe("queued");
+        expect(inbox()).toHaveLength(1);
       });
     });
 

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **deco.chat works with a run the hub drives (#1256).** `retomar` starts the run as the overview's button does, with the
+  same refusals, and says why when it does not. Free text says that nobody reads it there yet, and where to ask, instead
+  of promising an answer that never came.
 * **deco.chat is connected step by step (from #891).** Settings has a **deco.chat** tab: paste the room's link (the hub
   derives the address and the room), install the bot with the address shown, paste what deco.chat answered, test, and
   say who is mentioned in each migration. One line on top says *Conectado*, *Não testado*, *Incompleto* (which step),

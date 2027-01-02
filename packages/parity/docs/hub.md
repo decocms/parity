@@ -1952,6 +1952,9 @@ question line still answers the question. What the person said is one of:
   `parity chat say "<answer>" --reply-to <chatMessage>`. The bot acks the line `doing` and replies at
   once ("Recebi — o agente responde aqui quando terminar o passo atual"), or says the run is
   paused / stopped / done and how to resume. A bare "valeu" / "ok" is ignored.
+- **When the hub drives the run** (no Claude Code session), `retomar` starts it as the button on the overview does,
+  with the same refusals, said in the thread. Free text is not stored: nobody would read it, and the reply says so
+  and links the hub (#1256).
 - **A new migration** cannot be started from the chat: the reply points to the hub wizard.
 
 `parity chat say <text> [--reply-to <messageId>] [--hub <url>] [--token <hubToken>]` posts through the
