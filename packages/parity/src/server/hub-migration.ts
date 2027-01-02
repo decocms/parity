@@ -41,6 +41,8 @@ import { readTasks } from "../task/inbox.ts";
 import { wakeSession } from "../task/wake.ts";
 import { liveSay, liveStart, liveStop, liveView } from "../hub/component-live.ts";
 import { readPreviews } from "../hub/preview-run.ts";
+import { findHeatmap } from "../hub/heatmap.ts";
+import { candidateCommit } from "../hub/measure-now.ts";
 import { shootNow } from "../hub/component-shot.ts";
 import { SHOT_VIEWPORTS, type ShotViewport, shootPair } from "../hub/shot.ts";
 import { HUB_UI_MIME, HUB_UI_URI, hubTools } from "../hub/tools.ts";
@@ -250,6 +252,28 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
       const buf = scenarioShot(opts.dir, output, url.searchParams.get("run") ?? "", url.searchParams.get("file") ?? "");
       if (!buf) return sendJson(res, 404, { error: "no such scenario screenshot in that run" });
       return void res.writeHead(200, { "content-type": "image/png", "cache-control": cached(300), "x-content-type-options": "nosniff" }).end(buf);
+    }
+    // The newest visual-diff PNG for one page and viewport (#1244). `findHeatmap` resolves the file inside that
+    // run's own screenshots dir; nothing from the query becomes a path. The headers say which measurement it is, so
+    // the screen never shows it as the page now: `cand` (the pane's address) is only matched against the previews.
+    if (path === "/api/heatmap" && (req.method === "GET" || req.method === "HEAD")) {
+      const h = findHeatmap(opts.dir, output, url.searchParams.get("page"), url.searchParams.get("viewport"));
+      if (!h.ok) return sendJson(res, h.status, { error: h.error });
+      const now = candidateCommit(opts.dir, url.searchParams.get("cand") ?? undefined);
+      // Encoded: a run id is a directory name and a commit comes from the event log, neither is a safe header value.
+      const say = (v: string | number) => encodeURIComponent(String(v));
+      return void res
+        .writeHead(200, {
+          "content-type": "image/png",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "x-parity-run": say(h.runId),
+          "x-parity-run-at": say(h.at),
+          ...(h.pctDiff === null ? {} : { "x-parity-pct-diff": say(h.pctDiff) }),
+          ...(h.commit ? { "x-parity-commit": say(h.commit) } : {}),
+          ...(now ? { "x-parity-commit-now": say(now) } : {}),
+        })
+        .end(req.method === "HEAD" ? undefined : readFileSync(h.file));
     }
     // The recording of the current store, while it runs and after (`hub/recorded.ts`): read only, looked up by name.
     if (path.startsWith("/api/recorded") && (req.method === "GET" || req.method === "HEAD")) {

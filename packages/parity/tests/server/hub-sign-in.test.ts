@@ -901,6 +901,66 @@ describe("hub: sign in with Studio", () => {
       req.end(body);
     });
 
+  it("a heatmap (#1244): A's own is served, B's answers as a migration that does not exist, signed out is a 401", async () => {
+    const all = several();
+    // Both sides measured `/` on mobile: the one difference between alpha and zebra is whose it is.
+    for (const [d, mark] of [
+      [dir, "own-of-alpha"],
+      [join(tmp.path, SECRET, ".parity"), SECRET],
+    ] as const) {
+      const runDir = join(d, "..", "parity-output", "runs", `run-${mark}`);
+      mkdirSync(join(runDir, "screenshots"), { recursive: true });
+      writeFileSync(join(runDir, "screenshots", "heatmap-aaa-mobile-diff.png"), mark);
+      writeFileSync(
+        join(runDir, "report.json"),
+        JSON.stringify({
+          id: mark,
+          timestamp: "2026-01-01T00:00:00Z",
+          visualDiff: {
+            results: [
+              {
+                pagePath: "/",
+                viewport: "mobile",
+                pctDiff: 2,
+                heatmapPath: "heatmap-aaa-mobile-diff.png",
+              },
+            ],
+          },
+        }),
+      );
+    }
+    const qs = "/api/heatmap?page=/&viewport=mobile";
+    await start({ migrations: all }, { org: BOTH });
+    expect((await b.go(`/m/alpha${qs}`)).status).toBe(401);
+    studio.orgs = [A];
+    await b.signIn();
+    // `b.go`, not `ask`: this route needs its own query, and `ask` appends the forged one.
+    const read = async (at: string) => {
+      const r = await b.go(`${at}${qs}&${FORGED.query}`, { headers: FORGED.headers });
+      return {
+        status: r.status,
+        type: r.headers.get("content-type"),
+        run: r.headers.get("x-parity-run"),
+        body: await r.text(),
+      };
+    };
+    expect(await read("/m/alpha")).toMatchObject({
+      status: 200,
+      type: "image/png",
+      run: "run-own-of-alpha",
+      body: "own-of-alpha",
+    });
+    const none = await read("/m/nope");
+    expect(none.status).toBe(404);
+    const others = ["zebra", "oldz", "ghost"];
+    expect(others).toHaveLength(3);
+    for (const id of others) {
+      const theirs = await read(`/m/${id}`);
+      expect(theirs, id).toEqual(none);
+      expect(JSON.stringify(theirs), id).not.toContain(SECRET);
+    }
+  });
+
   it("an approval: a member reads it, the server refuses their answer, an admin's carries their name, another organization's is a 404", async () => {
     await start({ migrations: several() }, { org: BOTH, admins: ["user_boss"] });
     const ask = (d: string) =>
