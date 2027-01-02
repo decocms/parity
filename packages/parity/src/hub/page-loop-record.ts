@@ -325,7 +325,10 @@ export function sayLeftOut(dir: string, issues: string, page: string, round: num
         : [],
     ),
   );
-  const items = leftOut(issues).filter((i) => i.kind === "blocked" || !said.has(leftOutKey(i)));
+  const items = leftOut(issues)
+    .filter((i) => i.kind === "blocked" || !said.has(leftOutKey(i)))
+    // What was never said first: the repeats must not take its place in the event.
+    .sort((a, b) => Number(said.has(leftOutKey(a))) - Number(said.has(leftOutKey(b))));
   if (!items.length) return;
   emitEvent(dir, "findings-left-out", {
     ...{ page, round, count: items.length, items: items.slice(0, MAX_LEFT_OUT) },

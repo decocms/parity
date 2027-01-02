@@ -55,6 +55,14 @@ describe("what a triage left out", () => {
     expect(events()[3]?.count).toBe(10);
   });
 
+  it("questions asked again leave room for the new ones", () => {
+    const ask = (from: number) => Array.from({ length: 25 }, (_, i) => `choice ${from + i}`);
+    sayLeftOut(tmp.path, triage(1, { blocked: ask(0) }), "/", 1);
+    sayLeftOut(tmp.path, triage(2, { blocked: ask(0) }), "/", 2);
+    const said = leftToOwner(readEvents(tmp.path), "/").map((i) => i.reason);
+    expect(new Set(said).size).toBe(25);
+  });
+
   it("nothing left out is no event", () => {
     sayLeftOut(tmp.path, triage(1, { deferred: [] }), "/", 1);
     expect(events()).toEqual([]);
