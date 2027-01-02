@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+* **`parity open-states show <id>`: one recorded opening, as a port needs it.** A porter of a side menu read the
+  recording's box tree and HTML with its own scripts and grepped every stylesheet for the classes it saw. This prints it
+  once, from the recording alone: what opens and closes it, the panel against the viewport, an outline with sizes and
+  only the styles that matter (equal siblings once, with a count), the links by level, and the recording's CSS for its
+  classes, most-used first. Bounded, and it says what it left out. A porter's facts hold it for each opening of its row.
+
 ### Changed
 
 * **An organization's Claude accounts stop before their real limit.** The safety margin of the plugin's hub, which only the
@@ -16,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **The board says how much each card matters, on its face.** As the plugin's board did: a finding shows its severity
   ("Gravidade alta") and an owner's task its priority, in an icon and words, and the worst findings come first. A card
   nobody rated, a component to port included, shows nothing: an unrated finding no longer reads "Média".
+* **Critical findings and tasks open "A fazer".** On a large plan they were after every component, behind "mais N".
+  They now have their own group at the top; the rest keeps the run's order.
 * **A cookie banner is out of the recording of production.** The pictures of `parity run` never accepted one, only
   `parity heatmap` did. They now do, after the first-visit probes, on both sides. "Aceitar e fechar" and its like in
   Portuguese, Spanish and English are found in a link or an input too, and in a notice that names only the privacy policy;

@@ -190,6 +190,24 @@ describe("a card in a shop person's words, the raw id under details", () => {
 });
 
 describe("lanes, groups and the tail", () => {
+  it("a critical finding to do is drawn first, even past the limit; a high one and one under way keep their place", () => {
+    const q = [
+      ["high", "todo"],
+      ["urgent", "todo"],
+      ["urgent", "in_progress"],
+    ].map(([priority, lane], i) => ({
+      ...{ id: `h:${i}`, kind: "hunter", title: `f${i}`, ref: `f-${i}`, lane, priority },
+      ...{ tags: [], agents: [], hidden: false, pages: [] },
+    })) as BoardCard[];
+    for (const by of ["step", "kind"] as const) {
+      const l = laneGroups(rowsOf(board(CARDS), q), by, 2);
+      expect(l.todo.groups[0]).toMatchObject({ title: "Críticos", rows: [{ id: "h:1" }] });
+      expect(l.todo.groups[1]?.rows[0]?.next).toBe(true);
+      expect(l.todo.hidden).toBe(5);
+      expect(l.doing.groups.map((g) => g.title)).not.toContain("Críticos");
+    }
+  });
+
   it("'A fazer' starts with the next card, then the run's order, grouped where each belongs", () => {
     const l = laneGroups(rowsOf(board(CARDS), []), "step", 40);
     expect(l.todo.count).toBe(5);

@@ -2382,6 +2382,9 @@ parity open-states record --recording <target>/.parity/golden --plan-dir <target
 
 # the same openings on a candidate
 parity open-states compare --dir <target>/.parity --cand http://localhost:3000 [--only side-drawer] [--json]
+
+# one recorded opening, as a port needs it (the recording only: no browser, no network)
+parity open-states show menu-abrir-menu --dir <target>/.parity [--viewport desktop] [--within "<text>"|#n] [--json]
 ```
 
 `record` visits the first page of each kind of the plan (four at most), each viewport of the recording, at most
@@ -2405,6 +2408,28 @@ level; the panel's size and box tree; the facts. A verdict per opening and viewp
 Exit 0 every one the same, 1 one differs, 2 nothing compared or one not judged. With `--dir` the result is merged
 into `<dir>/open-states-compare.json` and the candidate's pictures go to `<dir>/open-states/cand/` (the hub shows
 them). `--only` takes opening ids or plan rows (a row's `opens`).
+
+`show` reads one opening from the recording and prints what a port builds from, so nobody scripts over
+`open-states/<id>.<viewport>.box.json` and greps stylesheets by hand:
+
+1. what opens it (click or hover, on which trigger), how it closes (Escape, a click outside, focus), the panel's box
+   against the viewport and the path of its picture;
+2. an outline of the open panel: each element that matters (text, link, button, image, input, a box with a background
+   or a border, a flex or grid row), indented, with its size and position relative to the panel and only the styles
+   that are not the initial value or inherited unchanged. Wrappers that carry nothing are looked through. Equal
+   siblings are shown once, `×20, each like this:`, then each one's text and href. `#n` numbers a node;
+3. the links by level, in order (level 1 is one line when the outline already lists it in that order);
+4. the recording's CSS rules whose selectors name the panel's classes: deduplicated, `@media`/`@supports` kept with
+   the viewports a width query holds at, ordered by how many elements in the panel they match. A rule matching 0 is
+   a state the recording does not show (`.is-open`) or an ancestor outside the panel. The classes no rule names are
+   listed. Stylesheets come from the page the opening was recorded on: its `<style>` blocks, and the linked sheets
+   the porting step cached in `<dir>/briefs/facts/cache`. A linked sheet neither holds is counted as not read.
+
+Each part is bounded, and what a bound left out is listed under "Left out" with how to narrow: `--within` takes a
+text in the panel (the part that text heads), a box-tree key or `#n`, and narrows the outline, the levels and the CSS.
+An id that is not recorded, a viewport where it did not open or a `--within` that matches nothing is exit 2 with the
+recorded ids listed, never an empty success. A porter's facts hold this output for each opening of its row
+(`briefs/facts/<row>/open-<id>.<viewport>.txt`).
 
 ## `parity overlay` — does opening a drawer move the page?
 
