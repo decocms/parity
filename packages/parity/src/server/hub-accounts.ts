@@ -38,6 +38,7 @@ import {
   tripAccount,
 } from "../agent-runtime/token-pool.mjs";
 import { credentialsOf } from "../hub/agent-grants.ts";
+import { type AccountWeek, addReading, addSpend } from "../llm/week-value.ts";
 import { type GitAccess, type OrgGit, isolated } from "../hub/org-git.ts";
 import { type CredentialBox, CredentialLocked, credentialBox } from "./credential-box.ts";
 import { type ChildEnv, TOOLS, TOOL_KINDS, type ToolKind, readTool, toolsEnv } from "./org-tools.ts";
@@ -147,6 +148,8 @@ export type OrgCredential =
       env: ChildEnv;
       /** Said by the dispatch that met the account's usage limit: it is passed over until then, so the next one is used. */
       limited?: (resetAt?: string) => void;
+      /** Said when an agent ends: its list price, for what 1% of the account's week is worth (`llm/week-value.ts`). */
+      spent?: (usd: number) => void;
     }
   /** `earliestAt`: there are accounts and none may work NOW (limit, hours, share); the first is back then. */
   | { error: string; earliestAt?: string };
@@ -362,6 +365,27 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
     prepare();
     writeSecret(liveFile(), `${JSON.stringify(all)}\n`);
   };
+  // One entry per account and week, kept for good: the history is what shows that a week started to be worth less.
+  const weeksFile = () => join(dir as string, ".week-values.json");
+  const readWeeks = (): Record<string, AccountWeek[]> => {
+    if (!dir) return {};
+    try {
+      return JSON.parse(readFileSync(weeksFile(), "utf8"));
+    } catch {
+      return {};
+    }
+  };
+  // ponytail: read-modify-write with no lock, as `writeLive`: two agents ending in the same instant may lose one cost.
+  const noteWeek = (label: string, change: (weeks: AccountWeek[]) => AccountWeek[]) => {
+    try {
+      const all = readWeeks();
+      const before = all[label] ?? [];
+      const after = change(before);
+      if (after !== before) writeSecret(weeksFile(), `${JSON.stringify({ ...all, [label]: after })}\n`);
+    } catch {
+      /* a measurement must never fail the reading or the agent it comes from */
+    }
+  };
   const dropUsage = (label: string) => {
     const keep = readUsage().filter((l) => (l as { account?: string }).account !== label);
     if (dir) writeSecret(usageFile(), keep.map((l) => `${JSON.stringify(l)}\n`).join(""));
@@ -396,6 +420,11 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       if (!(Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 100)) return `${k}: um inteiro de 1 a 100 (%)`;
       // 100 is "no cap", which is the absence of the field.
       out[k] = v === 100 ? undefined : (v as number);
+    }
+    if ("brlMonth" in b) {
+      const v = b.brlMonth;
+      if (v !== null && !(typeof v === "number" && v > 0 && v <= 1e6)) return "brlMonth: quanto a assinatura custa por mês, em reais (vazio = não informado)";
+      out.brlMonth = v === null ? undefined : (v as number);
     }
     for (const k of ["roles", "models"] as const) {
       if (!(k in b)) continue;
@@ -457,6 +486,7 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       const limits = readLimits(dir);
       const { by, unattributed } = usageByAccount(readUsage(), t);
       const lives = readLive();
+      const weeks = readWeeks();
       const current = activeLabel(dir);
       const all = readMachines();
       const names = new Map(all.map((m) => [m.id, m.name]));
@@ -492,6 +522,8 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
           lastMachine: last.get(label)?.machine ?? null,
           // Anthropic's own numbers from the last probe; `fresh` is what lets the screen prefer them to the estimate.
           live: lives[label] ? { ...lives[label], fresh: t - Date.parse(lives[label].at) < LIVE_FRESH_MS } : null,
+          weeks: weeks[label] ?? [],
+          brlMonth: m.brlMonth ?? null,
           // An estimate against nominal allowances, from usage the machines reported: never Anthropic's own number.
           usage: estimate({ type: m.type, meta, rows: by[label], limitedUntil: until, now: t }),
         };
@@ -567,6 +599,7 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       removeToken(dir, label, listLabels(dir).find((l) => l !== label));
       clearLimit(dir, label);
       dropUsage(label);
+      noteWeek(label, () => []);
       const lives = readLive();
       if (lives[label]) {
         delete lives[label];
@@ -752,6 +785,7 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
         return err(502, "não deu para falar com a Anthropic agora: tente de novo em instantes");
       }
       writeLive({ ...readLive(), [label]: live });
+      noteWeek(label, (w) => addReading(w, live.d7, live.at));
       audit("probe", { label, invalid: live.invalid });
       return ok({ label });
     },
@@ -870,7 +904,12 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
             markLimited(dir, label, Math.max(until, Date.parse(readLimits(dir).limited[label] ?? "") || 0));
             audit("limited", { label, until: new Date(until).toISOString() });
           };
-          return { label, env: orgEnv(token), limited };
+          const spent = (usd: number) => {
+            if (!isSubscription(token)) return; // a key has no week
+            noteWeek(label, (w) => addSpend(w, usd));
+            void this.probe(label).catch(() => {});
+          };
+          return { label, env: orgEnv(token), limited, spent };
         } catch (e) {
           if (!(e instanceof CredentialLocked)) throw e;
           why.push(`"${label}": ${e.message}`);

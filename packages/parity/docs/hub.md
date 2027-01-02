@@ -3000,6 +3000,12 @@ admin of the active organization adds, checks and removes; a member sees the nam
   first one back. (The machine's own pool has its own margin, over the estimate, and there it only prefers another account.)
 - **At a usage limit the work goes on.** The account rests until the reset Anthropic gave, and a minute later the same
   work starts on the next. Only when none may work does the run wait, until the first is back.
+- **What 1% of a week is worth is measured, and its history kept.** Anthropic publishes no number for it and it changes,
+  so the hub derives it: the list price of the agents that ended on a subscription, over the points its week moved
+  between two readings (`src/llm/week-value.ts`). One entry per account and week in `.week-values.json`, never compacted,
+  gone with the account; `weeks` in the view. "Uso de LLM" says the US$ per 1%, how it moved from the week before, and
+  how much of a week the migration used; with the account's `brlMonth` ("Mensalidade em R$") also R$. Under 3 points it
+  says "ainda sem medida". Use of the account outside the hub moves the points and not the dollars: the value is a floor.
 - **The screen says which one runs** ("Quem roda as migrações de Acme"): the credential in use now, marked "em uso" in
   the list, and the next one if it is refused or expires, read the way the server picks (`orgInUse` in
   `packages/cockpit/src/lib/accounts.ts`, held to `credentialFor` by a test). A credential passed over says why. On each
@@ -3009,7 +3015,7 @@ admin of the active organization adds, checks and removes; a member sees the nam
   only), saying what they serve; what does not use the organization's credential yet is said once, at the end.
 
 Routes: `GET` / `POST /api/org-accounts` (`{label, token}`), `POST /api/org-accounts/probe/<label>`,
-`PUT /api/org-accounts/accounts/<label>` (`{cap5h, capWeek, window, roles, models, parked, token}`, each optional),
+`PUT /api/org-accounts/accounts/<label>` (`{cap5h, capWeek, brlMonth, window, roles, models, parked, token}`, each optional),
 `PUT /api/org-accounts` (`{marginPct}`), `DELETE /api/org-accounts/accounts/<label>`. They are 404 on a hub without sign-in.
 
 **What runs on it.** Launching a migration and the general chat, the two agents the hub starts today. Without a

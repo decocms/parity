@@ -568,6 +568,7 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
       ...out,
       ...spent(dir, input, heard, { id, agent, model, ms: Date.now() - startedAt, out }),
     };
+    if (own && "env" in own && out.costUsd) own.spent?.(out.costUsd);
   } catch (e) {
     // A bug in the closing steps must not turn into a dispatch nobody closed.
     out = { ...out, status: "failed", reason: `dispatch: ${(e as Error).message}` };

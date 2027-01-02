@@ -7,6 +7,7 @@
  * an agent on a Claude account) is a list price: on a subscription nobody is charged it.
  */
 import type { CostPart } from "../../../parity/src/timeline/cost.ts";
+import { MIN_POINTS, usdPerPoint, weekPoints } from "../../../parity/src/llm/week-value.ts";
 import { isSubscriptionSource, orgInUse } from "./accounts.ts";
 import type { AccountView, AccountsView } from "./hub.ts";
 
@@ -89,6 +90,64 @@ export function usageLead(c: RoleCost, name: (agent: string) => string): UsageLe
       return `${who}: ${usd(spent(r))} ${kind}, ${calls(r.model.calls)}, ${tokens(r.model.tokens)}.`;
     });
   return { total, parts, top };
+}
+
+const day = (iso: string) =>
+  new Date(iso).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" });
+const WEEKS_PER_MONTH = 52 / 12;
+
+export interface WeekWorth {
+  label: string;
+  /** What 1% of this account's week is worth now, and how much of a week this migration is at that rate. */
+  now: string;
+  /** Each earlier measured week, newest first, beside the one before it: whether the same 1% buys more or less. */
+  before: string[];
+}
+
+/**
+ * The migration's list price in the unit a person on a subscription knows: a share of its week, and the R$ of it. At
+ * the rate the hub measured on each account (parity's llm/week-value.ts), which moves from week to week: never a constant.
+ */
+export function weekWorth(accounts: AccountView[], listedUsd: number): WeekWorth[] {
+  return accounts
+    .filter((a) => a.weeks?.length)
+    .map((a) => {
+      const weeks = a.weeks ?? [];
+      const last = weeks.at(-1)!;
+      const measured = weeks.flatMap((w) => {
+        const v = usdPerPoint(w);
+        return v === null ? [] : [{ w, v }];
+      });
+      const line = (i: number) => {
+        const { w, v } = measured[i]!;
+        const prev = measured[i - 1]?.v;
+        const d = prev ? Math.round((v / prev - 1) * 100) : null;
+        const change =
+          d === null ? "" : d === 0 ? ", igual à anterior" : `, ${Math.abs(d)}% ${d > 0 ? "a mais" : "a menos"} que na anterior`;
+        return `semana até ${day(w.resetAt)}: ${usd(v)} por 1%${change}`;
+      };
+      const at = measured.at(-1);
+      if (!at)
+        return {
+          label: a.label,
+          now: `${a.label}: ainda sem medida. O hub precisa ver ${MIN_POINTS} pontos da semana gastos por agentes dele (até agora ${weekPoints(last)}).`,
+          before: [],
+        };
+      const share = listedUsd / (at.v * 100);
+      const brl = a.brlMonth ? (share * a.brlMonth) / WEEKS_PER_MONTH : null;
+      const current = at.w === last;
+      const worth = `1% da semana vale ${usd(at.v)} (${current ? "nesta semana" : `na semana até ${day(at.w.resetAt)}, a última medida`}, em ${weekPoints(at.w)} pontos)`;
+      const used =
+        listedUsd > 0
+          ? ` Nesse valor, esta migração usou cerca de ${share < 0.01 ? "menos de 1%" : pct(share)} de uma semana dela${brl === null ? "" : `, uns R$ ${brl.toFixed(2).replace(".", ",")} da mensalidade`}.`
+          : "";
+      const n = measured.length;
+      return {
+        label: a.label,
+        now: `${a.label}: ${worth}.${used}`,
+        before: n > 1 ? measured.map((_, i) => line(n - 1 - i)) : [],
+      };
+    });
 }
 
 const pct = (p: number) => `${Math.round(p * 100)}%`;
