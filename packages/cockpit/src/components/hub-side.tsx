@@ -147,7 +147,7 @@ export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onResca
             </div>
           ) : panesApart() && !paneOrigin ? (
             <p className="p-8 text-center text-sm text-muted-foreground">{paneOrigin === null ? S.side.paneFailed : S.loading}</p>
-          ) : <ComparePanes paneOrigin={paneOrigin} key={`${prodAt}|${candAt}|${nonce}`} prodUrl={prodAt} candUrl={candAt} focusSelector={focus ?? null} onNote={onNote} resolve={resolve} />}
+          ) : <ComparePanes paneOrigin={paneOrigin} key={`${prodAt}|${candAt}|${nonce}`} prodUrl={prodAt} candUrl={candAt} page={page} component={Boolean(focus)} focusSelector={focus ?? null} onNote={onNote} resolve={resolve} />}
         </div>
         {/* The design is a third pane beside prod and candidate, or stands in for prod when there is none. */}
         {hasDesign && design && (
