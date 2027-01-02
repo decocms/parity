@@ -1115,7 +1115,7 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
             board.rest(w.id, result.resetAt);
           // The hub's: it rests for every machine, and `run` starts the task again on the next one.
           if (lent && result.limit === "usage") lent.limited?.(result.resetAt);
-          if (lent && result.costUsd) lent.spent?.(result.costUsd);
+          if (lent && result.costUsd) lent.spent?.(result.costUsd, result.models);
           // The commits first: a fix that did not reach the remote is not done, whatever its own line says.
           if (typeof out?.commits === "string" && t.write && t.branch) {
             const why = await landCommits(o, t.branch, id, out.commits);

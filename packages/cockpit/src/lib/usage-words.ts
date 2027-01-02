@@ -7,7 +7,7 @@
  * an agent on a Claude account) is a list price: on a subscription nobody is charged it.
  */
 import type { CostPart } from "../../../parity/src/timeline/cost.ts";
-import { MIN_POINTS, usdPerPoint, weekPoints } from "../../../parity/src/llm/week-value.ts";
+import { MIN_POINTS, sameMix, usdPerPoint, weekMix, weekPoints } from "../../../parity/src/llm/week-value.ts";
 import { isSubscriptionSource, orgInUse } from "./accounts.ts";
 import type { AccountView, AccountsView } from "./hub.ts";
 
@@ -124,7 +124,15 @@ export function weekWorth(accounts: AccountView[], listedUsd: number): WeekWorth
         const d = prev ? Math.round((v / prev - 1) * 100) : null;
         const change =
           d === null ? "" : d === 0 ? ", igual à anterior" : `, ${Math.abs(d)}% ${d > 0 ? "a mais" : "a menos"} que na anterior`;
-        return `semana até ${day(w.resetAt)}: ${usd(v)} por 1%${change}`;
+        const mix = weekMix(w);
+        const alike = d ? sameMix(w, measured[i - 1]!.w) : null;
+        const why =
+          alike === null
+            ? ""
+            : alike
+              ? ". A mistura de cache e modelos é parecida: o que mudou foi o limite"
+              : ". A mistura de cache e modelos também mudou: pode não ser o limite";
+        return `semana até ${day(w.resetAt)}: ${usd(v)} por 1%${change}${mix ? ` (${pct(mix.cache)} dos tokens lidos do cache)` : ""}${why}`;
       };
       const at = measured.at(-1);
       if (!at)

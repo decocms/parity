@@ -3005,7 +3005,9 @@ admin of the active organization adds, checks and removes; a member sees the nam
   between two readings (`src/llm/week-value.ts`). One entry per account and week in `.week-values.json`, never compacted,
   gone with the account; `weeks` in the view. "Uso de LLM" says the US$ per 1%, how it moved from the week before, and
   how much of a week the migration used; with the account's `brlMonth` ("Mensalidade em R$") also R$. Under 3 points it
-  says "ainda sem medida". Use of the account outside the hub moves the points and not the dollars: the value is a floor.
+  says "ainda sem medida". The list price counts each token at its own rate (a cached read is the cheapest), but how
+  Anthropic weighs them against the week is not published: each entry also keeps the tokens per model, so the screen
+  says whether a changed value came with the same mix of cache and models (the limit moved) or with another. Use of the account outside the hub moves the points and not the dollars: the value is a floor.
 - **The screen says which one runs** ("Quem roda as migrações de Acme"): the credential in use now, marked "em uso" in
   the list, and the next one if it is refused or expires, read the way the server picks (`orgInUse` in
   `packages/cockpit/src/lib/accounts.ts`, held to `credentialFor` by a test). A credential passed over says why. On each

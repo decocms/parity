@@ -38,6 +38,7 @@ import {
   tripAccount,
 } from "../agent-runtime/token-pool.mjs";
 import { credentialsOf } from "../hub/agent-grants.ts";
+import type { ModelTokens } from "../llm/usage.ts";
 import { type AccountWeek, addReading, addSpend } from "../llm/week-value.ts";
 import { type GitAccess, type OrgGit, isolated } from "../hub/org-git.ts";
 import { type CredentialBox, CredentialLocked, credentialBox } from "./credential-box.ts";
@@ -149,7 +150,7 @@ export type OrgCredential =
       /** Said by the dispatch that met the account's usage limit: it is passed over until then, so the next one is used. */
       limited?: (resetAt?: string) => void;
       /** Said when an agent ends: its list price, for what 1% of the account's week is worth (`llm/week-value.ts`). */
-      spent?: (usd: number) => void;
+      spent?: (usd: number, models?: ModelTokens) => void;
     }
   /** `earliestAt`: there are accounts and none may work NOW (limit, hours, share); the first is back then. */
   | { error: string; earliestAt?: string };
@@ -904,9 +905,9 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
             markLimited(dir, label, Math.max(until, Date.parse(readLimits(dir).limited[label] ?? "") || 0));
             audit("limited", { label, until: new Date(until).toISOString() });
           };
-          const spent = (usd: number) => {
+          const spent = (usd: number, models?: ModelTokens) => {
             if (!isSubscription(token)) return; // a key has no week
-            noteWeek(label, (w) => addSpend(w, usd));
+            noteWeek(label, (w) => addSpend(w, usd, models));
             void this.probe(label).catch(() => {});
           };
           return { label, env: orgEnv(token), limited, spent };
