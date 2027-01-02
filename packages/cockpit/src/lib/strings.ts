@@ -1146,6 +1146,9 @@ export const GOLDEN_AGAIN = {
     waiting: "aguardando o fim da rodada: o loop grava no limite dela, sem agente trabalhando",
     pending: "pedido guardado; nenhum loop roda: clique de novo para gravar agora",
   } as Record<string, string>,
+  // Every picture taken is not the end: the checks, what varies and what opens come after.
+  progress: (done: number, total: number) =>
+    done < total ? `gravando a loja atual: ${done} de ${total} fotos (uma por página e aparelho)` : `as ${total} fotos estão prontas; conferindo a gravação e gravando o que abre na loja`,
   recorded: (at: string, pages: number) => `nova gravação em uso (de ${at}, ${pages} página${pages === 1 ? "" : "s"})`,
   opened: "as páginas estão sendo medidas de novo",
   next: "a próxima rodada mede as páginas de novo",

@@ -8,6 +8,7 @@ import {
   recordedSectionShot,
   recordedShot,
   recordedView,
+  recordingAgainShots,
 } from "../../src/hub/recorded.ts";
 import { startHub } from "../../src/server/hub.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -102,6 +103,17 @@ describe("the recording's pages, while it is recorded", () => {
     const none = await recordedView(dir);
     expect(none).toMatchObject({ state: "none", pages: [], total: 4 });
     expect(none.waiting.length).toBe(4);
+  });
+
+  it("counts a second recording's pictures beside the one in use, and says none is being made as null", async () => {
+    expect(await recordingAgainShots(dir)).toBeNull();
+    const again = recording().replace("golden.recording", "golden.again");
+    mkdirSync(join(dir, "migrate", "golden.again"), { recursive: true });
+    expect(await recordingAgainShots(dir)).toEqual({ done: 0, total: 8 });
+    put(again, "visual-_-desktop-prod.png", 1);
+    put(again, "visual-_-mobile-prod.png", 2);
+    put(again, "visual-_c-desktop-cand.png", 3);
+    expect(await recordingAgainShots(dir)).toEqual({ done: 2, total: 8 });
   });
 
   it("reads the installed recording once it ends, by the names it keeps there", async () => {

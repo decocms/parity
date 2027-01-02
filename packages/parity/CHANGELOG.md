@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   took. With a run going it is taken at the round's end, where no agent is at work. A recording that fails or has fewer
   pages leaves the old one, with the reason on the screen. Until a page is measured again its score says it is from the
   previous recording, and a page already ready becomes work again only if its new reading is below target.
+  While it records, the screen says how many of its pictures it already has.
 * **`parity deco field <file> <path>` reads or changes one field of a content block.** Agents wrote a script for it each
   time. A field the block does not have is refused with the fields it has, and only that value's bytes change: the file
   keeps its indentation, key order and escapes. Exit 2 writes nothing.

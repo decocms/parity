@@ -24,6 +24,8 @@ interface View {
   canAsk: boolean;
   held: boolean;
   last: { endedAt: string; ms: number } | null;
+  /** The pictures the recording being made has, one per page and device; null = none is being made. */
+  shots?: { done: number; total: number } | null;
 }
 
 const load = async (): Promise<View | null> => {
@@ -32,7 +34,8 @@ const load = async (): Promise<View | null> => {
 };
 
 /** A failed recording says why the old one stayed, and is never read as a new one in use. */
-function said(a: Ask): string {
+function said(a: Ask, shots: View["shots"]): string {
+  if (a.state === "running" && shots) return G.progress(shots.done, shots.total);
   if (a.state !== "ended") return G.state[a.state] ?? a.state;
   if (a.outcome !== "recorded") return G.kept(a.reason ?? "");
   return `${G.recorded(a.recordedAt ?? "?", a.pages ?? 0)}: ${a.roundOpened ? G.opened : G.next}`;
@@ -77,7 +80,7 @@ export function GoldenAgain({ admin }: { admin: string }) {
       <ul className="mt-2 space-y-1 text-xs" data-testid="golden-again">
         {v.asks.map((a) => (
           <li key={a.id} className={a.state === "ended" && a.outcome !== "recorded" ? "text-tone-warn" : undefined}>
-            {agoText(a.ts)} · {a.by} · {said(a)}
+            {agoText(a.ts)} · {a.by} · {said(a, v.shots)}
           </li>
         ))}
       </ul>
