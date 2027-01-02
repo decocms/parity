@@ -3145,12 +3145,17 @@ parity hub … --compare-url 'http://*.localhost:4400'
 name on another port, with a different scheme, with plain http off loopback, and with `*.localhost` when the hub
 itself is at `localhost` (plain http has no `__Host-` cookies, so a subdomain could plant one).
 
-- **With `*.`**, each migration gets its own host (a random label, new at each start), so the sites of two
-  migrations share no storage in the browser. It needs wildcard DNS and a wildcard certificate. **Required when the
+- **With `*.`**, each compared site of each migration gets its own host (a random label, new at each start) and is
+  served at its root. So no two sites share storage or cookies in the browser, and `location.pathname` is the site's
+  own: a site that decides by its path (a header that is transparent on the home only) is drawn as on its own address.
+  The mobile view is asked for by site: in one browser, a site's requests carry the device of its last opening. It needs wildcard DNS and a wildcard certificate. **Required when the
   hub serves several organizations**: on one origin, the sites of one could read what another's stored.
 - **One plain hostname** is accepted with a single organization. Its migrations then share `localStorage`,
   IndexedDB and script cookies with each other, and a hostile site could read a pane of another migration that is
-  open. If the hub later serves another organization, change the hostname.
+  open. If the hub later serves another organization, change the hostname. Here, and for a migration that lives in
+  another hub, each site is served under a path prefix (`/c/<key>/p/<scheme>/<host>/`), which the page's scripts see:
+  **a site that decides by its path can look different from its own address.** Check such a difference on the site
+  itself before you call it one, or use a `*.` address.
 - Prefer a **domain with nothing else on it** over a subdomain of the hub's. Cookies that other services set for
   the whole parent domain would be readable by the compared sites and sent to them. For the same reason use
   `*.localhost` and not `localhost`, where every local server's cookies are.
@@ -3158,7 +3163,8 @@ itself is at `localhost` (plain http has no `__Host-` cookies, so a subdomain co
 **How a pane opens.** The app asks its own origin, `GET /m/<id>/api/pane?url=…&viewport=…`, which goes through the
 normal gate and answers a redirect with a *grant*: one use, one minute, tied to the session, its active
 organization and the migration. `/c/<key>/enter` on the other origin trades it for an `HttpOnly` cookie good for
-that migration only, and drops it from the address. Every request there checks the session again, with the same
+that pane's host and migration only, and drops it from the address. A link from one compared site to another opens the second on
+its own host the same way (`/c/<key>/proxy?url=`). Every request there checks the session again, with the same
 membership rule as the hub: signing out, being removed or switching organization ends the pane's access (what is
 already drawn stays on screen until it is closed). The grant and the cookie are random ids kept in the hub's
 memory, and open nothing on the hub's origin.

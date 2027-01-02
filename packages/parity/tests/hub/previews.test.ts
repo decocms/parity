@@ -65,6 +65,7 @@ describe("discoverPreviews", () => {
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultPreview } from "../../../cockpit/src/lib/hub.ts";
+import { readPreviews } from "../../src/hub/preview-run.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 describe("the preview of the migration's branch", () => {
   it("has a name a person can read, comes before a task's, and is the one opened", () => {
@@ -80,6 +81,7 @@ describe("the preview of the migration's branch", () => {
       const list = discoverPreviews({
         planDir: tmp.path,
         state: { target: { branch: "parity/migration" } },
+        running: readPreviews(tmp.path),
         listeners: () => [
           { port: 1, cwd: join(wt, "component-hero-1") },
           { port: 2, cwd: join(wt, "preview-live") },

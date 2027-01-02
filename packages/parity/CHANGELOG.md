@@ -139,6 +139,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The side by side no longer changes a site that decides by its path.** In the hub's panes `location.pathname` was the
+  hub's prefix, so a header that is transparent on the home only turned white after hydration and looked like a
+  difference of the migration. With a `*.` compare address (the default on this machine) each site now has a host of
+  its own and is served at its own paths, with its own cookies. With one fixed `--compare-url` host, and without any
+  sign-in, the prefix stays (see `docs/hub.md`).
 * **A component is "idêntico" or "difere" only when it was measured.** `plan verify` recorded the QA's verdict on a pull
   request as the component's: a header was "difere" for findings about another page, and a footer that still differed
   counted as identical. `plan verify` takes `--page`, the page the component was compared on; without it the verdict is

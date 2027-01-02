@@ -205,7 +205,7 @@ const parity: PageLoopDeps["parity"] = async (args) => {
       const plan = loadPlan(r.dir);
       if (!plan) throw new Error("no plan to audit");
       for (const c of after(args, "--only").split(","))
-        setComponentVerified(plan, c, "pass", new Date().toISOString(), "audit");
+        setComponentVerified(plan, c, "pass", new Date().toISOString(), "audit", { page: "/" });
       savePlan(r.dir, plan);
       return {
         exit: 0,

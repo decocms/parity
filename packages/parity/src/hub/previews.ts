@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
 import { join, sep } from "node:path";
-import { keyOfBranch, readPreviews } from "./preview-run.ts";
+import type { PreviewRecord } from "./preview-run.ts";
 
 /**
  * The candidate previews running on the machine the hub reads from. Previews move ports every
@@ -104,6 +104,11 @@ export function discoverPreviews(opts: {
   state: State;
   candUrl?: string | null;
   listeners?: () => Listener[];
+  /**
+   * `readPreviews` of the same folder. Handed in, never imported: `preview-run.ts` reaches the workers, and the cycle
+   * left `container-brief.ts` unread when a container worker was loaded first.
+   */
+  running?: PreviewRecord[];
 }): Preview[] {
   const target: string | undefined = opts.state?.target?.dir;
   const root = target ? join(target, ".parity", "worktrees") : join(opts.planDir, "worktrees");
@@ -111,8 +116,8 @@ export function discoverPreviews(opts: {
   const seen = new Set<string>();
   const main: string | undefined = opts.state?.target?.branch;
   const sites = new Set(
-    readPreviews(opts.planDir)
-      .filter((r) => main && (r.key === keyOfBranch(main) || r.branch === main))
+    (opts.running ?? [])
+      .filter((r) => main && (r.key === `branch:${main}` || r.branch === main))
       .map((r) => r.cwd.split(sep).at(-1)),
   );
   for (const l of (opts.listeners ?? procListeners)()) {

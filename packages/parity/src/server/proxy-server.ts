@@ -214,7 +214,8 @@ export async function proxyRequest(
     /** Path prefix of the route this is served under (`/m/<id>`): the page's shim sends its calls back through it. */
     proxyBase?: string;
     /** The page's subresources go through the hub under this path (`/m/<id>/p/<scheme>/<host>`):
-     *  base href, root-relative URLs, CSS `url()` and the shim all point at it. See `viewerReachable`. */
+     *  base href, root-relative URLs, CSS `url()` and the shim all point at it. See `viewerReachable`.
+     *  `""`: the site has an origin to itself (hub-compare.ts) and is served at its root, at its own paths. */
     assetPrefix?: string;
     /** Served on the panes' own origin, framed by the cockpit at this other one (hub-compare.ts). */
     cockpit?: string;
@@ -267,7 +268,7 @@ export async function proxyRequest(
   }
   headers.host = target.host;
   // Upstreams validate these on writes (CSRF checks); on reads they stay dropped.
-  if (opts.assetPrefix && req.method !== "GET" && req.method !== "HEAD") {
+  if (opts.assetPrefix !== undefined && req.method !== "GET" && req.method !== "HEAD") {
     headers.origin = target.origin;
     headers.referer = `${target.origin}/`;
   }
@@ -337,16 +338,18 @@ export async function proxyRequest(
   // prefix (prod's and the candidate's must not collide), no Domain (it names the upstream), no Secure
   // (the hub may be plain http), and SameSite=None — which needs Secure — becomes Lax. On the panes' own
   // origin the frame may be cross-site, where only `None; Secure` is kept (loopback http counts as secure).
-  if (opts.assetPrefix) {
+  // At the root of an origin of its own the site's own `Path` is the right one.
+  if (opts.assetPrefix !== undefined) {
+    const own = opts.assetPrefix ? /^(?:domain|secure|path)\b/i : /^(?:domain|secure)\b/i;
     const pane = /^(?:samesite|partitioned)\b/i;
     const relayed = upstream.headers.getSetCookie().filter((c) => !opts.cockpit || !isHubCookie(c.trim()));
     const cookies = relayed.map((c) =>
       c
         .split(";")
         .map((a) => a.trim())
-        .filter((a, i) => !/^(domain|secure|path)\b/i.test(a) && !(opts.cockpit && i && pane.test(a)))
+        .filter((a, i) => !(i && own.test(a)) && !(opts.cockpit && i && pane.test(a)))
         .map((a) => (/^samesite=none$/i.test(a) ? "SameSite=Lax" : a))
-        .concat(`Path=${opts.assetPrefix}/`, ...(opts.cockpit ? [PANE_COOKIE] : []))
+        .concat(opts.assetPrefix ? `Path=${opts.assetPrefix}/` : [], opts.cockpit ? PANE_COOKIE : [])
         .join("; "),
     );
     if (cookies.length) res.setHeader("set-cookie", cookies);
@@ -368,10 +371,15 @@ export async function proxyRequest(
     }
     const pfx = opts.assetPrefix;
     const baseHref = pfx ? pfx + landed.pathname + landed.search : target.toString();
-    const baseTag = `<base href="${escapeAttr(baseHref)}">${opts.cockpit ? paneShim(opts.cockpit) : ""}${originShim(pfx ? landed : target, opts.proxyBase ?? "", pfx)}${
+    // At the root the document's own address is the base, as on the site, unless a redirect moved the page.
+    const where =
+      pfx === ""
+        ? `${landed.href === target.href ? "" : `<base href="${escapeAttr(landed.pathname + landed.search)}">`}${rootShim(target, landed, opts.proxyBase ?? "")}`
+        : `<base href="${escapeAttr(baseHref)}">${originShim(pfx ? landed : target, opts.proxyBase ?? "", pfx)}`;
+    const baseTag = `${where}${opts.cockpit ? paneShim(opts.cockpit) : ""}${
       opts.scrollTo ? scrollToShim(opts.scrollTo) : ""
     }${opts.tabTitle ? titleShim(opts.tabTitle) : ""}`;
-    let html = pfx ? rewriteHtmlUrls(buf, pfx, landed) : buf;
+    let html = pfx !== undefined ? rewriteHtmlUrls(buf, pfx, landed) : buf;
     if (opts.tabTitle) html = tabTitled(html, opts.tabTitle);
     if (opts.forceMobile) {
       const viewportMeta = `<meta name="viewport" content="width=375, initial-scale=1">`;
@@ -456,6 +464,24 @@ var X=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){
 document.addEventListener("click",function(e){if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey)return;var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a||a.target==="_blank")return;var h=a.href;if(!/^https?:/.test(h)||h.split("#")[0]===document.baseURI.split("#")[0]||h.split("#")[0]===location.href.split("#")[0])return;if(P){var q=new URL(h);if(q.origin===L&&q.pathname.indexOf(P+"/")===0)h=O+q.pathname.slice(P.length)+q.search+q.hash}e.preventDefault();location.href="${pb}/proxy?url="+encodeURIComponent(h)+(V?"&viewport="+V:"")})})()</script>`;
 }
 
+/**
+ * The same for a site at the root of an origin of its own (hub-compare.ts). `location` is already the site's path,
+ * so a page that decides by it is drawn as on the site; what is left is the site's own origin spelled out, which
+ * here is this one. A link to another site leaves through the hub (`/c/<label>/proxy`), which gives that site its
+ * own origin too.
+ */
+function rootShim(site: URL, landed: URL, proxyBase: string): string {
+  const loopback = [site, landed].filter((u) => u.hostname === "127.0.0.1").map((u) => u.origin.replace("127.0.0.1", "localhost"));
+  const own = JSON.stringify([...new Set([site.origin, landed.origin, ...loopback])]);
+  const moved = landed.href === site.href ? "" : `try{history.replaceState(history.state,"",L+${JSON.stringify(landed.pathname + landed.search)}+location.hash)}catch(e){}`;
+  return `<script>(function(){var O=${own},L=location.origin;${moved}
+function m(u){try{var p=new URL(u,document.baseURI);return O.indexOf(p.origin)<0?u:L+p.pathname+p.search+p.hash}catch(e){return u}}
+["pushState","replaceState"].forEach(function(k){var f=history[k];history[k]=function(s,t,u){return f.call(this,s,t,u==null?u:m(u))}});
+var F=window.fetch;window.fetch=function(i,n){return F.call(this,typeof i==="string"||i instanceof URL?m(String(i)):i,n)};
+var X=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(a,u){arguments[1]=m(String(u));return X.apply(this,arguments)};
+document.addEventListener("click",function(e){if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey)return;var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a||a.target==="_blank"||!/^https?:/.test(a.href))return;var u=m(a.href);if(new URL(u).origin!==L)u=L+"${proxyBase}/proxy?url="+encodeURIComponent(u);else if(u===a.href)return;e.preventDefault();location.href=u})})()</script>`;
+}
+
 const PANE_COOKIE = "Secure; SameSite=None; Partitioned";
 
 /**
@@ -514,7 +540,8 @@ const URL_ATTR = /(\s(?:href|src|poster|action|data-src|srcset|data-srcset|image
 function rewriteHtmlUrls(html: string, prefix: string, page: URL): string {
   const port = page.port ? `:${page.port}` : "";
   const self = new RegExp(`^${page.protocol}//(?:${page.hostname.replace(/\./g, "\\.")}|localhost|127\\.0\\.0\\.1)${port}(?=/|$)`, "i");
-  const one = (v: string) => (v.startsWith("//") ? v : v.startsWith("/") ? prefix + v : v.replace(self, prefix));
+  // `|| v && "/"`: with no prefix the bare origin is the root, not an empty address (which is this page).
+  const one = (v: string) => (v.startsWith("//") ? v : v.startsWith("/") ? prefix + v : v.replace(self, prefix) || (v && "/"));
   const out = html.replace(URL_ATTR, (_m, pre: string, q: string, v: string) => {
     const list = /srcset$/i.test(pre.trim().replace(/\s*=$/, ""));
     const next = list ? v.replace(/(^|,\s*)(\S+)/g, (_x, a: string, u: string) => a + one(u)) : one(v);

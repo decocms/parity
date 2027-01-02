@@ -420,7 +420,7 @@ export const defaultPreview = (list: Preview[]): Preview | undefined => list.fin
  */
 export const siteLink = (url: string, mobile = false) =>
   canCompare() ? `${base()}${panesApart() ? "/api/pane" : "/proxy"}?url=${encodeURIComponent(url)}${mobile ? "&viewport=mobile" : ""}` : url;
-/** The origin this migration's panes are on, signed in. */
+/** The origin this migration's panes are on, or its pattern (lib/pane.ts), signed in. */
 export const loadPaneOrigin = async () => (await get<{ origin?: string }>("/api/pane"))?.origin ?? null;
 
 /** What each running setup step does now; the hub answers from a few small files, so it is polled. */
