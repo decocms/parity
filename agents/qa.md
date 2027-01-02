@@ -127,7 +127,8 @@ rejecting.
 
    **A non-zero exit is the verdict, not a tool failure.** `1` is `differs`, `2`
    is `inconclusive`. Do not retry the command because the shell reported
-   failure; read the JSON.
+   failure; read the JSON. `"answer": "error"` in it means that a page or the browser failed (a 5xx, no response):
+   that is `inconclusive`, also beside `"verdict": "identical"`, which two equal error pages give.
 
    **Prod matched nothing → check whether the component is gone, before
    anything else.** When a viewport's `prod.matches` is `0` and the page itself
@@ -233,8 +234,9 @@ rejecting.
 ## Measure with `parity probe`, not with your own script
 
 One call, both viewports, prod from the recording, a few seconds per page. It prints a short
-answer: exit and summary first, anything it could not judge next, then what differs per viewport;
-the full JSON is in the file named on its last line. Read that file for the rest, never cut the
+answer. Its first word is `same`, `different`, `could not judge` or `error` (the page or the command failed); only
+`same` is a pass, and with one side only it is always `could not judge`, with what it read listed. Then what differs
+per viewport; the full JSON is in the file named on its last line. Read that file for the rest, never cut the
 output with `head`/`tail` and never measure twice to see more
 (measured on a real storefront: ~4 s for cand alone, 7-8 s for both sides and both
 viewports; the hand-written scripts it replaces took a 27 s median, 79 s at p90):

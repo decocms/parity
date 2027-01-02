@@ -40,7 +40,15 @@ import {
 } from "../engine/probe-steps.ts";
 import type { PageCapture, Viewport } from "../types/schema.ts";
 import { Viewport as ViewportSchema } from "../types/schema.ts";
-import { bound, fullLine, writeFull } from "./short-output.ts";
+import {
+  type Answer,
+  answerOf,
+  bound,
+  clip,
+  fullLine,
+  headline,
+  writeFull,
+} from "./short-output.ts";
 
 /**
  * `parity probe` — answer ONE question about ONE page, fast, with numbers.
@@ -59,6 +67,9 @@ import { bound, fullLine, writeFull } from "./short-output.ts";
  * compare (a side did not answer, a selector matched nothing, zero items on both sides, an empty
  * diff over a page that appends on scroll). A difference wins over an inconclusive read: a finding
  * is a finding. One side only (`--cand` alone) reads and exits 0, with `compared: false`.
+ *
+ * The answer's first word says more than the exit code can (`probeAnswer`): `same`, `different`,
+ * `could not judge` (one side only is this one, with exit 0) or `error`.
  */
 
 export interface ProbeFlags {
@@ -350,6 +361,38 @@ export function exitCodeFor(verdicts: Array<ProbeVerdict | "finding">): 0 | 1 | 
   return 0;
 }
 
+type SideReport = NonNullable<ViewportReport["sides"][Side]>;
+
+/**
+ * Why a side is a page that failed, and not one that cannot be compared. Two equal error pages match
+ * in every mode, so a 5xx must never come out as `same`. A step that found no target is not here: the
+ * page answered.
+ */
+function sideFailure(s: SideReport): string | null {
+  if (s.status >= 500) return `the page answered HTTP ${s.status}`;
+  return s.steps?.failed ? null : (s.unreadable ?? null);
+}
+
+/** `--allow-missing` with the element on neither side: a match in the JSON, but nothing was read. */
+const readNothing = (e: ElementReport | undefined) =>
+  e?.verdict === "match" && !e.found.prod && !e.found.cand;
+
+export function viewportAnswer(v: ViewportReport): Answer {
+  // First: what such a page "differs" in is the error page's content.
+  if (Object.values(v.sides).some((s) => s && sideFailure(s))) return "error";
+  const reads = verdictsOf(v).map((x): Answer => {
+    if (x === "match") return "same";
+    if (x === "differs") return "different";
+    // One side's click that something covers: the page is broken, and there is no other side to differ from.
+    return x === "finding" ? "error" : "could not judge";
+  });
+  if ([v.element, ...(v.elements ?? [])].some(readNothing)) reads.push("could not judge");
+  return answerOf(reads);
+}
+
+export const probeAnswer = (viewports: Record<string, ViewportReport>): Answer =>
+  answerOf(Object.values(viewports).map(viewportAnswer));
+
 // ---- golden ----------------------------------------------------------------------------------------
 
 const pathAndQuery = (url: string): string => {
@@ -516,6 +559,7 @@ export async function liveSide(a: LiveArgs): Promise<SideRead> {
 
 /** The whole answer, as `--json` prints it and as the file holds it. */
 export interface ProbeResult {
+  answer: Answer;
   ok: boolean;
   exit: 0 | 1 | 2;
   page: string;
@@ -719,23 +763,17 @@ function readCount(key: ModeKey, r: NonNullable<ViewportReport[ModeKey]>): strin
 }
 
 /**
- * The default output: the verdict and summary first, what could not be judged right after them (an
- * inconclusive read must never sit below a wall of equal lines that reads as a pass), then per
- * viewport what differs, and what is equal as one count. Every list says how many entries it left out.
+ * The default output: the answer and summary first, then per viewport what differs, and what is equal
+ * as one count. What could not be judged comes right after the summary (an inconclusive read must never
+ * sit below a wall of equal lines that reads as a pass), except when something differs: that comes
+ * first, and the rest closes the answer, where the length limit cannot drop it. Every list says how
+ * many entries it left out.
  */
 export function probeBrief(
   r: ProbeResult,
   written: { path: string } | { error: string },
   max = BRIEF_LIST,
 ): string {
-  const word =
-    r.exit === 2
-      ? "could NOT judge, not a pass"
-      : !r.compared
-        ? "read one side, nothing compared"
-        : r.exit === 0
-          ? "nothing differs"
-          : "differs";
   const prod = r.sources.prod;
   const src = [
     r.sources.cand ? "cand live" : null,
@@ -747,26 +785,39 @@ export function probeBrief(
   ]
     .filter(Boolean)
     .join(" vs ");
-  const lines = [
-    `probe ${r.page}: exit ${r.exit}, ${word} · ${r.summary}`,
+  const head = [
+    headline(
+      r.answer,
+      `probe ${r.page}`,
+      r.exit,
+      `${r.compared ? "" : "one side read, nothing compared · "}${r.summary}`,
+    ),
     `${src} · scroll ${r.scroll.mode}${r.sequence ? ` · after ${r.sequence.join(" ")}` : ""}`,
   ];
   const vps = Object.entries(r.viewports);
+  const unjudged: string[] = [];
   for (const [vp, v] of vps) {
-    for (const [s, x] of Object.entries(v.sides))
-      if (x?.unreadable) lines.push(`! ${vp} ${s} unreadable: ${x.unreadable}`);
+    for (const [s, x] of Object.entries(v.sides)) {
+      const failed = x && sideFailure(x);
+      if (failed) unjudged.push(`! ${vp} ${s} error: ${failed}`);
+      else if (x?.unreadable) unjudged.push(`! ${vp} ${s} unreadable: ${x.unreadable}`);
+    }
+    for (const e of v.elements ?? [v.element])
+      if (readNothing(e))
+        unjudged.push(`! ${vp} element matched nothing on either side: nothing was compared`);
     for (const k of MODES) {
       const m = v[k];
       if (k === "element" && v.elements) {
         for (const e of v.elements)
           if (e.verdict === "inconclusive")
-            lines.push(
+            unjudged.push(
               `! ${vp} element ${e.target} inconclusive: ${e.reason ?? "no reason given"}`,
             );
       } else if (m?.verdict === "inconclusive")
-        lines.push(`! ${vp} ${k} inconclusive: ${m.reason ?? "no reason given"}`);
+        unjudged.push(`! ${vp} ${k} inconclusive: ${m.reason ?? "no reason given"}`);
     }
   }
+  const lines: string[] = [];
   for (const [vp, v] of vps) {
     const sides = (["prod", "cand"] as const)
       .map((s) => {
@@ -799,16 +850,23 @@ export function probeBrief(
     for (const x of Object.values(v.sides)) if (x?.shot) lines.push(`  shot: ${x.shot}`);
     for (const s of v.screenshots ?? []) lines.push(`  screenshot: ${s}`);
   }
-  return bound(lines, [fullLine(written, "--json")]);
+  const full = fullLine(written, "--json");
+  if (r.answer !== "different") return bound([...head, ...unjudged, ...lines], [full]);
+  const kept = unjudged.slice(0, max).map((l) => clip(l));
+  if (unjudged.length > max) kept.push(`! … ${unjudged.length - max} more not judged`);
+  return bound([...head, ...lines], [...kept, full]);
 }
 
 // ---- command ---------------------------------------------------------------------------------------
 
-const failOut = (code: string, message: string, pretty?: boolean): number => {
+const failOut = (f: ProbeFlags, code: string, message: string, exit = 2): number => {
+  const full = { answer: "error", ok: false, exit, error: { code, message } };
   console.log(
-    JSON.stringify({ ok: false, exit: 2, error: { code, message } }, null, pretty ? 2 : 0),
+    f.json || f.pretty
+      ? JSON.stringify(full, null, f.pretty ? 2 : 0)
+      : headline("error", "probe", exit, `${message} (${code})`),
   );
-  return 2;
+  return exit;
 };
 
 export interface ProbeDeps {
@@ -845,6 +903,9 @@ export async function probeCommand(
       // A refused flag set is refused for every page: said once, not once per page.
       if (state.refused) return 2;
     }
+  } catch (err) {
+    // The browser did not start: uncaught it was a stack and exit 1. The same code, as an answer.
+    return failOut(input, "crashed", (err as Error).message, 1);
   } finally {
     if (browser) await (await browser.catch(() => undefined))?.close().catch(() => undefined);
   }
@@ -860,9 +921,9 @@ async function probePage(
   const pretty = raw.pretty;
   const selects = raw.selects?.length ? raw.selects : raw.select ? [raw.select] : [];
   const input: ProbeFlags = { ...raw, select: selects[0], selects };
-  const fail = (code: string, message: string, p?: boolean): number => {
+  const fail = (code: string, message: string): number => {
     state.refused = true;
-    return failOut(code, message, p);
+    return failOut(input, code, message);
   };
   // `--click` alone is the click QUESTION (does it land, what blocks it); with anything else, or
   // repeated, it is a step of the sequence that precedes the read.
@@ -896,27 +957,24 @@ async function probePage(
     return fail(
       "nothing_asked",
       "ask for something: --sections, --links, --images, --text, --console, --requests, --select, --text-anchor or --click (steps such as --type / --select-option / --click-role only prepare the page: they need a read after them)",
-      pretty,
     );
   }
   if (flags.select && flags.textAnchor)
     return fail(
       "bad_flags",
       "--select and --text-anchor are two ways to find ONE element: pass one",
-      pretty,
     );
   const badStep = validateSteps(steps);
-  if (badStep) return fail("bad_step", badStep, pretty);
+  if (badStep) return fail("bad_step", badStep);
   if (flags.ordered && !(flags.links || flags.text || flags.images || modes.element))
     return fail(
       "bad_flags",
       "--ordered compares a sequence: pass it with --links, --text, --images or --select",
-      pretty,
     );
   if (modes.requests && !flags.match)
-    return fail("no_match", "--requests needs --match <substring|regex>", pretty);
+    return fail("no_match", "--requests needs --match <substring|regex>");
   if (!flags.cand && !flags.prod && !flags.golden)
-    return fail("no_side", "pass --cand and/or --prod (or --golden for prod's side)", pretty);
+    return fail("no_side", "pass --cand and/or --prod (or --golden for prod's side)");
   for (const [name, u] of [
     ["--cand", flags.cand],
     ["--prod", flags.prod],
@@ -925,7 +983,7 @@ async function probePage(
     try {
       new URL(u);
     } catch {
-      return fail("bad_url", `${name} "${u}" is not a URL`, pretty);
+      return fail("bad_url", `${name} "${u}" is not a URL`);
     }
   }
   const viewports: Viewport[] = [];
@@ -935,12 +993,12 @@ async function probePage(
     .filter(Boolean)) {
     const r = ViewportSchema.safeParse(v);
     if (!r.success)
-      return fail("bad_viewport", `--viewports: "${v}" is not mobile, tablet or desktop`, pretty);
+      return fail("bad_viewport", `--viewports: "${v}" is not mobile, tablet or desktop`);
     if (!viewports.includes(r.data)) viewports.push(r.data);
   }
-  if (viewports.length === 0) return fail("bad_viewport", "--viewports is empty", pretty);
+  if (viewports.length === 0) return fail("bad_viewport", "--viewports is empty");
   const scrollParsed = parseScroll(flags.scroll);
-  if ("error" in scrollParsed) return fail("bad_scroll", scrollParsed.error, pretty);
+  if ("error" in scrollParsed) return fail("bad_scroll", scrollParsed.error);
 
   const page = flags.page ? (flags.page.startsWith("/") ? flags.page : `/${flags.page}`) : "/";
   const opts: ProbeOptions = {
@@ -957,7 +1015,7 @@ async function probePage(
   let rec: ReturnType<typeof loadGolden> | undefined;
   if (flags.golden) {
     rec = loadGolden(flags.golden);
-    if ("error" in rec) return fail("bad_golden", rec.error, pretty);
+    if ("error" in rec) return fail("bad_golden", rec.error);
   }
   const loaded = rec && "rec" in rec ? rec.rec : undefined;
   const live = needsLive(modes);
@@ -976,7 +1034,7 @@ async function probePage(
     const why = live.length
       ? `${live.map((m) => ({ sections: "--sections", element: "--select/--text-anchor", click: "--click", steps: "interaction steps" })[m]).join(", ")} read geometry, which a recording does not hold`
       : `the recording has no capture of ${page} at ${viewports.filter((v) => !recorded.has(v)).join(", ")}`;
-    return fail("golden_cannot_answer", `${why}: pass --prod <url> for ONE live run`, pretty);
+    return fail("golden_cannot_answer", `${why}: pass --prod <url> for ONE live run`);
   }
 
   const defaultScroll: ScrollMode = prodFromGolden ? { kind: "full" } : scrollParsed;
@@ -1054,6 +1112,7 @@ async function probePage(
     .map(([k, n]) => `${n} ${k}`)
     .join(", ");
   const result: ProbeResult = {
+    answer: probeAnswer(per),
     ok: exit === 0,
     exit,
     page,

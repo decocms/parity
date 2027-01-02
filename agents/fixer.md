@@ -115,8 +115,9 @@ component by name, then photographs the whole page and says it was not found.
 ## Measure with `parity probe`, not with your own script
 
 One call, both viewports, prod from the recording, a few seconds per page. It prints a short
-answer: exit and summary first, anything it could not judge next, then what differs per viewport;
-the full JSON is in the file named on its last line. Read that file for the rest, never cut the
+answer. Its first word is `same`, `different`, `could not judge` or `error` (the page or the command failed); only
+`same` is a pass, and with one side only it is always `could not judge`, with what it read listed. Then what differs
+per viewport; the full JSON is in the file named on its last line. Read that file for the rest, never cut the
 output with `head`/`tail` and never measure twice to see more
 (measured on a real storefront: ~4 s for cand alone, 7-8 s for both sides and both
 viewports; the hand-written scripts it replaces took a 27 s median, 79 s at p90):
@@ -171,7 +172,8 @@ your component's own box against production's.
 - At most **two** corrections, each from a finding. Then hand over, with what is left written in
   `selfCheck.remaining`, each with why it is not this component's (another component, the page's
   height, content that varies, a shift from what sits above it). Not pixel perfection.
-- Exit 2 is `inconclusive`, never a pass. No preview or no recording: `"measured": false`, never a pass.
+- The answer's first word is your verdict: `same` is `identical`, `different` is `differs`, `could not judge` and
+  `error` are `inconclusive`, never a pass. No preview or no recording: `"measured": false`, never a pass.
 - It approves nothing: QA judges again on its own, and your result is not copied into its verdict.
 
 Why: in a real run half of the rejected rounds (10 to 20 minutes each) were things one check of the

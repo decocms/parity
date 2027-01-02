@@ -58,7 +58,7 @@ describe("readiness: a migration is judged exactly as before", () => {
     report("2026-01-03T00:00:00Z", { flows: ["adversarial"], flowCaptures: [] });
     json(join(dir, "migration-plan.json"), {
       url: "https://prod.example",
-      components: [{ name: "Header", scope: "global", status: "done", verified: { verdict: "pass" } }, { name: "Old", status: "pending" }],
+      components: [{ name: "Header", scope: "global", status: "done", verified: { verdict: "pass", page: "/" } }, { name: "Old", status: "pending" }],
       pages: [{ path: "/", kind: "home", components: ["Header"] }, { path: "/about", kind: "other" }],
     });
     json(join(dir, "site-index.json"), { version: 1, prod: "https://prod.example", queue: ["/", "/about"], pages: { "/": { sections: [] } }, unreadable: {}, complete: true, legacyCandidates: ["Old"], components: {} });

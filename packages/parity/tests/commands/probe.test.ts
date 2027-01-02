@@ -8,6 +8,7 @@ import {
   goldenSide,
   parseScroll,
   type ProbeResult,
+  probeAnswer,
   probeBrief,
   probeCommand,
   verdictsOf,
@@ -226,6 +227,7 @@ describe("the short output", () => {
     exit: 0 | 1 | 2,
     summary: string,
   ): ProbeResult => ({
+    answer: probeAnswer(vps),
     ok: exit === 0,
     exit,
     page: "/",
@@ -264,7 +266,7 @@ describe("the short output", () => {
     expect(out.length).toBeLessThan(2500);
     expect(JSON.stringify(r).length).toBeGreaterThan(out.length * 2);
     const lines = out.split("\n");
-    expect(lines[0]).toBe("probe /: exit 1, differs · 4 differs, 2 match");
+    expect(lines[0]).toBe("different: probe / · exit 1 · 4 differs, 2 match");
     expect(out).toMatch(
       /links differs: read prod 61 cand 61 · missing on cand 1, extra on cand 1\n {4}- \/gone\n {4}\+ \/new/,
     );
@@ -294,20 +296,80 @@ describe("the short output", () => {
 
   it("false positive guard: a read of one side says nothing was compared in its headline", () => {
     const r = { ...result({}, 0, "1 read"), compared: false };
-    expect(probeBrief(r, at).split("\n")[0]).toMatch(/exit 0, read one side, nothing compared/);
+    expect(probeBrief(r, at).split("\n")[0]).toBe(
+      "could not judge: probe / · exit 0 · one side read, nothing compared · 1 read",
+    );
   });
 
   it("false positive guard: an inconclusive read is printed first and the headline is never a pass", () => {
     const vp = () => build(side("golden", "<p>x</p>"), side("live", "<p>x</p>"), allModes);
     const r = result({ mobile: vp(), desktop: vp() }, 2, "4 inconclusive, 2 match");
     const lines = probeBrief(r, at).split("\n");
-    expect(lines[0]).toMatch(/^probe \/: exit 2, could NOT judge, not a pass/);
+    expect(lines[0]).toMatch(/^could not judge: probe \/ · exit 2 · /);
     expect(lines[2]).toBe(
       "! mobile links inconclusive: zero items on both sides: nothing was compared",
     );
     expect(lines.slice(2, 6).every((l) => l.startsWith("! "))).toBe(true);
     // An inconclusive mode is never in the "equal" count.
     expect(lines.filter((l) => l.includes("equal:")).join()).not.toMatch(/links|text/);
+  });
+
+  const one = (html: string, over: object = {}) => side("live", html, over);
+  const first = (v: ReturnType<typeof build>, exit: 0 | 1 | 2) =>
+    probeBrief(result({ mobile: v }, exit, "s"), at).split("\n");
+
+  it("same: read on both sides and equal", () => {
+    const a = "<a href='/a'>a</a>";
+    expect(first(build(one(a), one(a)), 0)[0]).toBe("same: probe / · exit 0 · s");
+  });
+
+  it("false positive: an empty, one-sided or failed read is never same", () => {
+    const a = "<a href='/a'>a</a>";
+    // `--allow-missing` with the element on neither side is a match in the JSON, over nothing.
+    const gone = { element: { found: 0, first: null } as never };
+    const missing = buildViewportReport({
+      ...{ modes: { ...modes, links: false, element: true }, target: ".x", textMax: 120 },
+      ...{ prod: { ...one(a), ...gone }, cand: { ...one(a), ...gone } },
+      opts: { ...opts, allowMissing: true },
+    });
+    expect(missing.element?.verdict).toBe("match");
+    const cases = [
+      [build(one("<p>x</p>"), one("<p>x</p>")), "could not judge"],
+      [build(undefined, one(a)), "could not judge"],
+      [missing, "could not judge"],
+      // Two equal error pages, and a side that never answered.
+      [build(one(a, { status: 500 }), one(a, { status: 500 })), "error"],
+      [build(one(a), one(a, { status: 0 })), "error"],
+    ] as const;
+    expect(cases.map(([v]) => probeAnswer({ mobile: v }))).toEqual(cases.map(([, x]) => x));
+    expect(probeAnswer({})).toBe("could not judge");
+    expect(first(cases[3][0], 0).join("\n")).toMatch(/^error: .*\n.*\n! mobile prod error: .*500/);
+  });
+
+  it("different: what differs comes first, and what was not judged still closes a long answer", () => {
+    const long = (p: string) => links(400, p);
+    const v = build(one(long("p")), one(long("c")), { ...modes, text: true });
+    v.text = { ...v.text, verdict: "inconclusive", reason: "no text here" } as never;
+    const lines = probeBrief(result({ a: v, b: v, c: v, d: v }, 1, "s"), at).split("\n");
+    expect(lines[0]).toMatch(/^different: /);
+    expect(lines.slice(2, 4).join()).toMatch(/links differs/);
+    expect(lines.at(-2)).toBe("! d text inconclusive: no text here");
+    expect(lines.join("\n").length).toBeLessThanOrEqual(SHORT_MAX);
+  });
+
+  it("error: a refused call and a browser that does not start, in text and in JSON", async () => {
+    const out: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((s: string) => void out.push(s));
+    expect(await probeCommand({ cand: "http://c.test" })).toBe(2);
+    const launch = async () => {
+      throw new Error("no browser\nhere");
+    };
+    const ask = { cand: "http://c.test", links: true };
+    expect(await probeCommand(ask, { live: vi.fn() as never, launch })).toBe(1);
+    expect(await probeCommand({ ...ask, json: true }, { live: vi.fn() as never, launch })).toBe(1);
+    expect(out[0]).toMatch(/^error: probe · exit 2 · ask for something/);
+    expect(out[1]).toBe("error: probe · exit 1 · no browser here (crashed)");
+    expect(JSON.parse(out[2] as string)).toMatchObject({ answer: "error", ok: false, exit: 1 });
   });
 
   it("the command prints the short form by default and writes the full JSON to the named file", async () => {
@@ -325,7 +387,7 @@ describe("the short output", () => {
     );
     expect(exit).toBe(1);
     const text = out.join("\n");
-    expect(text).toMatch(/^probe \/: exit 1, differs · 1 differs/);
+    expect(text).toMatch(/^different: probe \/ · exit 1 · 1 differs/);
     const path = text.match(/full result: (\S+\.json)/)?.[1] as string;
     expect(existsSync(path)).toBe(true);
     const full = JSON.parse(readFileSync(path, "utf8"));
@@ -422,7 +484,7 @@ describe("several questions in one call (agents looped the command over selector
     expect(seen).toEqual(["http://c.test/", "http://c.test/x"]);
     expect(launch).toHaveBeenCalledTimes(1);
     expect(close).toHaveBeenCalledTimes(1);
-    expect(out.filter((l) => l.startsWith("probe "))).toHaveLength(2);
+    expect(out.filter((l) => l.startsWith("could not judge: probe "))).toHaveLength(2);
     expect(exit).toBe(0);
   });
 
