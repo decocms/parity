@@ -297,7 +297,11 @@ export function openMeasureCache(
         bound(root, maxBytes);
         return true;
       } catch {
-        rmSync(tmp, { recursive: true, force: true });
+        try {
+          rmSync(tmp, { recursive: true, force: true });
+        } catch {
+          // `force` forgives a missing path only: on Linux one under a file (ENOTDIR) throws from here too.
+        }
         return false;
       }
     },
