@@ -171,6 +171,14 @@ describe("the stopped run's question, as it was written", () => {
     expect(gate.ours).toMatch(/falha do próprio parity, não da loja/);
   });
 
+  it("an empty triage shows what the triage asks, and says it found nothing only when it asked nothing", () => {
+    const q = { id: "q", code: "page-empty-triage", kind: "hard-stop", page: "/p", question: "x" };
+    expect(wordsOf(q)).toMatchObject({ title: expect.stringContaining("não achou o que corrigir") });
+    expect(wordsOf({ ...q, cause: { reason: "port the pop-up?" } })).toMatchObject({
+      ...{ title: expect.stringContaining("deixou uma decisão para você"), why: "port the pop-up?" },
+    });
+  });
+
   it("names the component, so two such questions open together can be told apart", () => {
     const of = (blocks?: string) =>
       wordsOf({ id: "q-x", code: "porting-component-unknown", question: "x", blocks }).title;

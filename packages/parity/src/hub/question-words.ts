@@ -488,8 +488,12 @@ export const WORDS = {
     todo: 'Suba o orçamento de tokens da migração e toque em "Tentar de novo".',
   },
   "page-empty-triage": {
-    title: (x) => `A triagem da página${pg(x)} não achou o que corrigir`,
-    why: "A medição diz que falta algo, mas a triagem não abriu nenhum cartão.",
+    title: (x) =>
+      x.c.reason
+        ? `A triagem da página${pg(x)} deixou uma decisão para você`
+        : `A triagem da página${pg(x)} não achou o que corrigir`,
+    // The agent's own text: what it asks is the whole point of this card, so it is not behind "Detalhes técnicos".
+    why: (x) => x.c.reason ?? "A medição diz que falta algo, mas a triagem não abriu nenhum cartão.",
     todo: 'Abra um cartão com o que falta, ou toque em "Tentar de novo" para triar outra vez.',
   },
   "page-nothing-measured": {
