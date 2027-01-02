@@ -177,6 +177,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **An endless carousel is photographed on its first real slide.** The pin went to translate 0, which is a copy of the
+  last slide, and a store that fills a slide only once it was seen has that copy empty until a whole turn went by: one
+  page differed from itself. Where the slides carry ARIA's `aria-roledescription="slide"` and the copies do not, the pin
+  is the first that does.
 * **The purchase journey reaches a category in a closed menu, and products of a store with no `<main>`.** With no visible
   category link, it reads the hidden ones of the header's menu (it only navigates to the address), those with
   sub-categories first. Product links ending in `/p` count anywhere outside header, nav and footer.
