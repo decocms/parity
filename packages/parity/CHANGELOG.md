@@ -199,6 +199,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **What a triage leaves for a person to decide is the question on the screen.** It was only in the record, and the
   screen said "não achou o que corrigir". What production shows and the new site lacks is now a finding, not a question.
 
+* **`plp-pagination` and `plp-sorting` read the same listing on both sides.** Each side looked for its own, so with none
+  found on production the new site was judged alone: a store that ignores `?page=N` itself read as two criticals.
 * **The hub answers while it compares a new recording with itself.** That comparison ran in the hub's own process, and
   each screen waited seconds for its data. It is now `parity golden measure <recording>`, in a process of its own.
 * **The overview of a migration shows the scores of every page measured.** They were drawn only for a page an agent was
