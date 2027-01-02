@@ -193,6 +193,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A page is measured again after production was recorded again, before anyone triages it.** The page loop did not
+  count a new recording as a change: it sent the triager with the measurement made against the old one, and when nothing
+  new was filed it stopped the page and asked a person.
+* **What a triage leaves for a person to decide is the question on the screen.** It was only in the record, and the
+  screen said "não achou o que corrigir". What production shows and the new site lacks is now a finding, not a question.
+
 * **The hub answers while it compares a new recording with itself.** That comparison ran in the hub's own process, and
   each screen waited seconds for its data. It is now `parity golden measure <recording>`, in a process of its own.
 * **The overview of a migration shows the scores of every page measured.** They were drawn only for a page an agent was

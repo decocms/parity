@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readEvents } from "../../src/hub/data.ts";
-import { addCards, sayLeftOut } from "../../src/hub/page-loop-record.ts";
+import { addCards, leftToOwner, sayLeftOut } from "../../src/hub/page-loop-record.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 describe("what a triage left out", () => {
@@ -38,6 +38,10 @@ describe("what a triage left out", () => {
         ],
       },
     ]);
+    expect(leftToOwner(readEvents(tmp.path), "/")).toEqual([
+      { round: 1, reason: "is the banner as-is?" },
+    ]);
+    expect(leftToOwner(readEvents(tmp.path), "/p")).toEqual([]);
     const many = Array.from({ length: 30 }, (_, i) => `item ${i} ${"x".repeat(500)}`);
     const third = triage(3, { deferred: many });
     sayLeftOut(tmp.path, third, "/", 3);

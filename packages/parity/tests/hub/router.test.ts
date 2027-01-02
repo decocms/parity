@@ -1343,6 +1343,19 @@ describe("a page whose open cards all wait for a person", () => {
     expect(line(go(twice, { reading: { ...scored(95), runId: "r", atMs: min(8) } }))).toBe(
       "stop target",
     );
+    // What the triage left to the owner is the question, not "found nothing"; another round's is not.
+    const leftToOwner = [
+      { round: 1, reason: "the pop-up: port or leave?" },
+      { round: 9, reason: "old" },
+    ];
+    const told = go({ ...twice, leftToOwner }, at(5));
+    expect(told.do === "park" && told.question.cause).toMatchObject({ reason: "the pop-up: port or leave?" });
+    // Production was recorded again since: measured against the new recording first, never triaged on the old one.
+    expect(line(go({ ...twice, recordingReplacedAt: min(7) }, at(5)))).toBe("run measure [] #1");
+    expect(line(go({ ...twice, recordingReplacedAt: min(7) }, at(8)))).toBe(
+      "dispatch triager [] r2 #1",
+    );
+    expect(line(go({ ...twice, recordingReplacedAt: min(1) }, at(5)))).toBe(line(ask));
     // With an accepted card: it answers for the issue it names, and for no other.
     const cards = [card("C")];
     const questions = [answered("card C", "as-is", 3)];

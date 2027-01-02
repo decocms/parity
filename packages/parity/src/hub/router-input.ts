@@ -13,6 +13,7 @@ import { brief } from "../agent-runtime/redact.mjs";
 import type { MigrationEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { groupOfFinding } from "../checks/modules.ts";
+import { goldenReplacedAtMs } from "../migrate/golden.ts";
 import { type PageGroup, targetScoreOf } from "../migrate/milestones.ts";
 import { issuesOn, pageScoresOfRecord, planRowOf, setAsideOn, waitingOn } from "../migrate/page-score.ts";
 import { loadPlan } from "../migrate/plan.ts";
@@ -27,6 +28,7 @@ import { FLOOR, mergeScope } from "./auto-merge.ts";
 import { defaultOutput, liveRule, readEvents, readJson } from "./data.ts";
 import { hubLimits } from "./machines.ts";
 import { machineCapacity } from "./milestones.ts";
+import { leftToOwner } from "./page-loop-record.ts";
 import { issuesFile } from "./page-loop-steps.ts";
 import { queueOf } from "./queue-overlay.ts";
 import { parseQueueItem, prNumbers } from "./queue.ts";
@@ -388,6 +390,8 @@ export function loadRouterInput(
       routes: resolveRoutesScope(dir),
       capabilities: resolveCapabilities(dir),
       qaOwedSince: qaOwed(events, row.path),
+      recordingReplacedAt: goldenReplacedAtMs(state),
+      leftToOwner: leftToOwner(events, row.path),
     },
     results: {
       // A run with no readable time cannot be placed before or after a fix, so it proves nothing.
