@@ -1830,6 +1830,19 @@ program
     process.exit(await workerTaskCommand());
   });
 
+// One component's facts for its porter (`hub/port-facts.ts`), made in a process of their own so the hub keeps
+// answering while two pages of megabytes and production's stylesheets are parsed. Hidden: the porting loop runs it.
+program
+  .command("port-facts", { hidden: true })
+  .description("Make ONE component's port facts from --input (JSON) and print them as one JSON line.")
+  .requiredOption("--input <json>", "What `portFacts` takes, as JSON")
+  .action(async (opts) => {
+    const { portFacts } = await import("./hub/port-facts.ts");
+    const line = `${JSON.stringify(await portFacts(JSON.parse(opts.input)))}\n`;
+    // Out first, then exit: a keep-alive socket of a download would otherwise hold the process open.
+    process.stdout.write(line, () => process.exit(0));
+  });
+
 program
   .command("site")
   .description("Whole-site maps built in the background while a migration runs.")

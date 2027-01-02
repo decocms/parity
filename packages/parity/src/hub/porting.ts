@@ -64,8 +64,14 @@ import {
   selfCheckOf,
   selfCheckOn,
 } from "./page-loop-steps.ts";
-import type { PageLoopOutcome } from "./page-loop.ts";
-import { type PortFacts, factsLines, portFacts } from "./port-facts.ts";
+import { type PageLoopOutcome, parityProcess } from "./page-loop.ts";
+import {
+  type PortFacts,
+  type PortFactsInput,
+  factsLines,
+  portFacts,
+  portFactsApart,
+} from "./port-facts.ts";
 import { portingGit } from "./porting-git.ts";
 import { type PortingInput, batchOf, loadPorting, runsOf, targetFile } from "./porting-input.ts";
 import { MAX_REVIEWS, type PortingDecision, routePorting } from "./porting-router.ts";
@@ -103,6 +109,8 @@ export interface PortingDeps {
   repoDir: string;
   /** The picture of each port's component at its commit (`component-shot.ts`); injected by tests. */
   shots?: typeof recordComponentShots;
+  /** A component's facts (`port-facts.ts`): in a process of their own in the hub. Absent: made in this one (tests). */
+  facts?: (i: PortFactsInput) => Promise<PortFacts>;
   /** The rest is injected by tests. */
   admits?: () => boolean;
   pollMs?: number;
@@ -423,7 +431,7 @@ export async function runPorting(
     const prompt = porterPrompt(dir, deps.repoDir, s, {
       ...{ ...d, branch, batch: b.branch },
       preview: preview && { url: preview.url, key },
-      facts: await factsFor(dir, s, d.component),
+      facts: await factsFor(dir, s, d.component, deps.facts),
     });
     const about = { batch: b.id, step: "port", component: d.component, slot: d.slot };
     const limits = AGENT_LIMITS.porter as { maxTurns: number; maxBudgetUsd: number };
@@ -1368,6 +1376,7 @@ async function factsFor(
   dir: string,
   s: PortingInput,
   component: string,
+  make: (i: PortFactsInput) => Promise<PortFacts> = portFacts,
 ): Promise<PortFacts | undefined> {
   const row = s.plan.components.find((c) => c.name === component);
   if (!row) return undefined;
@@ -1375,7 +1384,7 @@ async function factsFor(
   const page = s.plan.pages.find((p) =>
     p.components?.some((c) => names.some((n) => key(n) === key(c))),
   )?.path;
-  return portFacts({
+  return make({
     ...{ dir, component: row.name, selector: row.selector ?? undefined, page },
     ...{
       captureFile: captureOf(dir, row)?.file,
@@ -1498,6 +1507,7 @@ export function runPortingIn(
         github: portingGitHub(repoDir, repo),
         merger: ghMerger((args) => ghCall(args, repoDir, 60_000)),
         repoDir,
+        facts: (i) => portFactsApart(i, parityProcess(dir), o.signal),
       },
     ),
   );
