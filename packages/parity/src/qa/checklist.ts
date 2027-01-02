@@ -146,7 +146,7 @@ export const TEMPLATES: readonly Template[] = [
     attests: "checkout",
   },
   // Terceiros
-  { id: "third-party-tracking", section: "third-party", label: "Tracking e tags (dataLayer, GTM, analytics)", backedBy: ["datalayer-diff", "analytics-beacon-parity"] },
+  { id: "third-party-tracking", section: "third-party", label: "Tracking e tags (dataLayer, GTM, analytics)", backedBy: ["datalayer-diff", "datalayer-on-load", "analytics-beacon-parity"] },
   { id: "third-party-scripts", section: "third-party", label: "Scripts de terceiros (chat, reviews, recomendação, ads)", detail: "Cada fornecedor da prod carrega e funciona na candidata.", backedBy: ["third-party-scripts-parity"] },
   // Formulários
   { id: "forms-newsletter", section: "forms", label: "Newsletter", detail: "Envie o formulário e confirme onde o dado chega." },

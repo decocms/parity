@@ -52,8 +52,8 @@ export async function runFlow(flow: FlowName, flowCtx: FlowContext): Promise<Flo
   const deadlineMs = FLOW_DEADLINE_MS[flow];
   // Attach the dataLayer pushes seen between a step's start and end events to the step of that
   // name once the flow ended (`runFlow`, after a flush). Wrapping `onStep` avoids touching the 27 sites that build StepCapture.
-  // Installed here, not in `newContext`: only the flow context records pushes (the collector sink
-  // is in `newContext`, for every context).
+  // Installed here, not in `newContext`: only the contexts of a run record pushes (the collector
+  // sink is in `newContext`, for every context).
   await installDataLayerRecorder(flowCtx.ctx).catch(() => undefined);
   const dl = trackStepDataLayer(flowCtx.ctx);
   const userOnStep = flowCtx.onStep;

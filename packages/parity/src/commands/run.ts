@@ -53,6 +53,7 @@ import { captureScenarioTask, planScenarioTasks, SCENARIO_MAX_PAGES } from "../e
 import { resolveScenarios } from "../engine/scenarios.ts";
 import { captureKey } from "../checks/lib/pairing.ts";
 import { capturePage, installVitalsCollector, newVitalsContext } from "../engine/collect.ts";
+import { installDataLayerRecorder } from "../engine/datalayer.ts";
 import { runFlow } from "../engine/flows.ts";
 import { promptForModuleSelection } from "../engine/interactive-module-prompt.ts";
 import { disableInteractive, isInteractiveMode } from "../engine/interactive-selector-prompt.ts";
@@ -1768,6 +1769,7 @@ async function runCommandInner(
                 ...pinContext(task.side),
               });
               setVitalsWarm(c, vitalsWarm);
+              await installDataLayerRecorder(c).catch(() => undefined);
               return c;
             };
             try {
@@ -1955,6 +1957,7 @@ async function runCommandInner(
               // capture per page — so they must be as warm as the flow ones.
               setVitalsWarm(ctx, vitalsWarm);
               await installVitalsCollector(ctx);
+              await installDataLayerRecorder(ctx).catch(() => undefined);
               const page = await ctx.newPage();
               try {
                 const cap = await capturePage(page, {

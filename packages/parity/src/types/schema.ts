@@ -376,6 +376,22 @@ export const CaptureTimings = z.object({
 });
 export type CaptureTimings = z.infer<typeof CaptureTimings>;
 
+export const DataLayerEvent = z.object({
+  event: z.string(),
+  /** Top-level payload keys except `event`, sorted. */
+  keys: z.array(z.string()),
+  ecommerce: z
+    .object({
+      keys: z.array(z.string()),
+      itemCount: z.number(),
+      itemKeys: z.array(z.string()),
+      currency: z.boolean(),
+      value: z.boolean(),
+    })
+    .optional(),
+});
+export type DataLayerEvent = z.infer<typeof DataLayerEvent>;
+
 export const PageCapture = z.object({
   url: z.string(),
   finalUrl: z.string(),
@@ -549,26 +565,21 @@ export const PageCapture = z.object({
     .optional(),
   /** See `ScrollGrowth`. Absent on recordings made before it existed and when the page was not scrolled. */
   scrollGrowth: ScrollGrowth.optional(),
+  /**
+   * `dataLayer` pushes from the navigation to the end of the capture (the autoscroll included), as SHAPES, in order.
+   * `[]` = recorded and nothing was pushed. Absent = not recorded (an older recording, a context without the recorder,
+   * a page that never answered): `datalayer-on-load` reads absence as "cannot judge", never as "no events".
+   */
+  dataLayer: z.array(DataLayerEvent).optional(),
+  /**
+   * Production's own second load of this page, when it came from a recording of production against itself
+   * (`mergeGoldenContext`): an event in only one of the two loads is not held against the candidate.
+   */
+  dataLayerAgain: z.array(DataLayerEvent).optional(),
   /** See `CaptureTimings`. */
   timings: CaptureTimings.optional(),
 });
 export type PageCapture = z.infer<typeof PageCapture>;
-
-export const DataLayerEvent = z.object({
-  event: z.string(),
-  /** Top-level payload keys except `event`, sorted. */
-  keys: z.array(z.string()),
-  ecommerce: z
-    .object({
-      keys: z.array(z.string()),
-      itemCount: z.number(),
-      itemKeys: z.array(z.string()),
-      currency: z.boolean(),
-      value: z.boolean(),
-    })
-    .optional(),
-});
-export type DataLayerEvent = z.infer<typeof DataLayerEvent>;
 
 export const StepCapture = z.object({
   step: z.number(),

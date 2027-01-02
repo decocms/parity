@@ -52,6 +52,9 @@ You receive:
 - Porting the cookie consent banner: `<golden_dir>/consent.json` says where production keeps the answer (`where`,
   `name`) and its `accept` and `reject` values. Keep the same entry and values: a visitor who answered is not asked
   again, and the measurements start with it set. `found: false` gives the reason.
+- "The events production pushes on load", when the brief has it: the store's tags listen for those `dataLayer` names.
+  Push the ones your component is about with the same name and keys, once per page view, also on client-side
+  navigation. Never rename them or move them to another format, and never load the tag container to get them.
 - **"Read these first"**: files parity already made for this component, both viewports: its markup as a
   tree, production's CSS for its classes per media query with `@font-face`, its links as data, its images'
   sizes, the store's JS behind its form. Read them before anything else; do not rebuild them with scripts.

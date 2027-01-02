@@ -21,6 +21,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CheckContext } from "../checks/index.ts";
+import { type OnLoadEvent, steadyEvents } from "../checks/datalayer-on-load.ts";
 import { pairCaptures } from "../checks/lib/pairing.ts";
 import { TOLERANCES } from "../checks/tolerances.ts";
 import { visualRegressionKeyframes } from "../checks/visual-regression.ts";
@@ -58,6 +59,11 @@ export interface PageVaries {
   share?: number;
   /** Why it is `unsteady` or `unchecked`. */
   reason?: string;
+  /**
+   * The `dataLayer` events the page pushes on load, for the brief of who ports it: those both loads have, names and
+   * keys only. Absent = not recorded, or recorded with the tags on, when the container's pushes are among them.
+   */
+  events?: OnLoadEvent[];
 }
 
 export interface ProdVaries {
@@ -173,6 +179,17 @@ function recordedKeys(ctx: Pick<CheckContext, "prodPages" | "candPages">): strin
     .map((p) => p.key);
 }
 
+function withEvents(pages: PageVaries[], ctx: CheckContext): PageVaries[] {
+  if (!ctx.tagsBlocked) return pages;
+  const pairs = new Map(pairCaptures(ctx.prodPages, ctx.candPages).pairs.map((p) => [p.key, p]));
+  return pages.map((p) => {
+    const pair = pairs.get(p.key);
+    return pair?.prod.dataLayer && pair.cand.dataLayer
+      ? { ...p, events: steadyEvents(pair.prod.dataLayer, pair.cand.dataLayer) }
+      : p;
+  });
+}
+
 /**
  * Measure a recording against itself and write `prod-varies.json` into it. `outDir` takes the diff images
  * the check draws; the caller drops it. Null when `dir` holds no readable recording.
@@ -195,7 +212,7 @@ export async function measureProdVaries(
     seen: `the two loads of production in the recording of ${loaded.rec.meta.recordedAt}, compared by the visual pass`,
     kept: keptVariant(ab),
     maxShare: MAX_VARYING_SHARE,
-    pages: variesFromVisual(check, recordedKeys(ctx)),
+    pages: withEvents(variesFromVisual(check, recordedKeys(ctx)), ctx),
   };
   const file = join(dir, PROD_VARIES_FILE);
   writeFileSync(`${file}.tmp`, JSON.stringify(out, null, 2));

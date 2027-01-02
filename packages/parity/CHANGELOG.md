@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The events a page pushes to `dataLayer` on load are recorded, compared and told to who ports (#1265).** A new site
+  that pushed none of the names the store's container listens for scored 100. Each page capture of `run` now carries
+  them (names and keys, never values), so a recording does too. The new check `datalayer-on-load` compares them page by
+  page with the tags blocked and counts in the behaviour group: a missing event, missing keys, or a page view pushed
+  twice. An event in only one of production's two recorded loads is not held against the candidate. The porter's brief
+  lists them. A recording made before this has none: the check says so and is skipped; record production again.
 * **Captures without the tag manager, and with the consent already given: `--block-tags`, `--consent`.** On `run`,
   `heatmap` and `section`, off by default. The new site loads the tag manager only on the real address, so production
   was measured with ads and widgets the candidate does not have. `--block-tags` aborts the container script on both

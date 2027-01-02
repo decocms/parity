@@ -1,6 +1,7 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { ALL_CHECKS_BY_NAME } from "../checks/index.ts";
+import { captureKey } from "../checks/lib/pairing.ts";
 import type { CaptureResult } from "../commands/heatmap.ts";
 import { type Platform, detectPlatform } from "../learned/platform.ts";
 import { type CapabilitiesOff, offOwner } from "../scope/capabilities.ts";
@@ -325,8 +326,19 @@ export function mergeGoldenContext(
     if (isVisualPage(p)) return plan.visualKeys.has(pairKeyOf(p));
     return !inDroppedFlow.has(pageId(p)) || inKeptFlow.has(pageId(p));
   };
-  const page = (p: PageCapture): PageCapture =>
-    copyPacked(p, { screenshotPath: relocate(p.screenshotPath) });
+  // Recorded against itself (`hub/golden-step.ts`), the "candidate" half is production's second load of each page.
+  const again = new Map(
+    originOf(rec.meta.prodUrl) === originOf(rec.meta.candUrl)
+      ? rec.ctx.candPages.map((c) => [`${c.pass} ${captureKey(c)}`, c.dataLayer])
+      : [],
+  );
+  const page = (p: PageCapture): PageCapture => {
+    const dataLayerAgain = again.get(`${p.pass} ${captureKey(p)}`);
+    return copyPacked(p, {
+      screenshotPath: relocate(p.screenshotPath),
+      ...(dataLayerAgain ? { dataLayerAgain } : {}),
+    });
+  };
   const step = (s: StepCapture): StepCapture => ({
     ...s,
     screenshotPath: relocate(s.screenshotPath),

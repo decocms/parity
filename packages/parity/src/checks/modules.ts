@@ -155,8 +155,8 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
   },
   network: {
     name: "network",
-    description: "Network request summary delta (counts, sizes, failures) between prod and cand",
-    checks: ["network-summary-delta", "third-party-scripts-parity", "analytics-beacon-parity"],
+    description: "Network request summary delta (counts, sizes, failures) between prod and cand, tags and the events a page pushes on load",
+    checks: ["network-summary-delta", "third-party-scripts-parity", "analytics-beacon-parity", "datalayer-on-load"],
     flows: ["homepage", "plp", "pdp"],
   },
   scenarios: {
@@ -219,6 +219,7 @@ export const CHECK_GROUP: Record<string, CheckGroup> = {
   "spa-navigation-flow": "behaviour",
   "serverfn-error-body": "behaviour",
   "sweep-flows": "behaviour",
+  "datalayer-on-load": "behaviour", // the site's own pushes: a local candidate makes them with no container
   "scenario-page-health": "behaviour",
   "inapp-arrival": "behaviour",
   "returning-visit": "behaviour",
