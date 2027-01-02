@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Porters and fixers can get typed tools in place of the command lines they repeat, as a pilot (#1225).** Off unless
+  `"agentTools": true` in `migration.json`. On, every second dispatch has `PROBE`, `HEATMAP` and `DELIVER` (check, push,
+  pull request), and `parity tools` and the hub show both halves side by side: calls, refusals, time and cost per
+  dispatch, or "not enough data". An agent names a page of its task, an element and a viewport; addresses, folders and
+  branch are the hub's, and nothing it set in its repository runs outside its shell. `parity preview up` and the commit
+  stay in the shell. On a joined computer there is no `DELIVER`.
 * **The store's own noise, on the screen.** "Loja atual" says how many pictures were equal when each page was opened
   twice, which parts change by themselves, which could not be compared, and the errors the store already has: what does
   not cost the new site points, and why.
@@ -187,6 +193,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The hub answers while it compares a new recording with itself.** That comparison ran in the hub's own process, and
+  each screen waited seconds for its data. It is now `parity golden measure <recording>`, in a process of its own.
 * **The overview of a migration shows the scores of every page measured.** They were drawn only for a page an agent was
   working on, so a paused run read as never measured.
 * **An endless carousel is photographed on its first real slide.** The pin went to translate 0, which is a copy of the

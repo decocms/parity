@@ -33,7 +33,7 @@ import { normPath } from "../migrate/coverage.ts";
 import { type GoldenPointer, goldenPages, replaceGolden } from "../migrate/golden.ts";
 import { readOpenStates } from "../migrate/open-states.ts";
 import { type MigrationPlan, loadPlan } from "../migrate/plan.ts";
-import { type ProdVaries, measureProdVaries, readProdVaries } from "../migrate/prod-varies.ts";
+import { type ProdVaries, type measureProdVaries, readProdVaries } from "../migrate/prod-varies.ts";
 import { capabilitiesOff, offOwner } from "../scope/capabilities.ts";
 import { filterInScope, resolveRoutesScope } from "../scope/routes.ts";
 import { stepProgress } from "../step-progress.ts";
@@ -148,6 +148,21 @@ function variesSaid(v: ProdVaries | null, failed?: string): string {
   ].join(", ");
 }
 
+/**
+ * `measureProdVaries` in a process of its own. It compares every picture of the store and runs every check, pure
+ * computing: in the hub's process each screen waited seconds for an answer while a store of 42 pages was compared.
+ */
+const measureApart =
+  (parity: PageLoopDeps["parity"], signal: AbortSignal): typeof measureProdVaries =>
+  async (at, outDir, ab) => {
+    const args = ["golden", "measure", at, "--out-dir", outDir];
+    const ran = await parity([...args, ...(ab ? ["--ab", JSON.stringify(ab)] : [])], signal, {
+      timeoutMs: 60 * 60_000,
+    });
+    if (ran.exit !== 0) throw new Error(said({ ...ran, err: ran.err ?? "" }));
+    return readProdVaries(at);
+  };
+
 /** Measure `at` against itself, into a scratch folder dropped after. Never throws: a failure is said. */
 async function measured(
   at: string,
@@ -214,7 +229,7 @@ export async function runGolden(
   o: { dir: string; signal?: AbortSignal; again?: boolean },
   deps: { parity: PageLoopDeps["parity"]; measure?: typeof measureProdVaries },
 ): Promise<GoldenOutcome> {
-  const measure = deps.measure ?? measureProdVaries;
+  const measure = deps.measure ?? measureApart(deps.parity, o.signal ?? new AbortController().signal);
   const dir = resolve(o.dir);
   const end = (out: GoldenOutcome): GoldenOutcome => {
     if (!o.again) emitEvent(dir, "golden-end", out);

@@ -47,6 +47,7 @@ read whole — not with `cat`, not with the Read tool.
 | `activeMilestone` | `parity state get activeMilestone --json` | orchestrator, or `parity loop run`; changes emit `milestone-change` |  |
 | `perf` | `parity state get perf --json` | parity phase, once |  |
 | `budget` | `parity budget --json` | orchestrator; `fixRounds` is raised on the owner's request |  |
+| `agentTools` | `parity state get agentTools --json` | the owner; `true` gives every second porter and fixer the typed tools (src/hub/agent-tools.ts), to compare the two groups in `parity tools`. Absent = off |  |
 | `gates` | `parity state get gates --json` | orchestrator, per-PR gate outcomes (code also reads keys that start with `gates`) |  |
 | `stack` | `parity state get stack --json` | orchestrator, stack mode only |  |
 | `queue` | `parity queue show` | orchestrator (triage/fix); PR links and PR-derived status are in queue-sync.json | pr/prState/mergedAt on the card — queue-sync.json owns them |

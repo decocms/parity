@@ -102,6 +102,7 @@ export const STATE_KEYS: readonly LayoutItem[] = [
   key("activeMilestone", "orchestrator, or `parity loop run`; changes emit `milestone-change`"),
   key("perf", "parity phase, once"),
   key("budget", "orchestrator; `fixRounds` is raised on the owner's request", "parity budget --json"),
+  key("agentTools", "the owner; `true` gives every second porter and fixer the typed tools (src/hub/agent-tools.ts), to compare the two groups in `parity tools`. Absent = off"),
   key("gates", "orchestrator, per-PR gate outcomes (code also reads keys that start with `gates`)"),
   key("stack", "orchestrator, stack mode only"),
   key("queue", "orchestrator (triage/fix); PR links and PR-derived status are in queue-sync.json", "parity queue show", {

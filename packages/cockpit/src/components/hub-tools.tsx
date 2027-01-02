@@ -58,6 +58,7 @@ const when = (iso: string) => {
   const today = d.toDateString() === new Date().toDateString();
   return d.toLocaleString("pt-BR", today ? { hour: "2-digit", minute: "2-digit" } : { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 };
+const avg = (x: number | null, digits = 1) => (x === null ? "–" : x.toLocaleString("pt-BR", { minimumFractionDigits: digits, maximumFractionDigits: digits }));
 /** That call in Sessões: the agent's conversation, open on the call. */
 const sessionHref = (s: ToolSample) => {
   let href = withParam(location.href, "v", "sessions");
@@ -157,6 +158,18 @@ export function ToolsBody({ t }: { t: ToolsReport | null | undefined }) {
           ))}
         </ul>
       </Line>
+      {t.pilot && (
+        <Line label="Ferramentas próprias × shell, média por tarefa">
+          <ul className="space-y-0.5 text-xs" data-testid="tools-pilot">
+            {t.pilot.map((p) => (
+              <li key={`${p.role}-${p.tools}`}>
+                {who(p.role)}, {p.tools === "mcp" ? "com ferramentas" : "pelo shell"}: {tasks(p.dispatches)}
+                <span className="text-muted-foreground"> · {avg(p.calls)} chamadas · {avg(p.refused)} recusas · {avg(p.minutes)} min · {p.costUsd === null ? "custo não medido" : `US$ ${avg(p.costUsd, 2)}`}{p.enough ? "" : " · dados insuficientes para comparar"}</span>
+              </li>
+            ))}
+          </ul>
+        </Line>
+      )}
       {left.length > 0 && (
         <Line label="Indicados e não usados">
           <ul className="space-y-0.5 text-xs">

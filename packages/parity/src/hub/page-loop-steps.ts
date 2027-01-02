@@ -105,7 +105,7 @@ export function summaryArgs(dir: string, refs: string[]): string[] | null {
 // ---- agents ---------------------------------------------------------------------------------------
 
 /** A card names a component as the plan does, or by the name it has on the live page. */
-const rowOf = (plan: MigrationPlan, name: string | undefined) => {
+export const rowOf = (plan: MigrationPlan, name: string | undefined) => {
   const k = name && key(name);
   if (!k) return undefined;
   // The plan's own name first: one row's live name can be another row's name.
@@ -399,6 +399,20 @@ export function productsLine(dir: string, page: string): string[] {
     : [];
 }
 
+/** The pages a fix is measured on: each one its component is on, else the page it was sent back for. */
+export function measuredPages(
+  x: Pick<StepContext, "plan">,
+  page: string,
+  row: MigrationPlan["components"][number] | undefined,
+): Array<{ path: string; kind?: string }> {
+  const names = row ? [row.name, ...(row.liveName ? [row.liveName] : [])].map(key) : [];
+  const on = x.plan.pages.filter((p) => p.components?.some((c) => names.includes(key(c))));
+  const pages = (
+    on.length ? on : x.plan.pages.filter((p) => normPath(p.path) === normPath(page))
+  ).map((p) => ({ path: p.path, kind: p.kind }));
+  return pages.length ? pages : [{ path: page }];
+}
+
 /**
  * The fixer's own check, on the preview the hub reserved for its branch. It starts from what sent it back (the
  * findings above, under "What came back"), not from a new search.
@@ -408,11 +422,7 @@ function fixerSelfCheck(
   x: StepContext,
   row: MigrationPlan["components"][number] | undefined,
 ): string {
-  const names = row ? [row.name, ...(row.liveName ? [row.liveName] : [])].map(key) : [];
-  const on = x.plan.pages.filter((p) => p.components?.some((c) => names.includes(key(c))));
-  const pages = (
-    on.length ? on : x.plan.pages.filter((p) => normPath(p.path) === normPath(d.page))
-  ).map((p) => ({ path: p.path, kind: p.kind }));
+  const pages = measuredPages(x, d.page, row);
   return [
     "Start from the findings that sent this back, listed above; do not search anew for what they already name.",
     selfCheckBrief({
@@ -423,7 +433,7 @@ function fixerSelfCheck(
         prodUrl: prodOf(x),
       },
       ...{ component: row?.name ?? d.page, selector: row?.selector, opens: row?.opens?.length },
-      pages: pages.length ? pages : [{ path: d.page }],
+      pages,
       interactions: row ? captureOf(x.dir, row)?.interactions : undefined,
     }),
   ].join("\n");

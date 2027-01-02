@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { goldenMeasureCommand } from "../../src/commands/golden.ts";
 import { groupVariants } from "../../src/engine/ab-detect.ts";
 import { readEvents, readJson } from "../../src/hub/data.ts";
 import { runGolden } from "../../src/hub/golden-step.ts";
@@ -57,6 +58,13 @@ function recorder(
     if (args[0] === "open-states") {
       opened.push(args);
       return { exit: 0, out: JSON.stringify({ openings: 3, opened: 2 }), err: "" };
+    }
+    // The comparison of the recording with itself: its own process in the hub, the same command here.
+    if (args[0] === "golden") {
+      const at = (flag: string) => args[args.indexOf(flag) + 1] as string;
+      const ab = args.includes("--ab") ? { ab: at("--ab") } : {};
+      const exit = await goldenMeasureCommand({ at: args[2] as string, outDir: at("--out-dir"), ...ab });
+      return { exit, out: "", err: "" };
     }
     calls.push(args);
     const to = args[args.indexOf("--record") + 1] as string;
@@ -282,6 +290,21 @@ describe("production recorded once (#1078)", () => {
       const out = await runGolden({ dir }, { ...recorder({ "/": 200 }), measure });
       expect(out).toMatchObject({ status: "recorded" });
       expect(out.reason).toContain("whether production varies by itself was not checked (no disk)");
+    });
+
+    it("compares it in a process of its own, and a comparison that dies there is said, never 'steady'", async () => {
+      const r = recorder({ "/": 200 });
+      const apart: string[][] = [];
+      const parity = async (args: string[]) => {
+        if (args[0] !== "golden") return r.parity(args);
+        apart.push(args);
+        return { exit: null, out: "", err: "killed" };
+      };
+      const out = await runGolden({ dir }, { ...r, parity });
+      expect(apart[0]?.slice(0, 2)).toEqual(["golden", "measure"]);
+      expect(out).toMatchObject({ status: "recorded" });
+      expect(out.reason).toContain("was not checked");
+      expect(existsSync(join(dir, "golden", PROD_VARIES_FILE))).toBe(false);
     });
 
     it("measures a kept recording that never was, and only that one", async () => {

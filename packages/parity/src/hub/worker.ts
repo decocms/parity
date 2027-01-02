@@ -79,7 +79,10 @@ export interface WorkerTask {
   step?: string;
   sha?: string;
   job:
-    | Pick<DispatchInput, "agent" | "prompt" | "maxTurns" | "maxBudgetUsd" | "task" | "shares">
+    | Pick<
+        DispatchInput,
+        "agent" | "prompt" | "maxTurns" | "maxBudgetUsd" | "task" | "shares" | "agentTools"
+      >
     /**
      * The target's own code, which an agent may have written: it gets `commandEnv` and never a credential.
      * The hub's own commands (`parity`, `gh`) are not tasks: the hub runs them with `runProcess`.

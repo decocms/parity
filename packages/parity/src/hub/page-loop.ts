@@ -40,6 +40,7 @@ import { PROGRESS_ENV, stepFile } from "../step-progress.ts";
 import { openSteps } from "../steps/ledger.ts";
 import { leadingWords } from "../timeline/registry.ts";
 import { spanLine } from "../timeline/spans.ts";
+import { agentToolsFor } from "./agent-tools.ts";
 import { type Merger, type Verdict, hubMerge } from "./auto-merge.ts";
 import {
   type Changed,
@@ -85,9 +86,11 @@ import {
   hasBaseline,
   heatmapBrief,
   issuesFile,
+  measuredPages,
   planStep,
   prodOf,
   promptFor,
+  rowOf,
   selfCheckOf,
   selfCheckOn,
   signalsOf,
@@ -497,6 +500,18 @@ export async function runPageLoop(
     // The commit a judge was given: a merge stands only on verdicts about the head it merges (`auto-merge.ts`).
     if (!write && x.pr && x.sha)
       emitEvent(dir, "judge-head", { id, agent: d.agent, pr: x.pr, sha: x.sha });
+    const component = x.cards.find((c) => c.component)?.component;
+    const row = rowOf(x.plan, component);
+    const turn = x.plan.pages.findIndex((p) => normPath(p.path) === normPath(d.page));
+    const agentTools = SELF_CHECKERS.has(d.agent)
+      ? agentToolsFor(dir, x.state, turn + (d.round ?? 0) + d.attempt, {
+          // As the self check: without the task's own preview there is nothing of its own to measure.
+          cand: x.previewKey && x.preview,
+          prodUrl: prodOf(x),
+          selector: row?.selector,
+          pages: measuredPages(x, d.page, row).map((p) => p.path),
+        })
+      : undefined;
     const out = await lend(
       {
         id,
@@ -512,8 +527,9 @@ export async function runPageLoop(
             round: d.round,
             attempt: d.attempt,
             card: d.cards.join("+") || undefined,
-            component: x.cards.find((c) => c.component)?.component,
+            component,
           },
+          ...(agentTools ? { agentTools } : {}),
         },
       },
       signalsOf(d, known),
@@ -528,14 +544,12 @@ export async function runPageLoop(
     if (SELF_CHECKERS.has(d.agent))
       emitEvent(dir, "self-check", {
         ...{ id, agent: d.agent, cards: d.cards, page: d.page, round: d.round },
-        component: x.cards.find((c) => c.component)?.component,
+        component,
         ...selfCheckOf(resultOf(out.text), selfCheckOn(x.state)),
       });
     // Its picture, on its own preview, which stays up until the loop ends (`used`): a person sees what it made.
     if (shoots && !signal.aborted) {
       const at = await tip(shoots);
-      const component = x.cards.find((c) => c.component)?.component;
-      const row = component && x.plan.components.find((c) => key(c.name) === key(component));
       used.add(keyOfTask(shoots));
       reads.set(id, keyOfTask(shoots));
       await (deps.shots ?? recordComponentShots)(

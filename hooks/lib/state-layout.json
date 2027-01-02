@@ -108,6 +108,10 @@
       "pointerOnly": null,
       "noDuplicate": null
     },
+    "agentTools": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
     "gates": {
       "pointerOnly": null,
       "noDuplicate": null

@@ -31,6 +31,7 @@ const COCKPIT = "the loopback `parity cockpit`, which never takes sign-in (comma
 const LIST: Record<string, Where> = {
   // ---- the hub, for a migration of an organization ----------------------------------------------
   "hub/dispatch-git.ts": { scope: "org", calls: 1, via: /gitChildEnv\(/ },
+  "hub/deliver.ts": { scope: "org", calls: 1, via: /remoteToolsEnv\(gitChildEnv\(process\.env\)\)/ },
   "hub/pr-state.ts": { scope: "org", calls: 1, via: /env: gitChildEnv\(process\.env\)/ },
   "hub/target-repo.ts": { scope: "org", calls: 2, via: /remoteToolsEnv\(deps\.env\)/ },
   "hub/template-bootstrap.ts": { scope: "org", calls: 1, via: /env: deps\.env/ },
@@ -100,7 +101,7 @@ describe("every git and gh the code starts", () => {
 
   it("in the hub, for an organization's migration, through the shared helper", () => {
     const org = Object.entries(LIST).filter(([, w]) => w.scope === "org");
-    expect(org.length).toBe(9);
+    expect(org.length).toBe(10);
     for (const [file, w] of org)
       if (w.scope === "org") expect(readFileSync(join(SRC, file), "utf8"), file).toMatch(w.via);
   });
