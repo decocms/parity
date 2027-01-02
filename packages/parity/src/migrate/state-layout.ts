@@ -164,6 +164,9 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   internal("step-progress/", "the hub's setup steps and the `parity` commands they start (src/step-progress.ts): <step>.json, what a running step does now, overwritten in place and removed when it ends", {
     noDuplicate: "events.jsonl — it has each step's start and end, never its progress",
   }),
+  internal("measure-cache/", "`heatmap`, `html` (src/engine/measure-cache.ts): a measurement asked again, kept by the recording's identity, the preview's commit or a short-lived live read, and parity's build; bounded, rebuilt on a miss, safe to delete", {
+    noDuplicate: "golden/ — the cache only keeps what was derived from it, and a new recording never reads an old entry",
+  }),
   file("questions.jsonl", "`parity question add|answer`", "parity question list --json"),
   file("feedback.jsonl", "`parity feedback record`", "parity feedback list --json", { neverReadWhole: true }),
   file("feedback-filed.json", "`parity feedback file`", "parity feedback list --json"),

@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isOurs, readPreviews } from "../hub/preview-run.ts";
+import type { PreviewRecord } from "../hub/preview-run.ts";
 import { getPackageVersion } from "../util/version.ts";
 
 /**
@@ -32,8 +32,9 @@ import { getPackageVersion } from "../util/version.ts";
  *    only an author's own run reads it back (`mayReadCandidate`): a judge (QA, the page's gate, `parity run`)
  *    always measures the new site itself;
  *  - every reused answer says so, and from when (`Reused`);
- *  - an entry is written whole or not at all (a directory renamed into place), two agents writing one key at once
- *    leave one whole entry, and the directory is bounded in size (oldest entries go first).
+ *  - an entry is written whole or not at all (a directory renamed into place), a newer measurement replaces an older
+ *    one, two agents writing one key at once leave one whole entry, and the directory is bounded in size (oldest
+ *    entries go first).
  */
 
 export const CACHE_DIR = "measure-cache";
@@ -121,12 +122,14 @@ export function recordingId(goldenDir: string): string | null {
  * The commit the hub's preview at `url` serves, or null when no preview of this migration answers there. The hub
  * serves exactly one commit per preview and rebuilds on the same port, so the registry's commit is the answer's
  * identity only while the same server (pid and directory) is up: checked when the entry is read and again after a
- * measurement, before it is stored (`samePreview`).
+ * measurement, before it is stored (`samePreview`). `previews` and `ours` are `readPreviews` and `isOurs` of
+ * hub/preview-run.ts, passed in: importing that module here pulls the hub into every measuring command and, through
+ * it, an import cycle that leaves the checks' registry undefined at start.
  */
 export function previewAt(
-  parityDir: string,
+  previews: readonly PreviewRecord[],
   url: string,
-  ours: typeof isOurs = isOurs,
+  ours: (p: PreviewRecord) => boolean,
 ): { sha: string; pid: number } | null {
   let origin: string;
   try {
@@ -134,7 +137,7 @@ export function previewAt(
   } catch {
     return null;
   }
-  for (const p of readPreviews(parityDir)) {
+  for (const p of previews) {
     let at: string;
     try {
       at = new URL(p.url).origin;
@@ -200,13 +203,19 @@ const canonical = (v: unknown): string =>
       : x,
   );
 
+interface GetOptions<T> {
+  maxAgeMs?: number;
+  /** Name → destination; a function when the names are in the stored value. */
+  files?: Record<string, string> | ((value: T) => Record<string, string>);
+}
+
 export interface MeasureCache {
   root: string;
   /**
    * The entry for `key`, its files copied to `files` (name → destination); null on a miss, an entry older than
    * `maxAgeMs`, or one whose files went missing (dropped by another process's bound): then measure.
    */
-  get<T>(key: object, opts?: { maxAgeMs?: number; files?: Record<string, string> }): { value: T; reused: Reused } | null;
+  get<T>(key: object, opts?: GetOptions<T>): { value: T; reused: Reused } | null;
   /** Store a CLEAN measurement. `files`: name → source path, copied in. Never throws: a cache that cannot write is a miss next time. */
   put<T>(key: object, value: T, files?: Record<string, string>): boolean;
 }
@@ -222,7 +231,7 @@ export function openMeasureCache(
   const dirOf = (key: object) => join(root, sha(canonical(full(key))));
   return {
     root,
-    get<T>(key: object, o: { maxAgeMs?: number; files?: Record<string, string> } = {}) {
+    get<T>(key: object, o: GetOptions<T> = {}) {
       const dir = dirOf(key);
       let e: Entry<T>;
       try {
@@ -234,7 +243,8 @@ export function openMeasureCache(
       if (canonical(e.key) !== canonical(full(key))) return null;
       if (o.maxAgeMs !== undefined && now() - Date.parse(e.at) > o.maxAgeMs) return null;
       try {
-        for (const [name, dest] of Object.entries(o.files ?? {})) {
+        const files = typeof o.files === "function" ? o.files(e.value) : (o.files ?? {});
+        for (const [name, dest] of Object.entries(files)) {
           if (!e.files.includes(name)) return null;
           mkdirSync(dirname(dest), { recursive: true });
           copyFileSync(join(dir, name), dest);
@@ -248,7 +258,8 @@ export function openMeasureCache(
         reused: {
           at: e.at,
           age: ageText(e.at, now()),
-          source: typeof k.source === "string" ? k.source : (opts.source ?? "an earlier measurement"),
+          source:
+            typeof k.source === "string" ? k.source : (opts.source ?? "an earlier measurement"),
         },
       };
     },
@@ -257,7 +268,8 @@ export function openMeasureCache(
       const tmp = join(root, `.tmp-${process.pid}-${randomBytes(4).toString("hex")}`);
       try {
         mkdirSync(tmp, { recursive: true });
-        for (const [name, src] of Object.entries(files)) copyFileSync(src, join(tmp, basename(name)));
+        for (const [name, src] of Object.entries(files))
+          copyFileSync(src, join(tmp, basename(name)));
         const entry: Entry<T> = {
           key: full(key),
           at: new Date(now()).toISOString(),
@@ -265,13 +277,22 @@ export function openMeasureCache(
           files: Object.keys(files).map((n) => basename(n)),
         };
         writeFileSync(join(tmp, "entry.json"), JSON.stringify(entry));
-        // Whole or nothing. A second writer of the same key finds the first one's entry in place: its rename fails,
-        // and the entry that stays is whole (both measured the same thing).
+        // Whole or nothing: a directory renamed into place. An entry already there (expired, or a `--fresh` measuring
+        // again) is renamed away first, so the newer measurement replaces it and a reader finds one or the other,
+        // whole. Two writers at once: the one that loses the last rename drops its copy; both measured the same thing.
         try {
           renameSync(tmp, dir);
         } catch {
-          rmSync(tmp, { recursive: true, force: true });
-          return existsSync(join(dir, "entry.json"));
+          const old = `${dir}.drop-${randomBytes(3).toString("hex")}`;
+          try {
+            renameSync(dir, old);
+            renameSync(tmp, dir);
+          } catch {
+            rmSync(tmp, { recursive: true, force: true });
+            return existsSync(join(dir, "entry.json"));
+          } finally {
+            rmSync(old, { recursive: true, force: true });
+          }
         }
         bound(root, maxBytes);
         return true;
@@ -302,7 +323,8 @@ function bound(root: string, maxBytes: number): void {
       }
       if (n.startsWith(".tmp-")) {
         // Older than an hour: no writer takes that long to copy a few files.
-        if (Date.now() - statSync(dir).mtimeMs > 60 * 60_000) rmSync(dir, { recursive: true, force: true });
+        if (Date.now() - statSync(dir).mtimeMs > 60 * 60_000)
+          rmSync(dir, { recursive: true, force: true });
         continue;
       }
       let bytes = 0;
