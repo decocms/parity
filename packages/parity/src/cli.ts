@@ -56,7 +56,7 @@ import { portPageCommand } from "./commands/deco-port-page.ts";
 import { depsCommand } from "./commands/deps.ts";
 import { readinessCommand } from "./commands/readiness.ts";
 import { doctorCommand } from "./commands/doctor.ts";
-import { goldenReplaceCommand } from "./commands/golden.ts";
+import { goldenMeasureCommand, goldenReplaceCommand } from "./commands/golden.ts";
 import { stateGetCommand, stateSetCommand } from "./commands/state.ts";
 import { coverageCommand, waiveCommand } from "./commands/coverage.ts";
 import { pluginDoctorCommand } from "./commands/doctor-plugin.ts";
@@ -3389,6 +3389,18 @@ program
         process.exit(
           goldenReplaceCommand({ dir: opts.dir, from: recording, score: opts.score === undefined ? undefined : Number(opts.score), json: opts.json }),
         );
+      }),
+  )
+  .addCommand(
+    new Command("measure")
+      .description(
+        "Compare a recording's two loads of production with each other, offline, and write prod-varies.json into it: what the store has against itself, which a run with --golden then sets aside. The hub runs it after each recording. Exit 0 measured, 2 no readable recording.",
+      )
+      .argument("<recording>", "A `run --record` directory recorded with production on both sides")
+      .requiredOption("--out-dir <dir>", "Scratch folder for the diff images")
+      .option("--ab <json>", "What `parity ab-detect` said of production, to name the variant kept")
+      .action(async (recording, opts) => {
+        process.exit(await goldenMeasureCommand({ at: recording, outDir: opts.outDir, ab: opts.ab }));
       }),
   );
 
