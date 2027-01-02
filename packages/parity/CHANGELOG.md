@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Components are measured when their page is.** Only the verification of a whole round compared them, so many rounds in
+  nearly every ported component still read "sem medição". After each measurement of a page, the hub now runs
+  `parity plan audit` on that page's components that were never measured or changed since, beside the next step, for
+  about 3 minutes at most. It gives facts only: a difference opens no round and holds no page. Skipped, stopped or
+  failed, it is a `page-components` event with the reason (see `docs/hub.md`).
+* **`parity plan audit --page <path>`, and production from `--golden`.** `--page` measures on one page and reads no other
+  page of production. `--golden` now gives each component's production side, not only pages to scan. The command writes
+  each verdict on the plan as it is at that moment, so it no longer undoes what page loops and people wrote meanwhile.
 * **See any page of the new site, and the heatmap wherever two sides are shown.** Lado a lado starts a disposable server
   of the migration's branch when none is up ("Subir o site novo para ver"), opens the migration's site before a task's
   preview, no longer keeps a stopped one selected, and says when the page was not ported yet. "Ver e testar" and the
@@ -65,6 +73,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **Two equal error pages no longer pass a heatmap.** A viewport whose page answered 5xx on a side is never `identical`:
+  the verdict is `inconclusive` with the side and the status, and the exit is 2 (it was 0). The hub's page loop and
+  `parity plan audit` read those two, so equal HTTP 500 pages passed the gate. A difference on another viewport still
+  exits 1, and a 404 page is compared as before.
 * **`parity probe`, `parity preview up` and `parity heatmap` answer in one shape (#1225).** The first word is `same`,
   `different`, `could not judge` or `error`; then the command, its exit code and why, what differs, what was left out of
   the comparison, and (`probe`, `heatmap`) the file with the full result. `error` is a page or a tool that failed: two

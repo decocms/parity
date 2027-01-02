@@ -161,7 +161,7 @@ export interface HeatmapSide {
   error?: string;
   /**
    * The page or the browser failed on this side: it did not load, or answered 5xx. Apart from `error`, which an
-   * element that cannot be photographed has too. It makes the answer `error`; the verdict stays as it was. Additive.
+   * element that cannot be photographed has too. It makes the answer `error`, and no verdict `identical`. Additive.
    */
   failed?: string;
 }
@@ -518,13 +518,24 @@ export function exitCodeFor(verdict: HeatmapVerdict): number {
   return EXIT_INCONCLUSIVE;
 }
 
-/** Why this viewport is a page or a tool that failed. Two equal error pages are `identical`, and never `same`. */
+/** Why this viewport is a page or a tool that failed. */
 function failureOf(v: HeatmapViewportResult): string | null {
   if (v.failed) return v.failed;
   for (const name of ["prod", "cand"] as const)
     if (v[name].failed) return `${name}: ${v[name].failed}`;
   return null;
 }
+
+/**
+ * Two equal error pages are one picture, and say nothing about the page. So a viewport with a failed side is never
+ * `identical`, for every caller that reads only the verdict or the exit. A difference it shows stands.
+ */
+const refuseFailed = (r: HeatmapViewportResult): HeatmapViewportResult => {
+  const failed = failureOf(r);
+  return failed && r.verdict === "identical"
+    ? { ...r, verdict: "inconclusive", reason: failed }
+    : r;
+};
 
 const ANSWER: Record<HeatmapVerdict, Answer> = {
   identical: "same",
@@ -746,19 +757,22 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
       // Both sides settled before the subtraction: a varying region's finding is neither the PR's nor the base's.
       const settled = settle(cand);
       const d = viewportDelta(settle(base), settled, same);
-      results.push({
-        ...settled,
-        ...noise,
-        verdict: d.verdict,
-        reason: d.reason,
-        findings: d.introduced,
-        absolute: {
-          verdict: settled.verdict,
-          reason: settled.reason,
-          findings: settled.findings,
-          preExisting: d.preExisting,
-        },
-      });
+      // After the subtraction too: a base with the same error page carries every finding of it.
+      results.push(
+        refuseFailed({
+          ...settled,
+          ...noise,
+          verdict: d.verdict,
+          reason: d.reason,
+          findings: d.introduced,
+          absolute: {
+            verdict: settled.verdict,
+            reason: settled.reason,
+            findings: settled.findings,
+            preExisting: d.preExisting,
+          },
+        }),
+      );
     }
   } finally {
     captureRecord = captureOptionsRecord(opts.capture, browser);
@@ -1090,7 +1104,7 @@ export async function compareViewportSafely(
   args: CompareArgs,
 ): Promise<HeatmapViewportResult> {
   try {
-    return await compareViewport(browser, args);
+    return refuseFailed(await compareViewport(browser, args));
   } catch (err) {
     const reason = `viewport failed to run: ${(err as Error).message}`;
     return { ...emptyResult(args.spec), verdict: "inconclusive", reason, failed: reason };

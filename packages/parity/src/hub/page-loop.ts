@@ -54,6 +54,8 @@ import { startOf, withWriteLock } from "./dir-lock.ts";
 import { git } from "./dispatch-git.ts";
 import { recordFeedbackSignals } from "./feedback-signals.ts";
 import { gitChildEnv, inGitScope } from "./org-git.ts";
+import { candidateCommit } from "./measure-now.ts";
+import { componentsToMeasure, machineFull, measurePageComponents } from "./page-components.ts";
 import {
   type Json,
   addCards,
@@ -84,6 +86,7 @@ import {
   heatmapBrief,
   issuesFile,
   planStep,
+  prodOf,
   promptFor,
   selfCheckOf,
   selfCheckOn,
@@ -189,10 +192,14 @@ interface Held {
   used: Set<string>;
   /** The preview each run in flight reads: no other run may take its place. */
   reads: Map<string, string>;
+  /** Stops the measurement of its page's components that runs now, for an agent that waits for the room. */
+  components?: AbortController;
 }
 const held = new Map<string, Set<Held>>();
 /** The last gate baseline being taken, by migration: one file for every page, read and written back whole. */
 const baselines = new Map<string, Promise<void>>();
+/** The last page's components being measured, by migration: one browser for them at a time, over every loop. */
+const audits = new Map<string, Promise<void>>();
 
 /** A page takes far fewer. Past this, something repeats in a way the check below does not see. */
 const MAX_DECISIONS = 400;
@@ -590,6 +597,7 @@ export async function runPageLoop(
       return stopStep(dir, { ...step, outcome: "ok" });
     }
     const plan = planStep(d, x);
+    const commit = d.step === "measure" ? candidateCommit(dir, candidateOf(x.state)) : undefined;
     if ("person" in plan) return handOver(d, x.pr, plan.person, x.sha);
     // The real clock, as in the report it is compared with.
     const since = Date.now();
@@ -648,7 +656,10 @@ export async function runPageLoop(
         const reading = load().results.reading;
         if (!reading || reading.atMs < since) said = { ...said, outcome: "failed" };
         else said = { outcome: reading.score === null ? "inconclusive" : "ok" };
-        if (said.outcome === "ok") await baseline(x.state, true);
+        if (said.outcome === "ok") {
+          await baseline(x.state, true);
+          measureComponents(x, commit);
+        }
       }
       // Its event is what the router counts as filed; cards without one would skip the filing.
       const filed = readEvents(dir).some(
@@ -773,6 +784,37 @@ export async function runPageLoop(
       });
     baselines.set(dir, taking);
     return taking;
+  }
+
+  /**
+   * The components of the page just measured, beside whatever comes next: nothing waits for them but the loop's own end.
+   * What is owed is read when its turn comes, so two pages that share a header measure it once.
+   */
+  const closing = new AbortController();
+  let components: Promise<void> = Promise.resolve();
+  function measureComponents(x: StepContext, commit: string | undefined): void {
+    const [prod, cand] = [prodOf(x), candidateOf(x.state)];
+    if (!prod || !cand) return;
+    components = (audits.get(dir) ?? Promise.resolve())
+      .then(async () => {
+        const stop = new AbortController();
+        own.components = stop;
+        const { state, results } = load();
+        await measurePageComponents(
+          dir,
+          {
+            ...{ page: o.page, prod, cand, commit, capacity: results.capacity },
+            asked: componentsToMeasure(state, o.page),
+            signal: AbortSignal.any([signal, closing.signal, stop.signal]),
+          },
+          deps.parity,
+        );
+      })
+      .catch((e) => console.error(`[page-loop] ${o.page}: components not measured: ${e.message}`))
+      .finally(() => {
+        own.components = undefined;
+      });
+    audits.set(dir, components);
   }
 
   async function carry(d: Action, id: string, state: RouterState): Promise<void> {
@@ -1012,6 +1054,8 @@ export async function runPageLoop(
       last = line;
       if (d.do === "stop") finish({ end: "stop", why: d.why, reason: d.reason });
       else if (d.do === "wait") {
+        if (d.for === "capacity" && machineFull(input.results.capacity))
+          for (const l of loops) l.components?.abort(new Error("an agent needs the room"));
         const ours = [...inFlight.values()].map((f) => f.ended);
         if (!ours.length && d.for === "answer")
           finish({ end: "waiting", why: d.for, reason: d.reason, questions: d.on });
@@ -1048,6 +1092,10 @@ export async function runPageLoop(
   try {
     // Nothing new starts; what runs ends by itself, or by the signal, and is written down either way.
     while (inFlight.size) await Promise.all([...inFlight.values()].map((f) => f.ended));
+    // A page that ended by itself gives its components their time; one paused or broken stops them too.
+    if (ending && !/^(stop|waiting)$/.test((ending as End).end))
+      closing.abort(new Error((ending as End).reason));
+    await components;
     kept = await deps.worker
       .close()
       .catch((e) => [{ path: "worktrees", why: (e as Error).message }]);

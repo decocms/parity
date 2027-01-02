@@ -81,7 +81,7 @@ export const issuesFile = (dir: string, page: string, round: number) =>
 export const branchFor = (cards: RouterCard[]) =>
   `parity/${slugOf(cards.map((c) => `${idOf(c)}${c.mergedAtMs ? `@${c.mergedAtMs}` : ""}`).join("+"))}`;
 
-const prodOf = (x: StepContext): string | undefined => x.state.source?.prodUrl ?? x.plan.url;
+export const prodOf = (x: Pick<StepContext, "state" | "plan">): string | undefined => x.state.source?.prodUrl ?? x.plan.url;
 /** The candidate a page is measured on, as `previews.ts` reads it. */
 export const candidateOf = (state: Json): string | undefined =>
   state.parity?.mainReference?.preview ?? state.parity?.preview ?? state.golden?.candUrl;

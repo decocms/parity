@@ -12,11 +12,17 @@ import { flattenPng } from "../design/png.ts";
 import { type CandidateCapture, captureCandidate, designViewport } from "./design.ts";
 export { designViewport };
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
+import { captureKey } from "../checks/lib/pairing.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
+import { rulesMismatch } from "../engine/capture-options.ts";
 import { scrollFullPage } from "../engine/collect.ts";
+import { goldenPage, usableProbe } from "../engine/golden-read.ts";
+import { goldenSection } from "../engine/golden-section.ts";
 import { loadGolden } from "../engine/golden.ts";
 import { classifyPath } from "../engine/sitemap-discover.ts";
+import { withWriteLock } from "../hub/dir-lock.ts";
 import { withdrawVerification } from "../learned/lessons.ts";
+import { normPath } from "../migrate/coverage.ts";
 import {
   type MigrationPlan,
   type PlanComponent,
@@ -25,6 +31,7 @@ import {
   savePlan,
   setComponentVerified,
 } from "../migrate/plan.ts";
+import { readProdVaries, variesMap } from "../migrate/prod-varies.ts";
 import { deriveLiveType } from "../migrate/site-index.ts";
 import { getPackageVersion } from "../util/version.ts";
 import {
@@ -32,8 +39,11 @@ import {
   type HeatmapVerdict,
   type HeatmapViewportResult,
   aggregateVerdict,
+  artifactPaths,
   compareViewportSafely,
+  frameOffset,
   parseViewports,
+  setAsideProdVaries,
 } from "./heatmap.ts";
 
 /**
@@ -62,6 +72,8 @@ export interface AuditOptions {
   dir: string;
   limit?: number;
   only?: string[];
+  /** Measure on this plan page only, and read no other page of prod to find where components render. */
+  page?: string;
   order?: string;
   touched?: string[];
   viewports: string;
@@ -75,7 +87,7 @@ export interface AuditOptions {
   render?: boolean;
   /** Time budget for the scan, minutes (default 20). Pages not started by then are reported, not guessed. */
   scanMinutes?: number;
-  /** A `parity record` directory: its prod pages join the scan. */
+  /** A `parity record` directory: prod's side of a component is cut from it where it can be, and its pages join the scan. */
   golden?: string;
   outDir?: string;
   json?: boolean;
@@ -183,12 +195,14 @@ export function locate(c: PlanComponent): { prod: string; cand: string } | null 
 
 /**
  * A page where the component appears once (the heatmap refuses more than one match), without a
- * query string (a `?page=2` state is less stable than the bare route), and the shortest.
+ * query string (a `?page=2` state is less stable than the bare route), and the shortest. `at`: that page or none; a
+ * global (header, footer) is on it without being listed, because a capture never lists one.
  */
 export function pickPage(
   plan: MigrationPlan,
   c: PlanComponent,
   extra: readonly PlanPage[] = [],
+  at?: string,
 ): PlanPage | null {
   const k = norm(c.name);
   const rank = (p: PlanPage): [number, number, number] => [
@@ -197,7 +211,12 @@ export function pickPage(
     p.path.length,
   ];
   const pages = [...plan.pages, ...extra]
-    .filter((p) => p.status !== "skipped" && (p.components ?? []).some((n) => norm(n) === k))
+    .filter((p) => at === undefined || normPath(p.path) === normPath(at))
+    .filter(
+      (p) =>
+        p.status !== "skipped" &&
+        ((at !== undefined && c.scope === "global") || (p.components ?? []).some((n) => norm(n) === k)),
+    )
     .sort((a, b) => {
       const [x, y] = [rank(a), rank(b)];
       return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
@@ -239,6 +258,7 @@ export function selectTargets(
     skip?: ReadonlySet<string>;
     /** Pages found by the scan that are not plan pages (sitemap samples). Never written to the plan. */
     extraPages?: readonly PlanPage[];
+    page?: string;
   },
 ): Selection {
   const only = o.only?.length ? new Set(o.only.map(norm)) : null;
@@ -259,7 +279,7 @@ export function selectTargets(
       });
       continue;
     }
-    const page = pickPage(plan, c, o.extraPages);
+    const page = pickPage(plan, c, o.extraPages, o.page);
     if (!page) {
       unauditable.push({
         name: c.name,
@@ -472,6 +492,7 @@ export async function auditDesignNodes(
     outDir: string;
     waitMs: number;
     only?: string[];
+    page?: string;
     skip?: ReadonlySet<string>;
     limit?: number;
     /** The plan's dir: a relative `designNode.file` is relative to it (plan set-reference writes it so). */
@@ -498,7 +519,7 @@ export async function auditDesignNodes(
     }
     const dn = c.reference?.designNode as { file: string; nodeId: string };
     const t0 = Date.now();
-    const page = pickPage(plan, c)?.path ?? null;
+    const page = pickPage(plan, c, [], o.page)?.path ?? null;
     const selector = locate(c)?.cand ?? null;
     let r: ApproveResult & { evidence?: string[] };
     if (!page || !selector)
@@ -882,6 +903,19 @@ export async function renderPage(browser: Browser, url: string): Promise<string 
 
 const RUN_FILE = "audit-run.json";
 
+/** The edges `discoverEdges` added to `from`, added to the plan as it is on disk now. */
+function copyEdges(from: MigrationPlan, to: MigrationPlan, located: readonly string[]): void {
+  for (const page of from.pages) {
+    const now = to.pages.find((p) => p.path === page.path);
+    for (const n of located) {
+      if (!now || !page.components?.includes(n) || now.components?.includes(n)) continue;
+      now.components = [...(now.components ?? []), n];
+      const many = page.instances?.[n];
+      if (many) now.instances = { ...now.instances, [n]: many };
+    }
+  }
+}
+
 export async function planAuditCommand(
   opts: AuditOptions,
   deps: {
@@ -912,6 +946,14 @@ export async function planAuditCommand(
     console.error(chalk.red(`Unknown --order entry "${badOrder}". Use ${ORDERS.join(",")}.`));
     return 2;
   }
+  // Each change goes on the plan as it is on disk, under the hub's lock: this runs for minutes beside page loops that
+  // renew their lease in it and people who decide in it, and writing back the copy it read would undo them.
+  const write = (change: (now: MigrationPlan) => void) =>
+    withWriteLock(opts.dir, () => {
+      const current = loadPlan(opts.dir) ?? plan;
+      change(current);
+      savePlan(opts.dir, current);
+    });
   const now = deps.now ?? (() => new Date());
   const outDir = opts.outDir ?? join(opts.dir, "audit");
   mkdirSync(outDir, { recursive: true });
@@ -957,6 +999,7 @@ export async function planAuditCommand(
       outDir,
       waitMs: Number.parseInt(opts.wait ?? "2000", 10),
       only: opts.only,
+      page: opts.page,
       skip,
       limit: opts.limit,
       dir: opts.dir,
@@ -965,8 +1008,10 @@ export async function planAuditCommand(
     },
     deps.designCompare ?? compareDesignNode,
   );
-  for (const row of designRows) recordRow(plan, row, now().toISOString(), opts.dir);
-  if (designRows.length) savePlan(opts.dir, plan);
+  if (designRows.length)
+    write((p) => {
+      for (const row of designRows) recordRow(p, row, now().toISOString(), opts.dir);
+    });
   // Every design-node row leaves the prod pass, audited or not: one cut by --limit has `url: ""` and
   // would otherwise be judged against prod, which is not its reference. Deferred = left for --resume.
   for (const c of plan.components) if (c.reference?.designNode) skip.add(norm(c.name));
@@ -1019,7 +1064,7 @@ export async function planAuditCommand(
     if (path && p.html && /data-manifest-key|data-section/.test(p.html))
       goldenDom.set(path, `${goldenDom.get(path) ?? ""}${p.html}`);
   }
-  const sitemapPaths = await (deps.sitemapPaths
+  const sitemapPaths = opts.page ? [] : await (deps.sitemapPaths
     ? deps.sitemapPaths()
     : resolveSitemapUrls(prodUrl, undefined, { scope: scopeOrExit({ dir: opts.dir }) }).then((us) => us.flatMap((u) => toPath(u) ?? []))
   ).catch(() => [] as string[]);
@@ -1033,7 +1078,7 @@ export async function planAuditCommand(
       cards: touchedRoutes.cards,
       sitemap: sitemapPaths,
     },
-    opts.scanPages ?? 40,
+    opts.page ? 0 : (opts.scanPages ?? 40),
   );
   const indexFile = join(outDir, "page-index.json");
   let pageIndex: PageIndex = {};
@@ -1060,7 +1105,11 @@ export async function planAuditCommand(
     deadline: Date.now() + (opts.scanMinutes ?? 20) * 60_000,
   });
   writeFileSync(indexFile, JSON.stringify(pageIndex), "utf8");
-  if (discovery.located.length || derived.length) savePlan(opts.dir, plan);
+  if (discovery.located.length || derived.length)
+    write((p) => {
+      applyDerivedLiveTypes(p);
+      copyEdges(plan, p, discovery.located);
+    });
 
   const projectFile = join(opts.dir, "source-project.json");
   const parents = existsSync(projectFile)
@@ -1078,6 +1127,7 @@ export async function planAuditCommand(
     order,
     limit: opts.limit,
     only: opts.only,
+    page: opts.page,
     touched: opts.touched,
     skip,
     extraPages: discovery.extraPages,
@@ -1096,30 +1146,57 @@ export async function planAuditCommand(
 
   const rows: AuditRow[] = [...designRows];
   const prodBase = (t: AuditTarget) => t.component.reference?.url || prodUrl;
+  // As `heatmap --golden`: prod cut from the recording where it can be, read live where it cannot. Not for a component
+  // held to another site, nor from a recording made under capture options this command does not have.
+  const golden =
+    goldenLoaded && "rec" in goldenLoaded && !rulesMismatch(goldenLoaded.rec.meta.captureOptions, undefined)
+      ? goldenLoaded.rec
+      : null;
+  const varies = golden ? variesMap(readProdVaries(opts.golden)) : null;
+  let prodLive = 0;
+  // With one page, a candidate that does not answer it answers no other component of it: the rest stays as it was,
+  // instead of every row turning into "could not be measured".
+  let candDown: string | null = null;
   try {
     const started = await pool(targets, opts.parallel ?? 2, deadline, async (t) => {
+      if (candDown) return;
       const t0 = Date.now();
       const results: HeatmapViewportResult[] = [];
       for (const spec of specs) {
         const prefix = `audit-${norm(t.component.name).slice(0, 40)}`;
+        const g =
+          golden && !t.component.reference?.url && !spec.size
+            ? goldenPage(golden, t.page.path, spec.viewport)
+            : undefined;
+        const probe = usableProbe(g);
+        const cut =
+          g && probe ? goldenSection(g, probe, t.prodSelector, artifactPaths(outDir, prefix, spec.label)) : null;
+        const prodGolden = cut && !("why" in cut) ? { ...cut.capture, placement: cut.placement } : undefined;
+        if (!prodGolden) prodLive++;
+        const r = await compare(browser as Browser, {
+          spec,
+          ...(prodGolden ? { prodGolden } : {}),
+          prodUrl: new URL(t.page.path, prodBase(t)).toString(),
+          candUrl: new URL(t.page.path, opts.cand).toString(),
+          selector: t.prodSelector,
+          candSelector: t.candSelector,
+          waitMs: Number.parseInt(opts.wait ?? "2000", 10),
+          outDir,
+          prefix,
+        });
+        if (opts.page && r.cand.failed) {
+          candDown = r.cand.failed;
+          return;
+        }
         results.push(
-          await compare(browser as Browser, {
-            spec,
-            prodUrl: new URL(t.page.path, prodBase(t)).toString(),
-            candUrl: new URL(t.page.path, opts.cand).toString(),
-            selector: t.prodSelector,
-            candSelector: t.candSelector,
-            waitMs: Number.parseInt(opts.wait ?? "2000", 10),
-            outDir,
-            prefix,
-          }),
+          g && prodGolden ? setAsideProdVaries(r, varies?.get(captureKey(g.cap)), frameOffset(prodGolden)) : r,
         );
       }
       const row = summarize(t, results, (Date.now() - t0) / 1000);
       rows.push(row);
-      recordRow(plan, row, now().toISOString(), opts.dir);
-      savePlan(opts.dir, plan);
+      write((p) => recordRow(p, row, now().toISOString(), opts.dir));
     });
+    if (candDown) console.error(chalk.yellow(`stopped: the candidate's ${opts.page} failed (${candDown})`));
     if (started < targets.length) {
       console.error(
         chalk.yellow(`time budget reached — ${targets.length - started} component(s) not started`),
@@ -1131,8 +1208,11 @@ export async function planAuditCommand(
 
   const counts = { identical: 0, differs: 0, inconclusive: 0 };
   for (const r of rows) counts[r.verdict]++;
-  const inherited = recordInherited(plan, parents, startedAt, now().toISOString());
-  if (inherited.length) savePlan(opts.dir, plan);
+  let inherited: string[] = [];
+  if (parents.size)
+    write((p) => {
+      inherited = recordInherited(p, parents, startedAt, now().toISOString());
+    });
   const top = rows
     .filter((r) => r.verdict === "differs")
     .sort((a, b) => (b.diffPct ?? 0) - (a.diffPct ?? 0))
@@ -1157,6 +1237,9 @@ export async function planAuditCommand(
     scanFrom: scan.from,
     scanCached: discovery.fromCache,
     audited: rows.length,
+    /** Component-viewports whose prod side was loaded from the site, not cut from `--golden`. */
+    prodLive,
+    ...(candDown ? { candDown } : {}),
     designDeferred,
     unauditable,
     rows,

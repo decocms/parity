@@ -41,6 +41,13 @@ beforeAll(async () => {
         return res.end("product A, product B");
       res.setHeader("content-type", "text/html");
       if (req.url === "/broken") res.statusCode = 500;
+      // Down for phones only, the same on both sides; on a desktop `?new` is another page.
+      if (req.url?.startsWith("/phone-down")) {
+        const phone = /Mobile/.test(req.headers["user-agent"] ?? "");
+        res.statusCode = phone ? 500 : 200;
+        return res.end(phone ? "<h1>Server error</h1>" : `<h1>shelf ${req.url}</h1>`);
+      }
+      if (req.url === "/gone") res.statusCode = 404;
       res.end(PAGES[req.url ?? ""] ?? "<p>404</p>");
     });
   });
@@ -149,9 +156,9 @@ describe("heatmap", () => {
       "same: heatmap page · exit 0 · 0 pixels differ in 1 viewport(s)",
     ]);
     expect(same.lines.at(-1)).toMatch(/^full result: \S+\.json/);
-    // Two equal error pages: the verdict and the exit stay, the answer does not call them the same page.
+    // Two equal error pages are not a match, for who reads only the exit too.
     const broken = await text({ prod: `${base}/broken`, cand: `${base}/broken` });
-    expect(broken.code).toBe(0);
+    expect(broken.code).toBe(2);
     expect(broken.lines[0]).toMatch(/^error: .*desktop prod: the page answered HTTP 500/);
     const gone = await text({ prod: plain, cand: "http://127.0.0.1:1/" });
     expect(gone.code).toBe(2);
@@ -159,6 +166,35 @@ describe("heatmap", () => {
     const refused = await text({ prod: plain, cand: plain, viewports: "tiny" });
     expect([refused.code, refused.lines.length]).toEqual([2, 1]);
     expect(refused.lines[0]).toMatch(/^error: heatmap · exit 2 · invalid viewport/);
+  }, 120_000);
+
+  it("two equal HTTP 500 pages are inconclusive, with the side and the status; equal 404 pages still match", async () => {
+    const broken = await heatmap("/broken");
+    expect([broken.code, broken.report.verdict]).toEqual([2, "inconclusive"]);
+    expect(broken.report.viewports[0]).toMatchObject({ verdict: "inconclusive", diffPixels: 0 });
+    expect(broken.report.reason).toMatch(/prod: the page answered HTTP 500/);
+    // False positive: a 404 page may be the very page a migration compares.
+    const gone = await heatmap("/gone");
+    expect([gone.code, gone.report.verdict, gone.report.answer]).toEqual([0, "identical", "same"]);
+  }, 120_000);
+
+  it("a base with the same error page does not make it a pass, and a real difference elsewhere still wins", async () => {
+    const of = async (o: Partial<Parameters<typeof heatmapCommand>[0]>) => {
+      const out: string[] = [];
+      vi.spyOn(console, "log").mockImplementation((s: unknown) => void out.push(String(s)));
+      const code = await heatmapCommand({
+        ...{ prod: `${base}/plain`, cand: `${base}/broken`, viewports: "desktop", wait: "0" },
+        ...{ outDir: tmp.path, json: true, ...o },
+      });
+      vi.restoreAllMocks();
+      return { code, report: JSON.parse(out[0] ?? "null") as HeatmapReport };
+    };
+    const held = await of({ base: `${base}/broken` });
+    expect([held.code, held.report.verdict]).toEqual([2, "inconclusive"]);
+    const url = `${base}/phone-down`;
+    const both = await of({ prod: url, cand: `${url}?new`, viewports: "mobile,desktop" });
+    expect(both.report.viewports.map((v) => v.verdict)).toEqual(["inconclusive", "differs"]);
+    expect([both.code, both.report.verdict]).toEqual([1, "differs"]);
   }, 120_000);
 });
 
