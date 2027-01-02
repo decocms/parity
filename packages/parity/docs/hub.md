@@ -852,6 +852,11 @@ atual há … e, ao mesmo tempo, escrevendo os componentes das páginas", and th
   regions add up to more than a third of the page: `TOLERANCES.visual.prodVariesMaxShare`) or `unchecked` (with why),
   plus when and how it was seen and which variant the recording kept. A page with no entry is `unchecked`, never
   `steady`. A failed measurement never stops the recording.
+- The same file holds, per page × viewport, `events`: the names and keys both loads pushed to `dataLayer` on load. The
+  porter's brief lists them ("The events production pushes on load"), one page per kind among the pages the component
+  is on, every kind for a shared one (the header). A port that starts before the recording ends, and a recording made
+  before this, have no list; the page loop's measurement (`datalayer-on-load`, behaviour group) still files what is
+  missing when the recording holds the events.
 - `kept`: there was a recording already, and it is measured as above when it never was. A store that changed since
   gets a new one with `parity run --record` and `parity golden replace`.
 - `failed` (nothing recorded, no page answered) installs nothing; two in a row park `run: golden`. The setup and

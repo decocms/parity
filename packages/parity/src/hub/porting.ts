@@ -61,6 +61,7 @@ import {
   AGENT_LIMITS,
   goldenDir,
   goldenPending,
+  pageEvents,
   productionVaries,
   selfCheckOf,
   selfCheckOn,
@@ -1416,6 +1417,8 @@ export function porterPrompt(
     `Gates (target repo): ${JSON.stringify(state.conventions?.gates ?? [])}`,
     ...sourceRules(state, plan, [row]),
     ...(varies?.part ?? []),
+    // Shared by the whole site (its header), it is where the page's own events are pushed: it gets every kind of page.
+    ...pageEvents(dir, row.scope === "global" ? plan.pages : pages),
     "",
     skillPart("dispatch", "porting", { batch: d.batch }),
     "",

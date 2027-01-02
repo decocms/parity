@@ -24,6 +24,7 @@ import { INTERACTIVE_SELECTOR, readClickProbe } from "./click-probe.ts";
 import { readFixedElements } from "./fixed-elements-probe.ts";
 import { readFontFaces } from "./font-faces-probe.ts";
 import { acceptCookieBanner } from "./cookie-banner.ts";
+import { trackPageDataLayer } from "./datalayer.ts";
 import { errorBodyOf } from "./error-body.ts";
 import { sectionHeaderOf } from "./platforms/index.ts";
 import { rawResponse, readFirstViewportProbe } from "./first-viewport-probe.ts";
@@ -1338,6 +1339,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     }
   };
   const state = attachCollectors(page);
+  const readDataLayer = trackPageDataLayer(page);
   // What the skeleton wait before the screenshot may let go of: a placeholder nothing is loading
   // for. Document, script, fetch and XHR only; an image or a beacon still in flight does not
   // resolve a placeholder, and analytics pings are open on most storefronts all the time.
@@ -1411,6 +1413,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
       ...(serverHtml ? { serverHtml } : {}),
       ...(gateProbe ? { gateProbe } : {}),
       ...(scrollGrowth ? { scrollGrowth } : {}),
+      ...(dataLayer ? { dataLayer } : {}),
       timings: {
         stages: { ...tm },
         ...(scrollTimings ? { scroll: scrollTimings } : {}),
@@ -1436,6 +1439,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
   let serverHtml: string | null = null;
   let gateProbe: PageCapture["gateProbe"];
   let scrollGrowth: ScrollGrowth | undefined;
+  let dataLayer: PageCapture["dataLayer"];
   let html = "";
 
   /**
@@ -1830,6 +1834,8 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
       `    capturePage: page.content() (cap=${Math.min(5_000, remaining())}ms)`,
     );
     html = await stage("html", () => snapshotHtml(page, Math.min(5_000, remaining())));
+    // Last, so what a section pushes when it scrolls into view is in, and the read moves nothing measured above.
+    if (response) dataLayer = await readDataLayer();
     // Fingerprinting is evidence, never a reason to lose the capture: any throw → no cookie signal.
     cookieNames = await Promise.resolve()
       .then(() => page.context().cookies(page.url()))

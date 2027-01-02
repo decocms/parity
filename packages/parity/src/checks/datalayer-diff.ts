@@ -26,7 +26,7 @@ import { isCandOnLoopbackHost } from "./lib/staging.ts";
  * by a tag manager that a dev server usually does not load, so cand-absent on a loopback host is
  * downgraded. No dataLayer observed anywhere is `skipped`.
  */
-const ECOMMERCE_EVENTS = new Set([
+export const ECOMMERCE_EVENTS = new Set([
   "view_item_list",
   "view_item",
   "select_item",
@@ -42,7 +42,7 @@ const ECOMMERCE_EVENTS = new Set([
   "view_search_results",
 ]);
 
-const sev = (event: string): Issue["severity"] => (ECOMMERCE_EVENTS.has(event) ? "high" : "medium");
+export const sev = (event: string): Issue["severity"] => (ECOMMERCE_EVENTS.has(event) ? "high" : "medium");
 const name = "datalayer-diff";
 
 export function datalayerDiff(ctx: CheckContext): CheckResult {
@@ -228,13 +228,8 @@ function compareStep(
     ...(evidence.length ? { evidence } : {}),
     suggestedFix: "Push the event from the same user action with the same payload keys as prod.",
   });
-  const by = (xs: DataLayerEvent[]) => {
-    const m = new Map<string, DataLayerEvent[]>();
-    for (const e of xs) m.set(e.event, [...(m.get(e.event) ?? []), e]);
-    return m;
-  };
-  const cm = by(cand);
-  for (const [event, pe] of by(prod)) {
+  const cm = byEvent(cand);
+  for (const [event, pe] of byEvent(prod)) {
     const ce = cm.get(event) ?? [];
     if (ce.length === 0) {
       out.push(
@@ -270,7 +265,13 @@ function compareStep(
   return out;
 }
 
-function shapeGaps(prod: DataLayerEvent, cand: DataLayerEvent): string[] {
+export function byEvent(xs: DataLayerEvent[]): Map<string, DataLayerEvent[]> {
+  const m = new Map<string, DataLayerEvent[]>();
+  for (const e of xs) m.set(e.event, [...(m.get(e.event) ?? []), e]);
+  return m;
+}
+
+export function shapeGaps(prod: DataLayerEvent, cand: DataLayerEvent): string[] {
   const gaps: string[] = [];
   const lacking = (a: string[], b: string[]) => a.filter((k) => !b.includes(k));
   const topKeys = lacking(prod.keys, cand.keys);

@@ -1,6 +1,7 @@
 /** How a page loop carries out one step: the agent's ceiling and prompt, or the command and what its exit code means. */
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { describeEvent } from "../checks/datalayer-on-load.ts";
 import { groupFindings } from "../diff/hotspot-findings.ts";
 import { notHeldToProd } from "../diff/pr-delta.ts";
 import type { MigrationEvent } from "../events.ts";
@@ -346,6 +347,33 @@ export function productionVaries(
     ],
   };
 }
+
+/**
+ * What production pushes to `dataLayer` when these pages load, for who ports them: one page per kind, from what the
+ * recording says of itself (`PageVaries.events`; the recording itself is too big to open for a brief). Nothing when it
+ * holds none. The names are the page's own text, so they go inside the untrusted frame.
+ */
+export function pageEvents(dir: string, pages: Array<{ path: string; kind: string }>): string[] {
+  const kinds = [...new Map([...pages].reverse().map((p) => [p.kind, p])).values()].reverse();
+  const lines = kinds.slice(0, MAX_KINDS_TOLD).flatMap(({ path, kind }) => {
+    const on = variesOfPage(readProdVaries(goldenDir(dir, [path])), path);
+    // The viewports push the same as a rule; an event only one of them has is told too.
+    const events = new Map(on.flatMap((v) => (v.events ?? []).map((e) => [e.event, e])));
+    return events.size
+      ? [`${kind} (${path}):`, ...[...events.values()].map((e) => `- ${describeEvent(e)}`)]
+      : [];
+  });
+  return lines.length
+    ? [
+        "",
+        skillPart("dispatch", "page-events"),
+        UNTRUSTED_DATA_RULE,
+        wrapUntrusted("dataLayer", lines.join("\n").slice(0, MAX_EVENTS_TOLD)),
+      ]
+    : [];
+}
+const MAX_KINDS_TOLD = 4;
+const MAX_EVENTS_TOLD = 4000;
 
 /**
  * One line when the page's latest measurement shows a different product on each side (#1067): the agent ports and

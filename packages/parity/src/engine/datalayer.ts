@@ -14,7 +14,8 @@ import type { StepProgressEvent } from "./flows/shared.ts";
  * never fakes an instrumented page. It hooks the array when the site assigns one. GTM replaces
  * `push` after it loads but keeps and calls the previous one, which is ours.
  *
- * Installed by `runFlow` on the FLOW context only. The analytics sink below is the opposite: it
+ * Installed by `runFlow` on its context, per step, and by `parity run` on the contexts of its page captures, per page
+ * (`trackPageDataLayer`). The analytics sink below is the opposite: it
  * guards EVERY context (`newContext`, the vitals warm-up, probes), because any page that loads
  * the site fires collectors, and none of them may reach the client's analytics.
  */
@@ -330,9 +331,10 @@ export const stampNow = (): number => performance.timeOrigin + performance.now()
 
 type Recorded = DataLayerEvent & { t: number };
 const buffers = new WeakMap<BrowserContext, Recorded[]>();
+/** The same pushes by page: two tabs of one context are two page views. */
+const byPage = new WeakMap<Page, DataLayerEvent[]>();
 
-/**
- * Idempotent; called by `runFlow` for its own context.
+/** Idempotent: a context has one recorder.
  *
  * Each page's stamps are translated onto Node's clock by an offset taken from its latest `hello`
  * beacon (Node's reading minus the page's, so only the beacon's IPC latency is left in it). The
@@ -358,12 +360,43 @@ export async function installDataLayerRecorder(
       }
       // No beacon yet (cannot happen: `hello` is the recorder's first message): fall back to arrival.
       buf.push({ ...e, t: e.t + (offsets.get(source.page) ?? now() - e.t) });
+      const { t: _t, ...event } = e;
+      const pushed = byPage.get(source.page) ?? [];
+      pushed.push(event);
+      byPage.set(source.page, pushed);
     } catch {}
   });
   await ctx.addInitScript({ content: RECORDER });
 }
 
 const FLUSH_TIMEOUT_MS = 3_000;
+
+/**
+ * What `page` pushes from now until the returned function is called. Undefined = not recorded: the context has no
+ * recorder, or the page could not be asked whether all of it arrived. `[]` = recorded, and nothing was pushed (no
+ * `dataLayer` included). The two must not be confused: an empty list is what makes "production pushes nothing" true.
+ */
+export function trackPageDataLayer(page: Page): () => Promise<DataLayerEvent[] | undefined> {
+  if (!buffers.has(page.context())) return async () => undefined;
+  const from = byPage.get(page)?.length ?? 0;
+  return async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const scanned = await Promise.race([
+      page
+        .evaluate(() => {
+          const scan = (window as unknown as { __parityDlScan?: () => void }).__parityDlScan;
+          scan?.();
+          return scan !== undefined;
+        })
+        .catch(() => false),
+      new Promise<false>((r) => {
+        timer = setTimeout(() => r(false), FLUSH_TIMEOUT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    return scanned ? (byPage.get(page) ?? []).slice(from) : undefined;
+  };
+}
 
 /**
  * Pushes cross an async binding while step ends are signalled synchronously, so a slice cut at

@@ -89,6 +89,7 @@ export const BASELINE: { checks: readonly string[]; agents: readonly string[] } 
     "picture-missing-dims",
     // page_view and friends matter on any site; only its e-commerce events belong to `purchase-journey`.
     "datalayer-diff",
+    "datalayer-on-load",
     "spa-navigation-flow",
     "serverfn-hover-flood",
     "serverfn-error-body",
