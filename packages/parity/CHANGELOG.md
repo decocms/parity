@@ -268,6 +268,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   "Fotografar agora" (admin) takes it for a component that landed before. The card's history now reads in plain
   Portuguese (raw lines under "Detalhes técnicos"), its status is "Em andamento" while an agent works, and Páginas /
   Tipo are left out when nothing is recorded.
+* **A measurement asked again answers from what did not change.** Inside a migration, `.parity/measure-cache/` keeps
+  production's cut of a component from the recording (`heatmap --golden --selector`: the recorded frame was decoded
+  twice each call, half of the command's time), a whole `heatmap` viewport when the candidate is a hub preview at the
+  same commit (only for the author's own run: QA, the reviewer and the hub's gate always measure the new site), and a
+  clean `parity html` read of live production for 15 minutes. Keys name the recording, the commit, the page, viewport,
+  selector, the options that change the answer and parity's build. A failed, incomplete or inconclusive measurement is
+  never kept. Every reused answer says so and from when, on stderr and in `reused`; `--fresh` measures again. On a
+  made-up 2.2 MB page: the component heatmap 20.5 s → 10.0 s (1.6 s at the same preview commit), `html` 4.8 s → 1.6 s,
+  the same findings.
+* **`parity heatmap` no longer reads an identical page's diff again.** Nothing differed, yet the diff image was
+  decoded to find no region: 4 s on a long page, on the answer every fix loop waits for.
 * **`parity probe` answers several questions in one call.** `--select` and `--page` repeat: every selector is read
   on the same load, and several pages share one browser. Agents looped the command over selectors, paying a process,
   a browser and a page load each (five selectors: 21.6 s in a loop, 4.2 s in one call, the same findings).

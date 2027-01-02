@@ -32,7 +32,7 @@
 | `parity check` | Run a single check (`<name>`) — skips sitemap + LLM aggregation; sub-10s loop |
 | `parity check content-freshness` | Is the candidate serving the CMS content on the repo's main? Read-only; run it instead of a deploy or `sync:kv` ([below](#parity-check-content-freshness--served-cms-content-vs-main-484)) |
 | `parity console` | Sub-10s capture of console errors/warnings + network failures for one URL |
-| `parity html` | Dump page/selector HTML or unified diff prod×cand (prettier + jsdiff). Resolves deferred (htmx `hx-get` + `intersect`/`revealed`/`load`) sections first so they are not placeholders; `--no-resolve-deferred` keeps the raw load |
+| `parity html` | Dump page/selector HTML or unified diff prod×cand (prettier + jsdiff). Resolves deferred (htmx `hx-get` + `intersect`/`revealed`/`load`) sections first so they are not placeholders; `--no-resolve-deferred` keeps the raw load. Inside a migration a clean read of production is reused for 15 minutes, said on stderr and in `reused`; `--fresh` reads it again |
 | `parity css-modules` | Scan a FastStore/CSS-Modules source tree for module classes passed as literal strings (`"a--half"` instead of `styles["a--half"]`) — silently dead styles. Exit 1 on findings, 2 when nothing was scanned |
 | `parity css-trace` | Inspect which CSS rules affect a DOM element; single-URL rule listing or prod×cand computed-style diff |
 | `parity heatmap` | Is the candidate PIXEL-IDENTICAL to prod — `identical` / `differs` / `inconclusive`. Zero tolerance, every viewport, no LLM, no flag to loosen it; `--golden <dir>` reads prod's frames from a recording ([below](#parity-heatmap--the-zero-tolerance-gate), [`--golden`](#--golden-on-section-heatmap-and-locate)) |
@@ -1945,6 +1945,41 @@ an `unsteady` or `unchecked` page stay. A viewport whose only findings were set 
 never `identical`; one with others left still `differs`, and its reason counts what was set aside. Each viewport's
 `prodVaries` carries the page's state (`unchecked` when the recording was never measured); a prod read live has
 none, because its pixels are another load. `section` needs none of this: its pixel facets always read prod live.
+
+## Asked again: `.parity/measure-cache/`
+
+An agent asks the same measurement again, often minutes later, and often of a side that cannot have moved:
+production inside one recording, or the candidate at one commit the hub serves. Inside a migration (a `.parity` with
+`migration.json`, found from `--golden` or the working directory, worktrees included) these answers are kept in
+`.parity/measure-cache/` and reused:
+
+| Command | Reused | Keyed by | Kept for |
+| --- | --- | --- | --- |
+| `heatmap --golden --selector` | production's cut of the component from the recorded frame (its crop, repeat, subtree, placement) | the recording's identity (its `context.json` bytes), page, viewport, selector | the recording's life |
+| `heatmap --golden` | a whole viewport's answer, when the candidate is a hub preview (`previews.json`, its server alive) and production came from the recording | the above, plus the preview's commit, the candidate's path, `--cand-selector`, `--wait`, the viewport's size | 2 hours |
+| `html --url` / `--prod` of `html --diff` | the page's HTML, on production's own origin (`source.prodUrl`) only | URL, viewport, `--wait`, deferred resolution | 15 minutes |
+
+Every key also names parity's build (its version and the running bundle), so a new recording, commit or build never
+reads an old entry. What is not kept: a cut the recording could not make, an `inconclusive` viewport or one with a side
+error, a viewport with `--base` or `--cand-storage-state`, a preview that was rebuilt while it was measured, an HTML
+read that answered an HTTP error or left deferred sections as placeholders, any candidate that is not a hub preview
+(an agent's own server), and anything outside a migration.
+
+Who reads the candidate back: only an author's own run (`PARITY_AGENT` porter, fixer, fallbacker, perf-optimizer,
+reconciler, builder). QA, the reviewer, security, the hub's own page gate (no agent) and `parity run` always measure
+the new site; production's side from the recording they may reuse, since a recording never changes.
+
+Every reused answer says so on stderr (`prod's cut of .hero reused from <time> (3 min ago, the recording): --fresh
+measures again`) and in `--json` as `reused` (`at`, `age`, `source`, and the viewport or URL). `--fresh` measures again
+and replaces the entry. `PARITY_MEASURE_CACHE=off` turns it off. The directory is bounded (512 MB; the oldest entries
+go first), each entry is a directory renamed into place whole, a newer measurement replaces an older one, and two
+agents writing one key at once leave one whole entry. It is safe to delete.
+
+On a made-up store page of 2.2 MB of HTML, a mobile frame of 980×35,000 px, first call → second call: `heatmap
+--golden --selector` 20.5 s → 10.0 s (production's cut reused), 1.6–2.0 s for a porter at the same preview commit;
+`html --url` of production 4.8 s → 1.6 s. What remains is starting the process (about 1.2 s) and the candidate's own
+load. A whole-page `heatmap` of that page spends its time loading, scrolling and photographing the candidate (46 s)
+and comparing (29 s, of which 6 s is production's own noise floor): only the preview-commit reuse shortens it.
 
 ## `parity locate` — where is this element on each side?
 
