@@ -86,7 +86,8 @@ export async function acceptCookieBanner(
   page: Page,
   opts: { loose?: boolean } = {},
 ): Promise<boolean> {
-  const browser = page.context().browser();
+  // Optional: a page stand-in (a test double, a probe) may have no context; it has no browser to keep.
+  const browser = page.context?.()?.browser();
   if (browser && keeping.has(browser)) return false;
   const selectors = opts.loose ? [...ACCEPT_SELECTORS, LOOSE_ACCEPT_SELECTOR] : ACCEPT_SELECTORS;
   for (const sel of selectors) {
