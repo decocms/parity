@@ -139,6 +139,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **Two readings of one store agree on the slide of every carousel.** A store compared with itself two hours later was
+  "different" because of its carousels. The pin to the first slide now reaches slick's React build, also while a strip
+  that never rests is moving, and a shelf with dots goes back by its own first dot. An autoplay no longer runs between
+  the pin and the photo. A recording made before this keeps the slides it had: record it again.
 * **The side by side no longer changes a site that decides by its path.** In the hub's panes `location.pathname` was the
   hub's prefix, so a header that is transparent on the home only turned white after hydration and looked like a
   difference of the migration. With a `*.` compare address (the default on this machine) each site now has a host of

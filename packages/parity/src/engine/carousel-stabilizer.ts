@@ -28,7 +28,7 @@ import type { Page } from "playwright";
 /**
  * Script injected once per BrowserContext via `addInitScript`. Runs in the
  * page context BEFORE any user JS. Sets up:
- *  - `window.__parityCarouselStop` — flag freezing auto-advance loops.
+ *  - `window.__parityCarouselStop` — while true, slow repeating timers (autoplay) do nothing.
  *  - `window.__parityStabilizeCarousels()` — sync function the harness calls
  *    right before a screenshot. Walks known carousel libraries + generic
  *    fallback, returns a small diagnostic object.
@@ -41,6 +41,38 @@ export const CAROUSEL_STABILIZER_INIT_SCRIPT = `
   if (window.__parityCarouselInstalled) return;
   window.__parityCarouselInstalled = true;
   window.__parityCarouselStop = false;
+
+  // An autoplay is a repeating timer, and no library reads our flag: without this, the next tick moved a carousel
+  // again between the pin below and the shot. Ticks are dropped while the flag is up, never the timer itself, so an
+  // autoplay goes on after the release. Only slow ones: a fast timer is a page waiting for something to load.
+  var repeat = window.setInterval;
+  if (typeof repeat === 'function') {
+    window.setInterval = function (fn, ms) {
+      if (typeof fn !== 'function' || !(ms >= 1500)) return repeat.apply(window, arguments);
+      var args = Array.prototype.slice.call(arguments);
+      args[0] = function () {
+        if (!window.__parityCarouselStop) return fn.apply(this, arguments);
+      };
+      return repeat.apply(window, args);
+    };
+  }
+  // The same for an autoplay made of one-shot timers that start the next one. One started before the pin still runs:
+  // it may be what loads the content, and the second pin comes after it. One started after waits for the release.
+  var once = window.setTimeout;
+  var held = [];
+  if (typeof once === 'function') {
+    window.setTimeout = function (fn, ms) {
+      if (typeof fn !== 'function' || !(ms >= 1500) || !window.__parityCarouselStop) return once.apply(window, arguments);
+      var args = Array.prototype.slice.call(arguments);
+      args[0] = function () {
+        var self = this, given = arguments;
+        var run = function () { return fn.apply(self, given); };
+        if (window.__parityCarouselStop) held.push(run);
+        else run();
+      };
+      return once.apply(window, args);
+    };
+  }
 
   /**
    * Walks the page for known carousel libraries and pins them to slide 0.
@@ -82,6 +114,31 @@ export const CAROUSEL_STABILIZER_INIT_SCRIPT = `
         if ($slick.length) {
           try { $slick.slick('slickGoTo', 0, true); counts.slick += $slick.length; } catch (_) {}
         }
+      }
+    } catch (_) {}
+
+    // 3b. Slick's React build: no jQuery, and no instance on the element. It is the component a few levels up.
+    //     It ignores the order while a slide moves, which for a strip that never rests is most of the time.
+    var sent = [];
+    try {
+      if (!counts.slick) {
+        document.querySelectorAll('.slick-slider').forEach(function (el) {
+          var k = Object.keys(el).find(function (n) { return /^__react(Fiber|InternalInstance)\\$/.test(n); });
+          var node = k && el[k];
+          for (var up = 0; node && up < 12; up++, node = node.return) {
+            var inst = node.stateNode;
+            if (inst && typeof inst.slickGoTo === 'function') {
+              try {
+                var inner = inst.innerSlider || inst;
+                if (inner.state && inner.state.animating) inner.setState({ animating: false });
+                inst.slickGoTo(0, true);
+                sent.push(el);
+                counts.slick++;
+              } catch (_) {}
+              break;
+            }
+          }
+        });
       }
     } catch (_) {}
 
@@ -144,11 +201,19 @@ export const CAROUSEL_STABILIZER_INIT_SCRIPT = `
         var track = moved[t];
         var parent = track.parentElement;
         if (!parent || track.children.length < 2) continue;
+        if (sent.some(function (el) { return el.contains(track); })) continue;
         var m = /^matrix\\(1, 0, 0, 1, (-?[\\d.]+), 0\\)$/.exec(getComputedStyle(track).transform);
         if (!m || Number(m[1]) === 0) continue;
         var ox = getComputedStyle(parent).overflowX;
         if (ox !== 'hidden' && ox !== 'clip') continue;
         if (track.scrollWidth <= parent.clientWidth) continue;
+        // With dots beside it, its own first dot: the pin alone left the dots on the slide the page was at.
+        var dots = parent.parentElement && parent.parentElement.querySelector('[class*="Dots"], [class*="dots"]');
+        if (dots && dots.children.length > 1 && !dots.querySelector('a[href]')) {
+          (dots.children[0].querySelector('button') || dots.children[0]).click();
+          counts.generic++;
+          continue;
+        }
         track.style.transition = 'none';
         track.style.transform = 'none';
         counts.generic++;
@@ -206,8 +271,7 @@ export const CAROUSEL_STABILIZER_INIT_SCRIPT = `
       }
     } catch (_) {}
 
-    // 8. Set the freeze flag so future auto-advance ticks bail out (libs
-    //    that check this flag before mutating slide index).
+    // 8. From here on the slow repeating timers wait (see the top).
     window.__parityCarouselStop = true;
     return counts;
   };
@@ -218,6 +282,8 @@ export const CAROUSEL_STABILIZER_INIT_SCRIPT = `
   // add-to-cart shot, stayed parked off-screen and checkout was unreachable.
   // Finite animations jump to their end state; looping ones resume.
   window.__parityReleaseAnimations = function () {
+    window.__parityCarouselStop = false;
+    held.splice(0).forEach(function (run) { try { run(); } catch (_) {} });
     var list = window.__parityPausedAnims || [];
     window.__parityPausedAnims = [];
     for (var i = 0; i < list.length; i++) {
