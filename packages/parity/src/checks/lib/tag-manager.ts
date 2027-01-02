@@ -50,6 +50,9 @@ const VENDOR_DOMAINS = new Set([
   "pinterest.com",
 ]);
 
+/** An analytics / ads / replay vendor's domain: what a tag manager loads, or a page's own pixel. */
+export const isTagVendorDomain = (domain: string): boolean => VENDOR_DOMAINS.has(domain);
+
 /** Google serves ads tags from its search domains (`google.com.br/pagead/…`, `analytics.google.com/g/collect`) — and maps, recaptcha… */
 const GOOGLE_ADS_PATH = /^\/(pagead|ccm|rmkt|ads|g\/collect|j\/collect)(\/|$)/;
 
@@ -69,7 +72,7 @@ export function tagManagerVendorOrigins(prod: PageCapture): Set<string> {
       continue;
     }
     const domain = registrableDomain(u.hostname);
-    if (VENDOR_DOMAINS.has(domain)) out.add(domain);
+    if (isTagVendorDomain(domain)) out.add(domain);
     else if (/^google\./.test(domain)) {
       googlePaths.set(
         domain,
