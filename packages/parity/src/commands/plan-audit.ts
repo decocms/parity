@@ -14,7 +14,7 @@ export { designViewport };
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { captureKey } from "../checks/lib/pairing.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
-import { rulesMismatch } from "../engine/capture-options.ts";
+import { captureRules } from "../engine/capture-options.ts";
 import { scrollFullPage } from "../engine/collect.ts";
 import { goldenPage, usableProbe } from "../engine/golden-read.ts";
 import { goldenSection } from "../engine/golden-section.ts";
@@ -979,11 +979,17 @@ export async function planAuditCommand(
   // One time budget for the whole run: the design rows spend from it first, the prod pass gets the rest.
   const deadline = opts.maxMinutes ? Date.now() + opts.maxMinutes * 60_000 : Number.POSITIVE_INFINITY;
 
+  const goldenLoaded = opts.golden ? loadGolden(opts.golden) : null;
+  const golden = goldenLoaded && "rec" in goldenLoaded ? goldenLoaded.rec : null;
+  const { capture } = captureRules(undefined, golden?.meta.captureOptions, [
+    opts.prod ?? golden?.meta.prodUrl,
+    opts.cand,
+  ]);
   // One browser for the whole run (design captures, render scan, comparisons), launched on first
   // use: a design-only run with an injected compare never starts one.
   let browserP: Promise<Browser> | null = null;
   const getBrowser = () => {
-    browserP ??= (deps.launchBrowser ?? (() => launchBrowser({ headless: true })))();
+    browserP ??= (deps.launchBrowser ?? (() => launchBrowser({ headless: true, capture })))();
     return browserP;
   };
   // A launch that rejected has no browser to close: each design row already recorded that failure
@@ -1053,8 +1059,7 @@ export async function planAuditCommand(
       return null;
     }
   };
-  const goldenLoaded = opts.golden ? loadGolden(opts.golden) : null;
-  const goldenPages = goldenLoaded && "rec" in goldenLoaded ? goldenLoaded.rec.ctx.prodPages : [];
+  const goldenPages = golden?.ctx.prodPages ?? [];
   const goldenPaths = goldenPages.flatMap((p) => toPath(p.url) ?? []);
   // A recording's html is the DOM after the capture's own autoscroll, so a golden page needs no
   // second render — only when it actually carries section markers (a recording may omit html).
@@ -1147,11 +1152,7 @@ export async function planAuditCommand(
   const rows: AuditRow[] = [...designRows];
   const prodBase = (t: AuditTarget) => t.component.reference?.url || prodUrl;
   // As `heatmap --golden`: prod cut from the recording where it can be, read live where it cannot. Not for a component
-  // held to another site, nor from a recording made under capture options this command does not have.
-  const golden =
-    goldenLoaded && "rec" in goldenLoaded && !rulesMismatch(goldenLoaded.rec.meta.captureOptions, undefined)
-      ? goldenLoaded.rec
-      : null;
+  // held to another site.
   const varies = golden ? variesMap(readProdVaries(opts.golden)) : null;
   let prodLive = 0;
   // With one page, a candidate that does not answer it answers no other component of it: the rest stays as it was,

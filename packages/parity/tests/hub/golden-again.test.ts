@@ -56,7 +56,8 @@ afterEach(() => tmp.cleanup());
 function recorder(status: Record<string, number>) {
   const runs: string[][] = [];
   const parity = async (args: string[]) => {
-    if (args[0] === "ab-detect") return { exit: 2, out: "", err: "" };
+    if (args[0] === "ab-detect" || args[0] === "consent-detect")
+      return { exit: 2, out: "", err: "" };
     if (args[0] === "open-states")
       return { exit: 0, out: JSON.stringify({ openings: 1, opened: 1 }), err: "" };
     runs.push(args);

@@ -43,7 +43,7 @@ afterEach(() => tmp.cleanup());
 /** `parity run --record`, by the real writer: each page at mobile with the status given (0 = it did not load). */
 function recorder(
   status: Record<string, number>,
-  o: { fetches?: boolean; exit?: number; ab?: string } = {},
+  o: { fetches?: boolean; exit?: number; ab?: string; consent?: string } = {},
 ) {
   const calls: string[][] = [];
   const asked: string[][] = [];
@@ -53,6 +53,7 @@ function recorder(
       asked.push(args);
       return { exit: 2, out: o.ab ?? "", err: "" };
     }
+    if (args[0] === "consent-detect") return { exit: 2, out: o.consent ?? "", err: "" };
     if (args[0] === "open-states") {
       opened.push(args);
       return { exit: 0, out: JSON.stringify({ openings: 3, opened: 2 }), err: "" };
@@ -161,6 +162,38 @@ describe("production recorded once (#1078)", () => {
       recordedAt: "2026-12-01T00:00:00.000Z",
     });
     expect(r.calls).toEqual([]);
+  });
+
+  describe("without the tag manager, and with the consent given", () => {
+    const fact = () => readJson<Record<string, unknown>>(join(dir, "golden", "consent.json"));
+    const base = { version: 1, url: `${PROD}/`, checkedAt: "2027-01-01T00:00:00.000Z" };
+
+    it("records with a proven consent, and keeps what was found beside the recording", async () => {
+      const found = {
+        ...{ ...base, found: true, where: "storage", name: "acme_choice", accept: "A", reject: "B" },
+        reason: "proven",
+      };
+      const r = recorder({ "/": 200 }, { consent: JSON.stringify(found) });
+      const out = await runGolden({ dir }, r);
+      expect(r.calls[0]?.join(" ")).toContain("--block-tags --consent storage:acme_choice=A ");
+      expect(fact()).toEqual(found);
+      expect(out.reason).toContain("the consent given by storage:acme_choice");
+    });
+
+    it("a consent not found, or not read, never fails the recording: the banner is clicked, and it says why", async () => {
+      const none = JSON.stringify({ ...base, found: false, reason: "no consent banner was found" });
+      // The last one claims a find and names nothing: not used.
+      for (const consent of [none, "", "{ broken", JSON.stringify({ ...base, found: true })]) {
+        rmSync(join(dir, "golden"), { recursive: true, force: true });
+        const r = recorder({ "/": 200 }, { consent });
+        const out = await runGolden({ dir }, r);
+        expect(out).toMatchObject({ status: "recorded" });
+        expect(out.reason).toContain("the consent banner clicked on each load");
+        expect(r.calls[0]).toContain("--block-tags");
+        expect(r.calls[0]).not.toContain("--consent");
+        expect(fact()).toMatchObject({ found: false, reason: expect.stringMatching(/./) });
+      }
+    });
   });
 
   describe("what opens on a click (#908)", () => {

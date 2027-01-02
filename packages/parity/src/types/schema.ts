@@ -1253,6 +1253,13 @@ export const SITE_KIND_SOURCES = [
   "default",
 ] as const;
 
+/** `--consent` (`ConsentEntry` in engine/capture-options.ts). */
+export const ConsentEntrySchema = z.object({
+  where: z.enum(["cookie", "storage"]),
+  name: z.string(),
+  value: z.string(),
+});
+
 /** The store-versus-content decision a run was measured under, with who decided it. Additive. */
 export const SiteKindRecord = z.object({
   kind: z.enum(["commerce", "content"]),
@@ -1459,7 +1466,7 @@ export const Run = z.object({
   /** Store versus content, and which source decided it (`resolveSiteKind`). Absent on older reports. */
   siteKind: SiteKindRecord.optional(),
   /**
-   * `--block-writes` / `--keep-consent` / `--browser-path` (#1242): the options in force and, with
+   * `--block-writes` / `--keep-consent` / `--browser-path` (#1242), `--block-tags` / `--consent`: the options in force and, with
    * `--block-writes`, the requests stopped by host and path (never a query string or a body). ABSENT
    * when none was given, so a run without them writes the report it always wrote.
    */
@@ -1468,6 +1475,8 @@ export const Run = z.object({
       blockWrites: z.boolean(),
       keepConsent: z.boolean(),
       browserPath: z.string().nullable(),
+      blockTags: z.boolean().optional(),
+      consent: ConsentEntrySchema.optional(),
       stopped: z
         .array(
           z.object({

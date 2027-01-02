@@ -7,7 +7,7 @@ import { chromium, devices } from "playwright";
 import type { Viewport } from "../types/schema.ts";
 import { BrowserPathError, type CaptureOptionSet } from "./capture-options.ts";
 import { CAROUSEL_STABILIZER_INIT_SCRIPT } from "./carousel-stabilizer.ts";
-import { keepConsentOn } from "./cookie-banner.ts";
+import { keepConsentOn, presetConsentOn } from "./cookie-banner.ts";
 import { sinkBrowser } from "./datalayer.ts";
 import { gateNavigations } from "./noise.ts";
 import { type Scenario, scenarioCdpCommands } from "./scenarios.ts";
@@ -118,7 +118,7 @@ export interface LaunchOptions {
    * measures exactly that gap, would read every scroll lock as stable.
    */
   showScrollbars?: boolean;
-  /** `--block-writes` / `--keep-consent` / `--browser-path` (#1242), applied to the whole browser. */
+  /** See `CaptureOptionSet`: applied to the whole browser. */
   capture?: CaptureOptionSet;
 }
 
@@ -128,13 +128,17 @@ export interface LaunchOptions {
  * `sinkBrowser`). `tests/engine/sink-choke-point.test.ts` fails on any other launch in `src/`.
  */
 export async function launchBrowser(opts: LaunchOptions = {}): Promise<Browser> {
-  return finishBrowser(await launchRawBrowser(opts));
+  return finishBrowser(await launchRawBrowser(opts), CLOSE_DEADLINE_MS, opts.capture?.blockTags);
 }
 
 /** What `launchBrowser` wraps a raw browser in. Exported so the wrapping is tested without a launch. */
-export async function finishBrowser(raw: Browser, closeMs = CLOSE_DEADLINE_MS): Promise<Browser> {
+export async function finishBrowser(
+  raw: Browser,
+  closeMs = CLOSE_DEADLINE_MS,
+  blockTags = false,
+): Promise<Browser> {
   const how = CONNECTED.has(raw) ? "connected via PARITY_BROWSER_WS" : "launched";
-  return boundClose(await sinkBrowser(gateNavigations(raw)), closeMs, how);
+  return boundClose(await sinkBrowser(gateNavigations(raw), blockTags), closeMs, how);
 }
 
 /** Browsers obtained from the shared server rather than launched here: the close warning says which. */
@@ -227,6 +231,8 @@ async function launchRawBrowser(opts: LaunchOptions): Promise<Browser> {
   // Before the first context exists, so no request of either side leaves unguarded.
   try {
     if (opts.capture?.blockWrites) await guardWrites(raw);
+    if (opts.capture?.consent)
+      presetConsentOn(raw, opts.capture.consent, opts.capture.sites);
   } catch (err) {
     await raw.close().catch(() => undefined);
     throw err;

@@ -20,6 +20,11 @@ import {
   judgeSet,
 } from "../diff/probe.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
+import {
+  type CaptureOptionSet,
+  captureRules,
+  describeCaptureOptions,
+} from "../engine/capture-options.ts";
 import { capturePage } from "../engine/collect.ts";
 import { acceptCookieBanner } from "../engine/cookie-banner.ts";
 import { goldenAge, loadGolden } from "../engine/golden.ts";
@@ -872,7 +877,7 @@ const failOut = (f: ProbeFlags, code: string, message: string, exit = 2): number
 export interface ProbeDeps {
   live: typeof liveSide;
   /** Injectable so tests drive the command without a browser. */
-  launch: () => Promise<LiveArgs["browser"]>;
+  launch: (capture?: CaptureOptionSet) => Promise<LiveArgs["browser"]>;
 }
 
 /** Several pages' exits as one: a difference wins over an inconclusive read, as inside one page. */
@@ -885,13 +890,16 @@ export function combinedExit(exits: readonly number[]): number {
 
 export async function probeCommand(
   input: ProbeFlags,
-  deps: ProbeDeps = { live: liveSide, launch: () => launchBrowser({ headless: true }) },
+  deps: ProbeDeps = {
+    live: liveSide,
+    launch: (capture) => launchBrowser({ headless: true, capture }),
+  },
 ): Promise<number> {
   const pages = input.pages?.length ? input.pages : [input.page ?? "/"];
   // One browser for every page: launched by the first page that needs one, closed once at the end.
   let browser: Promise<LiveArgs["browser"]> | undefined;
-  const launch = () => {
-    browser ??= deps.launch();
+  const launch: ProbeDeps["launch"] = (capture) => {
+    browser ??= deps.launch(capture);
     return browser;
   };
   const shared: ProbeDeps = { ...deps, launch };
@@ -1056,7 +1064,11 @@ async function probePage(
     }
   }
   if (liveJobs.length > 0) {
-    const browser = await deps.launch();
+    // The candidate as the recording of production was made, or what the recording leaves out reads as the candidate's.
+    const { capture } = captureRules(undefined, loaded?.meta.captureOptions, [prodUrl, flags.cand]);
+    if (capture)
+      console.error(`  as the recording was made: ${describeCaptureOptions(capture)}`);
+    const browser = await deps.launch(capture);
     {
       const done = await Promise.all(
         liveJobs.map(async (j) => ({

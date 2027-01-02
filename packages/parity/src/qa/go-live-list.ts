@@ -14,7 +14,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { registrableDomain } from "../checks/lib/staging.ts";
-import { isTagVendorDomain } from "../checks/lib/tag-manager.ts";
+import { TAG_MANAGER_HOST, isTagVendorDomain } from "../checks/lib/tag-manager.ts";
 import { type Inventory, loadInventory } from "../migrate/inventory.ts";
 import { type ChecklistItem, type HubItem, readChecklist } from "./checklist.ts";
 
@@ -114,8 +114,6 @@ const WORDS: Record<GoLiveKind, { label: string; who: string; proof: string }> =
   },
 };
 
-/** Hosts of a tag manager's container. */
-const TAG_MANAGER = /(?:^|\.)(?:googletagmanager\.com|tiqcdn\.com|adobedtm\.com)$/i;
 const CHAT =
   /(?:^|\.)(?:zopim\.com|zendesk\.com|zdassets\.com|jivosite\.com|tawk\.to|intercom\.io|intercomcdn\.com|crisp\.chat|livechatinc\.com|freshchat\.com|octadesk\.com|blip\.ai|take\.net|tidio\.co|gorgias\.chat|smartsupp\.com|olark\.com|drift\.com|hs-scripts\.com|huggy\.app|movidesk\.com)$/i;
 const FORM_HOST =
@@ -169,7 +167,7 @@ export function productionKnowledge(
   return {
     read: { at: inv.finishedAt, complete },
     has: {
-      "tag-manager": seen(onHost(TAG_MANAGER) || containers.length > 0),
+      "tag-manager": seen(onHost(TAG_MANAGER_HOST) || containers.length > 0),
       purchase,
       forms: seen(onHost(FORM_HOST) || (inv.sections ?? []).some((s) => FORM_SECTION.test(s.id))),
       redirects: seen(
@@ -182,7 +180,7 @@ export function productionKnowledge(
       chat: seen(onHost(CHAT)),
       pixels: seen(
         hosts.some(
-          (h) => !TAG_MANAGER.test(h.host) && isTagVendorDomain(registrableDomain(h.host)),
+          (h) => !TAG_MANAGER_HOST.test(h.host) && isTagVendorDomain(registrableDomain(h.host)),
         ),
       ),
       "deco-analytics": true,

@@ -53,19 +53,26 @@ export function datalayerDiff(ctx: CheckContext): CheckResult {
     (s.dataLayer ?? []).filter((e) => !commerceOff || !ECOMMERCE_EVENTS.has(e.event));
   const done = (
     r: Partial<CheckResult> & Pick<CheckResult, "status" | "summary">,
-  ): CheckResult => ({
-    name,
-    severity: "high",
-    durationMs: Date.now() - start,
-    issues: [],
-    ...r,
-    ...(commerceOff
-      ? {
-          summary: `${r.summary}; e-commerce events excluded: purchase-journey is off (${commerceOff.reason})`,
-          excluded: { capability: "purchase-journey", reason: commerceOff.reason, part: PARTIAL_CHECKS["purchase-journey"].part },
-        }
-      : {}),
-  });
+  ): CheckResult => {
+    const summary = ctx.tagsBlocked
+      ? `${r.summary}; events pushed by the tags themselves were not measured (--block-tags)`
+      : r.summary;
+    return {
+      name,
+      severity: "high",
+      durationMs: Date.now() - start,
+      issues: [],
+      ...r,
+      // The container's own `gtm.*` events are in no recording (`engine/datalayer.ts` drops them), blocked or not.
+      ...(ctx.tagsBlocked ? { summary } : {}),
+      ...(commerceOff
+        ? {
+            summary: `${summary}; e-commerce events excluded: purchase-journey is off (${commerceOff.reason})`,
+            excluded: { capability: "purchase-journey", reason: commerceOff.reason, part: PARTIAL_CHECKS["purchase-journey"].part },
+          }
+        : {}),
+    };
+  };
   if (ctx.prodFlows.length === 0 || ctx.candFlows.length === 0) {
     return done({ status: "skipped", summary: "needs a prod and a cand flow capture to compare" });
   }

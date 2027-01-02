@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Captures without the tag manager, and with the consent already given: `--block-tags`, `--consent`.** On `run`,
+  `heatmap` and `section`, off by default. The new site loads the tag manager only on the real address, so production
+  was measured with ads and widgets the candidate does not have. `--block-tags` aborts the container script on both
+  sides; the checks of vendor requests then say "not measured", and `datalayer-diff` still compares what the store's own
+  code pushes. `--consent cookie:<name>=<value>` or `storage:<name>=<value>` is set before any page script, and the
+  banner is not clicked. `parity consent-detect --url <url>` finds that entry and proves it on fresh visitors.
+* **The hub records production that way.** With the proven consent, or clicking the banner as before when none was
+  found; what was found is `golden/consent.json`.
+* **A comparison with `--golden` takes the recording's capture rules.** Before, a recording made with `--block-writes` or
+  `--keep-consent` was refused unless they were repeated. An option the recording was not made with is still refused.
 * **What 1% of a subscription's week is worth, measured and kept week by week.** Each agent credits its list price to the
   organization's account that ran it, and each reading of Anthropic says how far that account's week moved. "Uso de LLM"
   shows the US$ per 1%, each earlier week beside it, how much of a week this migration used, and R$ when the account's

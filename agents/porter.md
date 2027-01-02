@@ -49,6 +49,9 @@ You receive:
   that applies. For another viewport or one part, run `parity open-states show <id> --dir
   <target>/.parity [--viewport desktop] [--within "<text>"|#n]`; never script over
   `golden/open-states/*.box.json` or grep the stylesheets by hand.
+- Porting the cookie consent banner: `<golden_dir>/consent.json` says where production keeps the answer (`where`,
+  `name`) and its `accept` and `reject` values. Keep the same entry and values: a visitor who answered is not asked
+  again, and the measurements start with it set. `found: false` gives the reason.
 - **"Read these first"**: files parity already made for this component, both viewports: its markup as a
   tree, production's CSS for its classes per media query with `@font-face`, its links as data, its images'
   sizes, the store's JS behind its form. Read them before anything else; do not rebuild them with scripts.

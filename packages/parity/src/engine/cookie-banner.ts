@@ -1,4 +1,5 @@
-import type { Browser, Page } from "playwright";
+import type { Browser, BrowserContext, Page } from "playwright";
+import type { ConsentEntry } from "./capture-options.ts";
 
 // Cookie-consent accept buttons (OneTrust + common PT/EN variants). A banner
 // that overlaps the measured region makes both a pixel diff and a navigation
@@ -25,9 +26,9 @@ const LOOSE_ACCEPT_SELECTOR = 'button:has-text("Aceitar")';
  * app-root wrapper also "mentions cookies" once the banner is inside it, and
  * would otherwise vouch for every "Fechar" on the page.
  *
- * Self-contained because it runs inside the page via `page.evaluate`.
+ * Self-contained because it runs inside the page via `page.evaluate`. `look`: answer without clicking.
  */
-export function clickConsentButtonByText(): boolean {
+export function clickConsentButtonByText(look?: boolean): boolean {
   const LABEL = /^(continuar|fechar|entendi|ok)$/i;
   // Says both halves, in pt, es or en: "Aceitar e fechar", "Accept all & close". Whole label, never a part of it:
   // "Aceitar oferta" and "Fechar pedido" do something else.
@@ -62,9 +63,37 @@ export function clickConsentButtonByText(): boolean {
           (c) => !c.contains(b) && COOKIE.test(c.textContent ?? "") && c.querySelector(BUTTONS),
         );
         if (!both && other) break;
-        b.click();
+        if (!look) b.click();
         return true;
       }
+    }
+  }
+  return false;
+}
+
+/**
+ * Click the button that rejects, when a notice about cookies has one; only `consent-detect.ts` asks, on a visitor of
+ * its own. Self-contained, as above.
+ */
+export function clickRejectByText(): boolean {
+  const LABEL =
+    /^(rejeitar|recusar|negar|rechazar|reject|decline|deny)( (todos|todas|tudo|todo|all))?( (os |las |los )?(opcionais|opcionales|optional|n[ãa]o necess[áa]rios|cookies))*$/i;
+  for (const b of Array.from(
+    document.querySelectorAll<HTMLElement>("button, [role='button'], input[type='button'], a"),
+  )) {
+    const label = (b.textContent || b.getAttribute("value") || "")
+      .replace(/[^\p{L}]+/gu, " ")
+      .trim();
+    if (b.id !== "onetrust-reject-all-handler" && !LABEL.test(label)) continue;
+    if (b.matches("a") && !/^(#.*|javascript:.*)?$/i.test(b.getAttribute("href") ?? "")) continue;
+    if (b.checkVisibility && !b.checkVisibility()) continue;
+    let el = b.parentElement;
+    for (let d = 0; el && d < 4; d++, el = el.parentElement) {
+      const text = el.textContent ?? "";
+      if (text.length > 1_500) break;
+      if (!/cookie/i.test(text)) continue;
+      b.click();
+      return true;
     }
   }
   return false;
@@ -81,10 +110,57 @@ export function keepConsentOn(browser: Browser): void {
   keeping.add(browser);
 }
 
-/** Click the first visible accept button; true when one was clicked. */
+/** Each site's own host and its `www.` twin: one redirects to the other, and a cookie is set on one host. */
+function ownOrigins(sites: string[]): URL[] {
+  return sites.flatMap((s) => {
+    const own = new URL("/", s);
+    const twin = new URL(own);
+    twin.hostname = own.hostname.startsWith("www.") ? own.hostname.slice(4) : `www.${own.hostname}`;
+    // `www.127.0.0.1` is no host: the assignment is then ignored, or the address has no twin at all.
+    return /^[\d.]+$|^\[/.test(own.hostname) ? [own] : [own, twin];
+  });
+}
+
+/** `--consent`: the answer a visitor gave before, on `sites` only, in place before any script of the page runs. */
+export async function presetConsent(
+  ctx: BrowserContext,
+  c: ConsentEntry,
+  sites: string[],
+): Promise<void> {
+  const origins = ownOrigins(sites);
+  if (c.where === "cookie") {
+    await ctx.addCookies(origins.map((o) => ({ name: c.name, value: c.value, url: o.href })));
+    return;
+  }
+  await ctx.addInitScript(
+    ({ name, value, hosts }) => {
+      if (!hosts.includes(location.host)) return;
+      try {
+        // Only when absent: it runs on every navigation, and must not undo what the page wrote since.
+        if (localStorage.getItem(name) === null) localStorage.setItem(name, value);
+      } catch {}
+    },
+    { name: c.name, value: c.value, hosts: origins.map((o) => o.host) },
+  );
+}
+
+/** `presetConsent` on every context of `browser`, whose banner is then never clicked. */
+export function presetConsentOn(browser: Browser, c: ConsentEntry, sites: string[] = []): void {
+  // Without a host nothing would be set and the banner would stay, silently.
+  if (sites.length === 0) throw new Error("--consent: no site to set it on");
+  const rawNewContext = browser.newContext.bind(browser);
+  browser.newContext = (async (o?: Parameters<Browser["newContext"]>[0]) => {
+    const ctx = await rawNewContext(o);
+    await presetConsent(ctx, c, sites);
+    return ctx;
+  }) as Browser["newContext"];
+  keepConsentOn(browser);
+}
+
+/** Click the first visible accept button; true when one was clicked. `look`: only say whether there is one. */
 export async function acceptCookieBanner(
   page: Page,
-  opts: { loose?: boolean } = {},
+  opts: { loose?: boolean; look?: boolean } = {},
 ): Promise<boolean> {
   // Optional: a page stand-in (a test double, a probe) may have no context; it has no browser to keep.
   const browser = page.context?.()?.browser();
@@ -93,12 +169,14 @@ export async function acceptCookieBanner(
   for (const sel of selectors) {
     const b = page.locator(sel).first();
     if (await b.isVisible({ timeout: 400 }).catch(() => false)) {
+      if (opts.look) return true;
       await b.click({ timeout: 1_500 }).catch(() => undefined);
       await page.waitForTimeout(300).catch(() => undefined);
       return true;
     }
   }
-  if (await page.evaluate(clickConsentButtonByText).catch(() => false)) {
+  if (await page.evaluate(clickConsentButtonByText, opts.look).catch(() => false)) {
+    if (opts.look) return true;
     await page.waitForTimeout(300).catch(() => undefined);
     return true;
   }

@@ -32,6 +32,7 @@ import {
   intakeValidateCommand,
 } from "./commands/intake.ts";
 import { compareCommand } from "./commands/compare.ts";
+import { consentDetectCommand } from "./commands/consent-detect.ts";
 import { consoleCommand } from "./commands/console.ts";
 import { contentFreshnessCommand } from "./commands/content-freshness.ts";
 import { cssModulesCommand } from "./commands/css-modules.ts";
@@ -183,7 +184,7 @@ import { setRegistry } from "./timeline/registry.ts";
 import { usageCommand } from "./commands/usage.ts";
 import { varianceCommand } from "./commands/variance.ts";
 import { vitalsCommand } from "./commands/vitals.ts";
-import { captureOptionsOf } from "./engine/capture-options.ts";
+import { captureOptionsOf, parseConsent } from "./engine/capture-options.ts";
 import { isNoiseProfileName, NOISE_PROFILE_NAMES, setNoiseProfile } from "./engine/noise.ts";
 import { stepCollector } from "./engine/probe-steps.ts";
 import { loadParityRc } from "./ignore/parser.ts";
@@ -464,6 +465,8 @@ program
   .addOption(captureOption("block-writes"))
   .addOption(captureOption("keep-consent"))
   .addOption(captureOption("browser-path"))
+  .addOption(captureOption("block-tags"))
+  .addOption(captureOption("consent"))
   .action(async (opts, cmd: Command) => {
     // `--flows purchase-journey` equals the default: only commander knows whether it was typed.
     opts.flowsGiven = opts.flow !== undefined || cmd.getOptionValueSource("flows") === "cli";
@@ -2725,10 +2728,28 @@ program
 
 /** Commander collector for `--prod-cookie`: validates here so a typo exits 2 instead of throwing mid-capture. */
 /**
- * `--block-writes`, `--keep-consent`, `--browser-path` (#1242): one definition for every command that
- * compares against production, so the three read the same on `run`, `heatmap` and `section`.
+ * `--block-writes`, `--keep-consent`, `--browser-path` (#1242), `--block-tags`, `--consent`: one definition for
+ * every command that compares against production, so they read the same on `run`, `heatmap` and `section`.
  */
-function captureOption(name: "block-writes" | "keep-consent" | "browser-path"): Option {
+function captureOption(
+  name: "block-writes" | "keep-consent" | "browser-path" | "block-tags" | "consent",
+): Option {
+  if (name === "block-tags")
+    return new Option(
+      "--block-tags",
+      "Abort the tag manager's container script (gtm.js, Tealium, Adobe) on both sides, so ads, A/B tools and widgets it injects are on neither. The checks of requests to vendors then say `not measured`. With --golden it is taken from the recording.",
+    );
+  if (name === "consent")
+    return new Option(
+      "--consent <where:name=value>",
+      "Start with the consent already given: cookie:<name>=<value> or storage:<name>=<value> (localStorage), set before any page script, on the compared sites' own hosts only, both sides. The banner is then never clicked. `parity consent-detect` finds it. With --golden it is taken from the recording.",
+    ).argParser((v: string) => {
+      try {
+        return parseConsent(v);
+      } catch (err) {
+        throw new InvalidArgumentError((err as Error).message);
+      }
+    });
   if (name === "block-writes")
     return new Option(
       "--block-writes",
@@ -2769,6 +2790,18 @@ program
   .option("--json", "Emit one-line JSON instead of pretty text", false)
   .action(async (opts) => {
     process.exit(await abDetectCommand(opts));
+  });
+
+program
+  .command("consent-detect")
+  .description(
+    "Which cookie or localStorage entry keeps this site's consent banner away? Loads the page with the tag manager blocked, accepts the banner, and proves each entry that changed on fresh visitors: with only it there is no banner, without it there is. Also reads its value after a reject. Exit 0 = proven (the value for --consent), 2 = not, with the reason.",
+  )
+  .requiredOption("--url <url>", "Page URL")
+  .option("--viewport <viewport>", "mobile | desktop | tablet", "desktop")
+  .option("--json", "Emit one-line JSON instead of pretty text", false)
+  .action(async (opts) => {
+    process.exit(await consentDetectCommand(opts));
   });
 
 program
@@ -2824,6 +2857,8 @@ program
   .addOption(captureOption("block-writes"))
   .addOption(captureOption("keep-consent"))
   .addOption(captureOption("browser-path"))
+  .addOption(captureOption("block-tags"))
+  .addOption(captureOption("consent"))
   .option(
     "--fresh",
     "Measure again even when the migration's .parity/measure-cache/ holds this answer. Without it, production's cut of the component from the same recording is reused, and so is a whole viewport whose candidate is a hub preview at the same commit (only for the porter's or fixer's own run; QA and the hub's gate always measure the candidate). Every reused answer says so on stderr and in `reused`, with when it was measured.",
@@ -2942,6 +2977,8 @@ program
   .addOption(captureOption("block-writes"))
   .addOption(captureOption("keep-consent"))
   .addOption(captureOption("browser-path"))
+  .addOption(captureOption("block-tags"))
+  .addOption(captureOption("consent"))
   .option("--json", "Emit one-line JSON instead of pretty text", false)
   .action(async (opts, cmd) => {
     let fromTask: ReturnType<typeof sectionArgsFromTask> | null = null;

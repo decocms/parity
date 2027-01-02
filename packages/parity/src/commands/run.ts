@@ -61,13 +61,14 @@ import {
   BrowserPathError,
   type CaptureOptionSet,
   type CaptureOptionsRecord,
+  type ConsentEntry,
   WRITING_FLOWS,
   captureOptionsLines,
   captureOptionsOf,
   captureOptionsRecord,
   describeCaptureOptions,
+  captureRules,
   recordedRules,
-  rulesMismatch,
   stoppedReadReason,
 } from "../engine/capture-options.ts";
 import { type StoppedRequest, mergeStops, writeGuardOf } from "../engine/write-guard.ts";
@@ -185,6 +186,8 @@ export interface RunOptions {
   /** `--block-writes` / `--keep-consent` / `--browser-path` (#1242): see engine/capture-options.ts. */
   blockWrites?: boolean;
   keepConsent?: boolean;
+  blockTags?: boolean;
+  consent?: ConsentEntry;
   browserPath?: string;
   prod: string;
   cand: string;
@@ -755,9 +758,13 @@ async function runCommandInner(
   }
   const opts = applyPreset(rawOpts);
   if (goldenRec) opts.prod = goldenRec.meta.prodUrl;
-  const capture = captureOptionsOf(opts);
-  // Both sides get the same options, and a golden is prod's side, captured once.
-  const ruleGap = goldenRec ? rulesMismatch(goldenRec.meta.captureOptions, capture) : null;
+  // Both sides get the same options, and a golden is prod's side, captured once: its rules are taken from it.
+  const { capture, mismatch } = captureRules(
+    captureOptionsOf(opts),
+    goldenRec?.meta.captureOptions,
+    [opts.prod, opts.cand],
+  );
+  const ruleGap = goldenRec ? mismatch : null;
   if (ruleGap) {
     console.error(
       chalk.red(`  --golden ${opts.golden}: ${ruleGap}. Record prod again with the same options.`),
@@ -2161,6 +2168,7 @@ async function runCommandInner(
       ...(planRules.length > 0 ? { decisions: planRules } : {}),
       ...(Object.keys(waitFor).length > 0 ? { waitingPaths: waitFor } : {}),
       ...(Object.keys(capabilitiesOff).length > 0 ? { capabilitiesOff } : {}),
+      ...(capture?.blockTags ? { tagsBlocked: true } : {}),
       ...(scenarios.length > 0 ? { scenarioPages, scenarioRequested: scenarios.map((s) => s.id) } : {}),
     };
     // Did the local candidate degrade during the passes? One sequential re-request of every primed

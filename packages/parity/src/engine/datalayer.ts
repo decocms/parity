@@ -1,4 +1,5 @@
 import type { Browser, BrowserContext, CDPSession, Page } from "playwright";
+import { TAG_CONTAINER_GLOBS, isTagContainer } from "../checks/lib/tag-manager.ts";
 import type { DataLayerEvent, StepCapture } from "../types/schema.ts";
 import type { StepProgressEvent } from "./flows/shared.ts";
 
@@ -208,8 +209,8 @@ export function collectorAnswer(headers: Record<string, string>) {
   };
 }
 
-/** Pause nothing but the collectors, on `ep` and (recursively) on every iframe/worker below it. */
-async function sinkEndpoint(ep: Endpoint): Promise<void> {
+/** Pause nothing but the collectors (and, with `blockTags`, the tag manager's container, which is aborted), on `ep` and (recursively) on every iframe/worker below it. */
+async function sinkEndpoint(ep: Endpoint, blockTags: boolean): Promise<void> {
   const routes = new Map<string, (m: any) => void>();
   ep.on("Fetch.requestPaused", (e) => {
     const done = ANALYTICS_SINK_URL.test(e.request.url)
@@ -217,7 +218,9 @@ async function sinkEndpoint(ep: Endpoint): Promise<void> {
           requestId: e.requestId,
           ...collectorAnswer(e.request.headers),
         })
-      : ep.send("Fetch.continueRequest", { requestId: e.requestId });
+      : blockTags && isTagContainer(e.request.url)
+        ? ep.send("Fetch.failRequest", { requestId: e.requestId, errorReason: "BlockedByClient" })
+        : ep.send("Fetch.continueRequest", { requestId: e.requestId });
     done.catch(() => undefined);
   });
   ep.on("Target.receivedMessageFromTarget", (e) =>
@@ -231,7 +234,7 @@ async function sinkEndpoint(ep: Endpoint): Promise<void> {
     void (async () => {
       const child = childEndpoint(ep, routes, e.sessionId);
       try {
-        await sinkEndpoint(child);
+        await sinkEndpoint(child, blockTags);
       } catch {
         // A target that went away mid-setup has nothing to sink.
       } finally {
@@ -242,7 +245,10 @@ async function sinkEndpoint(ep: Endpoint): Promise<void> {
     })();
   });
   await ep.send("Fetch.enable", {
-    patterns: SINK_PATTERNS.map((urlPattern) => ({ urlPattern, requestStage: "Request" as const })),
+    patterns: [...SINK_PATTERNS, ...(blockTags ? TAG_CONTAINER_GLOBS : [])].map((urlPattern) => ({
+      urlPattern,
+      requestStage: "Request" as const,
+    })),
   });
   // Cross-origin iframes (OOPIF) and workers (Partytown) are other targets: each is held until
   // its own Fetch is on, so even its first request is covered.
@@ -255,9 +261,9 @@ async function sinkEndpoint(ep: Endpoint): Promise<void> {
     .catch(() => {});
 }
 
-async function sinkPage(page: Page): Promise<void> {
+async function sinkPage(page: Page, blockTags: boolean): Promise<void> {
   try {
-    await sinkEndpoint(asEndpoint(await page.context().newCDPSession(page)));
+    await sinkEndpoint(asEndpoint(await page.context().newCDPSession(page)), blockTags);
   } catch {
     // Best-effort, like `disableHttpCache`: a page that closes mid-setup has nothing to sink.
   }
@@ -270,12 +276,12 @@ const sunk = new WeakMap<BrowserContext, Promise<void>>();
  * are guarded before the caller can navigate; a popup as soon as Playwright announces it (see the
  * ceiling on `sinkBrowser`). Idempotent; resolves once the pages that exist now are guarded.
  */
-export function sinkAnalyticsCollectors(ctx: BrowserContext): Promise<void> {
+export function sinkAnalyticsCollectors(ctx: BrowserContext, blockTags = false): Promise<void> {
   const known = sunk.get(ctx);
   if (known) return known;
   const guarded = new WeakMap<Page, Promise<void>>();
   const guard = (p: Page): Promise<void> => {
-    const g = guarded.get(p) ?? sinkPage(p);
+    const g = guarded.get(p) ?? sinkPage(p, blockTags);
     guarded.set(p, g);
     return g;
   };
@@ -303,17 +309,17 @@ export function sinkAnalyticsCollectors(ctx: BrowserContext): Promise<void> {
  * auto-attach is flat-only, and a second client holding `waitForDebuggerOnStart` is resumed over
  * by Playwright's own `runIfWaitingForDebugger`. Closing it needs our own CDP socket.
  */
-export async function sinkBrowser(browser: Browser): Promise<Browser> {
+export async function sinkBrowser(browser: Browser, blockTags = false): Promise<Browser> {
   const rawNewContext = browser.newContext.bind(browser);
   browser.newContext = (async (o?: Parameters<Browser["newContext"]>[0]) => {
     const ctx = await rawNewContext(o);
-    await sinkAnalyticsCollectors(ctx);
+    await sinkAnalyticsCollectors(ctx, blockTags);
     return ctx;
   }) as Browser["newContext"];
   const rawNewPage = browser.newPage.bind(browser);
   browser.newPage = (async (o?: Parameters<Browser["newPage"]>[0]) => {
     const page = await rawNewPage(o);
-    await sinkAnalyticsCollectors(page.context());
+    await sinkAnalyticsCollectors(page.context(), blockTags);
     return page;
   }) as Browser["newPage"];
   return browser;

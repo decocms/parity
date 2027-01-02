@@ -15,7 +15,7 @@ import {
   type CaptureOptionSet,
   captureOptionsLines,
   captureOptionsRecord,
-  rulesMismatch,
+  captureRules,
   stoppedReadReason,
 } from "../engine/capture-options.ts";
 
@@ -156,7 +156,11 @@ export async function sectionCommand(input: SectionOptions): Promise<number> {
     return 2;
   }
   // The printers below read `input.prod`; with --golden it was not typed.
-  const opts: SectionOptions & { prod: string } = { ...input, prod: prodUrl };
+  const { capture, mismatch } = captureRules(input.capture, loaded?.meta.captureOptions, [
+    prodUrl,
+    input.cand,
+  ]);
+  const opts: SectionOptions & { prod: string } = { ...input, prod: prodUrl, capture };
   const candSelector = opts.candSelector?.trim() || opts.selector;
   // Default behaviour: if user passed NONE of the facet flags, enable all.
   // The bundle/heatmap/css-source/prompt/llm-summary flags are ADDITIVE — they
@@ -203,7 +207,7 @@ export async function sectionCommand(input: SectionOptions): Promise<number> {
         : !hit?.html
           ? `the recording has no capture of ${page} at ${viewport}`
           : null;
-    const why = rulesMismatch(loaded.meta.captureOptions, opts.capture) ?? readLive;
+    const why = mismatch ?? readLive;
     if (why) console.error(chalk.dim(`  ${why}; reading prod live from ${prodUrl}`));
     else if (hit?.html) {
       console.error(chalk.dim(`  ${goldenNote(loaded)}`));

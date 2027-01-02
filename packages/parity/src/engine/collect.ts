@@ -15,6 +15,7 @@ import type {
   WebVitals,
   WebVitalsStats,
 } from "../types/schema.ts";
+import { isTagContainer } from "../checks/lib/tag-manager.ts";
 import { TOLERANCES } from "../checks/tolerances.ts";
 import { packFields } from "../storage/packed-html.ts";
 import { type ContextOptions, newContext } from "./browser.ts";
@@ -358,6 +359,10 @@ export function isKnownAsyncTrackingUrl(url: string): boolean {
   return KNOWN_ASYNC_TRACKING_URL_PATTERNS.some((pattern) => url.includes(pattern));
 }
 
+/** The container `--block-tags` aborted: our doing, never an error of the page. */
+const tagBlocked = (text: string, url?: string): boolean =>
+  text.includes("ERR_BLOCKED_BY_CLIENT") && !!url && isTagContainer(url);
+
 export interface CollectorState {
   console: ConsoleEntry[];
   network: NetworkEntry[];
@@ -395,6 +400,7 @@ export function attachCollectors(page: Page): CollectorState {
     ) {
       return;
     }
+    if (tagBlocked(msg.text(), msg.location()?.url)) return;
     state.console.push({
       type,
       text: msg.text(),
@@ -424,6 +430,7 @@ export function attachCollectors(page: Page): CollectorState {
     if (isCancellationError(errorText) || isKnownAsyncTrackingUrl(req.url())) {
       return;
     }
+    if (tagBlocked(errorText, req.url())) return;
     state.console.push({
       type: "error",
       text: `[request-failed] ${req.url()} — ${errorText}`,

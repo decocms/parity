@@ -16,6 +16,7 @@ import { join, relative, resolve } from "node:path";
 import type { Page } from "playwright";
 import type { BoxNode } from "../engine/box-tree.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
+import { captureRules } from "../engine/capture-options.ts";
 import { acceptCookieBanner } from "../engine/cookie-banner.ts";
 import {
   type OpenFacts,
@@ -27,6 +28,7 @@ import {
   rankTriggers,
   scanRawTriggers,
 } from "../engine/open-states.ts";
+import { recordingRules } from "../storage/capture-store.ts";
 import type { Viewport } from "../types/schema.ts";
 
 export const OPEN_STATES_FILE = "open-states.json";
@@ -206,7 +208,9 @@ export async function recordOpenStates(o: RecordOptions): Promise<OpenStatesReco
     refused: [],
   };
   const byId = new Map<string, RecordedOpening>();
-  const browser = await launchBrowser({ headless: true });
+  // As the pages of the recording were captured.
+  const { capture } = captureRules(undefined, recordingRules(o.recordingDir), [o.prodUrl]);
+  const browser = await launchBrowser({ headless: true, capture });
   try {
     // Each viewport is its own context and writes only its own views: side by side, half the wait.
     const visitAll = async (vp: Viewport) => {

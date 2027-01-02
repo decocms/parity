@@ -1,8 +1,16 @@
 import type { Browser } from "playwright";
 import { type StoppedRequest, unknownStops, writeGuardOf } from "./write-guard.ts";
 
+/** One entry that answers a consent banner: a cookie, or a `localStorage` key. */
+export interface ConsentEntry {
+  where: "cookie" | "storage";
+  name: string;
+  value: string;
+}
+
 /**
- * Three options for captures that must not touch the store (#1242), the same on `run` (and so on
+ * The options of a capture (#1242: it must not touch the store; `--block-tags` and `--consent`: both sides
+ * load without the tag manager and with the consent already given), the same on `run` (and so on
  * its `--record`, the recording of production), `heatmap` and `section`. They are data: nothing the
  * caller passes runs in the page (#525 took a JS module, and an agent being measured could have used it
  * to restyle the page into a match).
@@ -17,6 +25,12 @@ export interface CaptureOptionSet {
   keepConsent?: boolean;
   /** `--browser-path`: this Chromium, never another; missing or not starting = inconclusive. */
   browserPath?: string;
+  /** `--block-tags`: the tag manager's container never loads, so nothing it would inject does (`isTagContainer`). */
+  blockTags?: boolean;
+  /** `--consent`: set on `sites` before any page script, and the banner is never clicked. */
+  consent?: ConsentEntry;
+  /** The compared sites' URLs, the only hosts `consent` is set on (`captureRules` fills it). */
+  sites?: string[];
 }
 
 /** What a report says of them: present only when one was given, so a run without them is unchanged. */
@@ -24,24 +38,40 @@ export interface CaptureOptionsRecord {
   blockWrites: boolean;
   keepConsent: boolean;
   browserPath: string | null;
+  /** Present only when on, as is `consent`. */
+  blockTags?: boolean;
+  consent?: ConsentEntry;
   /** With `blockWrites`: the requests stopped, by host and path, on both sides together. */
   stopped?: StoppedRequest[];
 }
 
 export function anyCaptureOption(o: CaptureOptionSet | undefined): boolean {
-  return !!(o?.blockWrites || o?.keepConsent || o?.browserPath);
+  return !!(o?.blockWrites || o?.keepConsent || o?.browserPath || o?.blockTags || o?.consent);
 }
+
+/** `cookie:<name>=<value>` or `storage:<name>=<value>` (`localStorage`); throws on anything else. */
+export function parseConsent(raw: string): ConsentEntry {
+  const m = /^(cookie|storage):([^=]+)=([\s\S]+)$/.exec(raw);
+  if (!m) throw new Error(`--consent "${raw}": use cookie:<name>=<value> or storage:<name>=<value>`);
+  return { where: m[1] as ConsentEntry["where"], name: m[2] as string, value: m[3] as string };
+}
+
+export const consentText = (c: ConsentEntry): string => `${c.where}:${c.name}=${c.value}`;
 
 /** The options of a CLI command's parsed flags (commander's camelCase). */
 export function captureOptionsOf(opts: {
   blockWrites?: boolean;
   keepConsent?: boolean;
   browserPath?: string;
+  blockTags?: boolean;
+  consent?: ConsentEntry;
 }): CaptureOptionSet | undefined {
   const o: CaptureOptionSet = {
     ...(opts.blockWrites ? { blockWrites: true } : {}),
     ...(opts.keepConsent ? { keepConsent: true } : {}),
     ...(opts.browserPath ? { browserPath: opts.browserPath } : {}),
+    ...(opts.blockTags ? { blockTags: true } : {}),
+    ...(opts.consent ? { consent: opts.consent } : {}),
   };
   return anyCaptureOption(o) ? o : undefined;
 }
@@ -56,6 +86,8 @@ export function captureOptionsRecord(
     blockWrites: !!opts?.blockWrites,
     keepConsent: !!opts?.keepConsent,
     browserPath: opts?.browserPath ?? null,
+    ...(opts?.blockTags ? { blockTags: true } : {}),
+    ...(opts?.consent ? { consent: opts.consent } : {}),
     ...(opts?.blockWrites ? { stopped: writeGuardOf(browser)?.stopped() ?? [] } : {}),
   };
 }
@@ -99,24 +131,23 @@ export function describeCaptureOptions(o: CaptureOptionSet | undefined): string 
     o?.blockWrites ? "--block-writes" : null,
     o?.keepConsent ? "--keep-consent" : null,
     o?.browserPath ? `--browser-path ${o.browserPath}` : null,
+    o?.blockTags ? "--block-tags" : null,
+    o?.consent ? `--consent ${consentText(o.consent)}` : null,
   ]
     .filter(Boolean)
     .join(" ");
 }
 
 /** The options that change what a page renders, as a recording keeps them (the browser path does not). */
-export interface RecordedCaptureRules {
-  blockWrites?: boolean;
-  keepConsent?: boolean;
-}
+export type RecordedCaptureRules = Pick<
+  CaptureOptionSet,
+  "blockWrites" | "keepConsent" | "blockTags" | "consent"
+>;
 
-/** What a `--record` writes: nothing when both are off, so a recording without them is unchanged. */
+/** What a `--record` writes: nothing when all are off, so a recording without them is unchanged. */
 export function recordedRules(o: CaptureOptionSet | undefined): RecordedCaptureRules | undefined {
-  if (!o?.blockWrites && !o?.keepConsent) return undefined;
-  return {
-    ...(o.blockWrites ? { blockWrites: true } : {}),
-    ...(o.keepConsent ? { keepConsent: true } : {}),
-  };
+  const { browserPath: _, sites: __, ...rules } = captureOptionsOf(o ?? {}) ?? {};
+  return anyCaptureOption(rules) ? rules : undefined;
 }
 
 /**
@@ -127,14 +158,35 @@ export function rulesMismatch(
   recorded: RecordedCaptureRules | undefined,
   now: CaptureOptionSet | undefined,
 ): string | null {
-  const off = (v: boolean | undefined) => (v ? "on" : "off");
-  const diffs = (["blockWrites", "keepConsent"] as const)
-    .filter((k) => !!recorded?.[k] !== !!now?.[k])
-    .map(
-      (k) =>
-        `${k === "blockWrites" ? "--block-writes" : "--keep-consent"} was ${off(recorded?.[k])} in the recording and is ${off(now?.[k])} now`,
-    );
+  const said = (o: RecordedCaptureRules | undefined) => ({
+    "--block-writes": o?.blockWrites ? "on" : "off",
+    "--keep-consent": o?.keepConsent ? "on" : "off",
+    "--block-tags": o?.blockTags ? "on" : "off",
+    "--consent": o?.consent ? consentText(o.consent) : "off",
+  });
+  const [was, is] = [said(recorded), said(now)];
+  const diffs = (Object.keys(was) as Array<keyof typeof was>)
+    .filter((k) => was[k] !== is[k])
+    .map((k) => `${k} was ${was[k]} in the recording and is ${is[k]} now`);
   return diffs.length ? diffs.join("; ") : null;
+}
+
+/**
+ * The options a command captures `sites` under, the ONE place a recording's rules are taken: what was asked for, plus
+ * what `recorded` (its `--golden`) was made with, so nobody has to repeat them. An option asked for that the recording
+ * was not made with is a `mismatch`: its prod is not the side this capture would have made, and only what was asked
+ * for stands.
+ */
+export function captureRules(
+  asked: CaptureOptionSet | undefined,
+  recorded: RecordedCaptureRules | undefined,
+  sites: Array<string | undefined>,
+): { capture: CaptureOptionSet | undefined; mismatch: string | null } {
+  const both = { ...recorded, ...asked };
+  const mismatch = recorded || asked ? rulesMismatch(recorded, both) : null;
+  const o = mismatch ? { ...asked } : both;
+  if (o.consent) o.sites = sites.filter((s): s is string => !!s);
+  return { capture: anyCaptureOption(o) ? o : undefined, mismatch };
 }
 
 /** The record in words, for the text output: the options, then each request stopped (up to `max`). */
@@ -144,6 +196,8 @@ export function captureOptionsLines(rec: CaptureOptionsRecord | undefined, max =
     blockWrites: rec.blockWrites,
     keepConsent: rec.keepConsent,
     browserPath: rec.browserPath ?? undefined,
+    blockTags: rec.blockTags,
+    consent: rec.consent,
   });
   const lines = [`options: ${on}`];
   if (rec.stopped) {
