@@ -521,6 +521,23 @@ describe("plpPagination — only ever probes a PLP (#478)", () => {
     expect(probedPageUrls().every((u) => u.startsWith(`${deep}?`))).toBe(true);
   });
 
+  it("FALSE POSITIVE: a listing found only on cand is asked of prod too, never judged alone", async () => {
+    const home = (side: "prod" | "cand", url: string) => makePageCapture({ url, finalUrl: url, side });
+    const list = `<a href="/produto-a/p">x</a><a href="/produto-b/p">x</a>`;
+    fetchSpy.mockImplementation(async (u: string) => {
+      const { hostname, pathname } = new URL(u);
+      // Prod's home sends no links from the server; both listings ignore ?page=N.
+      return new Response(pathname !== "/" ? list : hostname === "example.com" ? "" : `<a href="/ofertas">o</a>`);
+    });
+    const r = await plpPagination(
+      makeContext({ prodPages: [home("prod", HOME)], candPages: [home("cand", "http://localhost:3000/")] }),
+    );
+    expect(probedPageUrls()).toContain("https://example.com/ofertas?page=2");
+    expect(r.issues.length).toBeGreaterThan(0);
+    expect(r.issues.every((i) => i.inconclusive)).toBe(true);
+    expect(r.status).toBe("skipped");
+  });
+
   it("probes an explicitly requested PLP pair when no flow reached one", async () => {
     const plp = (side: "prod" | "cand") =>
       makePageCapture({

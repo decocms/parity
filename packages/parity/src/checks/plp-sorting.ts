@@ -10,7 +10,7 @@ import {
   sortOrderChanged,
 } from "./lib/plp-sort-order.ts";
 import { probeTimeoutMs } from "./lib/probe-timeout.ts";
-import { resolvePlpUrl } from "./plp-pagination.ts";
+import { resolvePlpPair } from "./plp-pagination.ts";
 
 /**
  * PLP sort parity — fetch-based, no Playwright (mirrors `plp-pagination.ts`).
@@ -49,8 +49,7 @@ export async function plpSorting(ctx: CheckContext): Promise<CheckResult> {
   const start = Date.now();
   const issues: Issue[] = [];
 
-  const prodPlp = await resolvePlpUrl(ctx.prodFlows, ctx.prodPages, ctx.scope);
-  const candPlp = await resolvePlpUrl(ctx.candFlows, ctx.candPages, ctx.scope);
+  const { prodPlp, candPlp } = await resolvePlpPair(ctx);
 
   if (!prodPlp && !candPlp) {
     return {

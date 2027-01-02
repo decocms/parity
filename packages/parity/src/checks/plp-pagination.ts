@@ -79,8 +79,7 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
     }
   }
 
-  const prodPlp = await resolvePlpUrl(ctx.prodFlows, ctx.prodPages, ctx.scope);
-  const candPlp = await resolvePlpUrl(ctx.candFlows, ctx.candPages, ctx.scope);
+  const { prodPlp, candPlp } = await resolvePlpPair(ctx);
 
   if (!prodPlp && !candPlp) {
     // Even with no URL to fetch against, the interactive flow may have
@@ -553,6 +552,22 @@ export async function resolvePlpUrl(
   // home is not even fetched to look for one when the home itself is out.
   const url = await resolvePlpUrlUnscoped(flows, pages, scope);
   return url && scope && !inScope(new URL(url, pages[0]?.url).pathname, scope) ? null : url;
+}
+
+/**
+ * The listing both sides are judged on. Production's is the candidate's own path: each side used to look for one, so
+ * two listings were compared, or, with none found on production, the candidate was judged alone and a store that
+ * ignores `?page=N` itself read as two criticals of the new site.
+ */
+export async function resolvePlpPair(
+  ctx: CheckContext,
+): Promise<{ prodPlp: string | null; candPlp: string | null }> {
+  const candPlp = await resolvePlpUrl(ctx.candFlows, ctx.candPages, ctx.scope);
+  const prodAt = ctx.prodPages[0]?.url ?? ctx.prodFlows[0]?.pages[0]?.url;
+  if (!candPlp || !prodAt)
+    return { prodPlp: await resolvePlpUrl(ctx.prodFlows, ctx.prodPages, ctx.scope), candPlp };
+  const u = new URL(candPlp);
+  return { prodPlp: new URL(u.pathname + u.search, prodAt).toString(), candPlp };
 }
 
 async function resolvePlpUrlUnscoped(
