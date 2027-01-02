@@ -60,6 +60,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **Two equal error pages no longer pass a heatmap.** A viewport whose page answered 5xx on a side is never `identical`:
+  the verdict is `inconclusive` with the side and the status, and the exit is 2 (it was 0). The hub's page loop and
+  `parity plan audit` read those two, so equal HTTP 500 pages passed the gate. A difference on another viewport still
+  exits 1, and a 404 page is compared as before.
 * **`parity probe`, `parity preview up` and `parity heatmap` answer in one shape (#1225).** The first word is `same`,
   `different`, `could not judge` or `error`; then the command, its exit code and why, what differs, what was left out of
   the comparison, and (`probe`, `heatmap`) the file with the full result. `error` is a page or a tool that failed: two

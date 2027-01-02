@@ -2791,8 +2791,7 @@ full run's with the flow-only ones removed: the pages only a flow visits, and th
 
 `parity probe`, `parity heatmap` and `parity preview up` start their text with the result, then
 `<command> · exit <n> · <why>`; `--json` has the same word as `answer` (a call `heatmap --json` refuses prints only the
-line, on stderr). The exit codes did not change: the word says
-more than they can.
+line, on stderr). The word says more than the exit code can.
 
 | First word | `probe` | `heatmap` | `preview up` |
 | --- | --- | --- | --- |
@@ -2804,7 +2803,8 @@ more than they can.
 
 `serving` is a word of its own because `same` would read as a page that matches production. A difference seen on one
 viewport stands when another viewport failed: the answer is `different`, and the failure is named below it. Two equal
-error pages still exit 0, and the answer is `error`.
+error pages (5xx on a side) are never `identical`: the verdict is `inconclusive`, exit 2, and the answer `error`. A 404
+page is compared as any other.
 
 ## `parity heatmap` — the zero-tolerance gate
 
