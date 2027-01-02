@@ -508,6 +508,14 @@ export const PageCapture = z.object({
    */
   fixedElements: FixedElementsProbe.optional(),
   /**
+   * The cookie banner, accepted after the probes above and before the screenshot (`CaptureOptions.dismissCookies`).
+   * `clicked: false` = none was found; absent = never looked for, as in every older recording. `fixedElements`: what
+   * was still fixed to the screen after the click, which is what the screenshot shows.
+   */
+  consent: z
+    .object({ clicked: z.boolean(), fixedElements: FixedElementsProbe.optional() })
+    .optional(),
+  /**
    * Resolved font faces at first-visit state. Absent on recordings made before it existed, when the
    * probe threw, or when the page never answered: `font-parity` reads absence as "cannot judge",
    * never as "same face".
@@ -1016,6 +1024,11 @@ export const SeoSitemap = z.object({
   countPct: z.number(),
   onlyProdSample: z.array(z.string()),
   onlyCandSample: z.array(z.string()),
+  /**
+   * Addresses missing on cand that were not counted, by the plan page they wait for (`pending` when the run
+   * measured). The final review counts them (`hub/round-verify.ts`). Absent = none waited.
+   */
+  waiting: z.array(z.object({ page: z.string(), urls: z.number() })).optional(),
 });
 export type SeoSitemap = z.infer<typeof SeoSitemap>;
 

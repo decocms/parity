@@ -467,6 +467,15 @@ describe("hub: an organization's Claude credentials", () => {
     const set = await put(a);
     expect([set.status, (await set.json()).accounts[0]]).toMatchObject([200, rules]);
     expect((await a.write("/api/org-accounts/accounts/mine", "PUT", { cap5h: 100, window: null })).status).toBe(200);
+    // So is the margin before the limit, and nothing else of the pool's settings.
+    const margin = (x: Browser, body: unknown) => x.write("/api/org-accounts", "PUT", body);
+    expect((await margin(member, { marginPct: 10 })).status).toBe(403);
+    const saved = await margin(a, { marginPct: 10, allowances: { pro: null } });
+    expect([saved.status, await saved.json()]).toMatchObject([200, { marginPct: 10 }]);
+    expect((await (await b.go("/api/org-accounts")).json()).marginPct).toBe(0);
+    expect((await margin(a, { marginPct: 100 })).status).toBe(400);
+    expect((await a.write("/api/org-accounts/github", "PUT", { marginPct: 10 })).status).toBe(405);
+    expect((await margin(a, { marginPct: 0 })).status).toBe(200);
 
     const given = (subscriptionOrg?: string) =>
       createOrgAccounts({

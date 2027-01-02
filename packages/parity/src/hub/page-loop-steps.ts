@@ -2,6 +2,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { groupFindings } from "../diff/hotspot-findings.ts";
+import { notHeldToProd } from "../diff/pr-delta.ts";
 import type { MigrationEvent } from "../events.ts";
 import { skillPart } from "../llm/skill.ts";
 import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
@@ -109,6 +110,15 @@ const rowOf = (plan: MigrationPlan, name: string | undefined) => {
     plan.components.find((c) => c.liveName && key(c.liveName) === k)
   );
 };
+
+/** Where a card's finding says its defect is: the owner's `Selector:` line, or the command that verifies it. */
+function selectorOf(x: StepContext, c: RouterCard): string | undefined {
+  const row = x.rows.find((r) => String(r.id ?? r.title) === idOf(c));
+  const f = findingOf(x.dir, row?.findings) as Json | undefined;
+  const line = /^Selector: (.+)$/m.exec(String(f?.details ?? ""))?.[1];
+  const flag = /--selector[= ](?:'([^']+)'|"([^"]+)"|([^\s'"]+))/.exec(String(f?.verify ?? ""));
+  return line?.trim() || flag?.[1] || flag?.[2] || flag?.[3];
+}
 
 /** The rows the cards are about; a card that names no component may touch any section of its page. */
 function rowsOf(page: string, x: StepContext) {
@@ -284,6 +294,9 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
     ...(!triage && x.rows.some((r) => r.from === "owner")
       ? ["", skillPart("dispatch", "owner-request")]
       : []),
+    ...(!triage && x.rows.some((r) => r.from === "go-live-list")
+      ? ["", skillPart("dispatch", "go-live-task")]
+      : []),
     ...(d.agent === "qa" && d.facts.noChange ? ["", skillPart("dispatch", "not-there")] : []),
     ...(before.length ? ["", "What came back from the last attempt:", ...before] : []),
     "",
@@ -392,8 +405,11 @@ export const baselineArgs = (dir: string, page: string, cand: string): string[] 
 export type StepPlan =
   /** The hub cannot do it safely, or cannot know what to run: a person is asked. Never a pass. */
   | { person: string }
-  /** `parity <args>`, in the hub: it reads and writes `.parity/`. */
-  | { parity: string[][]; json: boolean }
+  /**
+   * `parity <args>`, in the hub: it reads and writes `.parity/`. `heldToProd`: a heatmap that is clean only because the
+   * base has the same differences has not answered (`baseOnly`), and QA does.
+   */
+  | { parity: string[][]; json: boolean; heldToProd?: boolean }
   /** The target's own command, in a checkout of the PR. */
   | { argv: string[]; setup: string[] }
   /** Nothing to compare: said as such. */
@@ -444,32 +460,42 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
     case "deterministic": {
       if (!x.preview || !prod)
         return { person: x.preview ? "no production URL is recorded" : noPreview };
-      const selectors = x.cards.map((c) => rowOf(x.plan, c.component)?.selector);
-      // The whole page would also differ by what other cards are about.
-      if (!selectors.length || selectors.some((s) => !s))
-        return { inconclusive: "a card has no component selector in the plan" };
-      // A fix of a header or a loader is not refused for a footer colour the base branch has too. Only `heatmap --base`
-      // can tell: it fails on what the PR added, and answers "inconclusive" when the base cannot be read. A card about
-      // how the section looks, or one that does not say, is held to production itself: on the base its own finding is
-      // there too, and subtracting it would pass a fix that changed nothing.
+      // A card's component is what its triager wrote in `check`: an element, or the name of a check, is no row of the
+      // plan. The finding itself then often says where to look.
+      const selectors = x.cards.map(
+        (c) => rowOf(x.plan, c.component)?.selector ?? selectorOf(x, c),
+      );
+      const placed = selectors.length > 0 && selectors.every(Boolean);
+      // The whole page also differs by what other cards are about: only against the base does it say something.
+      if (!placed && !cand)
+        return {
+          inconclusive:
+            "a card has no component selector in the plan or in its finding, and there is no base to compare its whole page with",
+        };
+      // No card is refused for a footer colour or a 1px edge the base branch has too. Only `heatmap --base` can tell:
+      // it fails on what the PR added, and answers "inconclusive" when the base cannot be read.
+      // A card about how the section looks, or one that does not say, is also held to production: on the base its own
+      // finding is there too, and subtracting it would pass a fix that changed nothing. So what is left of the base's
+      // differences is no pass for it, and no refusal: QA says whether the card's own finding is gone.
       // A content finding (a head tag, a label, an accessible name) is one of the first: QA, which no merge of the hub
       // goes without, is what says the content is there. A content card about a visual finding is not.
-      const base =
-        x.cards.every(
-          (c) =>
-            /^(logic|perf|sensitive)$/.test(c.kind ?? "") ||
-            (c.kind === "content" && /^triage:content:/.test(c.id ?? "")),
-        ) && cand;
+      const byDelta = x.cards.every(
+        (c) =>
+          /^(logic|perf|sensitive)$/.test(c.kind ?? "") ||
+          (c.kind === "content" && /^triage:content:/.test(c.id ?? "")),
+      );
       return {
         json: true,
-        parity: [...new Set(selectors as string[])].map((s) => [
+        heldToProd: !!cand && (!placed || !byDelta),
+        parity: (placed ? [...new Set(selectors as string[])] : [null]).map((s) => [
           "heatmap",
           ...["--prod", at(prod, d.page), "--cand", at(x.preview as string, d.page)],
           // Prod cut from the recording: only the candidate is loaded, and production is not hit in a fix loop.
           // Where the recording cannot place the component, heatmap reads prod live and says so.
           ...golden(dir, d.page),
-          ...(base ? ["--base", at(base, d.page)] : []),
-          ...["--selector", s, "--out-dir", join(dir, "qa", "heatmap"), "--json"],
+          ...(cand ? ["--base", at(cand, d.page)] : []),
+          ...(s ? ["--selector", s] : []),
+          ...["--out-dir", join(dir, "qa", "heatmap"), "--json"],
         ]),
       };
     }
@@ -705,4 +731,14 @@ export function heatmapBrief(out: string, selector?: string): string | undefined
   }
   // A step's reason is kept to 600 characters (`stopStep`): the verdict and the first findings come first.
   return lines.join("\n").slice(0, 600);
+}
+
+/** What a clean `heatmap --base --json` left that is not a match with production; undefined = nothing, it matches. */
+export function baseOnly(out: string, selector?: string): string | undefined {
+  try {
+    const r = JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1));
+    return r.viewports?.some(notHeldToProd) ? heatmapBrief(out, selector) : undefined;
+  } catch {
+    return undefined;
+  }
 }

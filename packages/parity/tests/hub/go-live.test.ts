@@ -278,6 +278,18 @@ describe("the go-live gate and hand-over", () => {
     });
   });
 
+  it("an empty go-live list is not ready: with no cutover item, all three answered is still not done", async () => {
+    const prs = [{ number: 12, url: "u", state: "OPEN" }];
+    const noList: Item[] = [["cards", "pass"]];
+    await runGoLive({ dir }, deps({ readiness: readiness(noList), prs }).d);
+    const qs = readQuestions(dir);
+    expect(qs).toHaveLength(3);
+    for (const q of qs) answerQuestion(dir, q.id, "done");
+    const r = await runGoLive({ dir }, deps({ readiness: readiness(noList), prs }).d);
+    expect(r.status).toBe("waiting");
+    expect(r.reason).toContain("waiting for the cutover items");
+  });
+
   it("an owner's stop, or a go-live PR a person closed, is not worked around", async () => {
     await runGoLive({ dir }, deps({ readiness: readiness(READY_BUT_CUTOVER) }).d);
     answerQuestion(dir, readQuestions(dir)[0]?.id as string, "stop");

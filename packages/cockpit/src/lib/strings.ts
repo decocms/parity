@@ -679,7 +679,9 @@ export const S = {
       in_review: "Construído, esperando uma medição que confirme.",
       done: "Resolvido: verificado ou aceito como está / como atualização.",
     },
-    priority: { urgent: "urgente", high: "Alta", medium: "Média", low: "Baixa" },
+    priority: { urgent: "Crítica", high: "Alta", medium: "Média", low: "Baixa" },
+    /** On a card's face: a finding has a severity, the owner's own task a priority. */
+    rated: (kind: string, word: string) => `${kind === "task" ? "Prioridade" : "Gravidade"} ${word.toLowerCase()}`,
     staleQueue: (s: string) => `fila desatualizada: ${s}`,
     agentRunning: "agente rodando",
     noAgent: "Nenhum agente nele",

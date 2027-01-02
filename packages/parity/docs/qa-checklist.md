@@ -98,6 +98,28 @@ parity qa checklist add canonical-prefix --section cutover \
 - With no cutover item and no such notes, the exit code does not change, and the text and `cutoverNote`
   in `--json` say that nothing was noted.
 - A checklist with only cutover items does not start the `qa-checklist` item.
+- An item with `"holds": false` only warns: `--cutover` names it while it is open, and it never holds the gate. With
+  nothing left that holds, the `cutover` item is `unknown`, never a pass. An item with no `holds` holds, as before.
+
+### The go-live list (hub)
+
+In a run the hub conducts, the run loop writes the go-live list into this section by itself, before each of its
+decisions (`src/hub/go-live-list.ts`). It adds one item for each of tag manager, purchase, forms, redirects, indexing,
+speed, chat and small pixels that production has, as `inventory.json` read it, each with who does it (`who`) and what
+proves it (`proof`). Production not read, or read in part, is "could not tell" (`known: false`): the item is there and
+says so, never dropped as "has none". A migration already running gets the list at its next step: its plan is not
+redone, and the hub changes only the fields it wrote (label, detail, `holds`, `who`, `proof`, `known`), never a status,
+note or evidence. An item it no longer wants is dropped only while nobody touched it.
+
+- **Which items hold go-live** is `GO_LIVE_HOLDS` in `src/qa/go-live-list.ts`: tag manager, purchase, forms, redirects
+  and indexing hold; speed, chat and small pixels only warn. This is a proposal the owner has not answered yet; the
+  screen says so, and a change there applies at the run's next step.
+- **The tag manager** is also a card of the run from its start (`golive-tag-manager`, `from: "go-live-list"`, on the
+  plan's home page): install the container so that it loads only on the store's real address, never on localhost or a
+  preview, so no test reaches the store's analytics. Before the switch, its proof is the host check in the code and no
+  request to the tag manager on a deployed preview (the card's `verify`); after it, the tag seen loading. It is a task,
+  not a reading, and changes no page's score.
+- The go-live step is never `done` with no cutover item: an empty list is not ready.
 
 ## Cockpit
 

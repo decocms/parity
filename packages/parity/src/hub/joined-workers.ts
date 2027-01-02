@@ -39,6 +39,7 @@ import {
   modelKey,
   taskInput,
 } from "./container-worker.ts";
+import { readJson } from "./data.ts";
 import { git, pushableTo, targetBranch } from "./dispatch-git.ts";
 import { loadAgent } from "./dispatch.ts";
 import {
@@ -82,6 +83,12 @@ export interface JoinCaps {
   takesLent?: boolean;
   /** What it measured, sent again with every poll: the hub judges it, by that machine's mode. Absent = unknown. */
   room?: CapacityInputs;
+  /**
+   * The package managers on its PATH, and whether Claude Code's sandbox starts there (`toolsHere`). Absent = an older
+   * worker that did not say: it is sent what it was sent before, never held back on a guess.
+   */
+  packageManagers?: string[];
+  sandbox?: boolean;
 }
 
 /** A task a worker took, as the screen shows it. */
@@ -119,6 +126,8 @@ export interface JoinedView extends Partial<MachineState> {
   tasks: HeldView[];
   /** It takes no agent: the hub's credential cannot be lent, and it brought no account of its own. */
   commandsOnly?: true;
+  /** What it said it lacks for this migration's tasks, so the screen says why it is not sent them (`lacking`). */
+  lacks?: { packageManager?: string; sandbox?: true };
 }
 
 /** A computer that stopped answering and was given up on: said until it joins again, never counted. */
@@ -162,7 +171,7 @@ interface Offer {
    * For an agent whose credential cannot go through the relay (a subscription login). `lent`: the hub sends the login
    * with the task, to a worker that may have it. `ownAccount`: only a worker with its own account fits.
    */
-  needs: { browser: boolean; role: string; ownAccount?: boolean; lent?: boolean };
+  needs: Needs;
   /** The line and the bytes after it; emptied once handed over. */
   payload: Buffer[];
   holder?: Joined;
@@ -180,8 +189,39 @@ interface Offer {
   beat: () => void;
 }
 
-/** Why a task waits for a joined worker: every one is busy, or the free ones lack a browser, the role or the account. */
-export type HeldBy = "busy" | "no-browser" | "no-role" | "no-account";
+interface Needs {
+  browser: boolean;
+  role: string;
+  ownAccount?: boolean;
+  lent?: boolean;
+  /** The migration's package manager: a task that installs, builds or runs its gates (`toolsOf`). */
+  packageManager?: string;
+  /** Claude Code's sandbox: an agent whose login is in its process (lent or own) runs its shell in it. */
+  sandbox?: boolean;
+}
+
+/** Why a task waits for a joined worker: every one is busy, or the free ones lack a browser, the role, the account or a tool. */
+export type HeldBy = "busy" | "no-browser" | "no-role" | "no-account" | "no-tools";
+
+/**
+ * What a task needs that a computer said it does not have. One that said nothing lacks nothing: an older worker is
+ * routed as before. A task sent to a computer without its package manager or sandbox fails there, after its brief and
+ * its code went across; kept, it runs on another computer or on the hub's.
+ */
+export function lacking(
+  caps: Pick<JoinCaps, "packageManagers" | "sandbox">,
+  needs: Pick<Needs, "packageManager" | "sandbox">,
+): { packageManager?: string; sandbox?: true } {
+  return {
+    ...(needs.packageManager &&
+    caps.packageManagers &&
+    !caps.packageManagers.includes(needs.packageManager)
+      ? { packageManager: needs.packageManager }
+      : {}),
+    ...(needs.sandbox && caps.sandbox === false ? { sandbox: true as const } : {}),
+  };
+}
+const lacksAny = (l: ReturnType<typeof lacking>) => !!(l.packageManager || l.sandbox);
 
 /** `full`: it has no room for one more; it measures again and asks again. */
 export type PollAnswer =
@@ -350,7 +390,8 @@ export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
     (!needs.lent || !!w.caps.takesLent) &&
     (!needs.ownAccount || (!!w.caps.ownAccount && !((w.restUntil ?? 0) > now()))) &&
     (!needs.browser || w.caps.browser) &&
-    (!w.caps.roles.length || w.caps.roles.includes(needs.role));
+    (!w.caps.roles.length || w.caps.roles.includes(needs.role)) &&
+    !lacksAny(lacking(w.caps, needs));
   const mine = (machine: string, worker: string) => {
     const w = workers.get(worker);
     if (!w || w.machine !== machine) return null;
@@ -409,6 +450,11 @@ export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
   const viewed = (w: Joined): JoinedView => {
     const iso = (t: number) => new Date(t).toISOString();
     const l = limits(w);
+    // What this migration's tasks need of it: its package manager, and the sandbox an agent on a login needs.
+    const lacks = lacking(w.caps, {
+      packageManager: packageManagerOf(w.dir),
+      sandbox: true,
+    });
     return {
       id: w.id,
       machine: w.machine,
@@ -430,6 +476,7 @@ export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
       ...(unlendable.has(w.dir) && !w.caps.ownAccount && !w.caps.takesLent
         ? { commandsOnly: true as const }
         : {}),
+      ...(lacksAny(lacks) ? { lacks } : {}),
     };
   };
 
@@ -533,6 +580,8 @@ export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
         cpus: caps.cpus,
         browser: caps.browser,
         roles,
+        ...(caps.packageManagers ? { packageManagers: caps.packageManagers } : {}),
+        ...(caps.sandbox !== undefined ? { sandbox: caps.sandbox } : {}),
         parallel: limits(w).max,
         account: own ? "own" : "hub",
         ...(caps.ownAccount && !own ? { ownAccountRefused: OWN_ACCOUNT_REFUSED } : {}),
@@ -680,7 +729,8 @@ export function createJoinBoard(o: { leaseMs?: number } = {}): JoinBoard {
       if (!free.length) return "busy";
       const role = free.filter((w) => !w.caps.roles.length || w.caps.roles.includes(needs.role));
       if (!role.length) return "no-role";
-      return needs.browser && !role.some((w) => w.caps.browser) ? "no-browser" : "no-account";
+      if (needs.browser && !role.some((w) => w.caps.browser)) return "no-browser";
+      return role.some((w) => lacksAny(lacking(w.caps, needs))) ? "no-tools" : "no-account";
     },
 
     enqueue(o) {
@@ -780,6 +830,38 @@ export function needsOf(t: WorkerTask): Offer["needs"] {
   }
   return needsOfAgent(t.job.agent);
 }
+/** The package manager the migration records (`conventions.packageManager`); undefined = none yet. */
+function packageManagerOf(dir: string): string | undefined {
+  const pm = readJson<{ conventions?: { packageManager?: unknown } }>(join(dir, "migration.json"))
+    ?.conventions?.packageManager;
+  return typeof pm === "string" && /^(bun|npm|pnpm|yarn)$/.test(pm) ? pm : undefined;
+}
+
+/**
+ * The tools a task needs on the computer that runs it. The package manager: a writer (it installs, builds and runs
+ * the gates), or a command that names it. The sandbox: an agent whose login goes with it (`lent`, `ownAccount`); one
+ * through the relay holds no credential, and the scrub is off for it (`dispatch.ts`).
+ */
+export function toolsOf(
+  needs: Needs,
+  pm: string | undefined,
+  task: { command: string } | { write: boolean },
+): Needs {
+  const usesPm =
+    pm && ("command" in task ? new RegExp(`(^|\\s|/)${pm}(\\s|$)`).test(task.command) : task.write);
+  return {
+    ...needs,
+    ...(usesPm ? { packageManager: pm } : {}),
+    ...(!("command" in task) && (needs.lent || needs.ownAccount) ? { sandbox: true } : {}),
+  };
+}
+const shapeOf = (t: WorkerTask) =>
+  "argv" in t.job
+    ? { command: [...(t.job.setup ?? []), ...t.job.argv].join(" ") }
+    : { write: t.write };
+/** The agents that commit: each installs, builds and runs the target's gates. */
+const WRITES = /^(porter|fixer|builder|fallbacker|perf-optimizer|reconciler|cms-writer)$/;
+
 export function needsOfAgent(role: string): Offer["needs"] {
   let tools: string[] = [];
   try {
@@ -1159,7 +1241,9 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
     elsewhere(agent) {
       const load = board.load(dir);
       if (!load) return null;
-      const needs = way(needsOfAgent(agent));
+      const needs = toolsOf(way(needsOfAgent(agent)), packageManagerOf(dir), {
+        write: WRITES.test(agent),
+      });
       return { ...load, free: board.free(dir, needs).total };
     },
     async run(t, lease) {
@@ -1168,9 +1252,22 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
       // The relay first: the hub's credential is the one the migration runs on, under its money and its models. Then
       // the hub's subscription, lent. A worker's own account serves only an agent neither can carry.
       let stays = opensHubPage(t);
+      let told = false;
       for (let tries = 0; ; ) {
         // Asked at each turn: the account of the last try may rest by now.
-        const needs = agent ? way(needsOf(t)) : needsOf(t);
+        const base = agent ? way(needsOf(t)) : needsOf(t);
+        const needs = toolsOf(base, packageManagerOf(dir), shapeOf(t));
+        // A joined computer would take it but for a tool it lacks: it runs here, and a person is told which and why,
+        // once, instead of it going where it fails or waiting with nothing said.
+        if (!told && !stays && !board.canServe(dir, needs) && board.canServe(dir, base)) {
+          told = true;
+          const what = [needs.packageManager, needs.sandbox && "Claude Code's sandbox"];
+          emitEvent(dir, "worker-kept-here", {
+            id: t.id,
+            reason: `no joined computer has what it needs (${what.filter(Boolean).join(", ")}): it runs on the hub's`,
+            needs: { packageManager: needs.packageManager, sandbox: needs.sandbox },
+          });
+        }
         if (!stays && tries < MAX_WORKERS_PER_DIR && board.canServe(dir, needs)) {
           const there = board.free(dir, needs).best;
           // With room nowhere a task waits for a joined one, until the hub's own has some (`recall`); one

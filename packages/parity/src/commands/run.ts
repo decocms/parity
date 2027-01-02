@@ -29,7 +29,8 @@ import {
   notCoveredBy,
   notCoveredLine,
 } from "../migrate/app-decisions.ts";
-import { waitingLinksOf } from "../migrate/page-score.ts";
+import { loadInventory } from "../migrate/inventory.ts";
+import { waitingLinksOf, waitingPaths } from "../migrate/page-score.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import type { ExpectedDivergence } from "../types/schema.ts";
 import { computeScoreBand, formatScoreBand, scoreBandCaveat } from "../diff/score-band.ts";
@@ -1866,6 +1867,10 @@ async function runCommandInner(
           let done = 0;
           stepProgress({ what: "capture", done, total: tasks.length });
           await primeCand(visualPaths.map((p) => p.cand));
+          // A recording made before banners were accepted holds production's: the candidate keeps its own, or the
+          // banner itself would read as a difference on every page.
+          const dismissCookies =
+            !goldenRec || goldenRec.ctx.prodPages.some((p) => p.pass === "visual" && p.consent);
           const runTask = async (task: (typeof tasks)[number]) => {
             const baseUrl = task.side === "prod" ? opts.prod : opts.cand;
             const fullUrl = new URL(task.path, baseUrl).toString();
@@ -1911,6 +1916,7 @@ async function runCommandInner(
                   timeoutMs: 90_000,
                   scrollToLoad: true,
                   pairKey: task.pairKey,
+                  dismissCookies,
                 });
                 cap.pass = "visual";
                 if (retrying.has(task)) cap.retried = true;
@@ -2077,6 +2083,13 @@ async function runCommandInner(
     stepProgress({ what: "checks" });
     spinner.start();
     const checksHb = attachSpinnerHeartbeat(spinner, { baseText: "Rodando checks…" });
+    // Read now: a page can be built while the captures run. An unreadable plan excuses nothing.
+    let waitFor: Record<string, string> = {};
+    try {
+      waitFor = waitingPaths(loadPlan(parityDir), loadInventory(parityDir));
+    } catch {
+      /* said where the plan's decisions are read, above */
+    }
     const checkCtx: CheckContext = {
       prodPages: allPageCaptures.filter((p) => p.side === "prod"),
       candPages: allPageCaptures.filter((p) => p.side === "cand"),
@@ -2094,6 +2107,7 @@ async function runCommandInner(
       ...(keepsRendering(parityDir) ? { keepRendering: true } : {}),
       ...differentProductOf(opts.differentProduct),
       ...(planRules.length > 0 ? { decisions: planRules } : {}),
+      ...(Object.keys(waitFor).length > 0 ? { waitingPaths: waitFor } : {}),
       ...(Object.keys(capabilitiesOff).length > 0 ? { capabilitiesOff } : {}),
       ...(scenarios.length > 0 ? { scenarioPages, scenarioRequested: scenarios.map((s) => s.id) } : {}),
     };

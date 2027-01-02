@@ -8,6 +8,7 @@ import {
   isOurs,
   keyOfTask,
   localPreviewOff,
+  previewPlaceFree,
   previewWithRoom,
   readPreviews,
   recipeOf,
@@ -187,6 +188,22 @@ describe("a step that has to have a preview", () => {
     ).toMatchObject({ full: true });
   });
 
+  it("a place is given before the dispatch: a reservation holds one built or not, a person's live one does not", () => {
+    const at = (previews: object[]) => {
+      writeFileSync(join(tmp.path, "previews.json"), JSON.stringify({ previews }));
+      writeFileSync(
+        join(tmp.path, "migration.json"),
+        JSON.stringify({ budget: { maxPreviews: 2 } }),
+      );
+      return previewPlaceFree(tmp.path);
+    };
+    const reserved = { ...rec("task:reserved"), pid: undefined };
+    expect(at([rec("task:busy")])).toBe(true);
+    expect(at([rec("task:busy"), reserved])).toBe(false);
+    expect(at([rec("task:busy"), { ...rec("live"), kind: "live" }])).toBe(true);
+    expect(at([])).toBe(true);
+  });
+
   it("any other refusal is the answer at once", async () => {
     const wait = async () => {
       throw new Error("it must not wait");
@@ -341,6 +358,26 @@ describe.skipIf(!hasNpm)("a preview of one commit", () => {
     other("branch");
     // It went as far as the build, which this commit breaks.
     expect(await full()).toMatchObject({ failed: expect.any(String) });
+  }, 90_000);
+
+  it("a task's reservation is the place its agent was given: a full machine does not refuse it later", async () => {
+    const sha = commit({ BREAK: "1" });
+    await reservePreview(dir, { key, kind: "task", branch: "parity/port-1-x" });
+    const others = [1, 2].map((n) => ({
+      key: `other-${n}`,
+      kind: "task",
+      pid: 1,
+      cwd: join(dir, "nowhere"),
+    }));
+    writeFileSync(
+      join(dir, "previews.json"),
+      JSON.stringify({ previews: [...readPreviews(dir), ...others] }),
+    );
+    const got = await ensurePreview(dir, {
+      ...{ key, kind: "task", sha, repoDir: repo, admits: () => false },
+    });
+    // It went as far as the build (which this commit breaks): the agent does not wait on the other agents.
+    expect(got).toMatchObject({ failed: expect.any(String) });
   }, 90_000);
 
   it("a preview that runs is refreshed on a full machine, and one that is slow to answer is not built again", async () => {

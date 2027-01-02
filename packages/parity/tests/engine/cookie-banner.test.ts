@@ -94,4 +94,51 @@ describe("acceptCookieBanner — text-only consent buttons (#172)", () => {
       expect(clicked).toEqual([]);
     },
   );
+
+  // "Accept and close" in any of the shapes banners use. `document.querySelectorAll("button")` is what `domPage`
+  // listens to, so these read the element that got the click.
+  const clickedBy = async (html: string) => {
+    const { page } = domPage(html);
+    let on = "";
+    document.body.onclick = (e) => {
+      on = (e.target as HTMLElement).id;
+    };
+    const said = await acceptCookieBanner(page);
+    document.body.onclick = null;
+    return { said, on };
+  };
+  const notice = (button: string, text = "Usamos cookies para melhorar sua experiência.") =>
+    `<div class="notice"><p>${text}</p>${button}</div>`;
+
+  it.each([
+    ["a button", '<button id="ok">Aceitar e fechar</button>'],
+    ["with an icon", '<button id="ok"> ACEITAR E FECHAR × </button>'],
+    ["a link with no address", '<a id="ok">Aceitar e fechar</a>'],
+    ["a link to #", '<a id="ok" href="#">Aceitar e fechar</a>'],
+    ["an input", '<input id="ok" type="button" value="Aceitar e fechar">'],
+    ["es", '<button id="ok">Aceptar y cerrar</button>'],
+    ["en", '<button id="ok">Accept all & close</button>'],
+    ["with what it accepts", '<button id="ok">Aceitar todos os cookies e fechar</button>'],
+  ])("clicks an accept-and-close label: %s", async (_, button) => {
+    expect(await clickedBy(notice(button))).toEqual({ said: true, on: "ok" });
+  });
+
+  it("clicks it in a notice that names only the privacy policy", async () => {
+    const html = notice('<button id="ok">Aceitar e fechar</button>', "Veja a política de privacidade.");
+    expect(await clickedBy(html)).toEqual({ said: true, on: "ok" });
+  });
+
+  it.each([
+    ["an order", notice('<button id="no">Fechar pedido</button>')],
+    ["an offer", notice('<button id="no">Aceitar oferta</button>')],
+    ["an offer that closes", notice('<button id="no">Aceitar oferta e fechar pedido</button>')],
+    ["a link that goes somewhere", notice('<a id="no" href="/cookies">Aceitar e fechar</a>')],
+    ["terms with no consent", notice('<button id="no">Aceitar e fechar</button>', "Frete grátis")],
+    [
+      "a cart's close beside a cookie notice",
+      `<div><div class="cart"><h2>Carrinho</h2><button id="no">Fechar</button></div>${notice('<button id="prefs">Preferências</button>')}</div>`,
+    ],
+  ])("FALSE POSITIVE: does not click %s", async (_, html) => {
+    expect(await clickedBy(html)).toEqual({ said: false, on: "" });
+  });
 });

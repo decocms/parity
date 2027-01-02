@@ -158,6 +158,8 @@ const RecordedContext = z.object({
   differentProduct: z.union([z.boolean(), z.array(z.string())]).optional(),
   /** The plan decisions the checks read: without them a replay counts the sections the run left out. */
   decisions: z.array(ExpectedDivergence).optional(),
+  /** Without them a replay counts the sitemap addresses the run left waiting. */
+  waitingPaths: z.record(z.string(), z.string()).optional(),
   /** Capabilities that were off: without them a replay would judge what the run left out. */
   capabilitiesOff: z
     .record(z.string(), z.object({ reason: z.string(), source: z.enum(["file", "default"]) }))
@@ -350,6 +352,7 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
     ...(ctx.keepRendering ? { keepRendering: true } : {}),
     ...(ctx.differentProduct !== undefined ? { differentProduct: ctx.differentProduct } : {}),
     ...(ctx.decisions?.length ? { decisions: ctx.decisions } : {}),
+    ...(ctx.waitingPaths ? { waitingPaths: ctx.waitingPaths } : {}),
     ...(ctx.capabilitiesOff ? { capabilitiesOff: ctx.capabilitiesOff } : {}),
     ...(ctx.visualProbes
       ? {
@@ -461,6 +464,7 @@ export function loadCheckContext(dir: string): LoadedRecording {
       ...(r.keepRendering ? { keepRendering: true } : {}),
       ...(r.differentProduct !== undefined ? { differentProduct: r.differentProduct } : {}),
       ...(r.decisions?.length ? { decisions: r.decisions } : {}),
+      ...(r.waitingPaths ? { waitingPaths: r.waitingPaths } : {}),
       ...(r.capabilitiesOff ? { capabilitiesOff: r.capabilitiesOff } : {}),
       visualProbes: r.visualProbes
         ? new Map(
