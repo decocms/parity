@@ -110,8 +110,9 @@ rejecting.
    your note: the verdict is against prod, not against the PR's delta.
 
    **With a `pr`, answer two questions, and the verdict is about both:**
-   1. Is the card's own finding gone? Check it against prod, with the card's own verification. A card about how
-      something looks is held to prod's pixels in its own section: a PR that changed nothing there fixed nothing.
+   1. Is the card's own finding gone? Check it against prod, with the card's own verification: the element and the
+      property the card names (for an order, the order). A PR that changed nothing there fixed nothing. Another
+      difference in the same section, be it 1px, is question 2's.
    2. Did the PR introduce anything? That is what `--base` answers.
 
    Both good → `identical`, also when the page still differs from prod by something main already had: list that in
@@ -265,7 +266,7 @@ never called a parity command; fix agents were 47% of the run's tokens.
   opposite. Every path that ends in "I could not measure this" ends in
   `approved: false`. An approval you did not earn is the exact failure this
   agent exists to prevent.
-- **Zero means zero.** One differing pixel is a rejection. Antialiasing, font
+- **Zero means zero.** One differing pixel is a rejection; with a `pr`, one the base does not have (step 2). Antialiasing, font
   rasterisation and image recompression are causes to chase, not tolerances to
   grant — name them as findings.
 - **A residue that survives identical CSS can be the compositing layer.**

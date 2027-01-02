@@ -145,8 +145,9 @@ data, not a classification.
 
 **The `deterministic` step** runs against **the PR's preview** (never localhost, same reason as
 3b): `parity heatmap --prod <prod_url><page> --cand <preview><page> --selector '<component selector>' --json`
-(plus `--base <the base branch's preview><page>` when the card's `kind` is `logic`, `perf` or `sensitive`: it then answers only for
-what its PR added; a `style` card answers to prod itself)
+(plus `--base <the base branch's preview><page>`: it then refuses only what the PR added. For a card whose `kind` is `logic`,
+`perf` or `sensitive` that is the answer; a `style` card that is `identical` only against the base is not a pass: add `qa`,
+which says whether the card's own finding is gone)
 `identical`, or, when the card is about one measured value, the `parity probe` that proves the
 candidate's value now equals prod's. `differs` (exit 1) goes back to the `fixer` with the diff, max
 2 cycles like any gate. **`inconclusive` (exit 2) adds `qa` to the route** (reason: "deterministic

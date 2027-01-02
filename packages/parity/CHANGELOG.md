@@ -56,6 +56,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A visual fix is not refused for what its page already had.** Its heatmap now also reads the PR's base: what the PR
+  added, or moved further from production, still refuses it; a 1px edge the base had too does not, and QA then says
+  whether the card's own finding is gone. Before, a correct reorder came back twice for such an edge.
+* **A commit that was refused is judged once.** When the fixer sent back changes nothing, the build, review and QA ran again
+  on the same commit, four times on one PR. The hub now asks you once, with why it was refused and why nothing changed.
+* **The deterministic check answers for a component the plan does not have.** A card often names an element, which is no row
+  of the plan. The check now uses the selector in the card's finding, else compares the whole page with the PR's base. It
+  refuses what the PR added there; a page left as it was is no pass: QA looks.
 * **A task you send becomes work in a run the hub conducts.** It was only recorded. At the end of the round it is now a
   high-priority card on its page, with your text, selector, viewport and screenshot; an agent does it, and the reviewer and
   QA hold it to what you asked. One with no page the run can work comes back `deferred`, with what to do.
