@@ -22,6 +22,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { pngHead, scaledJpegs, scaledSize } from "../engine/png-scale.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { type MigrationPlan, key, loadPlan } from "../migrate/plan.ts";
+import { readProdVaries } from "../migrate/prod-varies.ts";
 import { CONTEXT_FILE } from "../storage/capture-store.ts";
 import type { MigratedComponent } from "../types/migrate.ts";
 import { readJson } from "./data.ts";
@@ -62,6 +63,45 @@ export interface RecordedView {
   pages: RecordedPage[];
   /** Pages of the plan not recorded yet, in the plan's order. */
   waiting: Array<{ path: string; kind?: string }>;
+  /** What the store has against itself. Absent = not measured, or no recording in use: nothing is set aside then. */
+  noise?: StoreNoise;
+}
+/** The recording's two loads of production, compared (`prod-varies.json`): what does not cost the new site points. */
+export interface StoreNoise {
+  /** Page × device views compared, and how many were equal. */
+  compared: number;
+  steady: number;
+  /** Views where production's own picture changes: a few regions set aside, or too much of it (`unsteady`). */
+  moves: Array<{ page: string; viewport: string; regions: number; unsteady: boolean }>;
+  /** Views that could not be compared: every difference on them counts. */
+  unchecked: Array<{ page: string; viewport: string }>;
+  /** What the other checks find on production itself, once each. Absent = measured before they were. */
+  findings?: Array<{ what: string; pages: string[] }>;
+}
+
+function noiseOf(dir: string): StoreNoise | undefined {
+  const v = readProdVaries(join(dir, "golden"));
+  if (!v) return undefined;
+  const view = (p: { page: string; viewport: string }) => ({ page: p.page, viewport: p.viewport });
+  const unchecked = v.pages.filter((p) => p.state === "unchecked");
+  const by = new Map<string, { what: string; pages: string[] }>();
+  for (const f of v.findings ?? []) {
+    const k = `${f.check} ${f.id}`;
+    // A console error's summary lists its pages; the error itself is the first line of its details.
+    const what = f.check === "console-errors-baseline" ? f.details?.split("\n")[0] : undefined;
+    const held = by.get(k) ?? { what: (what || f.summary).slice(0, 240), pages: [] };
+    if (!held.pages.includes(f.page)) held.pages.push(f.page);
+    by.set(k, held);
+  }
+  return {
+    compared: v.pages.length - unchecked.length,
+    steady: v.pages.filter((p) => p.state === "steady").length,
+    moves: v.pages
+      .filter((p) => p.state === "varies" || p.state === "unsteady")
+      .map((p) => ({ ...view(p), regions: p.regions.length, unsteady: p.state === "unsteady" })),
+    unchecked: unchecked.map(view),
+    ...(v.findings ? { findings: [...by.values()] } : {}),
+  };
 }
 
 type Source = { state: "recording" | "installed"; folder: string | null };
@@ -131,7 +171,9 @@ export async function recordedView(dir: string): Promise<RecordedView> {
     }));
   const held = new Set(pages.map((p) => normPath(p.path)));
   const state = readJson<Json>(join(dir, "migration.json"));
+  const noise = src?.state === "installed" ? noiseOf(dir) : undefined;
   return {
+    ...(noise ? { noise } : {}),
     state: src?.state ?? "none",
     recordedAt: src?.state === "installed" ? (state?.golden?.recordedAt ?? null) : null,
     total: asked.length,

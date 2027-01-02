@@ -895,7 +895,7 @@ access; a page, viewport or section is looked up in the plan and the listing, ne
 
 | Route | What |
 | --- | --- |
-| `GET /m/<id>/api/recorded` | `{state: recording \| installed \| none, recordedAt, total, pages: [{path, kind, viewports, at}], waiting}` |
+| `GET /m/<id>/api/recorded` | `{state: recording \| installed \| none, recordedAt, total, pages: [{path, kind, viewports, at}], waiting, noise?}` (`noise`: production against itself, from `prod-varies.json`; absent = not measured) |
 | `GET /m/<id>/api/recorded/page?path=` | `{viewports: {desktop?, mobile?: {bands, width, height}}, sections: [{name, role, scope, pages, shot}], planned, known}` |
 | `GET /m/<id>/api/recorded/shot?path=&vp=&part=` | A JPEG: `part=thumb`, or the index of a band of 1,200 rows |
 | `GET /m/<id>/api/recorded/section?name=` | A JPEG of the section's picture in the plan's capture |
