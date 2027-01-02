@@ -128,7 +128,7 @@ rejecting.
    **A non-zero exit is the verdict, not a tool failure.** `1` is `differs`, `2`
    is `inconclusive`. Do not retry the command because the shell reported
    failure; read the JSON. `"answer": "error"` in it means that a page or the browser failed (a 5xx, no response):
-   that is `inconclusive`, also beside `"verdict": "identical"`, which two equal error pages give.
+   that is `inconclusive`, and two equal error pages are too.
 
    **Prod matched nothing → check whether the component is gone, before
    anything else.** When a viewport's `prod.matches` is `0` and the page itself

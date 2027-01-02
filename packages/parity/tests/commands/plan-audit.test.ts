@@ -252,6 +252,66 @@ describe("planAuditCommand", () => {
     expect(seen.some((s) => s.includes("hero"))).toBe(false);
     expect(seen.some((s) => s.includes("shelf"))).toBe(true);
   });
+
+  it("--page measures on that page, a global included, and reads no other page of prod", async () => {
+    const plan = mkPlan();
+    plan.components.push(comp("header", { scope: "global" }));
+    savePlan(tmp.path, plan);
+    const urls: string[] = [];
+    const compare: Comparer = async (_b, a) => {
+      urls.push(a.candUrl);
+      return res({});
+    };
+    const never = async (): Promise<never> => {
+      throw new Error("another page of prod was read");
+    };
+    const code = await planAuditCommand(
+      {
+        ...{ prod: "https://prod.test", cand: "http://cand.test", dir: tmp.path },
+        ...{ viewports: "desktop", page: "/p", only: ["shelf", "header", "hero"] },
+      },
+      { compare, fetchHtml: never, renderHtml: never, sitemapPaths: never },
+    );
+    expect(code).toBe(0);
+    expect(urls).toEqual(["http://cand.test/p", "http://cand.test/p"]);
+    const verdicts = loadPlan(tmp.path)?.components.map((c) => [c.name, c.verified?.page]);
+    expect(verdicts).toContainEqual(["header", "/p"]);
+    // `hero` is not on /p: not measured somewhere else in its place.
+    expect(verdicts).toContainEqual(["hero", undefined]);
+  });
+
+  it("--page stops when the candidate does not answer it, and leaves every verdict as it was", async () => {
+    let calls = 0;
+    const down: Comparer = async () => {
+      calls++;
+      return res({ verdict: "inconclusive", cand: side({ failed: "connection refused" }) });
+    };
+    const o = { page: "/long/path/here", parallel: 1 };
+    expect(await run(down, o)).toBe(2);
+    expect(calls).toBe(1);
+    expect(loadPlan(tmp.path)?.components).toEqual(mkPlan().components);
+    // False positive: a candidate that answers, without the element, is still a reading of that component.
+    const without: Comparer = async () =>
+      res({ verdict: "inconclusive", reason: "cand matched 0", cand: side({ matches: 0 }) });
+    await run(without, { ...o, only: ["hero"] });
+    expect(loadPlan(tmp.path)?.components[0]?.verified?.verdict).toBe("inconclusive");
+  });
+
+  it("keeps what others wrote in the plan while it measured: a page's lease, a decision", async () => {
+    const claim = { by: "loop", token: "t", at: "2026-01-01", heartbeatAt: "2026-01-02" };
+    const compare: Comparer = async () => {
+      const now = loadPlan(tmp.path) as MigrationPlan;
+      Object.assign(now.pages[0] as object, { claim });
+      (now.components[3] as PlanComponent).status = "as-is";
+      savePlan(tmp.path, now);
+      return res({});
+    };
+    expect(await run(compare, { only: ["hero"] })).toBe(0);
+    const after = loadPlan(tmp.path) as MigrationPlan;
+    expect(after.components[0]?.verified?.verdict).toBe("pass");
+    expect(after.pages[0]?.claim).toMatchObject(claim);
+    expect(after.components[3]?.status).toBe("as-is");
+  });
 });
 
 describe("discoverEdges", () => {

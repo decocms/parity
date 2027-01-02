@@ -81,6 +81,7 @@ export const EVENT_WORDS: Record<string, string> = {
   "model-relay-usage": "uso do modelo pelo hub",
   "nav-strategy-end": "estratégia de navegação decidida",
   "nav-strategy-start": "decidindo a navegação",
+  "page-components": "medição dos componentes da página",
   "perf-opt-step": "passo de otimização de velocidade",
   "plan-page-added": "página que faltava entrou no plano",
   "plan-redone": "o plano foi refeito",

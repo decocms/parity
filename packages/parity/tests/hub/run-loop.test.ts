@@ -397,9 +397,12 @@ describe("pages in sequence", () => {
       ...GO_LIVE,
     ]);
 
-    // Only the rows' status and their `closed` changed: the plan was merged into, not written anew.
+    // Only the rows' status and `closed`, and the component's measurement, changed: merged into, not written anew.
     const after = planNow();
-    expect({ ...after, pages: [] }).toEqual({ ...before, pages: [] });
+    const verified = expect.objectContaining({ verdict: "pass", page: "/b" });
+    const components = before.components.map((c: object) => ({ ...c, verified }));
+    expect(components).toHaveLength(1);
+    expect({ ...after, pages: [] }).toEqual({ ...before, pages: [], components });
     expect(after.pages).toHaveLength(2);
     for (const [i, row] of after.pages.entries()) {
       const { status, closed, ...rest } = row;
