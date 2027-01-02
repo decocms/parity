@@ -275,8 +275,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   clean `parity html` read of live production for 15 minutes. Keys name the recording, the commit, the page, viewport,
   selector, the options that change the answer and parity's build. A failed, incomplete or inconclusive measurement is
   never kept. Every reused answer says so and from when, on stderr and in `reused`; `--fresh` measures again. On a
-  made-up 2.2 MB page: the component heatmap 20.5 s → 10.0 s (1.6 s at the same preview commit), `html` 4.8 s → 1.6 s,
-  the same findings.
+  made-up 2.2 MB page, second call: the component heatmap 12.4 s → 4.8 s (0.9 s for a porter at the same preview
+  commit), the whole page 62 s → 1.3 s for that porter, `html` 3.7 s → 0.8 s, the same findings byte for byte.
 * **`parity heatmap` no longer reads an identical page's diff again.** Nothing differed, yet the diff image was
   decoded to find no region: 4 s on a long page, on the answer every fix loop waits for.
 * **`parity probe` answers several questions in one call.** `--select` and `--page` repeat: every selector is read

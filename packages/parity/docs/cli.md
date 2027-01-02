@@ -1975,11 +1975,11 @@ and replaces the entry. `PARITY_MEASURE_CACHE=off` turns it off. The directory i
 go first), each entry is a directory renamed into place whole, a newer measurement replaces an older one, and two
 agents writing one key at once leave one whole entry. It is safe to delete.
 
-On a made-up store page of 2.2 MB of HTML, a mobile frame of 980×35,000 px, first call → second call: `heatmap
---golden --selector` 20.5 s → 10.0 s (production's cut reused), 1.6–2.0 s for a porter at the same preview commit;
-`html --url` of production 4.8 s → 1.6 s. What remains is starting the process (about 1.2 s) and the candidate's own
-load. A whole-page `heatmap` of that page spends its time loading, scrolling and photographing the candidate (46 s)
-and comparing (29 s, of which 6 s is production's own noise floor): only the preview-commit reuse shortens it.
+On a made-up store page of 2.2 MB of HTML and a mobile frame of 980×35,000 px (first call → second call, the same
+findings byte for byte): `heatmap --golden --selector` 12.4 s → 4.8 s for QA (production's cut reused) and 0.9 s for a
+porter at the same preview commit; a whole-page `heatmap --golden` 62 s → 1.3 s for that porter, and unchanged for
+anyone else (loading, scrolling and photographing the candidate is 46 s of it, comparing 29 s, of which production's
+own noise floor is 6 s); `html --url` of production 3.7 s → 0.8 s. Starting the process is about 1 s of every call.
 
 ## `parity locate` — where is this element on each side?
 
