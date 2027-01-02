@@ -178,6 +178,8 @@ export interface CheckContext {
    * comparison. Undefined = no migration, or no such page: nothing waits.
    */
   waitingPaths?: Record<string, string>;
+  /** `--block-tags`: no side loaded its tag manager, so what its tags do was not measured (`TAG_CHECKS`). */
+  tagsBlocked?: boolean;
   /** What the migration turned off (`.parity/capabilities.json`). Undefined or empty = nothing. */
   capabilitiesOff?: CapabilitiesOff;
   /**
@@ -352,6 +354,28 @@ export function excludedByCapability(check: Check, ctx: Pick<CheckContext, "capa
 }
 
 /**
+ * What these compare is the requests the tags make: without the container both sides are equally silent, which is no
+ * match. Not `datalayer-diff`: the store's own code pushes its events with the container blocked as with it.
+ */
+const TAG_CHECKS: ReadonlySet<string> = new Set([
+  "analytics-beacon-parity",
+  "third-party-scripts-parity",
+]);
+
+function notMeasuredWithoutTags(check: Check, ctx: CheckContext): CheckResult | undefined {
+  const name = NAME_OF.get(check);
+  if (!ctx.tagsBlocked || !name || !TAG_CHECKS.has(name)) return undefined;
+  return {
+    name,
+    status: "skipped",
+    severity: "low",
+    durationMs: 0,
+    summary: "not measured: tags were blocked (--block-tags)",
+    issues: [],
+  };
+}
+
+/**
  * Names of checks that REQUIRE flow captures (steps from purchase-journey).
  * `parity check` blocks these — they need to be run via `parity journey`
  * or `parity run --flows purchase-journey` instead.
@@ -424,7 +448,7 @@ export function getCheckByName(name: string): Check | undefined {
  * wrong check.
  */
 export async function runCheckTimed(check: Check, ctx: CheckContext): Promise<CheckResult> {
-  const excluded = excludedByCapability(check, ctx);
+  const excluded = excludedByCapability(check, ctx) ?? notMeasuredWithoutTags(check, ctx);
   if (excluded) return excluded;
   const t0 = performance.now();
   const pending = withRouteScope(withHealthyCand(check))(ctx);

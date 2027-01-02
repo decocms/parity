@@ -34,11 +34,10 @@ import { type ContextOptions, launchBrowser, newContext } from "../engine/browse
 import {
   type CaptureOptionSet,
   type CaptureOptionsRecord,
-  anyCaptureOption,
   BrowserPathError,
   captureOptionsLines,
   captureOptionsRecord,
-  rulesMismatch,
+  captureRules,
   stoppedReadReason,
 } from "../engine/capture-options.ts";
 import { settlePage } from "../engine/collect.ts";
@@ -578,6 +577,11 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
   if (!isValidUrl(prodUrl) || !isValidUrl(opts.cand) || (opts.base && !isValidUrl(opts.base))) {
     return refuse("--prod, --cand or --base is not a URL (--prod is optional only with --golden)");
   }
+  const { capture, mismatch } = captureRules(opts.capture, rec?.meta.captureOptions, [
+    prodUrl,
+    opts.cand,
+    opts.base,
+  ]);
 
   const selector = opts.selector?.trim() || null;
   const candSelector = opts.candSelector?.trim() || selector;
@@ -589,11 +593,12 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
   // What did not change is answered from the migration's cache, keyed by the recording (see engine/measure-cache.ts).
   const parityDir = rec ? migrationDir([opts.golden, process.cwd()]) : null;
   const recording = opts.golden && parityDir ? recordingId(opts.golden) : null;
-  // Nor under capture options: the cache's key does not name them, and a stopped write must be seen again to be reported.
+  // Nor under options that stop requests or keep the banner: the cache's key does not name them, and a stopped write
+  // must be seen again to be reported. `--block-tags` and `--consent` only reach it as the recording's own, in the key.
   const cache =
     recording &&
     parityDir &&
-    !anyCaptureOption(opts.capture) &&
+    !(capture?.blockWrites || capture?.keepConsent || capture?.browserPath) &&
     process.env.PARITY_MEASURE_CACHE !== "off"
       ? openMeasureCache(parityDir)
       : null;
@@ -616,7 +621,7 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
 
   let browser: Browser;
   try {
-    browser = await launchBrowser({ headless: true, capture: opts.capture });
+    browser = await launchBrowser({ headless: true, capture });
   } catch (err) {
     // Uncaught it was a stack and exit 1. The same code, as an answer.
     if (!(err instanceof BrowserPathError)) return refuse((err as Error).message, 1);
@@ -628,14 +633,14 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
       mode,
       prodUrl,
       candUrl: opts.cand,
-      captureOptions: captureOptionsRecord(opts.capture, null),
+      captureOptions: captureOptionsRecord(capture, null),
       viewports: [],
     };
     console.log(opts.json ? JSON.stringify(report) : heatmapText(report));
     return EXIT_INCONCLUSIVE;
   }
   // Prod from a recording made under other options is not the side this run would have captured.
-  const ruleGap = rec ? rulesMismatch(rec.meta.captureOptions, opts.capture) : null;
+  const ruleGap = rec ? mismatch : null;
   const results: HeatmapViewportResult[] = [];
   let captureRecord: CaptureOptionsRecord | undefined;
   try {
@@ -775,7 +780,7 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
       );
     }
   } finally {
-    captureRecord = captureOptionsRecord(opts.capture, browser);
+    captureRecord = captureOptionsRecord(capture, browser);
     await browser.close().catch(() => undefined);
   }
 

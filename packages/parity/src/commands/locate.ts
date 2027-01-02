@@ -3,6 +3,7 @@ import type { BrowserContext } from "playwright";
 import type { BoxNode } from "../engine/box-tree.ts";
 import { readBoxTree } from "../engine/box-tree.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
+import { captureRules } from "../engine/capture-options.ts";
 import {
   formatSettleCaveat,
   type LayoutSettle,
@@ -362,7 +363,8 @@ export async function locateCommand(opts: LocateOptions): Promise<number> {
 
   const results: LabelResult[] = [];
   const caveats: string[] = [];
-  const browser = await launchBrowser({ headless: true });
+  const { capture } = captureRules(undefined, loaded?.meta.captureOptions, [prodUrl, opts.cand]);
+  const browser = await launchBrowser({ headless: true, capture });
   try {
     for (const raw of viewports) {
       const viewport = parseViewport(raw);

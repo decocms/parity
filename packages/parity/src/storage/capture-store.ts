@@ -16,6 +16,7 @@ import type { CaptureResult } from "../commands/heatmap.ts";
 import type { RecordedCaptureRules } from "../engine/capture-options.ts";
 import type { ProdVaries } from "../migrate/prod-varies.ts";
 import {
+  ConsentEntrySchema,
   ExpectedDivergence,
   FlowCapture,
   PageCapture,
@@ -190,11 +191,16 @@ const RecordedContext = z.object({
    */
   prodVaries: ProdVariesSchema.nullable().optional(),
   /**
-   * `--block-writes` / `--keep-consent` in force when it was recorded (#1242). ABSENT: both off, as on
-   * every recording made before them. A `--golden` run under other options does not use it for prod.
+   * The capture rules in force when it was recorded (#1242, `RecordedCaptureRules`). ABSENT: all off, as on
+   * every recording made before them. A `--golden` comparison takes them (`captureRules`).
    */
   captureOptions: z
-    .object({ blockWrites: z.boolean().optional(), keepConsent: z.boolean().optional() })
+    .object({
+      blockWrites: z.boolean().optional(),
+      keepConsent: z.boolean().optional(),
+      blockTags: z.boolean().optional(),
+      consent: ConsentEntrySchema.optional(),
+    })
     .optional(),
   /** Referenced files that did not exist at save time. Replay must say so, not render a pass. */
   missingFiles: z.array(MissingFile),
@@ -219,6 +225,15 @@ export interface RecordMeta {
 
 export const CONTEXT_FILE = "context.json";
 const FETCH_FILE = "fetch.json";
+
+/** The capture rules of the recording in `dir`, for a command that reads nothing else of it. */
+export function recordingRules(dir: string): RecordedCaptureRules | undefined {
+  try {
+    return JSON.parse(readFileSync(join(dir, CONTEXT_FILE), "utf8")).captureOptions;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Throws unless `dir` is absent or empty: a recording is never merged into or overwritten. */
 export function assertRecordDirFree(dir: string): void {
@@ -477,6 +492,7 @@ export function loadCheckContext(dir: string): LoadedRecording {
       ...(r.decisions?.length ? { decisions: r.decisions } : {}),
       ...(r.waitingPaths ? { waitingPaths: r.waitingPaths } : {}),
       ...(r.capabilitiesOff ? { capabilitiesOff: r.capabilitiesOff } : {}),
+      ...(r.captureOptions?.blockTags ? { tagsBlocked: true } : {}),
       visualProbes: r.visualProbes
         ? new Map(
             r.visualProbes.map(([k, v], i): [string, CaptureResult] => [

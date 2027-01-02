@@ -16,10 +16,16 @@
  *   - The recording's two loads of each page are compared with each other (`measureProdVaries`, offline): where
  *     production differs from itself, per page (#908). A recording kept from before it was measured is measured
  *     then. A failed measurement leaves the pages `unchecked`; it never stops the recording either.
+ *   - Recorded without the tag manager (`--block-tags`): the new site loads it only on the real address, so its ads and
+ *     widgets would be on one side. And with the consent already given when `parity consent-detect` proves which entry
+ *     holds it; else the banner is clicked on each load, as before. What it found is `consent.json` beside the
+ *     recording, for who ports the banner. Every comparison takes these rules from the recording (`captureRules`).
  */
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { AbReport } from "../engine/ab-detect.ts";
+import { consentText } from "../engine/capture-options.ts";
+import type { ConsentFinding } from "../engine/consent-detect.ts";
 import { loadGolden } from "../engine/golden.ts";
 import { emitEvent } from "../events.ts";
 import { loadParityRc } from "../ignore/parser.ts";
@@ -96,6 +102,28 @@ async function abOf(
     said: name
       ? `production varies on ${page} (${r.verdict}): one variant is recorded, by the cookie ${name}`
       : `production varies on ${page} (${r.verdict}) and no cookie names the variant: the pages recorded may be of different ones`,
+  };
+}
+
+/** What the recording's folder says of production's consent banner (`ConsentFinding`). */
+export const CONSENT_FILE = "consent.json";
+
+/** Never throws, and no answer is an answer: `found: false` and why. */
+async function consentOf(
+  url: string,
+  signal: AbortSignal,
+  parity: PageLoopDeps["parity"],
+): Promise<ConsentFinding> {
+  const ran = await parity(["consent-detect", "--url", url, "--json"], signal, {
+    timeoutMs: 6 * 60_000,
+  }).catch((err: Error) => ({ exit: null, out: "", err: err.message }));
+  try {
+    const f = JSON.parse(ran.out.trim().split("\n").at(-1) ?? "") as ConsentFinding;
+    if (typeof f.found === "boolean" && (!f.found || (f.where && f.name && f.accept))) return f;
+  } catch {}
+  return {
+    ...{ version: 1, url, checkedAt: new Date().toISOString(), found: false },
+    reason: `parity consent-detect gave no answer (${said({ ...ran, err: ran.err ?? "" })})`,
   };
 }
 
@@ -230,10 +258,17 @@ export async function runGolden(
     const first = asked.find((p) => p === "/") ?? (asked[0] as string);
     stepProgress({ what: "ab-test", label: first });
     const { ab, pin, said: variants } = await abOf(dir, prod, first, signal, deps.parity);
+    stepProgress({ what: "command", label: "parity consent-detect" });
+    const consent = await consentOf(new URL(first, prod).href, signal, deps.parity);
+    const { where, name, accept } = consent;
+    const given =
+      consent.found && where && name && accept ? { where, name, value: accept } : undefined;
     const ran = await deps.parity(
       [
         ...["run", "--prod", prod, "--cand", prod, "--pages", asked.join(",")],
         ...(pin ? ["--prod-cookie", pin, "--cand-cookie", pin] : []),
+        "--block-tags",
+        ...(given ? ["--consent", consentText(given)] : []),
         ...["--record", from, "--output", join(scratch, "output")],
         // What the closing run asks for (`round-verify.ts`): a golden run is served from this recording alone.
         ...["--flows", flows.join(",") || "none", "--vitals-pages", "1", "--llm", "none"],
@@ -263,13 +298,14 @@ export async function runGolden(
           `the new recording holds ${pages.length - missing.length} of the ${pages.length} page(s), the one in use more: it is kept (not held now: ${lost.join(", ")})`,
         );
     }
+    writeFileSync(join(from, CONSENT_FILE), `${JSON.stringify(consent, null, 2)}\n`);
     // Into the recording before it is adopted: the file moves with it, and is replaced with it.
     const varies = await measured(from, join(scratch, "varies"), ab, measure);
     const opened = await openingsOf(from, dir, signal, deps.parity);
     const { recordedAt } = withWriteLock(dir, () => replaceGolden(dir, from, { ab })).pointer;
     return end({
       ...{ status: "recorded", recordedAt, pages: pages.length - missing.length, missing, ab },
-      reason: `production as it was at ${recordedAt}${missing.length ? `; not held, measured on live production: ${missing.join(", ")}` : ""}; ${variants}; ${varies}; ${opened}`,
+      reason: `production as it was at ${recordedAt}${missing.length ? `; not held, measured on live production: ${missing.join(", ")}` : ""}; ${variants}; recorded without the tag manager, ${given ? `the consent given by ${where}:${name}` : `the consent banner clicked on each load (${consent.reason})`}; ${varies}; ${opened}`,
     });
   } finally {
     rmSync(scratch, { recursive: true, force: true });

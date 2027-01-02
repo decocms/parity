@@ -14,6 +14,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type BoxTreeDiff, diffBoxTrees, isGeometryClean } from "../diff/box-tree.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
+import { captureRules } from "../engine/capture-options.ts";
 import { acceptCookieBanner } from "../engine/cookie-banner.ts";
 import {
   type FoundTrigger,
@@ -23,6 +24,7 @@ import {
   rankTriggers,
   scanRawTriggers,
 } from "../engine/open-states.ts";
+import { recordingRules } from "../storage/capture-store.ts";
 import type { Viewport } from "../types/schema.ts";
 import {
   type OpenStatesRecord,
@@ -262,7 +264,9 @@ export async function compareOpenStates(o: CompareOptions): Promise<OpenCompareR
   }
   const vps = (o.viewports ?? record.viewports).filter((v) => record.viewports.includes(v));
   if (o.shotDir) mkdirSync(o.shotDir, { recursive: true });
-  const browser = await launchBrowser({ headless: true });
+  // As the pages of the recording were captured.
+  const { capture } = captureRules(undefined, recordingRules(o.recordingDir), [o.cand]);
+  const browser = await launchBrowser({ headless: true, capture });
   try {
     for (const vp of vps) {
       const mine = states.filter((s) => s.views[vp]);

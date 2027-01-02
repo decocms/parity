@@ -38,6 +38,7 @@
 | `parity heatmap` | Is the candidate PIXEL-IDENTICAL to prod — `identical` / `differs` / `inconclusive`. Zero tolerance, every viewport, no LLM, no flag to loosen it; `--golden <dir>` reads prod's frames from a recording ([below](#parity-heatmap--the-zero-tolerance-gate), [`--golden`](#--golden-on-section-heatmap-and-locate)) |
 | `parity section` | Focused prod×cand diff of a section: HTML + screenshot + computed styles, plus an opt-in numeric box-tree diff (`--box-tree`). `--all` turns on every facet (box-tree + heatmap + CSS source + LLM-ready Markdown prompt) — `parity fix` is a deprecated alias for `section --all`. `--task <dir>` takes the prod/cand pair, page and exact frame size from a cockpit task. `--golden <dir>` reads prod's HTML facet from a recording ([`--golden`](#--golden-on-section-heatmap-and-locate)) |
 | `parity ab-detect` | Is prod A/B-testing a component? N fresh sessions, a structural hash of `--selector` (or the page) per session, plus the experiment signals each saw. Exit 0 no A/B, 1 A/B detected or possible (same structure, differing signals), 2 inconclusive ([below](#prod-runs-an-ab-test-parity-ab-detect---prod-cookie-487)) |
+| `parity consent-detect` | Which one cookie or localStorage entry keeps the consent banner of `--url` away, proven on fresh visitors, for `--consent`. Exit 0 proven, 2 not (with the reason). See [Captures without the tag manager](#captures-without-the-tag-manager-and-with-the-consent-given---block-tags---consent) |
 | `parity nav-modes` | How links navigate on a live site, route by route: `spa` (the page changes in place) or `reload` (the document loads again), measured with real clicks in one browser. Routes are the plan's pages in scope with no recorded `navigation` (`--dir`). A `reload` is believed only when a second click, after a longer wait, says it too. A route with no link to it, or whose click proved nothing, takes the mode of its kind when every measured page of that kind agrees (never for `other`); else `mode: null` with the reason. Options: `--url` (required), `--only <paths>`, `--viewport`, `--json` `{url, routes: [{path, kind, mode, reason}], known, of}`; exit 2 when no route has a mode |
 | `parity pair` | Given one element on one side (`--selector`, `--side prod\|cand`), find the same element on the other side — the cockpit's click-to-pair engine. Prints a reload-stable selector for both, the match method (text/image/position) and both boxes; exit 2 on no match or an ambiguous one (`--viewport`, `--json`) |
 | `parity ios` | Render in REAL Mobile Safari (Xcode iOS Simulator): one page (`--url`) or prod × cand (`--prod`/`--cand`, or `--task <dir>`) with a pixel diff; `--selector`/`--cand-selector` scroll the element into view first (`--device`, default "iPhone 17"). Boots the Simulator if needed and shuts down what it booted. Exit 2 when Xcode is missing or an element was not found — nothing measured, never a pass |
@@ -377,6 +378,8 @@ alias in `requestedModel`.
 | `--block-writes` | Stop requests that write before they leave the browser, on both sides; refuses the flows that write; no vitals. See [Captures that do not write to the store](#captures-that-do-not-write-to-the-store---block-writes---keep-consent---browser-path) |
 | `--keep-consent` | Never click the cookie banner (default: accepted) |
 | `--browser-path <file>` | Use this Chromium; missing or not starting = exit 2, no other browser |
+| `--block-tags` | Abort the tag manager's container on both sides. See [Captures without the tag manager](#captures-without-the-tag-manager-and-with-the-consent-given---block-tags---consent) |
+| `--consent <where:name=value>` | Start with the consent given (`cookie:` or `storage:`), both sides; the banner is never clicked |
 
 ### Pinning an A/B variant on `parity run` (`--prod-cookie`, `--prod-header`)
 
@@ -1980,9 +1983,35 @@ says which. Pass `--flows` without them (`--flows homepage,plp,pdp,search`).
 production than on a local candidate, so `run --block-writes` leaves the `vitals` module out (as
 `--skip vitals`) and says so. The HTTP cache itself stays on.
 
-**With a golden.** A recording keeps `--block-writes` / `--keep-consent`. Prod from a recording made
-under other options is not the side this run would have captured: `run --golden` exits 2, and
-`heatmap` / `section --golden` read prod live and say why.
+**With a golden.** A recording keeps these rules (all but `--browser-path`), and a comparison with `--golden` takes
+them from it: nothing has to be repeated on `run`, `heatmap`, `section`, `gate`, `locate`, `probe`, `plan audit` or
+`open-states`. Asking for one the recording was not made with (or for another `--consent`) is refused: its prod is not
+the side this run would have captured, so `run --golden` exits 2, and `heatmap` / `section --golden` read prod live and
+say why. A recording with no rule is compared as it always was.
+
+## Captures without the tag manager, and with the consent given (`--block-tags`, `--consent`)
+
+A migrated site loads the tag manager only on the real address, so production is measured with ads, A/B tools and
+floating widgets that the candidate does not have. And the consent banner is clicked away on every load, which is slow
+and not always the same. On `run`, `heatmap` and `section`, off by default:
+
+| Option | What it does |
+| --- | --- |
+| `--block-tags` | The container script (`googletagmanager.com/gtm.js`, and the scripts of Tealium and Adobe's hosts) is aborted before it leaves the browser, on both sides. Matched by host: a store's own `/assets/gtm.js` loads, and so does a tag the page carries by itself (`gtag/js`). `window.dataLayer` is not touched. |
+| `--consent cookie:<name>=<value>` / `storage:<name>=<value>` | The cookie, or the `localStorage` key, is there before any script of the page runs, only on the hosts of the compared URLs (and their `www.` twin), on both sides. The banner is then never clicked: one that still shows is a real difference. |
+
+**What is not measured with `--block-tags`.** `analytics-beacon-parity` and `third-party-scripts-parity` compare the
+requests of the tags: they are `skipped` with "not measured: tags were blocked", never a pass. `datalayer-diff` still
+judges, because the store's own code pushes its events without the container; its summary says that the events the tags
+push were not measured. Vitals are those of a page without its tags. A container served from the store's own host is
+not recognised, and loads.
+
+**Which entry is it?** `parity consent-detect --url <url>` loads the page with the tag manager blocked, accepts the
+banner and looks at which cookies and `localStorage` entries changed. Ids of analytics change too, so each candidate is
+proven (up to 6, one at a time): a fresh visitor with only that entry sees no banner, and one without it does. Exit 0
+prints the `--consent` to use, and the value after a reject when the banner has that button; exit 2 says why not (no
+banner without the tag manager, nothing written, the banner stayed). A consent kept in two entries together, in
+`sessionStorage` or on the server is not found.
 
 ## `--golden` on `section`, `heatmap` and `locate`
 

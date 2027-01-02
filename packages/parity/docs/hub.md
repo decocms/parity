@@ -839,6 +839,12 @@ atual há … e, ao mesmo tempo, escrevendo os componentes das páginas", and th
   production varies. A person's own pin in `.parityrc.json` wins, and nothing is asked. An answer that could not be
   read is said (`inconclusive`), and none of them stops the recording. It is in `state.golden.ab {verdict, page,
   cookie?}`: the cookie's name, never its value.
+- It is recorded without the tag manager (`--block-tags`): the new site loads it only on the real address, so what it
+  injects would be on one side only. Before that, `parity consent-detect` looks for the one entry that holds the consent
+  (`docs/cli.md`), and the recording starts with it given (`--consent`) when it is proven; else the banner is clicked on
+  each load, as before. What it found is `golden/consent.json` (`found`, `where`, `name`, `accept`, `reject`, or the
+  `reason` it was not found), for who ports the banner. A failure never fails the recording. Every comparison with the
+  recording takes these rules from it, with no flag. A page measured on live production instead has its tags.
 - Then the recording's two loads of each page are compared with each other, offline, by the visual check
   (`measureProdVaries`, `src/migrate/prod-varies.ts`): where production differs from itself (#908). It is written
   beside the recording as `golden/prod-varies.json`, one entry per page × viewport: `steady` (the two loads matched),

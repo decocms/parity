@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Captures without the tag manager, and with the consent already given: `--block-tags`, `--consent`.** On `run`,
+  `heatmap` and `section`, off by default. The new site loads the tag manager only on the real address, so production
+  was measured with ads and widgets the candidate does not have. `--block-tags` aborts the container script on both
+  sides; the checks of vendor requests then say "not measured", and `datalayer-diff` still compares what the store's own
+  code pushes. `--consent cookie:<name>=<value>` or `storage:<name>=<value>` is set before any page script, and the
+  banner is not clicked. `parity consent-detect --url <url>` finds that entry and proves it on fresh visitors.
+* **The hub records production that way.** With the proven consent, or clicking the banner as before when none was
+  found; what was found is `golden/consent.json`.
+* **A comparison with `--golden` takes the recording's capture rules.** Before, a recording made with `--block-writes` or
+  `--keep-consent` was refused unless they were repeated. An option the recording was not made with is still refused.
 * **Components are measured when their page is.** Only the verification of a whole round compared them, so many rounds in
   nearly every ported component still read "sem medição". After each measurement of a page, the hub now runs
   `parity plan audit` on that page's components that were never measured or changed since, beside the next step, for

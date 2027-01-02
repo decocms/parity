@@ -21,7 +21,9 @@ import {
 import { isColdCandidate, planCandPrime, primeCandUrls } from "../engine/cand-prime.ts";
 import { INTERACTIVE_SELECTOR } from "../engine/click-probe.ts";
 import { capturePage } from "../engine/collect.ts";
+import { type RecordedCaptureRules, captureRules } from "../engine/capture-options.ts";
 import { loadGolden } from "../engine/golden.ts";
+import { recordingRules } from "../storage/capture-store.ts";
 import { emitEvent } from "../events.ts";
 import { loadParityIgnore } from "../ignore/parser.ts";
 import { emitMeasure } from "../measure-event.ts";
@@ -1016,8 +1018,13 @@ async function captureGate(
   cand: string,
   paths: string[],
   viewports: Viewport[],
+  /** The rules of the `--golden` it is compared with. */
+  rules?: RecordedCaptureRules,
 ): Promise<GateCaptureResult> {
-  const browser = await launchBrowser({ headless: true });
+  const browser = await launchBrowser({
+    headless: true,
+    capture: captureRules(undefined, rules, [cand]).capture,
+  });
   const ignorePatterns = loadParityIgnore().ignoreConsolePatterns;
   const urlOf = (p: string) => new URL(p, cand).toString();
   try {
@@ -1282,7 +1289,10 @@ async function gateCommandInner(flags: GateFlags, deps: GateDeps, meta: GateMeta
   meta.pages = paths.length;
   meta.viewports = viewports.length;
 
-  const cap = await deps.capture(flags.cand, paths, viewports).catch((err: Error) => err);
+  const rules = flags.golden ? recordingRules(flags.golden) : undefined;
+  const cap = await deps
+    .capture(flags.cand, paths, viewports, ...(rules ? [rules] : []))
+    .catch((err: Error) => err);
   if (cap instanceof Error) return fail(flags, "capture_failed", cap.message);
   // What opens on these pages (a drawer captured closed is a shell on both sides): opened on the candidate and
   // compared with the recording's open state. Only openings placed on a row of these pages: a page with none pays nothing.
