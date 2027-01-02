@@ -42,7 +42,7 @@ import { AskedCard } from "./components/hub-waiting.tsx";
 import { pausedAsWaiting, stepFailed, stepLeft, stepLine, stepPaused, stepRetry } from "./lib/step-line.ts";
 import { EmptyNote, StatusChip, StatusDot, useDetailsDismiss } from "./components/hub-parts.tsx";
 import { S } from "./lib/strings.ts";
-import { pickRootMigration } from "./lib/migrations.ts";
+import { cardWords, pickRootMigration } from "./lib/migrations.ts";
 import { SideBySide } from "./components/hub-side.tsx";
 import { flag, oneOf, readParam, text, withParam } from "./lib/url-state.ts";
 import { readStored, useStoredState, useUrlState } from "./lib/use-url-state.ts";
@@ -483,7 +483,8 @@ function MigrationSwitch({ list }: { list: MigrationCard[] }) {
       <nav aria-label={S.header.allTitle} className="absolute left-0 z-50 mt-1 w-72 rounded-md border border-border bg-popover p-1 shadow-md">
         <a href="/?todas" className={item}>{S.header.all} ({list.length})</a>
         {list.map((m) => {
-          const label = `${m.name || m.id} · ${S.status[m.runState?.status ?? "no-events"] ?? m.runState?.status}`;
+          const w = cardWords(m);
+          const label = `${m.name || m.id} · ${w.waitingYou ? S.home.waitingYou : (S.status[w.status] ?? w.status)}`;
           return m.reachable ? (
             <a key={m.id} href={`/m/${m.id}/`} aria-current={m.id === current ? "page" : undefined} className={`${item} ${m.id === current ? "font-semibold" : ""}`}>{label}</a>
           ) : (

@@ -374,6 +374,9 @@ alias in `requestedModel`.
 | `--scenario <ids>` | Environment scenarios to compare under (`slow-3g`, `low-power`, `inapp-instagram`, `returning`… see [scenarios.md](./scenarios.md)). A separate pass over up to 5 pages (scenarios × viewports × 2 loads each) feeds the `scenarios` module only; the default run is untouched. Unknown or device-only ids exit 2; ignored with a note on a `--golden` run. Default: `.parityrc.json` `scenarios` |
 | `--prod-cookie <name=value>` / `--cand-cookie` | Cookie on every browser context and plain request of that side; repeatable. Pins the side to one A/B variant — see below |
 | `--prod-header <"Name: value">` / `--cand-header` | Request header on every request of that side (all origins); repeatable. The header twin of `--prod-cookie` |
+| `--block-writes` | Stop requests that write before they leave the browser, on both sides; refuses the flows that write; no vitals. See [Captures that do not write to the store](#captures-that-do-not-write-to-the-store---block-writes---keep-consent---browser-path) |
+| `--keep-consent` | Never click the cookie banner (default: accepted) |
+| `--browser-path <file>` | Use this Chromium; missing or not starting = exit 2, no other browser |
 
 ### Pinning an A/B variant on `parity run` (`--prod-cookie`, `--prod-header`)
 
@@ -1919,6 +1922,67 @@ reports per-check instability rather than a single "±3 points".
 
 It consumes saved runs rather than capturing, so the expensive part stays in
 `parity run` and this can be pointed at runs you already have.
+
+## Captures that do not write to the store (`--block-writes`, `--keep-consent`, `--browser-path`)
+
+A comparison opens production in a real browser, and what the page sends on load (a newsletter
+sign-up, a cart write, a beacon) reaches the store. `run`, `heatmap` and `section` take three
+options for that, the same on each; `run --record` (the recording of production) takes them as
+`run` does. All three are off by default, and with none of them the browser, the requests and the
+report are what they always were.
+
+| Option | What it does | Default |
+| --- | --- | --- |
+| `--block-writes` | Requests that write are stopped before they leave the browser, on both sides | off |
+| `--keep-consent` | The cookie banner is never clicked: the consent state the caller set up (a storage state, a cookie) stays | off: accepted |
+| `--browser-path <file>` | This Chromium. Missing or not starting: the result is `inconclusive` (exit 2), and no other browser is launched or downloaded | Playwright's own |
+
+They are plain options: nothing the caller passes runs inside the page. They apply to the whole
+browser, before the first page opens, so both sides always get the same. A shared browser
+(`PARITY_BROWSER_WS`) is not used with `--block-writes` or `--browser-path`.
+
+**What counts as a write.** A method is not enough: stores read their catalog by POST, and stopping
+those would change the page measured. In order:
+
+1. a platform's own API: a deco invoke of `…/loaders/…` reads and of `…/actions/…` writes; a VTEX
+   shipping simulation reads, any other orderForm call and the add-to-cart link (a GET) write; a
+   FastStore operation named `…Query` reads and `…Mutation` writes;
+2. GET, HEAD and OPTIONS read;
+3. a beacon (`sendBeacon`, `<a ping>`) and a form's own submission write;
+4. a GraphQL body with its text reads when every operation is a query, writes when one is a mutation;
+5. PUT, PATCH and DELETE write, and so does a POST of a form, a file or plain text.
+
+What is left is **unknown**: a POST with a JSON body none of these describe (a persisted GraphQL
+operation with no name that says what it is, a search vendor's API, a server function). It is
+**stopped**, because the option promises that nothing writes, and named. A comparison that stopped one
+never reads as a match: `heatmap` says `inconclusive` (exit 2), `section` exits 2, and `run` turns a
+`pass` into `inconclusive`. The fix is to tell it apart (a platform adapter in
+`src/engine/platforms/`), not to turn the option off. Analytics collectors are answered 204 as they
+always are.
+
+**What the report says.** `captureOptions` in `report.json` (`run`) and in the `--json` output
+(`heatmap`, `section`): the options in force and, with `--block-writes`, each request stopped by
+method, host and path (never a query string or a body), with its kind (`write` / `unknown`), why, and
+a count for both sides together. The text output prints the same. The field is absent when no option
+was given.
+
+**Coverage.** The guard is one browser-level CDP `Fetch` session, so it sees every target of the
+browser: the page, its iframes, dedicated and service workers, popups, and a `sendBeacon` or
+`keepalive` request sent on `pagehide` when a page is closed or navigated away. Playwright's
+`context.route` misses that last one (measured on a local page), and does not see what a service
+worker answers. Not covered: WebSocket and WebRTC traffic (there is no request to stop).
+
+**Flows that exist to write** (`purchase-journey`, `cart-interactions`, `login`, `account-area`,
+`adversarial`, `checkout`) are refused with `--block-writes`: `run` exits 2 before loading anything and
+says which. Pass `--flows` without them (`--flows homepage,plp,pdp,search`).
+
+**Vitals.** Every request waits on the guard for a round trip before it leaves, far more on a remote
+production than on a local candidate, so `run --block-writes` leaves the `vitals` module out (as
+`--skip vitals`) and says so. The HTTP cache itself stays on.
+
+**With a golden.** A recording keeps `--block-writes` / `--keep-consent`. Prod from a recording made
+under other options is not the side this run would have captured: `run --golden` exits 2, and
+`heatmap` / `section --golden` read prod live and say why.
 
 ## `--golden` on `section`, `heatmap` and `locate`
 

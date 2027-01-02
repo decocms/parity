@@ -31,6 +31,16 @@ import {
   readBoxTree,
 } from "../engine/box-tree.ts";
 import { type ContextOptions, launchBrowser, newContext } from "../engine/browser.ts";
+import {
+  type CaptureOptionSet,
+  type CaptureOptionsRecord,
+  anyCaptureOption,
+  BrowserPathError,
+  captureOptionsLines,
+  captureOptionsRecord,
+  rulesMismatch,
+  stoppedReadReason,
+} from "../engine/capture-options.ts";
 import { settlePage } from "../engine/collect.ts";
 import { goldenNote, goldenPage, pathAndQuery, usableProbe } from "../engine/golden-read.ts";
 import { type Covered, type Placement, goldenSection } from "../engine/golden-section.ts";
@@ -82,6 +92,8 @@ import { hashSelector, parseViewport } from "./section.ts";
  */
 
 export interface HeatmapOptions {
+  /** `--block-writes` / `--keep-consent` / `--browser-path` (#1242), on both sides. */
+  capture?: CaptureOptionSet;
   /** Optional with `golden`: defaults to the recording's prod at --cand's path. */
   prod?: string;
   /**
@@ -253,6 +265,8 @@ export interface HeatmapReport {
   /** Under `--golden`: where each viewport's prod side came from. */
   prodFrom?: Record<string, "golden" | "live">;
   goldenRecordedAt?: string;
+  /** Only when one of them was given (#1242): the options in force and the requests they stopped. */
+  captureOptions?: CaptureOptionsRecord;
   viewports: HeatmapViewportResult[];
   /**
    * What was answered from `.parity/measure-cache/` instead of measured: production's cut of the component from the
@@ -522,8 +536,12 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
   // What did not change is answered from the migration's cache, keyed by the recording (see engine/measure-cache.ts).
   const parityDir = rec ? migrationDir([opts.golden, process.cwd()]) : null;
   const recording = opts.golden && parityDir ? recordingId(opts.golden) : null;
+  // Nor under capture options: the cache's key does not name them, and a stopped write must be seen again to be reported.
   const cache =
-    recording && parityDir && process.env.PARITY_MEASURE_CACHE !== "off"
+    recording &&
+    parityDir &&
+    !anyCaptureOption(opts.capture) &&
+    process.env.PARITY_MEASURE_CACHE !== "off"
       ? openMeasureCache(parityDir)
       : null;
   const reused: NonNullable<HeatmapReport["reused"]> = [];
@@ -543,8 +561,29 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
     return read;
   };
 
-  const browser = await launchBrowser({ headless: true });
+  let browser: Browser;
+  try {
+    browser = await launchBrowser({ headless: true, capture: opts.capture });
+  } catch (err) {
+    if (!(err instanceof BrowserPathError)) throw err;
+    // Nothing was compared: said as such, never a fallback to another browser.
+    const report: HeatmapReport = {
+      verdict: "inconclusive",
+      reason: err.message,
+      mode,
+      prodUrl,
+      candUrl: opts.cand,
+      captureOptions: captureOptionsRecord(opts.capture, null),
+      viewports: [],
+    };
+    if (opts.json) console.log(JSON.stringify(report));
+    else console.log(reportLines(report).join("\n"));
+    return EXIT_INCONCLUSIVE;
+  }
+  // Prod from a recording made under other options is not the side this run would have captured.
+  const ruleGap = rec ? rulesMismatch(rec.meta.captureOptions, opts.capture) : null;
   const results: HeatmapViewportResult[] = [];
+  let captureRecord: CaptureOptionsRecord | undefined;
   try {
     for (const spec of specs) {
       // stderr, so --json stays one parseable line on stdout.
@@ -552,7 +591,8 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
       let prodGolden: CaptureResult | undefined;
       let varying: { key: string; offset: { x: number; y: number } } | undefined;
       if (rec) {
-        if (spec.size) why = `${spec.label} is not a recorded viewport`;
+        if (ruleGap) why = ruleGap;
+        else if (spec.size) why = `${spec.label} is not a recorded viewport`;
         else if (opts.prodStorageState || opts.prodCookies?.length)
           why = "prod is read as a logged-in / pinned visitor, which the recording was not";
         else {
@@ -678,10 +718,16 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
       });
     }
   } finally {
+    captureRecord = captureOptionsRecord(opts.capture, browser);
     await browser.close().catch(() => undefined);
   }
 
-  const { verdict, reason } = aggregateVerdict(results);
+  const aggregated = aggregateVerdict(results);
+  // A request stopped that may have been a read can leave both sides equally empty: not identical.
+  const stoppedRead = aggregated.verdict === "identical" ? stoppedReadReason(captureRecord) : null;
+  const { verdict, reason } = stoppedRead
+    ? { verdict: "inconclusive" as const, reason: stoppedRead }
+    : aggregated;
   const report: HeatmapReport = {
     verdict,
     reason,
@@ -690,6 +736,7 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
     candUrl: opts.cand,
     ...(rec ? { prodFrom, goldenRecordedAt: rec.meta.recordedAt } : {}),
     ...(opts.base ? { baseUrl: opts.base } : {}),
+    ...(captureRecord ? { captureOptions: captureRecord } : {}),
     viewports: results,
     ...(reused.length ? { reused } : {}),
   };
@@ -1931,6 +1978,7 @@ export function reportLines(report: HeatmapReport): string[] {
   lines.push("", chalk.dim(`  prod: ${report.prodUrl}`), chalk.dim(`  cand: ${report.candUrl}`));
   if (report.baseUrl)
     lines.push(chalk.dim(`  base: ${report.baseUrl} (verdict = what cand introduces over base)`));
+  for (const l of captureOptionsLines(report.captureOptions)) lines.push(chalk.dim(`  ${l}`));
   lines.push(verdict);
   return lines;
 }

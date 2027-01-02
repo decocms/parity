@@ -66,16 +66,17 @@ export interface RecordedView {
 
 type Source = { state: "recording" | "installed"; folder: string | null };
 
+/** The pictures of a recording still in its scratch folder. One run per recording; by its id, a time, should a try have left another. */
+async function scratchShots(scratch: string): Promise<string | null> {
+  const runs = join(scratch, "output", "runs");
+  const last = (await readdir(runs).catch(() => [] as string[])).sort().at(-1);
+  return last ? join(runs, last, "screenshots") : null;
+}
+
 /** Where the pictures are now. The recording in progress wins: `golden-step.ts` starts one only with none held. */
 async function sourceOf(dir: string): Promise<Source | null> {
   const scratch = join(captureOut(dir), "golden.recording");
-  if (existsSync(scratch)) {
-    const runs = join(scratch, "output", "runs");
-    // One run per recording; by its id, a time, should a try have left another.
-    const ids = (await readdir(runs).catch(() => [] as string[])).sort();
-    const last = ids.at(-1);
-    return { state: "recording", folder: last ? join(runs, last, "screenshots") : null };
-  }
+  if (existsSync(scratch)) return { state: "recording", folder: await scratchShots(scratch) };
   if (existsSync(join(dir, "golden", CONTEXT_FILE)))
     return { state: "installed", folder: join(dir, "golden", "files") };
   return null;
@@ -138,6 +139,24 @@ export async function recordedView(dir: string): Promise<RecordedView> {
     waiting: asked
       .filter((p) => !held.has(normPath(p)))
       .map((path) => ({ path, ...(kind.get(path) ? { kind: kind.get(path) } : {}) })),
+  };
+}
+
+/**
+ * The pictures a recording made beside the one in use already has, of one per page and device: one device goes over
+ * every page before the other starts, so a count of pages would say all of them halfway. Null: none is being made.
+ */
+export async function recordingAgainShots(
+  dir: string,
+): Promise<{ done: number; total: number } | null> {
+  const scratch = join(captureOut(dir), "golden.again");
+  const plan = loadPlan(dir);
+  if (!plan || !existsSync(scratch)) return null;
+  const shots = await shotsOf({ state: "recording", folder: await scratchShots(scratch) }, plan);
+  const asked = new Set(recordablePages(dir, plan).map(normPath));
+  return {
+    done: shots.filter((s) => asked.has(normPath(s.path))).length,
+    total: asked.size * VIEWPORTS.length,
   };
 }
 

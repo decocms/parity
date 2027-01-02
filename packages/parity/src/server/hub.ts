@@ -47,6 +47,7 @@ import { capacityView, machineCapacity } from "../hub/milestones.ts";
 import { agentsOnHub, setMachineRules } from "../hub/machines.ts";
 import { askDrift, driftView, liveOnly, runDriftNow } from "../hub/drift-now.ts";
 import { askGoldenAgain, goldenAgainView, runGoldenAgain } from "../hub/golden-again.ts";
+import { recordingAgainShots } from "../hub/recorded.ts";
 import { leaseHolder } from "../hub/run-router-input.ts";
 import { askedScenarios, candidateCommit, inlineImages, measureArgs, measureNow, measureRefusal, measureView, pagesOf, readingRun, scenarioPages } from "../hub/measure-now.ts";
 import { parityProcess } from "../hub/page-loop.ts";
@@ -1211,7 +1212,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const dir = resolve(src.dir);
     const run = runs.has(dir) || !!leaseHolder(dir);
     const held = existsSync(join(dir, "golden", "context.json"));
-    if (req.method === "GET") return sendJson(res, 200, { ...goldenAgainView(dir, recordingAgain.get(dir), run), canAsk: mayAdmin(req), held, run });
+    if (req.method === "GET") return sendJson(res, 200, { ...goldenAgainView(dir, recordingAgain.get(dir), run), shots: await recordingAgainShots(dir), canAsk: mayAdmin(req), held, run });
     if (req.method !== "POST") return sendJson(res, 405, { error: "GET or POST" }, { allow: "GET, POST" });
     if (!adminOn(req)) return sendJson(res, 403, { error: "gravar a loja de novo está desligado: inicie o hub com --admin-token (ou PARITY_HUB_ADMIN_TOKEN)" });
     if (!isAdmin(req)) return sendJson(res, 403, { error: signIn ? "só administradores fazem isto: sua conta acompanha a migração" : "the admin token is required to record production (x-parity-admin)" });

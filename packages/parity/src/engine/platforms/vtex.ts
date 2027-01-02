@@ -10,6 +10,7 @@ import type {
   PageSectionAdapter,
   PlatformApp,
   PlatformSection,
+  RequestAdapter,
   StructureAdapter,
 } from "./index.ts";
 
@@ -45,6 +46,26 @@ export const vtexCart: CartAdapter = {
     const { pathname, searchParams } = new URL(url);
     const sku = /\/checkout\/cart\/add\/?$/.test(pathname) ? searchParams.get("sku") : null;
     return sku && /^\d+$/.test(sku) ? sku : null;
+  },
+};
+
+/**
+ * VTEX's checkout API, where the method does not say it: the shipping simulation is a POST that only
+ * reads (a product page's freight and price box), and every other orderForm call changes a cart. The
+ * add-to-cart link is a GET that writes; `vtexCart` reads its SKU.
+ */
+export const vtexRequests: RequestAdapter = {
+  platform: "vtex",
+  kind: (r) => {
+    if (!URL.canParse(r.url)) return null;
+    const path = new URL(r.url).pathname;
+    if (r.method === "POST" && /\/api\/checkout\/pub\/orderForms\/simulation\/?$/.test(path))
+      return { kind: "read", why: "a VTEX shipping simulation" };
+    if (/\/api\/checkout\/pub\/orderForm\b/.test(path) && r.method !== "GET")
+      return { kind: "write", why: "a VTEX orderForm change" };
+    if (vtexCart.addedSku({ ...r, body: r.body ?? "" }))
+      return { kind: "write", why: "a VTEX add-to-cart link" };
+    return null;
   },
 };
 

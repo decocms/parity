@@ -1459,6 +1459,30 @@ export const Run = z.object({
   /** Store versus content, and which source decided it (`resolveSiteKind`). Absent on older reports. */
   siteKind: SiteKindRecord.optional(),
   /**
+   * `--block-writes` / `--keep-consent` / `--browser-path` (#1242): the options in force and, with
+   * `--block-writes`, the requests stopped by host and path (never a query string or a body). ABSENT
+   * when none was given, so a run without them writes the report it always wrote.
+   */
+  captureOptions: z
+    .object({
+      blockWrites: z.boolean(),
+      keepConsent: z.boolean(),
+      browserPath: z.string().nullable(),
+      stopped: z
+        .array(
+          z.object({
+            method: z.string(),
+            host: z.string(),
+            path: z.string(),
+            kind: z.enum(["write", "unknown"]),
+            why: z.string(),
+            count: z.number(),
+          }),
+        )
+        .optional(),
+    })
+    .optional(),
+  /**
    * Per-module score breakdown (M3 phase B — adaptive scoring), populated
    * whenever at least one check mapped to a module. Absent on legacy
    * report.json files. See `computeModuleVerdicts`/`computeCompositeVerdict`

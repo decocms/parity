@@ -195,6 +195,19 @@ function childEndpoint(
   };
 }
 
+/** What a collector is answered instead of being sent (also by `--block-writes`, `write-guard.ts`). */
+export function collectorAnswer(headers: Record<string, string>) {
+  return {
+    responseCode: 204,
+    // The collectors are cross-origin and often sent with CORS: a bare 204 would turn
+    // into a console error the site never had.
+    responseHeaders: [
+      { name: "access-control-allow-origin", value: headers.Origin ?? "*" },
+      { name: "access-control-allow-credentials", value: "true" },
+    ],
+  };
+}
+
 /** Pause nothing but the collectors, on `ep` and (recursively) on every iframe/worker below it. */
 async function sinkEndpoint(ep: Endpoint): Promise<void> {
   const routes = new Map<string, (m: any) => void>();
@@ -202,13 +215,7 @@ async function sinkEndpoint(ep: Endpoint): Promise<void> {
     const done = ANALYTICS_SINK_URL.test(e.request.url)
       ? ep.send("Fetch.fulfillRequest", {
           requestId: e.requestId,
-          responseCode: 204,
-          // The collectors are cross-origin and often sent with CORS: a bare 204 would turn
-          // into a console error the site never had.
-          responseHeaders: [
-            { name: "access-control-allow-origin", value: e.request.headers.Origin ?? "*" },
-            { name: "access-control-allow-credentials", value: "true" },
-          ],
+          ...collectorAnswer(e.request.headers),
         })
       : ep.send("Fetch.continueRequest", { requestId: e.requestId });
     done.catch(() => undefined);

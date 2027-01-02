@@ -1,4 +1,4 @@
-import type { CartAdapter, PageSectionAdapter } from "./index.ts";
+import type { CartAdapter, PageSectionAdapter, RequestAdapter } from "./index.ts";
 
 /**
  * FastStore UI component names that wrap a whole page rather than one part of it. Taking one as a
@@ -40,4 +40,29 @@ export const faststoreCart: CartAdapter = {
     method === "POST"
       ? (/"acceptedOffer"\s*:\s*\[\s*\{.*?"sku"\s*:\s*"([\w-]+)"/s.exec(body)?.[1] ?? null)
       : null,
+};
+
+/**
+ * FastStore's GraphQL route takes persisted operations by name, with no query text to read, and its
+ * generated names end in what they are (`ServerProductQuery`, `ValidateCartMutation`). The cart's
+ * validation is a mutation and is sent on load: it is stopped, on both sides alike.
+ */
+export const faststoreRequests: RequestAdapter = {
+  platform: "vtex-fs",
+  kind: ({ url, body }) => {
+    if (!URL.canParse(url)) return null;
+    const u = new URL(url);
+    if (!/\/api\/graphql\/?$/.test(u.pathname)) return null;
+    let name = u.searchParams.get("operationName");
+    try {
+      const op = (JSON.parse(body ?? "") as { operationName?: unknown }).operationName;
+      if (typeof op === "string") name = op;
+    } catch {
+      // No JSON body: the name, if any, is in the query string.
+    }
+    if (name && /Query$/.test(name)) return { kind: "read", why: `a FastStore query (${name})` };
+    if (name && /Mutation$/.test(name))
+      return { kind: "write", why: `a FastStore mutation (${name})` };
+    return null;
+  },
 };

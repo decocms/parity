@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Captures that do not write to the store: `--block-writes`, `--keep-consent`, `--browser-path` (#1242).** On `run`
+  (and so `run --record`), `heatmap` and `section`, off by default. `--block-writes` stops requests that write before they
+  leave the browser, on both sides, including a beacon sent when the page closes and a service worker's own requests;
+  reads by POST (GraphQL queries, deco loader invokes, a VTEX shipping simulation) pass, and a POST it cannot tell is
+  stopped, named, and makes a match inconclusive. It refuses the flows that exist to write, and `run` leaves the vitals
+  out. `--keep-consent` never clicks the cookie banner. `--browser-path` uses that Chromium or gives `inconclusive`. The
+  report's `captureOptions` lists the options and the requests stopped, by host and path; it is absent without them.
 * **A heatmap over the side-by-side comparison (#1244, after #857).** The *Heatmap* toggle lays the newest measured
   diff of the page and device over the new site's pane, with a transparency slider; it follows the scroll and lets
   clicks through. It always says which measurement it is (when, the run, the percentage, the commit when the hub
@@ -23,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   took. With a run going it is taken at the round's end, where no agent is at work. A recording that fails or has fewer
   pages leaves the old one, with the reason on the screen. Until a page is measured again its score says it is from the
   previous recording, and a page already ready becomes work again only if its new reading is below target.
-
+  While it records, the screen says how many of its pictures it already has.
 * **`parity deco field <file> <path>` reads or changes one field of a content block.** Agents wrote a script for it each
   time. A field the block does not have is refused with the fields it has, and only that value's bytes change: the file
   keeps its indentation, key order and escapes. Exit 2 writes nothing.
@@ -106,6 +113,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A component with a fractional height gets a verdict from the recording.** Production's cut rounded the height
+  where the live side takes every pixel the box touches: one pixel apart, which was always `inconclusive`.
+* **A porter's stylesheet facts follow the page's order**, not the order the downloads ended.
+* **The hub's list of migrations says "Esperando você" or "Pausado" like the other screens**, not "Rodando" from the
+  log's last event.
 * **A visual fix is not refused for what its page already had.** Its heatmap now also reads the PR's base: what the PR
   added, or moved further from production, still refuses it; a 1px edge the base had too does not, and QA then says
   whether the card's own finding is gone. Before, a correct reorder came back twice for such an edge.

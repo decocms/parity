@@ -13,6 +13,7 @@ import { gunzipSync } from "node:zlib";
 import { z } from "zod";
 import type { CheckContext } from "../checks/index.ts";
 import type { CaptureResult } from "../commands/heatmap.ts";
+import type { RecordedCaptureRules } from "../engine/capture-options.ts";
 import type { ProdVaries } from "../migrate/prod-varies.ts";
 import {
   ExpectedDivergence,
@@ -188,6 +189,13 @@ const RecordedContext = z.object({
    * prod frames this recording copied.
    */
   prodVaries: ProdVariesSchema.nullable().optional(),
+  /**
+   * `--block-writes` / `--keep-consent` in force when it was recorded (#1242). ABSENT: both off, as on
+   * every recording made before them. A `--golden` run under other options does not use it for prod.
+   */
+  captureOptions: z
+    .object({ blockWrites: z.boolean().optional(), keepConsent: z.boolean().optional() })
+    .optional(),
   /** Referenced files that did not exist at save time. Replay must say so, not render a pass. */
   missingFiles: z.array(MissingFile),
   /** HAR / trace / video paths dropped on purpose (not copied); counts so their absence is explicit. */
@@ -205,6 +213,8 @@ export interface RecordMeta {
   platform?: string;
   /** See RecordedContext: undefined = no golden; null = a golden never measured. */
   prodVaries?: ProdVaries | null;
+  /** See RecordedContext. */
+  captureOptions?: RecordedCaptureRules;
 }
 
 export const CONTEXT_FILE = "context.json";
@@ -341,6 +351,7 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
     ...(meta.prodVaries !== undefined
       ? { prodVaries: meta.prodVaries as RecordedContext["prodVaries"] }
       : {}),
+    ...(meta.captureOptions ? { captureOptions: meta.captureOptions } : {}),
     prodPages: ctx.prodPages.map((p, i) => page(p, `prodPages.${i}`)),
     candPages: ctx.candPages.map((p, i) => page(p, `candPages.${i}`)),
     prodFlows: ctx.prodFlows.map((f, i) => flow(f, `prodFlows.${i}`)),
@@ -490,6 +501,7 @@ export function loadCheckContext(dir: string): LoadedRecording {
       ...(r.platform ? { platform: r.platform } : {}),
       ...(r.parityVersion ? { parityVersion: r.parityVersion } : {}),
       ...(r.prodVaries !== undefined ? { prodVaries: r.prodVaries as ProdVaries | null } : {}),
+      ...(r.captureOptions ? { captureOptions: r.captureOptions } : {}),
     },
     fetchLog,
     missingFiles: r.missingFiles,

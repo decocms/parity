@@ -726,7 +726,8 @@ export class SheetCache {
       this.rows = { ...(readJson<Record<string, CacheRow>>(this.index) ?? {}), ...this.rows };
       writeFileSync(this.index, JSON.stringify(this.rows, null, 2));
     }
-    return out;
+    // In the order asked, not the order the downloads ended: for a stylesheet that order is the cascade.
+    return new Map([...out].sort(([a], [b]) => urls.indexOf(a) - urls.indexOf(b)));
   }
 
   /** The cached file of a URL, to name in a brief instead of pasting it. */

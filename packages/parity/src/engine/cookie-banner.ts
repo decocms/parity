@@ -1,4 +1,4 @@
-import type { Page } from "playwright";
+import type { Browser, Page } from "playwright";
 
 // Cookie-consent accept buttons (OneTrust + common PT/EN variants). A banner
 // that overlaps the measured region makes both a pixel diff and a navigation
@@ -70,11 +70,25 @@ export function clickConsentButtonByText(): boolean {
   return false;
 }
 
+const keeping = new WeakSet<Browser>();
+
+/**
+ * `--keep-consent` (#1242): no page of this browser has its banner clicked. Here rather than at each
+ * caller, because a dozen places accept the banner (the settle, the flows, the buy walk) and a run
+ * that must keep the consent the caller set up cannot have one of them forget.
+ */
+export function keepConsentOn(browser: Browser): void {
+  keeping.add(browser);
+}
+
 /** Click the first visible accept button; true when one was clicked. */
 export async function acceptCookieBanner(
   page: Page,
   opts: { loose?: boolean } = {},
 ): Promise<boolean> {
+  // Optional: a page stand-in (a test double, a probe) may have no context; it has no browser to keep.
+  const browser = page.context?.()?.browser();
+  if (browser && keeping.has(browser)) return false;
   const selectors = opts.loose ? [...ACCEPT_SELECTORS, LOOSE_ACCEPT_SELECTOR] : ACCEPT_SELECTORS;
   for (const sel of selectors) {
     const b = page.locator(sel).first();

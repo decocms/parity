@@ -187,7 +187,14 @@ const preview = (sha: string): PreviewRecord =>
     at: "",
   }) as PreviewRecord;
 
-async function heatmap(over: { fresh?: boolean; selector?: string; viewports?: string } = {}) {
+async function heatmap(
+  over: {
+    fresh?: boolean;
+    selector?: string;
+    viewports?: string;
+    capture?: { browserPath: string };
+  } = {},
+) {
   const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
   const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
   const code = await heatmapCommand({
@@ -199,6 +206,7 @@ async function heatmap(over: { fresh?: boolean; selector?: string; viewports?: s
     outDir: join(t.path, "out"),
     json: true,
     fresh: over.fresh,
+    capture: over.capture,
   });
   const out = JSON.parse(String(log.mock.calls.at(-1)?.[0]));
   const said = err.mock.calls.map((c) => String(c[0])).join("\n");
@@ -251,6 +259,13 @@ describe("heatmap --golden --selector: production's cut is answered from the rec
     expect(JSON.stringify(rest)).toBe(JSON.stringify(first.out));
     // No hub preview serves the candidate: it was loaded both times.
     expect(gotos).toHaveLength(2);
+  });
+
+  it("capture options neither read nor write the cache: its key does not name them", async () => {
+    await heatmap();
+    const on = await heatmap({ capture: { browserPath: "/opt/chromium" } });
+    expect(on.out.reused).toBeUndefined();
+    expect(cuts).toHaveBeenCalledTimes(2);
   });
 
   it("a new recording, another selector or another viewport never reads the old cut; --fresh cuts again", async () => {
