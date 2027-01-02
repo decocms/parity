@@ -689,7 +689,9 @@ async function typedTools(
   const how =
     "off" in delivery
       ? skillPart("dispatch", "tools-no-deliver", { why: delivery.off })
-      : skillPart("dispatch", pr ? "tools-deliver-pr" : "tools-deliver");
+      : pr
+        ? skillPart("dispatch", "tools-deliver-pr")
+        : skillPart("dispatch", "tools-deliver");
   return { ...made, told: `${skillPart("dispatch", "tools")}\n${how}` };
 }
 
