@@ -21,6 +21,7 @@ import {
   judgeHorizontalOverflow,
   judgePair,
   parseViewports,
+  heatmapAnswer,
   reportLines,
   sameAsBase,
   samePicture,
@@ -915,15 +916,15 @@ describe("the text report", () => {
   } as HeatmapReport;
 
   it("has the verdict and every viewport's differences in its first 20 lines, and the verdict last", () => {
-    const lines = reportLines(report);
+    const { lines, tail } = reportLines(report);
     const head = lines.slice(0, 20).join("\n");
-    expect(lines[1]).toContain("differs");
-    expect(lines.at(-1)).toBe(lines[1]);
+    expect(lines[0]).toBe("different: heatmap section · exit 1 · 2 of 2 viewports");
+    expect(tail.at(-1)).toBe(lines[0]);
     for (const label of ["mobile", "desktop"]) expect(head).toContain(label);
     expect(head.match(/\.item-4 height/g)).toHaveLength(2);
     expect(head.match(/\[placement\] x 10/g)).toHaveLength(2);
     // What only explains it still gets said, after.
-    const all = lines.join("\n");
+    const all = [...lines, ...tail].join("\n");
     for (const said of [
       "2.0% of the frame excluded",
       "prod overflows sideways by 9px",
@@ -938,8 +939,41 @@ describe("the text report", () => {
 
   it("an inconclusive one never opens as anything else", () => {
     const v = result({ verdict: "inconclusive", reason: "nothing to compare" });
-    const lines = reportLines({ ...report, verdict: "inconclusive", reason: "x", viewports: [v] });
-    expect(lines[1]).toContain("inconclusive");
-    expect(lines.join("\n")).not.toMatch(/differs|identical/);
+    const { lines, tail } = reportLines({
+      ...report,
+      ...{ verdict: "inconclusive", reason: "x", viewports: [v] },
+    });
+    expect(lines[0]).toBe("could not judge: heatmap section · exit 2 · x");
+    expect([...lines, ...tail].join("\n")).not.toMatch(/differ|same|identical/);
+  });
+
+  it("names what was left out of the comparison, also when it is the same", () => {
+    const v = result({
+      verdict: "identical",
+      maskedCoverage: 0.1,
+      absolute: { verdict: "differs", findings: [], preExisting: 3 },
+    });
+    const { lines, tail } = reportLines({
+      ...report,
+      ...{ verdict: "identical", reason: undefined, viewports: [v] },
+    });
+    expect(lines[0]).toMatch(/^same: heatmap section · exit 0 · 0 pixels/);
+    expect(tail[0]).toMatch(
+      /left out: 10\.0% of the frame.*; 3 difference\(s\).* base already has/,
+    );
+  });
+
+  it("false positive: no viewport, a failed page or a stopped read is never `same`", () => {
+    const same = result({ verdict: "identical" });
+    const unread = result({ verdict: "inconclusive" });
+    const broken = { ...same, cand: { ...same.cand, failed: "the page answered HTTP 500" } };
+    const of = (verdict: HeatmapReport["verdict"], viewports: HeatmapViewportResult[]) =>
+      heatmapAnswer({ verdict, viewports });
+    expect(of("identical", [same])).toBe("same");
+    expect(of("identical", [])).toBe("could not judge");
+    expect(of("inconclusive", [same])).toBe("could not judge");
+    expect(of("inconclusive", [same, unread])).toBe("could not judge");
+    expect(of("identical", [same, broken])).toBe("error");
+    expect(of("differs", [viewport("mobile"), broken])).toBe("different");
   });
 });

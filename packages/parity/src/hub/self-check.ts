@@ -113,7 +113,7 @@ function checkBrief(o: SelfCheckInput): string {
     "## Self check: measure what you changed, then hand over",
     `Your preview: ${cand} (\`cand_url\`). It serves one commit, built for production. After each commit, run:`,
     `    parity preview up --dir ${o.planDir} --key ${q(key)}`,
-    "It rebuilds that URL at your HEAD and prints the commit it serves. Exit 1 = your commit does not build or start: the log's end is printed, and it is yours to fix. With the machine full it waits for a place by itself: run it alone, never in a loop. Exit 2 = nothing is served, and it says what to do.",
+    "It rebuilds that URL at your HEAD and answers `serving:` with the commit it serves. Exit 1 = your commit does not build or start: the log's end is printed, and it is yours to fix. With the machine full it waits for a place by itself: run it alone, never in a loop. Exit 2 = nothing is served, and it says what to do.",
     "",
     ...(o.selector
       ? [
@@ -147,7 +147,7 @@ function checkBrief(o: SelfCheckInput): string {
     "Fix what these name, at most two corrections, then hand over. Not pixel perfection: a difference that belongs to another component, to the page's height or to content that varies is named and left.",
     "Put what you measured in your PARITY_RESULT:",
     '`"selfCheck": {"measured": true, "verdict": "identical|differs|inconclusive", "corrections": <0-2>, "remaining": ["<each difference left, and why it is not this component\'s>"], "pages": [{"path": "<path>", "loads": true}]}`',
-    "Exit 2 from heatmap is `inconclusive`, never a pass. Your check approves nothing: QA judges again on its own.",
+    "Each answer's first word is its result. From heatmap, `same` is `identical`, `different` is `differs`, `could not judge` and `error` (the page or the tool failed) are `inconclusive`, never a pass. Your check approves nothing: QA judges again on its own.",
   );
   return lines.join("\n");
 }

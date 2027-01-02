@@ -4,13 +4,31 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 /**
- * The default output of the measuring commands (`probe`, `gate`), sized for an agent's context.
+ * The default output of the measuring commands (`probe`, `gate`, `heatmap`), sized for an agent's context.
  *
  * Agents cut these outputs by hand when they were long: `head -c` (which cuts JSON in the middle and
  * drops the verdict, which came last), `tail -8` (which drops everything but the verdict), or a file
  * parsed with jq/python. So the short form leads with what they were cutting for, and the full
  * result always goes to a file whose path is printed: nobody measures a page twice to read the rest.
  */
+
+/**
+ * The first word of an answer, the same in every command (#1225). `could not judge` is never a pass: nothing was
+ * compared, or what was read allows no comparison. `error` is the tool or the page that failed: measuring again
+ * without fixing that says nothing.
+ */
+export type Answer = "same" | "different" | "could not judge" | "error";
+
+/** Several reads as one. A difference that was seen stands, whatever else could not be read; no read is never `same`. */
+export function answerOf(reads: readonly Answer[]): Answer {
+  for (const a of ["different", "error", "could not judge"] as const)
+    if (reads.includes(a)) return a;
+  return reads.length ? "same" : "could not judge";
+}
+
+/** The first line: answer, command, exit code (a pipe hides the real one), then why. One line, whatever an error held. */
+export const headline = (answer: string, what: string, exit: number, why: string): string =>
+  `${answer}: ${what} · exit ${exit}${why ? ` · ${why.replace(/\s+/g, " ").trim()}` : ""}`;
 
 /** Hard ceiling on a short output, in characters. A normal two-viewport read is well under it. */
 export const SHORT_MAX = 3000;
@@ -61,8 +79,13 @@ export function fullLine(w: { path: string } | { error: string }, flag: string):
  * headline and the inconclusive reads come first, so they are the last to go), and the drop is
  * said with its count: an output that shrinks quietly reads as "that was everything".
  */
-export function bound(lines: string[], tail: string[], max = SHORT_MAX): string {
-  const clipped = lines.map((l) => clip(l));
+export function bound(
+  lines: string[],
+  tail: string[],
+  max = SHORT_MAX,
+  lineMax = LINE_MAX,
+): string {
+  const clipped = lines.map((l) => clip(l, lineMax));
   const size = (xs: string[]) => xs.reduce((n, x) => n + x.length + 1, 0);
   const tailSize = size(tail);
   if (size(clipped) + tailSize <= max) return [...clipped, ...tail].join("\n");

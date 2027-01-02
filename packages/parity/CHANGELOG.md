@@ -60,6 +60,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **`parity probe`, `parity preview up` and `parity heatmap` answer in one shape (#1225).** The first word is `same`,
+  `different`, `could not judge` or `error`; then the command, its exit code and why, what differs, what was left out of
+  the comparison, and (`probe`, `heatmap`) the file with the full result. `error` is a page or a tool that failed: two
+  equal HTTP 500 pages are no longer called equal. One side only is `could not judge`. `preview up` compares nothing:
+  it answers `serving`, `error` (the build or the call failed) or `could not judge` (nothing is served). Exit codes and
+  the JSON fields stay; the JSON gains `answer`, and `failed` on a heatmap's side or viewport. The text of a heatmap has
+  no colours and is bounded, and a refused `probe` is JSON only with `--json`.
 * **The hub answers while it prepares a port, and sends far less with it.** A component's facts are made in a process
   of their own, a task for a joined computer carries its component's part of the capture and not all of it, and
   applying a plan redo reuses what its preview read while nothing it read from changed.
