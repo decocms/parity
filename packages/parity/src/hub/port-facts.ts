@@ -812,7 +812,7 @@ export function parseCss(css: string): CssNode[] {
 }
 
 /** Split at top-level commas (not inside `:is(a, b)`). */
-function splitList(s: string): string[] {
+export function splitList(s: string): string[] {
   const out: string[] = [];
   let depth = 0;
   let start = 0;
@@ -864,16 +864,21 @@ const bare = (selector: string) => selector.replace(/::?[\w-]+(\((?:[^()]|\([^()
 /** Does `selector` match in the component, as it stands in its page (ancestors included)? null = cannot be judged. */
 function matches(selector: string, within: cheerio.Cheerio<never>[]): boolean | null {
   if (!within.length) return null;
-  const at = selector
-    .replace(/::[\w-]+(\([^)]*\))?/g, "")
-    .replace(/:(before|after|hover|focus[\w-]*|active|visited|link|target|checked|-[\w-]+)\b/g, "")
-    .replace(/:(not|is|where)\(\s*\)/g, "");
+  const at = matchable(selector);
   try {
     // `is`, not `find`: `find` looks for the ancestors inside the component too.
     return within.some((els) => els.is(at));
   } catch {
     return null;
   }
+}
+
+/** The selector a static document can be asked about: pseudo-elements and interaction states dropped. */
+export function matchable(selector: string): string {
+  return selector
+    .replace(/::[\w-]+(\([^)]*\))?/g, "")
+    .replace(/:(before|after|hover|focus[\w-]*|active|visited|link|target|checked|-[\w-]+)\b/g, "")
+    .replace(/:(not|is|where)\(\s*\)/g, "");
 }
 
 const unescapeCss = (s: string) => s.replace(/\\(.)/g, "$1");

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+* **`parity open-states show <id>`: one recorded opening, as a port needs it.** A porter of a side menu read the
+  recording's box tree and HTML with its own scripts and grepped every stylesheet for the classes it saw. This prints it
+  once, from the recording alone: what opens and closes it, the panel against the viewport, an outline with sizes and
+  only the styles that matter (equal siblings once, with a count), the links by level, and the recording's CSS for its
+  classes, most-used first. Bounded, and it says what it left out. A porter's facts hold it for each opening of its row.
+
 ### Changed
 
 * **Every Claude account shows its own limits.** Only the one in use did. Each subscription of the organization now shows its
