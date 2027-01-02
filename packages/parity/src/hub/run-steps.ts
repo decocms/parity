@@ -23,6 +23,7 @@ import { runFrameworkUpgrade } from "./framework-upgrade.ts";
 import { PERF_BRANCH, runPerfOptimization } from "./go-live-perf.ts";
 import { runGoLiveSources } from "./go-live-sources.ts";
 import { runGoLive } from "./go-live.ts";
+import { runGoldenAgain } from "./golden-again.ts";
 import { runGolden } from "./golden-step.ts";
 import { runInventory } from "./inventory-step.ts";
 import { runNavStrategy } from "./nav-strategy.ts";
@@ -287,6 +288,10 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
         guarded("drift-now", () =>
           runDriftNow({ dir, signal }, { parity: parityProcess(dir, a.credential) }),
         ),
+      // Production only, as the setup's recording: no GitHub and no model. Its end is written by it, a throw included.
+      "golden-again": async (signal) => {
+        await runGoldenAgain({ dir, signal }, { parity: parityProcess(dir, a.credential) });
+      },
       "owner-tasks": (signal) =>
         guarded("owner-tasks", () =>
           runOwnerTasks({ dir, signal }, { parity: parityProcess(dir, a.credential) }),

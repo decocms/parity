@@ -19,6 +19,7 @@ import { defaultOutput, readEvents, readJson } from "./data.ts";
 import { alive } from "./dir-lock.ts";
 import { lastPerfOptimization, perfOptEnds } from "./go-live-perf.ts";
 import { driftNowOf } from "./drift-now.ts";
+import { goldenAgainOf } from "./golden-again.ts";
 import { ownerTasksOf } from "./owner-tasks.ts";
 import { type GoLiveSourcesRecord, nextAfterGoLiveSources } from "./go-live-sources.ts";
 import { joinBoard, needsOfAgent } from "./joined-workers.ts";
@@ -210,6 +211,7 @@ export function loadRunInput(
     stackPrs: state.budget?.stackPrs === true,
     verification: verificationOf(events, round, activeMilestone, Number(state.budget?.fixRounds) || 0),
     driftNow: driftNowOf(events),
+    goldenAgain: goldenAgainOf(events),
     ownerTasks: ownerTasksOf(dir, events),
     budgetRaisedAtMs:
       Date.parse(events.filter((e) => e.type === "budget-request").at(-1)?.ts ?? "") || 0,
