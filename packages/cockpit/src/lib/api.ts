@@ -175,6 +175,7 @@ export const BROWSER_ONLY: Record<string, string> = {
   "/api/design/pages": `${SIDE} (a model has DESIGN_PAGES)`,
   "/api/design/frame": IMAGE,
   "/api/scenarios/shot": IMAGE,
+  "/api/heatmap": IMAGE,
   "/api/qa/checklist/evidence": IMAGE,
   "/api/plan/component/shot": IMAGE,
   "/api/recorded": "the recorded store's pages, for the web app's setup: the MCP bundle has no room for the gallery",
