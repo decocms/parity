@@ -189,6 +189,12 @@ describe("findCategoryUrl — a menu no trigger opens", () => {
       expect((await findCategoryUrl(domPage(), ctx(v)))?.url).toBe("https://www.acme.com/celulares");
   });
 
+  it("prefers the one whose sub-categories are in the same menu to a campaign listed first", async () => {
+    document.body.innerHTML = `<header><div hidden><a href="/novidades">Cadastre-se</a><a href="/celulares?order=new">Celulares</a>
+      <a href="/celulares/linha-a">Linha A</a></div></header>`;
+    expect((await findCategoryUrl(domPage(), ctx("mobile")))?.url).toBe("https://www.acme.com/celulares?order=new");
+  });
+
   it("false positive: a visible category still wins over the hidden ones", async () => {
     document.body.innerHTML = `<header><div hidden><a href="/celulares">Celulares</a></div>
       <nav><a href="/fones">Fones</a></nav></header>`;

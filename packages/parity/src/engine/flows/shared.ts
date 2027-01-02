@@ -372,7 +372,12 @@ export async function findCategoryUrl(
     excludeWithin: NOT_A_CATEGORY_SCOPE,
     hidden: true,
   });
-  return pick(hidden.filter((c) => isCategoryShaped(c.href, page.url())));
+  const shaped = hidden.filter((c) => isCategoryShaped(c.href, page.url()));
+  // A menu opens with campaigns (/novidades, /ofertas) as often as with a category. The one whose own sub-categories
+  // are in the same menu is a category for sure, so those go first.
+  const path = (href: string) => new URL(href).pathname.replace(/\/+$/, "");
+  const parents = shaped.filter((c) => shaped.some((o) => path(o.href).startsWith(`${path(c.href)}/`)));
+  return pick(parents.length ? parents : shaped);
 }
 
 /** A link of this site, other than its home and its products. */

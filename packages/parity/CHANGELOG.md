@@ -151,6 +151,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The purchase journey reaches a category in a closed menu, and products of a store with no `<main>`.** With no visible
+  category link, it reads the hidden ones of the header's menu (it only navigates to the address), those with
+  sub-categories first. Product links ending in `/p` count anywhere outside header, nav and footer.
 * **The side by side no longer changes a site that decides by its path.** In the hub's panes `location.pathname` was the
   hub's prefix, so a header that is transparent on the home only turned white after hydration and looked like a
   difference of the migration. With a `*.` compare address (the default on this machine) each site now has a host of
