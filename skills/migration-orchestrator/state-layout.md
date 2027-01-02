@@ -65,6 +65,7 @@ read whole — not with `cat`, not with the Read tool.
 | `migration.json` | `parity state get <key> --json` | `parity state set|merge` (the one writer for agents) and `parity coverage waive` |  |
 | `golden/` | `parity state get golden --json` | `parity golden replace` (a `parity run --record` of prod, moved in; ~300 MB, never committed) | golden-<x>/, golden-<x>-v2/ … — one dir; a new recording replaces it and leaves a `golden-replaced` event |
 | `migration-plan.json` | `parity plan status --json` | `parity plan *`, `capture`, `design`; the only committed artifact | migration-plan.local.json, a `plan` key in migration.json — merge with `parity plan merge` |
+| `plan-redo-reading.json` | — (not read by agents) | `parity plan redo` (src/migrate/plan-redo.ts): the declared sections its last preview read from the recording, kept for the apply and read again whenever the recording, the plan's pages, the capture or the route list changed |  |
 | `intake.json` | `parity state get intake.json --json` | `parity migrate new` / the intake wizard | the `intake` key of migration.json, which is a pointer only |
 | `qa.json` | `parity qa show --json` | `parity qa init`, `parity qa attest` and `parity qa milestone`: the contract of a standalone QA (a dir with no migration.json) | intake.json — a QA contract is never an intake block, so discovery cannot read it as a migration |
 | `readiness.json` | `parity readiness --dir <dir> --json` | `parity qa run`: a snapshot of the readiness it ended on, plus which steps ran (`parity readiness` re-judges from the runs, never from this file) | the readiness reading itself: nothing decides from this file, it is a record of one `qa run` |
@@ -73,6 +74,7 @@ read whole — not with `cat`, not with the Read tool.
 | `events.jsonl` ⚠ grows | `parity state get events.jsonl --type <type> --since 6h --limit 50 --json` | `parity event`, the hooks |  |
 | `steps/` ⚠ grows | — (not read by agents) | the process that runs a dispatch over the Agent SDK (`openSteps`, src/steps/ledger.ts): <dispatchId>.jsonl, every step of one dispatch, redacted; read by the hub through `readSteps` / `readStep`, never committed | events.jsonl — it keeps the milestones of the run, not the steps of an agent |
 | `step-progress/` | — (not read by agents) | the hub's setup steps and the `parity` commands they start (src/step-progress.ts): <step>.json, what a running step does now, overwritten in place and removed when it ends | events.jsonl — it has each step's start and end, never its progress |
+| `measure-cache/` | — (not read by agents) | `heatmap`, `html` (src/engine/measure-cache.ts): a measurement asked again, kept by the recording's identity, the preview's commit or a short-lived live read, and parity's build; bounded, rebuilt on a miss, safe to delete | golden/ — the cache only keeps what was derived from it, and a new recording never reads an old entry |
 | `questions.jsonl` | `parity question list --json` | `parity question add|answer` |  |
 | `feedback.jsonl` ⚠ grows | `parity feedback list --json` | `parity feedback record` |  |
 | `feedback-filed.json` | `parity feedback list --json` | `parity feedback file` |  |
@@ -92,6 +94,7 @@ read whole — not with `cat`, not with the Read tool.
 | `porting.lock` | — (not read by agents) | the hub's porting loop (src/hub/porting.ts): its lease, held while that process lives |  |
 | `pane.json` | — (not read by agents) | the autonomy-loop hook |  |
 | `drift-now.lock` | — (not read by agents) | the hub's reading of the source's changes asked by hand (src/hub/drift-now.ts): held while it reads |  |
+| `golden-again.lock` | — (not read by agents) | production recorded again as asked in the hub (src/hub/golden-again.ts): held while it records |  |
 | `context-restart.lock` | — (not read by agents) | the context-restart hook |  |
 | `resume.log` ⚠ grows | — (not read by agents) | the resume spawner |  |
 | `inbox.jsonl` ⚠ grows | — (not read by agents) | `parity task` / the hub inbox |  |

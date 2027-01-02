@@ -6,6 +6,7 @@
  * route) and `POST /api/shot`. `parity cockpit` adds the plan writes (`setComponentStatus`), offered
  * only when `/api/context` says `writes`.
  */
+import type { GoLiveList } from "./go-live-list.ts";
 import type { ApprovalItem, ApprovalsView } from "../../../parity/src/hub/approvals.ts";
 import type { ContractItem, ContractView } from "../../../parity/src/hub/contract.ts";
 import type { QuestionWords } from "../../../parity/src/hub/question-words.ts";
@@ -198,6 +199,8 @@ export interface Readiness {
   excluded?: ExcludedItem[];
   /** Standalone QA only: the profile it was judged under, where runs were read, and what went wrong reading `qa.json`. */
   standalone?: { profile: string; site?: string; output: string; alsoFound?: string; error?: string };
+  /** A migration's go-live list (cutover items with who and proof), shown apart from the scores. */
+  goLiveList?: GoLiveList;
 }
 export interface SiteIndexSummary {
   scanned: number;
@@ -501,6 +504,8 @@ export interface PageAttainment {
   said?: string;
   runId: string | null;
   atTarget: boolean;
+  /** Measured against the recording of the store that was replaced since: not measured against the one in use yet. */
+  beforeRecording?: true;
 }
 export interface Attainment {
   target: number;
@@ -560,6 +565,8 @@ export interface OtherMachine extends Partial<Omit<Capacity, "others">> {
   leaving?: "after" | "now" | null;
   limitedUntil?: string;
   commandsOnly?: true;
+  /** What it said it lacks for this migration's tasks (`JoinedView.lacks`): the hub sends it none that need it. */
+  lacks?: { packageManager?: string; sandbox?: true };
 }
 export interface MachineInputs {
   cores: number | null;

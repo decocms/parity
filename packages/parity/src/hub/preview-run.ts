@@ -296,9 +296,7 @@ export async function ensurePreview(dir: string, o: EnsureOptions): Promise<Prev
     if (rec?.sha === o.sha && mine && (await answers(rec.url, 20_000)))
       return { url: rec.url, sha: o.sha, log: rec.log, reused: true };
     let others = readPreviews(dir).filter((p) => p.key !== o.key && p.pid);
-    const max =
-      Number(state.budget?.maxPreviews) ||
-      Math.max(MAX_PREVIEWS, hubLimits(dir, state.budget?.maxParallel).max + 1);
+    const max = previewCeiling(dir, state);
     // A person's live preview never holds an agent's place: it goes, and their screen says why.
     const evict = async () => {
       const live = o.kind === "live" ? undefined : others.find((p) => p.kind === "live");
@@ -319,8 +317,12 @@ export async function ensurePreview(dir: string, o: EnsureOptions): Promise<Prev
     // Nor does one that is running and is only refreshed: its server goes before the new one starts, so it is not
     // "another". Asked, every task that holds a preview would wait for the others to give up theirs, and none would.
     // A person's live one still asks: agents come first.
+    // Nor does a task's reservation: it is the place its agent was given with its seat (`previewPlaceFree`, asked
+    // before the dispatch, with the machine's room for that agent). Asked again here, once the other agents had
+    // started, it found no room that only they could free, and the agent sat in its seat waiting for them.
+    const placed = rec?.kind === "task" && o.kind === "task";
     if (
-      !(mine && o.kind !== "live") &&
+      !((mine || placed) && o.kind !== "live") &&
       others.some((p) => p.kind === "task") &&
       !room() &&
       !(await evict())
@@ -338,6 +340,21 @@ export async function ensurePreview(dir: string, o: EnsureOptions): Promise<Prev
   } finally {
     releaseLock(lock, rec0.token);
   }
+}
+
+/** How many previews run at once (`budget.maxPreviews`), at least one per agent of this computer and the branch's. */
+const previewCeiling = (dir: string, state: State | null) =>
+  Number(state?.budget?.maxPreviews) ||
+  Math.max(MAX_PREVIEWS, hubLimits(dir, state?.budget?.maxParallel).max + 1);
+
+/**
+ * Whether one more task may be given a preview's place now, asked before its agent is dispatched: a reservation holds
+ * its place whether or not it is built yet, and a person's live one does not (it gives way). Asked only after the
+ * agent had its seat, the place could be taken by agents that started since, and only their end would free it.
+ */
+export function previewPlaceFree(dir: string): boolean {
+  const state = readJson<State>(join(dir, "migration.json"));
+  return readPreviews(dir).filter((p) => p.kind !== "live").length < previewCeiling(dir, state);
 }
 
 /**

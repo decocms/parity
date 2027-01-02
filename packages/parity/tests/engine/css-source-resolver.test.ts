@@ -113,4 +113,18 @@ describe("resolveFromTrace", () => {
     expect(r.get("color")?.value).toBe("blue");
     expect(r.get("color")?.inheritedFromDistance).toBe(0);
   });
+
+  // The order `tracePage` produces: the element's rules, then its ancestors', parent first.
+  it("the element's own rule wins over an ancestor's listed after it, and the nearest ancestor over a farther one", () => {
+    const t = trace(
+      rule("button.css", ".btn", [{ name: "color", value: "blue" }]),
+      rule("theme.css", "body", [{ name: "color", value: "red", important: true }], 1),
+      rule("theme.css", "html", [{ name: "font-size", value: "16px" }], 2),
+      rule("theme.css", "main", [{ name: "font-size", value: "14px" }], 1),
+    );
+    const r = resolveFromTrace(t, ["color", "font-size"]);
+    // An ancestor's `!important` is inherited like any value: the element's own declaration still wins.
+    expect(r.get("color")).toMatchObject({ value: "blue", inheritedFromDistance: 0, index: 0 });
+    expect(r.get("font-size")).toMatchObject({ value: "14px", inheritedFromDistance: 1, index: 3 });
+  });
 });

@@ -112,7 +112,7 @@ export const STATE_KEYS: readonly LayoutItem[] = [
   key("pagesClosed", "orchestrator; read by `plan reconcile` and the hub as evidence"),
   key("golden", "`parity golden replace`: a POINTER + metadata of the ONE current prod recording, .parity/golden/", STATE_GET("golden"), {
     noDuplicate: "a goldenXxx / golden-<x> key or dir — a new recording REPLACES the old one, the old files are not kept",
-    pointerOnly: ["path", "recordedAt", "prodUrl", "candUrl", "score", "pages", "ab"],
+    pointerOnly: ["path", "recordedAt", "prodUrl", "candUrl", "score", "pages", "ab", "replacedAt"],
   }),
   key("chat", "`parity hub` only (src/hub/chat-bot.ts `writeChatConfig`); {thread: {main, id}, mention: [handles], allow: [handles]}: the deco.chat thread of this migration, the people the bot mentions, and who may resume the run from the chat", STATE_GET("chat"), {
     pointerOnly: ["thread", "mention", "allow"],
@@ -141,6 +141,7 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   file("migration-plan.json", "`parity plan *`, `capture`, `design`; the only committed artifact", "parity plan status --json", {
     noDuplicate: "migration-plan.local.json, a `plan` key in migration.json — merge with `parity plan merge`",
   }),
+  internal("plan-redo-reading.json", "`parity plan redo` (src/migrate/plan-redo.ts): the declared sections its last preview read from the recording, kept for the apply and read again whenever the recording, the plan's pages, the capture or the route list changed"),
   file("intake.json", "`parity migrate new` / the intake wizard", "parity state get intake.json --json", {
     noDuplicate: "the `intake` key of migration.json, which is a pointer only",
   }),
@@ -164,6 +165,9 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   internal("step-progress/", "the hub's setup steps and the `parity` commands they start (src/step-progress.ts): <step>.json, what a running step does now, overwritten in place and removed when it ends", {
     noDuplicate: "events.jsonl — it has each step's start and end, never its progress",
   }),
+  internal("measure-cache/", "`heatmap`, `html` (src/engine/measure-cache.ts): a measurement asked again, kept by the recording's identity, the preview's commit or a short-lived live read, and parity's build; bounded, rebuilt on a miss, safe to delete", {
+    noDuplicate: "golden/ — the cache only keeps what was derived from it, and a new recording never reads an old entry",
+  }),
   file("questions.jsonl", "`parity question add|answer`", "parity question list --json"),
   file("feedback.jsonl", "`parity feedback record`", "parity feedback list --json", { neverReadWhole: true }),
   file("feedback-filed.json", "`parity feedback file`", "parity feedback list --json"),
@@ -183,6 +187,7 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   internal("porting.lock", "the hub's porting loop (src/hub/porting.ts): its lease, held while that process lives"),
   internal("pane.json", "the autonomy-loop hook"),
   internal("drift-now.lock", "the hub's reading of the source's changes asked by hand (src/hub/drift-now.ts): held while it reads"),
+  internal("golden-again.lock", "production recorded again as asked in the hub (src/hub/golden-again.ts): held while it records"),
   internal("context-restart.lock", "the context-restart hook"),
   internal("resume.log", "the resume spawner", { neverReadWhole: true }),
   internal("inbox.jsonl", "`parity task` / the hub inbox", { neverReadWhole: true }),

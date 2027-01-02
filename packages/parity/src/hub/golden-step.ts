@@ -10,7 +10,7 @@
  *   - Judged by what the recording holds, never by the exit code: a page held at every viewport, or it is named as
  *     missing and measured on live production. A recording that holds no page is a failure and is not installed.
  *   - A recording that exists is kept. The end says when it was taken: a store changes under a long migration, and
- *     `parity golden replace` puts a newer one in its place.
+ *     `parity golden replace` puts a newer one in its place, or an admin asks for one in the hub (`golden-again.ts`).
  *   - Production under an A/B test is asked about first (`parity ab-detect`, one whole page): one variant is pinned
  *     when a cookie names it, else the recording says that production varies. It never stops the recording.
  *   - The recording's two loads of each page are compared with each other (`measureProdVaries`, offline): where
@@ -172,14 +172,20 @@ async function openingsOf(
     : `the openings were not recorded open (${said({ ...ran, err: ran.err ?? "" })})`;
 }
 
+/**
+ * `again`: an admin asked for production to be recorded again (`golden-again.ts`). The held one is not kept: a new one
+ * is made beside it, in a scratch of its own (the pictures screen keeps showing the one in use), and replaces it only
+ * when it holds at least as many of the plan's pages. Its end is the caller's to write, under the ask's id: a
+ * `golden-end` would read to the router as the setup's recording failing, or starting over.
+ */
 export async function runGolden(
-  o: { dir: string; signal?: AbortSignal },
+  o: { dir: string; signal?: AbortSignal; again?: boolean },
   deps: { parity: PageLoopDeps["parity"]; measure?: typeof measureProdVaries },
 ): Promise<GoldenOutcome> {
   const measure = deps.measure ?? measureProdVaries;
   const dir = resolve(o.dir);
   const end = (out: GoldenOutcome): GoldenOutcome => {
-    emitEvent(dir, "golden-end", out);
+    if (!o.again) emitEvent(dir, "golden-end", out);
     return out;
   };
   const failed = (reason: string) => end({ status: "failed", reason });
@@ -187,7 +193,7 @@ export async function runGolden(
   if (gate) return failed(`production was not recorded: ${gate}`);
   const state = readJson<Json>(join(dir, "migration.json")) ?? {};
   const held = goldenDir(dir);
-  if (held) {
+  if (held && !o.again) {
     const at =
       state.golden?.recordedAt ?? readJson<GoldenPointer>(join(held, CONTEXT_FILE))?.recordedAt;
     const v = readProdVaries(held);
@@ -215,12 +221,12 @@ export async function runGolden(
   const flows = CLOSING_FLOWS.filter((f) => !offOwner(off, "flows", f));
 
   // On `.parity/`'s own disk, so it moves into place by a rename; by a fixed name, so a killed try leaves one at most.
-  const scratch = join(captureOut(dir), "golden.recording");
+  const scratch = join(captureOut(dir), o.again ? "golden.again" : "golden.recording");
   rmSync(scratch, { recursive: true, force: true });
   const signal = o.signal ?? new AbortController().signal;
   try {
     const from = join(scratch, "recording");
-    emitEvent(dir, "golden-start", { pages: asked });
+    if (!o.again) emitEvent(dir, "golden-start", { pages: asked });
     const first = asked.find((p) => p === "/") ?? (asked[0] as string);
     stepProgress({ what: "ab-test", label: first });
     const { ab, pin, said: variants } = await abOf(dir, prod, first, signal, deps.parity);
@@ -246,6 +252,17 @@ export async function runGolden(
     const missing = pages.filter((p) => !has.has(normPath(p)));
     if (missing.length === pages.length)
       return failed(`production answered for none of the ${pages.length} page(s) recorded`);
+    // Fewer pages than the one in use: a page it held would be measured on live production from now on, which is
+    // worse than a recording that is older. Counted over the plan's pages, as `missing` is.
+    const before = held ? loadGolden(held) : null;
+    if (before && !("error" in before)) {
+      const had = new Set((goldenPages(before.rec.ctx) ?? []).map(normPath));
+      const lost = pages.filter((p) => had.has(normPath(p)) && !has.has(normPath(p)));
+      if (pages.length - missing.length < pages.filter((p) => had.has(normPath(p))).length)
+        return failed(
+          `the new recording holds ${pages.length - missing.length} of the ${pages.length} page(s), the one in use more: it is kept (not held now: ${lost.join(", ")})`,
+        );
+    }
     // Into the recording before it is adopted: the file moves with it, and is replaced with it.
     const varies = await measured(from, join(scratch, "varies"), ab, measure);
     const opened = await openingsOf(from, dir, signal, deps.parity);

@@ -60,4 +60,20 @@ describe("a page against its target: every group at its own, never the average",
     expect(a.pages[1]?.said).toContain("SEO 92 de 100");
     expect(a).toMatchObject({ complete: { atTarget: 1, measured: 2 }, done: false });
   });
+
+  it("a page read against the store's previous recording is shown with its number and is not at target", () => {
+    const m = { id: "m", name: "M", pages: [], flows: [], missing: [], resolved: ["/", "/b"] };
+    const readings = new Map([
+      ["/", { ...scored(99), runId: "r" }],
+      ["/b", { ...scored(99), runId: "r", beforeRecording: true as const }],
+    ]);
+    const a = attainment({ ...m, target: 95 }, readings, { runId: "r", atTarget: 2, total: 2 });
+    expect(a.pages).toHaveLength(2);
+    expect(a.pages.map((p) => [p.atTarget, p.beforeRecording])).toEqual([
+      [true, undefined],
+      [false, true],
+    ]);
+    expect(a.pages[1]?.score).toBe(99);
+    expect(a).toMatchObject({ complete: { atTarget: 1, measured: 2 }, done: false });
+  });
 });

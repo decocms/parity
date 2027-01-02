@@ -285,6 +285,34 @@ describe("how a dispatch ends", () => {
     expect(stop).toMatchObject({ id: out.dispatchId, ok: true, status: "done", signal: "8px → 0" });
     expect(sdk.closed()).toBe(1);
   });
+  it("tells the agent only the parts of its file that apply to this migration, and counts it on those", async () => {
+    const run = async () => {
+      const sdk = fakeSdk([INIT, success()]);
+      await dispatch(r.input(), sdk.deps);
+      const start = r.events("agent-start").at(-1);
+      return {
+        system: String(sdk.seen[0]?.options?.systemPrompt),
+        agent: JSON.stringify((start?.expects as { agent: unknown }).agent),
+      };
+    };
+    // No migration.json: every part, as the plugin reads the file.
+    const all = await run();
+    expect(all.system).toContain("parity routes show");
+    expect(all.system).toContain("## Deco v8 hard rules");
+    expect(all.agent).toContain('["routes","show"]');
+    // A FastStore target with no route list.
+    writeFileSync(
+      join(r.dir, "migration.json"),
+      JSON.stringify({ source: { kind: "vtex-io" }, target: { platform: "faststore-v4" } }),
+    );
+    const fit = await run();
+    expect(fit.system).toContain("# fixer");
+    expect(fit.system).not.toContain("parity routes show");
+    expect(fit.system).not.toContain("## Deco v8 hard rules");
+    expect(fit.agent).not.toContain('["routes","show"]');
+    expect(fit.system.length).toBeLessThan(all.system.length);
+  });
+
   it("records the parity commands its file and brief name, and the tools it said it skipped", async () => {
     const sdk = fakeSdk([
       INIT,

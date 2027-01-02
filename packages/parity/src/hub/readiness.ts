@@ -188,6 +188,10 @@ function judged(dir: string, opts: ReadinessOptions): Readiness {
    */
   const pagesAtTarget = (item: ReadinessItem): ReadinessItem => {
     if (item.status !== "pass") return item;
+    // Production was recorded again since these were measured: a pass against the old recording is none against the new.
+    const stale = [...readings].filter(([, r]) => r.beforeRecording).map(([path]) => path);
+    if (stale.length)
+      return { ...item, status: "unknown", detail: `${item.detail} · ${stale.length} página(s) medida(s) na gravação anterior da loja, ainda não medida(s) de novo: ${stale.slice(0, 5).join(", ")}${stale.length > 5 ? `, e mais ${stale.length - 5}` : ""}` };
     const { milestones } = loadMilestones(dir, output);
     const short = [...readings].flatMap(([path, r]) => {
       const visual = targetOf(milestones, state ?? {}, path);

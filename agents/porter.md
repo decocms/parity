@@ -106,6 +106,7 @@ check your work, never to replace it:
 | 4 | `capture.html` + `capture.styles` | **the oracle.** Verify the translation rendered the same thing. Only a source when tiers 1-3 do not exist |
 | 5 | `capture.tailwind` | a starting guess for a live-only port. Never authoritative when code exists |
 
+<!-- when source=figma -->
 **When the source is a Figma file** (`source.kind` is `figma`; there is no `source_dir`): the
 design node is the oracle and sits above every capture tier. Take every value from
 `parity design inspect <node> --dir <target.dir>/.parity` (what Figma draws: colours through
@@ -118,6 +119,7 @@ the target's conventions, not copy in the markup. Judge your work with `parity p
 audit finds the candidate's element by it; an `inconclusive` is not a pass). Load
 `${CLAUDE_PLUGIN_ROOT}/skills/source-figma/SKILL.md` and
 `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/design/pixel-perfect.md`.
+<!-- /when -->
 
 Read the whole component before writing any of it — including the files it
 imports. A header that is 39 files in the source is not a header you can infer
@@ -147,6 +149,7 @@ viewports; the hand-written scripts it replaces took a 27 s median, 79 s at p90)
 | Several elements or pages? | ONE call: repeat `--select '<a>' --select '<b>'` and `--page <p1> --page <p2>` (one browser, one load per page). Never a shell loop over probe |
 | Does this click work, what blocks it? | `--click '<css>'` or `--click 'text:<visible text>'` |
 | What markup does a page or element have, and how does it differ from prod? | not probe: `parity html --url <url> [--selector '<css>']`, or `--prod <url> --cand <url> --selector '<css>' --diff`, instead of a hand `curl` + grep. It is the DOM after load, deferred sections resolved; what the server sends before any script is still `curl` |
+| Which CSS rules apply to an element, in order, and which one wins each property? | not probe: `parity css-trace --url <url> --selector '<css>' [--filter color,padding]` (`Wins:` names the rule per property), instead of a script over the stylesheets |
 
 ```
 parity probe --cand <cand_url> --golden <golden_dir> --page <path> --links --console --match 'hydrat|mismatch'
@@ -285,18 +288,30 @@ Server logs and pid files go under `.parity/jobs/`, never into `.parity/worktree
 4. **Do not invent content** — take it from the source file first, the capture
    second. Content that lives in the source's CMS files (decofiles, block JSON)
    moves with the schema; mark anything genuinely missing as `// TODO: fill from CMS`.
+   <!-- when source=deco-fresh,deco-tanstack target=tanstack-deco,faststore-deco-file -->
    On a deco target, moving a CMS page is `parity deco port-page <block> --into <target>` (via the
    runner), never a script of your own; act on its report: each `ids: [null]`, `date` matcher,
-   un-unwrappable wrapper and conflict is a decision to record, not to skip. On a FastStore v4 target
-   the content step writes the Content Platform (`vtex-cms`, cms-writer): port the section and its
-   schema, never its content. On a `faststore-deco-file` run with no source repository the hub writes the
+   un-unwrappable wrapper and conflict is a decision to record, not to skip.
+   <!-- /when -->
+   <!-- when target=faststore-v4 -->
+   On a FastStore v4 target the content step writes the Content Platform (`vtex-cms`, cms-writer):
+   port the section and its schema, never its content.
+   <!-- /when -->
+   <!-- when target=faststore-deco-file -->
+   On a `faststore-deco-file` run with no source repository the hub writes the
    pages: never create or edit a `.deco/blocks/pages-*.json` (two ports that did conflicted at the
-   landing). With a `content_block` in the brief, save the section's content there, as a block of its
+   landing).
+   <!-- /when -->
+   With a `content_block` in the brief, save the section's content there, as a block of its
    own: `.deco/blocks/<Section>.json` (`<Section>` = the section file's base name, `__resolveType` its
    key in `.deco/index.ts`), and `.deco/blocks/<Section>-<page slug>.json` only for a page whose
    content differs. With `register_as`, the hub writes the content too: register under that key and
    keep its fields' names. To see it on a page, use the bench route, or a temporary page file in a
    `wip` commit of the self check: it is never in the commit you hand over.
+   <!-- when target=tanstack-deco,faststore-deco-file -->
+   To read or change one field of a saved block, run `parity deco field <file> <path> [--set <json> | --text <s>]`,
+   never a script of your own: it refuses a field the block does not have and leaves every other byte as it was.
+   <!-- /when -->
 5. **color-contrast decisions are not yours** — if a contrast ratio is unclear,
    add a `// TODO: verify color-contrast with Design` comment and move on.
 6. **Add a stable selector to each section's root element** —
@@ -339,6 +354,7 @@ Server logs and pid files go under `.parity/jobs/`, never into `.parity/worktree
    string must go through an allowlist sanitizer — port the source's if it has
    one. `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/security/cms-html.md`.
 
+<!-- when target=tanstack-deco -->
 ## Deco v8 hard rules (target `tanstack-deco`, `frameworkMajor` 8)
 
 When the target is on `@decocms/blocks` 8 (`.deco/index.ts` exists), these are not style
@@ -355,6 +371,7 @@ opinions; the layout is in `${CLAUDE_PLUGIN_ROOT}/skills/target-tanstack-deco/SK
   server function answering cart, user or wishlist data; auth cookies HttpOnly and set on the
   server; `regionId` from the `vtex_segment` cookie.
 - Never strip `"use client"` to make a hook or browser-API component render.
+<!-- /when -->
 
 ## Context budget
 

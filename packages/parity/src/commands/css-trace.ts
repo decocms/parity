@@ -19,6 +19,7 @@
 import chalk from "chalk";
 import type { Browser, Page } from "playwright";
 import { launchBrowser, newContext } from "../engine/browser.ts";
+import { type CssSource, resolveFromTrace } from "../engine/css-source-resolver.ts";
 import type { Viewport } from "../types/schema.ts";
 
 export interface CssTraceOptions {
@@ -74,8 +75,13 @@ export interface TraceResult {
   found: boolean;
   /** Computed style for filtered/all properties of interest. */
   computed: Record<string, string>;
-  /** Rules ordered by specificity descending. */
+  /**
+   * Rules in the order the cascade applies them, as CDP lists them (Chrome's own sort: origin, layer, specificity,
+   * order), the element's `style` attribute after its rules, then the inherited ones, parent first.
+   */
   rules: MatchedRule[];
+  /** Per property, the declaration that wins it (`resolveFromTrace`); null = no rule here declares it. */
+  winners?: Record<string, CssSource | null>;
 }
 
 export async function tracePage(
@@ -146,6 +152,14 @@ export async function traceLoadedPage(
       };
       matchingSelectors: number[];
     }>;
+    inlineStyle?: {
+      cssProperties: Array<{
+        name: string;
+        value: string;
+        important?: boolean;
+        disabled?: boolean;
+      }>;
+    };
     inherited?: Array<{
       matchedCSSRules?: Array<{
         rule: {
@@ -247,6 +261,17 @@ export async function traceLoadedPage(
   for (const m of matched.matchedCSSRules ?? []) {
     rules.push(await buildRule(m));
   }
+  // The element's `style` attribute beats every rule of the same importance: after them in the cascade. Without it a
+  // value set inline read as won by a stylesheet rule it overrides.
+  const inline = await buildRule({
+    rule: {
+      selectorList: { selectors: [{ text: "element.style" }] },
+      style: { cssProperties: matched.inlineStyle?.cssProperties ?? [] },
+      origin: "inline",
+    },
+    matchingSelectors: [0],
+  });
+  if (inline.properties.length) rules.push({ ...inline, source: "style attribute" });
 
   // Inherited matches: CDP returns an array indexed by ancestor distance
   // (index 0 = direct parent, 1 = grandparent, …). Each ancestor entry has
@@ -293,6 +318,23 @@ function applyFilter(result: TraceResult, filter?: string): TraceResult {
   return { ...result, computed, rules };
 }
 
+/**
+ * Who wins each property: the filtered ones, else every one a rule of the element itself declares. After the filter,
+ * so a winner's `index` is its place in the rules printed.
+ */
+export function withWinners(result: TraceResult, filter?: string): TraceResult {
+  if (!result.found) return result;
+  const props = filter
+    ? filter
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean)
+    : result.rules
+        .filter((r) => !r.inheritedFromDistance)
+        .flatMap((r) => r.properties.map((p) => p.name.toLowerCase()));
+  return { ...result, winners: Object.fromEntries(resolveFromTrace(result, new Set(props))) };
+}
+
 function printResult(result: TraceResult, header: string): void {
   console.log(chalk.bold(`\n${header}`));
   console.log(chalk.dim(`URL: ${result.url}`));
@@ -312,13 +354,17 @@ function printResult(result: TraceResult, header: string): void {
     console.log(chalk.yellow("\n  No matching rules after filter."));
     return;
   }
-  console.log(chalk.bold("\n  Rules (ordered by CDP — most specific last):"));
-  for (const r of result.rules) {
+  console.log(
+    chalk.bold(
+      "\n  Rules, in the order the cascade applies them (per property the last declaration wins, !important first; the element's own before an ancestor's):",
+    ),
+  );
+  for (const [i, r] of result.rules.entries()) {
     const inheritLabel =
       r.inheritedFromDistance !== undefined
         ? chalk.yellow(` ↑ inherited from ancestor (${r.inheritedFromDistance})`)
         : "";
-    console.log(`    ${chalk.magenta(r.source)}${inheritLabel}`);
+    console.log(`    #${i + 1} ${chalk.magenta(r.source)}${inheritLabel}`);
     console.log(`      ${chalk.green(r.selector)} {`);
     for (const p of r.properties) {
       const bang = p.important ? chalk.red(" !important") : "";
@@ -326,6 +372,15 @@ function printResult(result: TraceResult, header: string): void {
     }
     console.log("      }");
   }
+  const winners = Object.entries(result.winners ?? {});
+  if (!winners.length) return;
+  console.log(chalk.bold("\n  Wins:"));
+  for (const [prop, w] of winners)
+    console.log(
+      w
+        ? `    ${chalk.cyan(prop)}: ${w.value}${w.important ? " !important" : ""}  ← ${w.index === undefined ? "" : `#${w.index + 1} `}${w.selector} (${w.source}${w.inheritedFromDistance ? `, inherited from ancestor ${w.inheritedFromDistance}` : ""})`
+        : `    ${chalk.cyan(prop)}: declared by no rule here (computed: ${result.computed[prop] ?? "not read"})`,
+    );
 }
 
 interface DiffOutput {
@@ -408,8 +463,8 @@ export async function cssTraceCommand(opts: CssTraceOptions): Promise<number> {
           tracePage(prodPage, opts.prod!, opts.selector, settleMs),
           tracePage(candPage, opts.cand!, opts.selector, settleMs),
         ]);
-        const prodF = applyFilter(prodRes, opts.filter);
-        const candF = applyFilter(candRes, opts.filter);
+        const prodF = withWinners(applyFilter(prodRes, opts.filter), opts.filter);
+        const candF = withWinners(applyFilter(candRes, opts.filter), opts.filter);
         if (opts.json) {
           console.log(
             JSON.stringify({ prod: prodF, cand: candF, diff: diffComputed(prodF, candF) }, null, 2),
@@ -426,7 +481,7 @@ export async function cssTraceCommand(opts: CssTraceOptions): Promise<number> {
       const page = await ctx.newPage();
       try {
         const res = await tracePage(page, opts.url!, opts.selector, settleMs);
-        const filtered = applyFilter(res, opts.filter);
+        const filtered = withWinners(applyFilter(res, opts.filter), opts.filter);
         if (opts.json) {
           console.log(JSON.stringify(filtered, null, 2));
         } else {

@@ -259,8 +259,12 @@ export function portingGit(repoDir: string) {
     return isAncestor(sha, head);
   }
 
+  /** Every file path in `sha`'s tree. */
+  const files = async (sha: string) =>
+    (await must(["ls-tree", "-r", "--name-only", "-z", sha])).split("\0").filter(Boolean);
+
   /** What the target's gates judge: two commits with one tree get one verdict, a merge made again after a kill too. */
   const tree = (sha: string) => must(["rev-parse", `${sha}^{tree}`]);
 
-  return { remote, push, remove, tip, size, show, prepare, contains, tree, rewrite };
+  return { remote, push, remove, tip, size, show, files, prepare, contains, tree, rewrite };
 }

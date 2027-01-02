@@ -15,7 +15,7 @@ import type { MatchedRule, TraceResult } from "../commands/css-trace.ts";
  *      (CDP returns rules in cascade order, last = highest specificity
  *      after the browser's resolution)
  *   3. Inherited rules count for inheritable properties only, and only
- *      when no direct rule sets the property
+ *      when no direct rule sets the property; then the nearest ancestor's
  *
  * Built on top of `tracePage()` (re-exported from `css-trace.ts`) so we
  * don't duplicate the heavy CDP plumbing.
@@ -32,6 +32,8 @@ export interface CssSource {
   important: boolean;
   /** 0 = applied to the element itself; >0 = inherited from an ancestor at that distance. */
   inheritedFromDistance: number;
+  /** Its rule's place in `trace.rules`, from 0 (`resolveFromTrace` sets it). */
+  index?: number;
 }
 
 /** Properties commonly inherited via CSS cascade. Used as a fallback signal
@@ -73,8 +75,11 @@ export function resolveFromTrace(
   // Walk all rules and collect every (property → MatchedRule) candidate.
   // CDP returns rules in cascade order; we trust that ordering and
   // pick the LAST important match, falling back to the LAST non-important.
-  const candidates = new Map<string, { rule: MatchedRule; value: string; important: boolean }[]>();
-  for (const rule of trace.rules) {
+  const candidates = new Map<
+    string,
+    { rule: MatchedRule; value: string; important: boolean; index: number }[]
+  >();
+  for (const [index, rule] of trace.rules.entries()) {
     for (const prop of rule.properties) {
       const name = prop.name.toLowerCase();
       if (!wanted.has(name)) continue;
@@ -83,7 +88,7 @@ export function resolveFromTrace(
       const dist = rule.inheritedFromDistance ?? 0;
       if (dist > 0 && !INHERITABLE_PROPERTIES.has(name)) continue;
       const list = candidates.get(name) ?? [];
-      list.push({ rule, value: prop.value, important: prop.important });
+      list.push({ rule, value: prop.value, important: prop.important, index });
       candidates.set(name, list);
     }
   }
@@ -94,11 +99,16 @@ export function resolveFromTrace(
       result.set(prop, null);
       continue;
     }
+    // The element's own declarations first; an ancestor's only when it has none, and then the nearest ancestor's:
+    // `tracePage` lists the direct rules before the inherited ones, parent first, so "the last one" alone gave the
+    // farthest ancestor the property over the element itself. An inherited `!important` is still inherited.
+    const nearest = Math.min(...list.map((c) => c.rule.inheritedFromDistance ?? 0));
+    const pool = list.filter((c) => (c.rule.inheritedFromDistance ?? 0) === nearest);
     // Prefer the LAST !important. Otherwise the LAST plain match.
-    let winner = list[list.length - 1];
-    for (let i = list.length - 1; i >= 0; i--) {
-      if (list[i]?.important) {
-        winner = list[i];
+    let winner = pool[pool.length - 1];
+    for (let i = pool.length - 1; i >= 0; i--) {
+      if (pool[i]?.important) {
+        winner = pool[i];
         break;
       }
     }
@@ -112,6 +122,7 @@ export function resolveFromTrace(
       value: winner.value,
       important: winner.important,
       inheritedFromDistance: winner.rule.inheritedFromDistance ?? 0,
+      index: winner.index,
     });
   }
   return result;

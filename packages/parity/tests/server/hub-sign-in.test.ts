@@ -1109,6 +1109,7 @@ describe("hub: sign in with Studio", () => {
       "go-live",
       "go-live-sources",
       "golden",
+      "golden-again",
       "inventory",
       "nav-strategy",
       "owner-tasks",

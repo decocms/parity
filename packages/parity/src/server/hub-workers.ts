@@ -97,6 +97,15 @@ export function capsOf(b: Record<string, unknown>): JoinCaps | string {
     ownAccount: b.ownAccount === true,
     takesLent: b.takesLent === true,
     room: roomOf(b.room),
+    // Only when said: an older worker that says nothing is routed as before (`lacking`).
+    ...(Array.isArray(b.packageManagers)
+      ? {
+          packageManagers: b.packageManagers.filter(
+            (x): x is string => typeof x === "string" && /^(bun|npm|pnpm|yarn)$/.test(x),
+          ),
+        }
+      : {}),
+    ...(typeof b.sandbox === "boolean" ? { sandbox: b.sandbox } : {}),
   };
 }
 

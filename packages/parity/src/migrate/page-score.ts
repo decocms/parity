@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { FLOW_DEPENDENT_CHECKS } from "../checks/index.ts";
 import { CHECK_GROUP, groupOfFinding } from "../checks/modules.ts";
 import { namesComponent } from "../diff/decision-match.ts";
 import { FAIL_SCORE_CAP, capTriggers, computeScore } from "../engine/verdict.ts";
 import { discoverRuns } from "../storage/fs.ts";
+import { goldenReplacedAtMs } from "./golden.ts";
 import type { ExpectedDivergence, Issue, Run } from "../types/schema.ts";
 import { compared, hostOf, measuredThisProd, normPath } from "./coverage.ts";
 import {
@@ -55,8 +57,11 @@ export function pageScoresOfRecord(
   built: Built = [],
 ): Map<string, PageReading> {
   const out = new Map<string, PageReading>();
-  for (const { id, r, seen, plan } of eligibleRuns(dir, output, keep)) {
+  const replaced = goldenReplacedAtMs(readState(dir));
+  for (const { id, at, r, seen, plan } of eligibleRuns(dir, output, keep)) {
     if (out.size === paths.length) break;
+    // A run with no readable time cannot be placed after the new recording, so it is read as before it.
+    const before = replaced !== null && !(Date.parse(at) >= replaced);
     for (const path of paths) {
       if (out.has(path) || seen.get(normPath(path))?.state !== "covered") continue;
       const waiting = [...new Set(waitingOn(r, path, plan, built).map((i) => i.waitsFor as string))];
@@ -68,10 +73,19 @@ export function pageScoresOfRecord(
         runId: id,
         ...(left.length ? { left } : {}),
         ...(waiting.length ? { waiting } : {}),
+        ...(before ? { beforeRecording: true as const } : {}),
       });
     }
   }
   return out;
+}
+
+function readState(dir: string): { golden?: { replacedAt?: unknown } } | null {
+  try {
+    return JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -92,7 +106,10 @@ export function togetherOfRecord(
 ): Together {
   const total = paths.length;
   if (total === 0) return { runId: null, atTarget: 0, total };
-  for (const { id, r, seen, plan } of eligibleRuns(dir, output, keep)) {
+  const replaced = goldenReplacedAtMs(readState(dir));
+  for (const { id, at, r, seen, plan } of eligibleRuns(dir, output, keep)) {
+    // Newest first: past the new recording, every run was measured against the old one, and none judges the pages.
+    if (replaced !== null && !(Date.parse(at) >= replaced)) break;
     if (!paths.every((p) => seen.get(normPath(p))?.state === "covered")) continue;
     const atTarget = paths.filter((p) => !belowTarget({ groups: scoresIn(r, p, plan) }, target).length).length;
     return { runId: id, atTarget, total };
@@ -104,7 +121,7 @@ export function togetherOfRecord(
 function* eligibleRuns(dir: string, output: string, keep?: (r: RawRun) => boolean) {
   const plan = loadPlan(dir);
   const onProd = measuredThisProd(dir, hostOf(plan?.url) ?? hostOf(loadSiteIndex(dir)?.prod));
-  for (const { id, reportPath } of discoverRuns(dir, output)) {
+  for (const { id, timestamp, reportPath } of discoverRuns(dir, output)) {
     let r: RawRun;
     try {
       r = JSON.parse(readFileSync(reportPath, "utf8"));
@@ -113,7 +130,7 @@ function* eligibleRuns(dir: string, output: string, keep?: (r: RawRun) => boolea
     }
     if (r.partial || !(r.verdict || r.candUrl) || !onProd(r)) continue;
     if (keep && !keep(r)) continue;
-    yield { id, r, seen: compared([{ id, ...r }]), plan };
+    yield { id, at: timestamp, r, seen: compared([{ id, ...r }]), plan };
   }
 }
 

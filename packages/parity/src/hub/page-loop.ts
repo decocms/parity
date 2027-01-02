@@ -73,6 +73,7 @@ import {
 } from "./page-loop-record.ts";
 import {
   AGENT_LIMITS,
+  DIGEST_TOLD,
   type StepContext,
   baseOnly,
   baselineArgs,
@@ -103,6 +104,7 @@ import {
 } from "./preview-run.ts";
 import { queueOf } from "./queue-overlay.ts";
 import { prNumbers } from "./queue.ts";
+import { digestFor } from "./repo-digest.ts";
 import { loadRouterInput } from "./router-input.ts";
 import {
   type Decision,
@@ -457,7 +459,21 @@ export async function runPageLoop(
         return closeAgent(dir, by, "failed", `the measurement could not be read (${why})`);
       }
     }
-    const known = { ...x, measured };
+    // The commit its worktree starts from: the PR's head, else the base it branches from.
+    const base: string | undefined = x.state.target?.branch;
+    const at = DIGEST_TOLD.has(d.agent)
+      ? (x.sha ??
+        (base
+          ? await portingGit(repoDir)
+              .remote(base)
+              .catch(() => null)
+          : null))
+      : undefined;
+    const repo =
+      at === undefined
+        ? undefined
+        : (await digestFor(dir, portingGit(repoDir), at, x.state.target?.platform)).line;
+    const known = { ...x, measured, repo };
     // A help, never a condition: when it breaks, the agent starts as it did before it existed.
     const pack = await cardPack(d, known, packIo).catch((e) => {
       console.error(`[page-loop] ${d.page}: no card pack for ${id}: ${(e as Error).message}`);

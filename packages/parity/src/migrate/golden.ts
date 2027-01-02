@@ -21,6 +21,11 @@ export interface GoldenPointer {
    * `.parityrc.json`. `cookie`: the name of the one that pinned a variant; a test without it = the recording varies.
    */
   ab?: { verdict: "ab-detected" | "possible" | "none" | "inconclusive" | "pinned"; page: string; cookie?: string };
+  /**
+   * When this recording took the place of another one; absent on the first. A page's reading taken before it was
+   * measured against the old recording (`beforeRecording` in `page-score.ts`), and says so until it is measured again.
+   */
+  replacedAt?: string;
 }
 
 type RecordedPage = Pick<PageCapture, "url" | "viewport" | "status" | "pass" | "pairKey" | "htmlSnapshotFailed">;
@@ -34,6 +39,17 @@ export function goldenPages(ctx: { prodPages?: RecordedPage[]; viewports?: strin
   return [...new Set(good.map(keyOf))].filter((k) =>
     (ctx.viewports ?? []).every((v) => good.some((p) => keyOf(p) === k && p.viewport === v)),
   );
+}
+
+/** `state.golden.replacedAt` in epoch ms: when the recording in use replaced another one. Null = it is the first. */
+export function goldenReplacedAtMs(
+  state: { golden?: { replacedAt?: unknown } } | null | undefined,
+): number | null {
+  const at =
+    typeof state?.golden?.replacedAt === "string"
+      ? Date.parse(state.golden.replacedAt)
+      : Number.NaN;
+  return Number.isFinite(at) ? at : null;
 }
 
 /** The recording's context.json when `dir` holds a usable one, else null. */
@@ -174,6 +190,7 @@ export function replaceGolden(
     ...(opts.score !== undefined ? { score: opts.score } : {}),
     ...(pages ? { pages } : {}),
     ...(opts.ab ? { ab: opts.ab } : {}),
+    ...(replaced !== null ? { replacedAt: new Date().toISOString() } : {}),
   };
   if (state) {
     state.golden = pointer;

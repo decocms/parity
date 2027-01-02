@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -234,6 +234,49 @@ describe("replay", () => {
     expect(ledger.length).toBeGreaterThanOrEqual(first.decisions.length);
     expect(ledger.every((l) => l.reason)).toBe(true);
     expect(() => readFileSync(runLease(s.dir))).toThrow();
+  });
+});
+
+describe("the go-live list", () => {
+  it("is written at the run's next step, and the tag manager's card is on the queue before the first page", async () => {
+    twoPages();
+    s.scores.splice(0, 1, 71, 100, 100);
+    writeFileSync(
+      join(s.dir, "inventory.json"),
+      JSON.stringify({
+        ...{
+          version: 1,
+          finishedAt: "2027-01-01T00:00:00Z",
+          status: "complete",
+          kinds: { home: { read: 1 } },
+        },
+        ...{ routes: [], sections: [], attention: [] },
+        apps: [
+          {
+            vendor: "gtm",
+            hosts: [
+              {
+                host: "www.googletagmanager.com",
+                kind: "script",
+                url: "https://www.googletagmanager.com/gtm.js?id=GTM-ABC123",
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const first = await run();
+    // No decision of its own: the run goes as it did.
+    expect(first.decisions).toEqual(["page / #1", "page /b #1", "close /b"]);
+    const items = JSON.parse(readFileSync(join(s.dir, "qa", "checklist.json"), "utf8")).items;
+    expect(items.map((i: { id: string }) => i.id)).toEqual([
+      "golive-tag-manager",
+      "golive-indexing",
+      "golive-speed",
+    ]);
+    expect(
+      state().queue.filter((c: { id: string }) => c.id === "golive-tag-manager"),
+    ).toMatchObject([{ page: "/", from: "go-live-list" }]);
   });
 });
 

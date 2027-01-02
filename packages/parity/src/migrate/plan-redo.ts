@@ -17,12 +17,14 @@
  *     folded part, and a finished row hiding work nobody did is how a store ships without its submenus.
  *   - Refused while an agent holds a page or the porting loop runs: their work is written against the rows on disk.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { emitEvent } from "../events.ts";
 import { alive, withWriteLock } from "../hub/dir-lock.ts";
 import { type LoadedRecording, loadCheckContext } from "../storage/capture-store.ts";
 import type { MigratedPage } from "../types/migrate.ts";
+import { getPackageVersion } from "../util/version.ts";
 import {
   type DeclaredPageInput,
   type PageCoverage,
@@ -280,6 +282,74 @@ function compute(
   };
 }
 
+/** Where a redo keeps what it read, for the apply that follows its preview (`readingKey`). */
+export const READING_FILE = "plan-redo-reading.json";
+/** Bump when what `declaredFromRecording` or `captureDeclared` returns changes: a kept reading is then read again. */
+const READING_VERSION = 1;
+
+interface Reading {
+  reading: DeclaredPageInput[];
+  unread: Array<{ path: string; why: string }>;
+  from: PlanRedo["from"];
+}
+
+/**
+ * What a reading is a function of, hashed: the recording's index (a new recording is a new `context.json`, its
+ * `recordedAt` at least), the capture that read declared sections, the plan's pages and the selectors placed on
+ * them, the route list, and this parity. Reading every page of a store of 42 takes most of a minute, and the owner's
+ * apply comes right after the preview that read them all: the apply reads them again only when one of these moved.
+ * The plan's other fields (leases, `closed`, statuses) are not in it: `compute` runs again on the plan on disk.
+ */
+function readingKey(dir: string, plan: MigrationPlan, selectors: readonly string[]): string {
+  const h = createHash("sha256");
+  const add = (file: string) => {
+    try {
+      h.update(readFileSync(file));
+    } catch {
+      h.update("\0absent");
+    }
+    h.update("\0");
+  };
+  h.update(JSON.stringify([READING_VERSION, getPackageVersion(), plan.url]));
+  add(join(dir, "golden", "context.json"));
+  let host = "";
+  try {
+    host = new URL(plan.url).host;
+  } catch {
+    // No host: no capture is read either (`captureDeclared`).
+  }
+  add(join(dir, "migrate", host, "capture.json"));
+  add(join(dir, "routes.json"));
+  h.update(JSON.stringify([plan.pages.map((p) => [p.path, p.kind]), selectors]));
+  return h.digest("hex");
+}
+
+/** The reading kept under `key`, or null: another key, or a file nobody can read, is read again from the pages. */
+function keptReading(dir: string, key: string): Reading | null {
+  try {
+    const kept = JSON.parse(readFileSync(join(dir, READING_FILE), "utf8")) as {
+      key?: unknown;
+    } & Reading;
+    return kept.key === key && Array.isArray(kept.reading) && Array.isArray(kept.unread)
+      ? kept
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function keepReading(dir: string, key: string, r: Reading): void {
+  // Through a rename: a preview killed mid-write must leave no half reading that parses.
+  const file = join(dir, READING_FILE);
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    writeFileSync(tmp, JSON.stringify({ key, ...r }));
+    renameSync(tmp, file);
+  } catch {
+    rmSync(tmp, { force: true });
+  }
+}
+
 /**
  * The redo of the plan in `dir` (a migration's `.parity/`): shown always, written only with `write` and when no
  * agent works. `recording` is injected by tests; the real one is `dir/golden`.
@@ -295,13 +365,7 @@ export function redoPlan(
     ...new Set(previous.components.flatMap((c) => (c.selector ? [c.selector] : []))),
   ];
   let used: LoadedRecording | null = null;
-  const read = ():
-    | {
-        reading: DeclaredPageInput[];
-        unread: Array<{ path: string; why: string }>;
-        from: PlanRedo["from"];
-      }
-    | { unavailable: string } => {
+  const loadRecording = (): LoadedRecording | null | undefined => {
     let rec = o.recording;
     if (rec === undefined && existsSync(join(dir, "golden", "context.json"))) {
       try {
@@ -310,6 +374,18 @@ export function redoPlan(
         rec = null;
       }
     }
+    return rec;
+  };
+  // A recording handed in by a test is not the one on disk the key hashes: it is read every time.
+  const key = o.recording === undefined ? readingKey(dir, previous, selectors) : null;
+  const read = (): Reading | { unavailable: string } => {
+    const kept = key ? keptReading(dir, key) : null;
+    if (kept) {
+      // The row captures below cut from the recording itself: loading its index is milliseconds, reading is not.
+      if (kept.from === "recording") used = loadRecording() ?? null;
+      if (kept.from === "capture" || used) return kept;
+    }
+    const rec = loadRecording();
     if (rec) {
       const r = declaredFromRecording(rec, previous.pages, selectors);
       used = rec;
@@ -325,6 +401,7 @@ export function redoPlan(
   };
   const got = read();
   if ("unavailable" in got) return got;
+  if (key) keepReading(dir, key, { reading: got.reading, unread: got.unread, from: got.from });
   const first = compute(previous, { pages: got.reading, unread: got.unread }, got.from, at);
   const blocked = agentsAtWork(dir, previous);
   if (!o.write || blocked)
