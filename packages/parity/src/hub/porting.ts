@@ -28,6 +28,7 @@ import {
 } from "../migrate/app-decisions.ts";
 import { loadInventory } from "../migrate/inventory.ts";
 import { openStatesFact } from "../migrate/open-states-plan.ts";
+import { withOpenings } from "../migrate/open-states-show.ts";
 import {
   type MigrationPlan,
   type PlanComponent,
@@ -68,9 +69,15 @@ import type { PageLoopOutcome } from "./page-loop.ts";
 import { type PortFacts, factsLines, portFacts } from "./port-facts.ts";
 import { portingGit } from "./porting-git.ts";
 import { type PortingInput, batchOf, loadPorting, runsOf, targetFile } from "./porting-input.ts";
-import { MAX_REVIEWS, type PortingDecision, routePorting } from "./porting-router.ts";
+import { MAX_REVIEWS, type PortingDecision, benchRouteIn, routePorting } from "./porting-router.ts";
 import { ghCall } from "./pr-state.ts";
-import { keyOfTask, localPreviewOff, reservePreview, stopPreview } from "./preview-run.ts";
+import {
+  keyOfTask,
+  localPreviewOff,
+  previewPlaceFree,
+  reservePreview,
+  stopPreview,
+} from "./preview-run.ts";
 import { redactSecrets } from "./redact.ts";
 import { assignSectionKeys, folded, portedBy } from "./section-keys.ts";
 import { captureOf, selfCheckBrief } from "./self-check.ts";
@@ -174,6 +181,8 @@ export async function runPorting(
     return over({ end: "paused", reason: "another porting loop runs this migration" });
 
   let ledger: ReturnType<typeof openSteps> | undefined;
+  /** The target's bench route at the last head read, read again only when the head moves; ports are told it. */
+  let bench: { sha: string; at: string | null } | undefined;
   const inFlight = new Map<string, Promise<void>>();
   let ending: End | null = null;
   const finish = (e: End) => {
@@ -186,6 +195,9 @@ export async function runPorting(
   const load = (): PortingInput => {
     const hubAdmits = deps.admits ?? (() => room(dir));
     const s = loadPorting(dir, hubAdmits);
+    // The same test as the one that reserves the preview in `port`.
+    if (selfCheckOn(s.state) && !localPreviewOff(s.state) && !goldenPending(dir))
+      s.previewRoom = () => previewPlaceFree(dir);
     const more = deps.worker.elsewhere?.("porter");
     if (!more) return s;
     const live = s.runs.filter((r) => r.outcome === undefined).length;
@@ -424,6 +436,7 @@ export async function runPorting(
       ...{ ...d, branch, batch: b.branch },
       preview: preview && { url: preview.url, key },
       facts: await factsFor(dir, s, d.component),
+      bench: bench?.at ?? undefined,
     });
     const about = { batch: b.id, step: "port", component: d.component, slot: d.slot };
     const limits = AGENT_LIMITS.porter as { maxTurns: number; maxBudgetUsd: number };
@@ -894,6 +907,40 @@ export async function runPorting(
     });
   }
 
+  /** The target's bench route, once, on the batch's branch before any port (`routePorting`'s `bench`). */
+  async function addBench(s: PortingInput): Promise<void> {
+    const b = await batch();
+    const pm = s.state.conventions?.packageManager;
+    const target = getTarget(s.state.target?.platform ?? s.plan.target.name ?? "");
+    const prompt = [
+      "target: the bench route",
+      "",
+      "## Task brief",
+      `References: skills/knowledge/parity/bench-harness.md${target ? `, skills/target-${target.id}/SKILL.md` : ""}`,
+      `build_cmd: ${pm} run build`,
+      `gates: ${JSON.stringify(gatesOf(s.state))}`,
+      `branch: ${b.branch}`,
+      `Conventions (target repo): ${JSON.stringify(s.state.conventions?.rules ?? [])}`,
+      "",
+      skillPart("dispatch", "bench-route"),
+    ].join("\n");
+    const limits = AGENT_LIMITS.porter as { maxTurns: number; maxBudgetUsd: number };
+    start({ batch: b.id, step: "bench", from: b.sha }, async (id) => {
+      const out = await lend({
+        ...{ id, isolation: "port-check", branch: b.branch, write: true },
+        job: { ...{ agent: "porter", prompt, ...limits }, task: { phase: "porting", attempt: 1 } },
+      });
+      const end = dispatched(id, "porter", out);
+      const sha = await g.tip(b.branch);
+      if (!sha || sha === b.sha)
+        return end.outcome === "ok"
+          ? { ...end, outcome: "failed", reason: "the bench route was not committed" }
+          : end;
+      if (sha !== (await g.remote(b.branch))) await g.push(sha, b.branch);
+      return { ...end, sha };
+    });
+  }
+
   function setStatus(
     name: string,
     to: "done" | "skipped" | "pending",
@@ -1001,7 +1048,7 @@ export async function runPorting(
       const row = loadPlan(dir)?.components.find((c) => c.name === e.component);
       const landed = e.step === "land" && row?.status === "done";
       // Killed after its push: the fix is on the batch's branch, and only a `sha` here says it is to be built.
-      const moved = e.step === "builder" ? await pushed(was) : undefined;
+      const moved = e.step === "builder" || e.step === "bench" ? await pushed(was) : undefined;
       emitEvent(dir, "port-end", {
         ...{ id: e.id, batch: was?.batch, step: e.step, component: e.component, slot: e.slot },
         ...{ outcome: landed ? "ok" : "lost", reason: "its loop ended without closing it" },
@@ -1015,7 +1062,12 @@ export async function runPorting(
     while (!ending && !signal.aborted) {
       const s = load();
       // Read when nothing of ours can move it. What becomes of a closed PR is the owner's to say first.
-      if (!inFlight.size && !s.batch?.closed) s.head = await headOf(s);
+      if (!inFlight.size && !s.batch?.closed) {
+        s.head = await headOf(s);
+        if (bench?.sha !== s.head)
+          bench = { sha: s.head, at: benchRouteIn(await g.files(s.head)) ?? null };
+        s.bench = { at: bench.at };
+      }
       const d = routePorting(s);
       // A wait is asked again at every poll; the ledger needs it once.
       const line = JSON.stringify(d);
@@ -1044,6 +1096,7 @@ export async function runPorting(
         else if (d.do === "pr") await openPr(s);
         else if (d.do === "build") await build(d.sha, s);
         else if (d.do === "builder") await fixBuild(d, s);
+        else if (d.do === "bench") await addBench(s);
         else if (d.do === "land") await land(d, s);
         else if (d.do === "review") await review(d, s);
         else await port(d, s);
@@ -1273,6 +1326,8 @@ export function porterPrompt(
     preview?: { url: string; key: string };
     /** The files made for it (`port-facts.ts`): absent = not made for this prompt. */
     facts?: PortFacts;
+    /** The target's bench route at the batch's head, there for every port; absent = none, or not read. */
+    bench?: string;
   },
 ): string {
   const { plan, state, sourceDir } = s;
@@ -1327,6 +1382,7 @@ export function porterPrompt(
     production_varies: varies?.fact,
     // What opens from it (a drawer, a minicart): captured closed it is a shell, so the open capture rides beside it.
     open_states: openStatesFact(row),
+    bench_route: d.bench,
   };
   const before = refusals(s, d.component);
   return [
@@ -1375,7 +1431,7 @@ async function factsFor(
   const page = s.plan.pages.find((p) =>
     p.components?.some((c) => names.some((n) => key(n) === key(c))),
   )?.path;
-  return portFacts({
+  const facts = await portFacts({
     ...{ dir, component: row.name, selector: row.selector ?? undefined, page },
     ...{
       captureFile: captureOf(dir, row)?.file,
@@ -1383,6 +1439,9 @@ async function factsFor(
     },
     prodUrl: s.state.source?.prodUrl ?? s.plan.url,
   });
+  // What opens from it, shown from the recording (offline, made fresh each time: it reads only files on disk).
+  const opens = row.opens?.map((o) => o.id) ?? [];
+  return opens.length ? withOpenings(facts, dir, join(dir, "golden"), opens) : facts;
 }
 
 /**

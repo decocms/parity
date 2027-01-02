@@ -93,7 +93,9 @@ export function syncGoLiveList(o: { dir: string }): GoLiveListSync | null {
   const out: GoLiveListSync = syncHubItems(dir, "go-live-list", wantedItems(k));
   const cand = candidateOf(state);
   const page = cardPage(dir);
-  if (k.has["tag-manager"] === true && cand && page && !onQueue(state)) {
+  // An optimize run works on the live site, which already loads its own: nothing to install.
+  const install = k.has["tag-manager"] === true && state.kind !== "optimize";
+  if (install && cand && page && !onQueue(state)) {
     const file = join(dir, "qa", "go-live-list", "findings.json");
     mkdirSync(join(dir, "qa", "go-live-list"), { recursive: true });
     writeFileSync(file, JSON.stringify({ issues: [tagIssue(state, k, page, cand)] }));

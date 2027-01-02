@@ -55,7 +55,7 @@ export function listHead(l: GoLiveList): { tone: "bad" | "warn" | "ok" | "neutra
 }
 
 export const PROPOSED_NOTE =
-  "Quais itens seguram o go-live é uma proposta: o dono ainda não respondeu. Tag manager, compra, formulários, redirects e indexação seguram; chat, pixels pequenos e velocidade só avisam. É um dado fácil de mudar (GO_LIVE_HOLDS).";
+  "Quais itens seguram o go-live é uma proposta: o dono ainda não respondeu. Tag manager, compra, formulários, redirects e indexação seguram; chat, pixels pequenos e velocidade só avisam.";
 
 /** Open items first (holding before warning), done ones last. */
 export function listOrder(items: GoLiveListItem[]): GoLiveListItem[] {

@@ -4,6 +4,7 @@ import chalk from "chalk";
 import { goldenPages } from "../migrate/golden.ts";
 import { compareExit, compareOpenStates, saveComparison } from "../migrate/open-states-compare.ts";
 import { applyOpenStates } from "../migrate/open-states-plan.ts";
+import { showOpening } from "../migrate/open-states-show.ts";
 import {
   type OpenStatesRecord,
   openStatesSummary,
@@ -171,4 +172,44 @@ export async function openStatesCompareCommand(o: OpenStatesCompareOptions): Pro
     `${report.counts.same} same, ${report.counts.differs} differ, ${report.counts.inconclusive} inconclusive${file ? ` → ${file}` : ""}`,
   );
   return exit;
+}
+
+export interface OpenStatesShowOptions {
+  /** `<target>/.parity`: its golden/ is the recording, its briefs/facts/cache the stylesheets already read. */
+  dir?: string;
+  recording?: string;
+  viewport?: string;
+  within?: string;
+  json?: boolean;
+}
+
+/**
+ * `parity open-states show` — one recorded opening as a porter builds from it, read from the recording only (no
+ * browser, no network). An id that is not recorded, or a viewport where it did not open, is exit 2 with the recorded
+ * ids: never an empty success a porter would build nothing from.
+ */
+export function openStatesShowCommand(id: string, o: OpenStatesShowOptions): number {
+  const dir = o.dir ? resolve(o.dir) : null;
+  const recording = resolve(o.recording ?? (dir ? join(dir, "golden") : "golden"));
+  if (o.viewport && !["mobile", "desktop", "tablet"].includes(o.viewport)) {
+    console.error(chalk.red(`--viewport "${o.viewport}": mobile, desktop or tablet`));
+    return 2;
+  }
+  const got = showOpening({
+    recordingDir: recording,
+    ...(dir ? { parityDir: dir } : {}),
+    id,
+    ...(o.viewport ? { viewport: o.viewport as Viewport } : {}),
+    ...(o.within ? { within: o.within } : {}),
+  });
+  if (!got.ok) {
+    if (o.json) console.log(JSON.stringify({ exit: 2, error: got.error, recorded: got.recorded }));
+    else {
+      console.error(chalk.red(got.error));
+      if (got.recorded.length) console.error(`recorded:\n  ${got.recorded.join("\n  ")}`);
+    }
+    return 2;
+  }
+  console.log(o.json ? JSON.stringify(got.data) : got.text);
+  return 0;
 }

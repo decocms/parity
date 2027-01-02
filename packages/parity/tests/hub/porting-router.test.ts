@@ -6,6 +6,7 @@ import {
   type PortComponent,
   type PortRun,
   type PortingState,
+  benchRouteIn,
   routePorting,
   spentOf,
 } from "../../src/hub/porting-router.ts";
@@ -84,6 +85,23 @@ describe("what may run beside what", () => {
     const full = { components: [comp("A"), comp("B")], admits: () => false };
     expect(routePorting(state({ ...full, runs: [] }))).toMatchObject({ do: "port" });
     expect(routePorting(state({ ...full, runs: [ran("A")] }))).toMatchObject({ for: "machine" });
+  });
+
+  it("no preview's place holds a second porter before its dispatch, never the first, and never a landing", () => {
+    const held = { components: [comp("A"), comp("B")], previewRoom: () => false };
+    expect(routePorting(state({ ...held, runs: [] }))).toMatchObject({ do: "port" });
+    expect(routePorting(state({ ...held, runs: [ran("A")] }))).toMatchObject({
+      do: "wait",
+      for: "machine",
+      reason: expect.stringMatching(/preview/),
+    });
+    const landing = [ran("A", "ok")];
+    expect(routePorting(state({ ...held, runs: landing }))).toMatchObject({ do: "land" });
+    // A run whose porters get no preview does not ask.
+    expect(routePorting(state({ components: held.components, runs: [ran("A")] }))).toMatchObject({
+      do: "port",
+      component: "B",
+    });
   });
 
   it("a component keeps its checkout, and waits for it", () => {
@@ -279,5 +297,40 @@ describe("the input", () => {
     ],
   ] as Array<[string, object, string | null]>)("%s keeps %o in %s", (target, over, want) => {
     expect(targetFile(tmp.path, target, row(over))).toBe(want);
+  });
+});
+
+describe("the target's bench route", () => {
+  it("is found whatever the router's spelling, and not in a file that is no route", () => {
+    const routes = [
+      "src/app/%5F%5Fparity/bench/page.tsx",
+      "src/routes/[__parity].bench.tsx",
+      "routes/__parity/bench.tsx",
+    ];
+    expect(routes).toHaveLength(3);
+    for (const r of routes) expect(benchRouteIn(["package.json", r])).toBe(r);
+    // False positives: a note about it, a helper outside the routes, a route of another name.
+    expect(
+      benchRouteIn([
+        "docs/__parity/bench.md",
+        "src/lib/__parity.bench.ts",
+        "src/routes/parity-bench.tsx",
+      ]),
+    ).toBeUndefined();
+    expect(benchRouteIn([])).toBeUndefined();
+  });
+
+  it("is added before the first port, once, and never beside a running one", () => {
+    const all = [comp("A"), comp("B")];
+    const none = { components: all, bench: { at: null } };
+    expect(routePorting(state(none))).toEqual({ do: "bench" });
+    expect(routePorting(state({ ...none, runs: [ran("", undefined, { step: "bench" })] }))).toMatchObject({ do: "wait" });
+    expect(routePorting(state({ ...none, runs: [ran("", "failed", { step: "bench" })] }))).toMatchObject({ do: "port" });
+    // A stopped hub's attempt judged nothing: it is tried again, twice at most.
+    const lost = ran("", "lost", { step: "bench" });
+    expect(routePorting(state({ ...none, runs: [lost] }))).toEqual({ do: "bench" });
+    expect(routePorting(state({ ...none, runs: [lost, { ...lost, id: "x" }] }))).toMatchObject({ do: "port" });
+    expect(routePorting(state({ ...none, runs: [ran("A")] }))).toMatchObject({ do: "port", component: "B" });
+    expect(routePorting(state({ components: all, bench: { at: "src/routes/x.tsx" } }))).toMatchObject({ do: "port" });
   });
 });

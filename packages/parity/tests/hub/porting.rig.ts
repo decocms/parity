@@ -36,7 +36,7 @@ export const good: Porter = ({ cwd, file, component }) => {
 };
 
 /** A home of three components and a header, a source repo, a real target clone and remote. Only the model is scripted. */
-export function store(state: Record<string, unknown> = {}) {
+export function store(state: Record<string, unknown> = {}, o: { bench?: boolean } = {}) {
   const r = rig("trunk", "trunk");
   const source = join(r.path, "source");
   const put = (base: string, name: string, v: unknown) => {
@@ -89,6 +89,8 @@ export function store(state: Record<string, unknown> = {}) {
     ...state,
   });
   put(r.work, "package.json", { name: "store", private: true, scripts: { build: BUILD } });
+  // A target that has its bench route, as every one does once the step before the ports ran: `bench: false` has none.
+  if (o.bench !== false) put(r.work, "src/routes/[__parity].bench.tsx", "export {};\n");
   git(r.work, "add", "-A");
   git(r.work, "commit", "-qm", "package");
   git(r.work, "push", "-q", "origin", "trunk");

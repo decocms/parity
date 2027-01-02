@@ -434,6 +434,57 @@ describe("the joined worker", () => {
     expect(board.view(r.dir).workers.find((x) => x.id === w2)?.limitedUntil).toBeUndefined();
   });
 
+  it("sends a task only to a computer that has its package manager, and an agent on a login only where the sandbox starts", async () => {
+    const { r, board, own, w, lease } = setup({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-x" });
+    writeFileSync(
+      join(r.dir, "migration.json"),
+      JSON.stringify({ conventions: { packageManager: "pnpm" } }),
+    );
+    const mine = { ...caps, name: "no-pnpm", packageManagers: ["npm"], sandbox: true };
+    board.join({ id: "m1", org: null }, r.dir, mine);
+    const two = board.join({ id: "m2", org: null }, r.dir, {
+      ...caps,
+      name: "no-sandbox",
+      packageManagers: ["pnpm"],
+      sandbox: false,
+    });
+    expect(await soon(w.run(fixer("a"), lease))).toMatchObject({ output: "own" });
+    expect(own).toEqual(["a"]);
+    // A person is told why, once per task: it ran on the hub's, not where it would have failed.
+    const kept = r.events("worker-kept-here");
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatchObject({ id: "a", needs: { packageManager: "pnpm", sandbox: true } });
+    // The screen says what each one lacks for this migration's tasks.
+    const views = board.view(r.dir).workers;
+    expect(views).toHaveLength(2);
+    expect(views.map((x) => x.lacks)).toEqual([{ packageManager: "pnpm" }, { sandbox: true }]);
+    // A command that does not name the package manager goes to the one without it.
+    const { worker } = board.join({ id: "m3" }, r.dir, {
+      ...{ name: "cmd", browser: false, roles: ["command"], parallel: 1 },
+      packageManagers: [],
+      sandbox: false,
+    });
+    void w.run(command("git", ["git", "status"]), lease);
+    expect((await take(board, "m3", worker)).task).toBe("git");
+    // One that runs pnpm goes to the one that has it, sandbox or not: a command holds no login.
+    void w.run(command("build", ["pnpm", "run", "build"]), lease);
+    expect((await take(board, "m2", two.worker)).task).toBe("build");
+  });
+
+  it("false positive: an older worker that said nothing of its tools is sent what it was sent before", async () => {
+    const { r, board, own, w, lease } = setup({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-x" });
+    writeFileSync(
+      join(r.dir, "migration.json"),
+      JSON.stringify({ conventions: { packageManager: "pnpm" } }),
+    );
+    const { worker } = board.join({ id: "m1", org: null }, r.dir, caps);
+    void w.run(fixer("a"), lease);
+    expect((await take(board, "m1", worker)).task).toBe("a");
+    expect(own).toEqual([]);
+    expect(board.view(r.dir).workers.map((x) => x.lacks)).toEqual([undefined]);
+    expect(r.events("worker-kept-here")).toEqual([]);
+  });
+
   it("knows what needs a browser: an agent with a shell or Playwright, a command that names one", () => {
     expect(needsOf(fixer("a"))).toEqual({ browser: true, role: "fixer" });
     expect(needsOf(command("b", ["bun", "run", "build"]))).toEqual({

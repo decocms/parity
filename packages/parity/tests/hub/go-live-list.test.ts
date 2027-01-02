@@ -107,6 +107,15 @@ describe("the go-live list in a run the hub conducts", () => {
     expect(read("migration.json").queue).toHaveLength(1);
   });
 
+  it("an optimize run gets the list and no card: its live site already loads the tag manager", () => {
+    put("inventory.json", inventory([GTM]));
+    put("migration.json", { ...read("migration.json"), kind: "optimize" });
+    const r = syncGoLiveList({ dir });
+    expect(r?.added).toContain(itemId("tag-manager"));
+    expect(r?.card).toBeUndefined();
+    expect(read("migration.json").queue).toEqual([]);
+  });
+
   it("production not read: every item says it could not tell, and no card is put (false positive)", () => {
     const r = syncGoLiveList({ dir });
     expect(r?.added).toHaveLength(8);

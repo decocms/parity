@@ -11,7 +11,6 @@
  * - Which items hold go-live is {@link GO_LIVE_HOLDS}. OWNER DECISION PENDING (#1225, "Open for the owner"): the
  *   values are the proposal, kept as data so the answer is a one-line change, and the screen says they are a proposal.
  */
-import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { registrableDomain } from "../checks/lib/staging.ts";
@@ -208,14 +207,6 @@ export function wantedItems(
       },
     ];
   });
-}
-
-/** A stamp of what the list was built from: a new production reading, or new defaults, makes it due again. */
-export function listStamp(k: ProductionKnowledge, extra = ""): string {
-  const h = createHash("sha1")
-    .update(JSON.stringify([k.read, k.has, k.containers, GO_LIVE_HOLDS, extra]))
-    .digest("hex");
-  return h.slice(0, 12);
 }
 
 export function knowledgeOf(dir: string, siteProfile?: unknown): ProductionKnowledge {

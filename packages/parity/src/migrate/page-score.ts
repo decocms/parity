@@ -15,6 +15,7 @@ import {
   averageOf,
   belowTarget,
 } from "./milestones.ts";
+import type { Inventory } from "./inventory.ts";
 import { type MigrationPlan, type PlanPage, loadPlan } from "./plan.ts";
 import { loadSiteIndex } from "./site-index.ts";
 
@@ -155,6 +156,45 @@ const waits = (i: Issue, plan: MigrationPlan | null, built: Built = []): boolean
   const row = planRowOf(plan, i.waitsFor);
   return row?.status === "pending" && !built.some((p) => normPath(p) === normPath(row.path));
 };
+
+/**
+ * The same rule for production's sitemap: each address whose page the plan has as `pending`, and that page. Besides
+ * the plan's own paths (`planRowOf`), what the inventory says of a route: a page it read as a template, when every
+ * plan page of that template is pending. Most products and listings of a store were never read, so those count as
+ * their kind's template when the store has only one of it (`inventoryProgress` covers a template the same way).
+ * A route the inventory asked for and could not read, and any other kind, belong to no page and wait for nothing.
+ */
+export function waitingPaths(
+  plan: MigrationPlan | null,
+  inv: Inventory | null,
+): Record<string, string> {
+  const pages = Array.isArray(plan?.pages) ? plan.pages : [];
+  const out: Record<string, string> = {};
+  const own = pages.flatMap((p) => [p.path, ...(p.samples ?? [])]);
+  for (const path of own) {
+    const row = planRowOf(plan, path);
+    if (row?.status === "pending") out[normPath(path)] = row.path;
+  }
+  const templates = inv?.templates ?? [];
+  const pageOf = new Map<string, string>();
+  for (const t of templates) {
+    const members = new Set(t.members.map(normPath));
+    const only = templates.filter((x) => x.kind === t.kind).length === 1;
+    const rows = pages.filter(
+      (p) => p.status !== "skipped" && (members.has(normPath(p.path)) || (only && p.kind === t.kind)),
+    );
+    if (!rows[0] || rows.some((p) => p.status !== "pending")) continue;
+    pageOf.set(t.id, rows[0].path);
+    if (only && (t.kind === "pdp" || t.kind === "plp")) pageOf.set(`unread ${t.kind}`, rows[0].path);
+  }
+  const known = new Set(own.map(normPath));
+  for (const r of inv?.routes ?? []) {
+    const path = normPath(r.path);
+    const page = pageOf.get(r.template ?? (r.status === undefined ? `unread ${r.kind}` : ""));
+    if (page && !known.has(path)) out[path] = page;
+  }
+  return out;
+}
 
 /** A page's findings that wait for another page (`waits`). A finding about the page itself never waits for itself. */
 export const waitingOn = (

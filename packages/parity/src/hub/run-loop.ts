@@ -20,17 +20,19 @@ import { recoverGolden } from "../migrate/golden.ts";
 import { findPage, loadPlan, savePlan } from "../migrate/plan.ts";
 import { type ParkInput, parkQuestion, readQuestionLines, readQuestions } from "../questions.ts";
 import { openSteps } from "../steps/ledger.ts";
-import { readJson } from "./data.ts";
+import { defaultOutput, readJson } from "./data.ts";
 import { alive, claimLock, newRec, releaseLock, withWriteLock } from "./dir-lock.ts";
 import { recordFeedbackSignals } from "./feedback-signals.ts";
 import { syncGoLiveList } from "./go-live-list.ts";
 import { endMarked, hubMark } from "./hub-mark.ts";
+import { addMissingPages } from "./missing-pages.ts";
 import { patchState } from "./page-loop-record.ts";
 import type { PageLoopOutcome } from "./page-loop.ts";
 import { ensureBranchPreview, localPreviewOff, stopPreviews } from "./preview-run.ts";
 import { leaseHolder, loadRunInput, runLease } from "./run-router-input.ts";
 import {
   GITHUB_BLOCKS,
+  LOOP_PHASES,
   type RunDecision,
   type RunStep,
   STEP_ENDS,
@@ -135,6 +137,8 @@ export async function runRunLoop(
   let recorded = 0;
   /** Background steps in flight; each promise settles (never rejects) once its step ended. */
   const running = new Map<RunStep, Promise<void>>();
+  /** Measurements already read for pages the plan lacks (`missing-pages.ts`). */
+  const measuredRuns = new Set<string>();
   /** The pages whose loop runs now, as the background steps. */
   const inHand = new Map<string, Promise<void>>();
   const halt = new AbortController();
@@ -376,14 +380,21 @@ export async function runRunLoop(
       try {
         syncGoLiveList({ dir });
       } catch {}
-      const d = runRoute(
+      const read = () =>
         (deps.input ?? loadRunInput)(dir, {
           now: now(),
           self: rec.token,
           running: [...running.keys()],
           inHand: [...inHand.keys()],
-        }),
-      );
+        });
+      let input = read();
+      // Before the router decides: a page a new measurement shows missing is work of this run, not of a later one.
+      // An optimize run ports no page.
+      if (LOOP_PHASES.includes(input.phase ?? "") && input.kind !== "optimize") {
+        const runs = Object.values(input.measured).flatMap((m) => m.reading?.runId ?? []);
+        if (addMissingPages(dir, defaultOutput(dir), runs, measuredRuns).length) input = read();
+      }
+      const d = runRoute(input);
       const line = JSON.stringify([runNameOf(d), d.reason]);
       // A wait is asked again at every poll; the ledger needs it once.
       if (d.do !== "wait" || line !== last)
