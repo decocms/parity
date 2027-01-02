@@ -177,6 +177,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The overview of a migration shows the scores of every page measured.** They were drawn only for a page an agent was
+  working on, so a paused run read as never measured.
 * **An endless carousel is photographed on its first real slide.** The pin went to translate 0, which is a copy of the
   last slide, and a store that fills a slide only once it was seen has that copy empty until a whole turn went by: one
   page differed from itself. Where the slides carry ARIA's `aria-roledescription="slide"` and the copies do not, the pin
