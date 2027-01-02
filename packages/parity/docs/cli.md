@@ -2787,6 +2787,25 @@ Measured, same storefront, 4 pages x 2 viewports: the full run with `--golden` t
 capture of the listing pages, about 45 s each, over two workers). The findings of a loop run are the
 full run's with the flow-only ones removed: the pages only a flow visits, and the `e2e` family.
 
+## One answer shape
+
+`parity probe`, `parity heatmap` and `parity preview up` start their text with the result, then
+`<command> · exit <n> · <why>`; `--json` has the same word as `answer` (a call `heatmap --json` refuses prints only the
+line, on stderr). The exit codes did not change: the word says
+more than they can.
+
+| First word | `probe` | `heatmap` | `preview up` |
+| --- | --- | --- | --- |
+| `same` | both sides read, nothing differs (exit 0) | `identical` (exit 0) | never: it compares nothing |
+| `different` | something differs (exit 1) | `differs` (exit 1) | never |
+| `could not judge` | `inconclusive` (exit 2); also one side only, or `--allow-missing` with the element on neither side (exit 0) | `inconclusive` (exit 2) | not started: no place, no recipe (exit 2) |
+| `error` | a side gave no response, no document or a 5xx (any exit); one side's click is covered (exit 1); a refused call (exit 2); the browser did not start (exit 1) | the same, per side | the build or the start failed (exit 1); a wrong `--key` or `--wait` (exit 2) |
+| `serving` | | | the URL serves the commit (exit 0) |
+
+`serving` is a word of its own because `same` would read as a page that matches production. A difference seen on one
+viewport stands when another viewport failed: the answer is `different`, and the failure is named below it. Two equal
+error pages still exit 0, and the answer is `error`.
+
 ## `parity heatmap` — the zero-tolerance gate
 
 `parity section` explains a difference. `parity heatmap` decides whether there
@@ -2814,7 +2833,10 @@ parity heatmap --prod https://www.example.com/account --cand http://localhost:30
 **Text output: one line per cause.** A border colour or a shadow on one element differs in several regions, and
 each region used to be its own line. The text (and the brief the hub gives a fixer) joins regions whose deciding
 delta is the same element, property and both values into one line, `… in N regions, largest at x,y — w×h`; at most
-5 lines per viewport, then `… N more`. A region no delta explains is never joined. `--json` still lists every
+5 lines per viewport, then `… N more`. The first line is the answer ([One answer shape](#one-answer-shape)); the
+text ends with one `<viewport> left out:` line per viewport (pixels prod does not reproduce, findings where production
+varies by itself, differences the base already has, a placement that is not judged), the answer again, and the path of
+the full result (`$TMPDIR/parity-out/heatmap-<time>-<id>.json`). A region no delta explains is never joined. `--json` still lists every
 region as its own finding.
 
 **Judging a PR: `--base <url>` (#533).** Measuring a PR's preview against prod blames the PR for
@@ -3493,11 +3515,13 @@ turns "matched nothing" into a finding. One side only reads (`compared: false`).
 Exit 0 read and nothing differs, 1 differs, 2 could not read or compare.
 
 Output: a short answer by default, under 3,000 characters (a normal two-viewport read is well under
-2,500). First line `probe <page>: exit <n>, <verdict> · <summary>`; then the sources; then every read
-that could not be judged (`! <viewport> <mode> inconclusive: <reason>`, and unreadable sides), so an
-inconclusive read is never below a list of equal ones; then per viewport each side's status and page
+2,500). First line `<answer>: probe <page> · exit <n> · <summary>`, with the answers of
+[One answer shape](#one-answer-shape); then the sources; then per viewport each side's status and page
 height, each mode that differs or was read one-sided with its counts and up to 5 entries (`… N more`
-when there are more), and the modes that match as one `equal:` count. `--console` lists only the
+when there are more), and the modes that match as one `equal:` count. Every read that could not be judged
+(`! <viewport> <mode> inconclusive: <reason>`, and unreadable or failed sides) comes before the viewports, so it
+is never below a list of equal ones; when something differs, that comes first and these close the answer (up to 5).
+`--console` lists only the
 messages NEW on cand, with a count per class (`newByClass` in the JSON). The full result is always
 written to `$TMPDIR/parity-out/probe-<time>-<id>.json`, named on the last line; `--json` (or
 `--pretty`) prints it instead, in the shape above.

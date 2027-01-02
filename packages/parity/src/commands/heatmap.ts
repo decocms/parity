@@ -62,6 +62,16 @@ import { readProdVaries, variesMap } from "../migrate/prod-varies.ts";
 import { postQaComment } from "../report/qa-comment.ts";
 import type { Viewport } from "../types/schema.ts";
 import { hashSelector, parseViewport } from "./section.ts";
+import {
+  type Answer,
+  SHORT_MAX,
+  answerOf,
+  bound,
+  clip,
+  fullLine,
+  headline,
+  writeFull,
+} from "./short-output.ts";
 
 /**
  * `parity heatmap` — is the candidate pixel-identical to prod, yes or no.
@@ -149,6 +159,11 @@ export interface HeatmapSide {
    */
   horizontalOverflow?: HorizontalOverflow | null;
   error?: string;
+  /**
+   * The page or the browser failed on this side: it did not load, or answered 5xx. Apart from `error`, which an
+   * element that cannot be photographed has too. It makes the answer `error`; the verdict stays as it was. Additive.
+   */
+  failed?: string;
 }
 
 export interface HorizontalOverflow {
@@ -190,6 +205,8 @@ export interface HeatmapViewportResult {
   height: number | null;
   verdict: HeatmapVerdict;
   reason?: string;
+  /** The viewport crashed before it could say on which side. Additive. */
+  failed?: string;
   prod: HeatmapSide;
   cand: HeatmapSide;
   size: { prod: [number, number] | null; cand: [number, number] | null; matched: boolean };
@@ -255,6 +272,8 @@ export interface PlacementDelta {
 }
 
 export interface HeatmapReport {
+  /** The verdict in the words every command answers with, with a page or tool that failed told apart (`heatmapAnswer`). */
+  answer?: Answer;
   verdict: HeatmapVerdict;
   reason?: string;
   mode: "page" | "section";
@@ -499,31 +518,54 @@ export function exitCodeFor(verdict: HeatmapVerdict): number {
   return EXIT_INCONCLUSIVE;
 }
 
+/** Why this viewport is a page or a tool that failed. Two equal error pages are `identical`, and never `same`. */
+function failureOf(v: HeatmapViewportResult): string | null {
+  if (v.failed) return v.failed;
+  for (const name of ["prod", "cand"] as const)
+    if (v[name].failed) return `${name}: ${v[name].failed}`;
+  return null;
+}
+
+const ANSWER: Record<HeatmapVerdict, Answer> = {
+  identical: "same",
+  differs: "different",
+  inconclusive: "could not judge",
+};
+const viewportAnswer = (v: HeatmapViewportResult): Answer =>
+  failureOf(v) ? "error" : ANSWER[v.verdict];
+
+export function heatmapAnswer(r: Pick<HeatmapReport, "verdict" | "viewports">): Answer {
+  const answer = answerOf(r.viewports.map(viewportAnswer));
+  // The whole run can be inconclusive over clean viewports: a request it stopped may have been a read.
+  return answer === "same" ? ANSWER[r.verdict] : answer;
+}
+
 export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
+  /** Nothing was measured. With --json it stays on stderr, where it was: stdout is the report's or empty. */
+  const refuse = (why: string, exit = EXIT_INCONCLUSIVE): number => {
+    (opts.json ? console.error : console.log)(headline("error", "heatmap", exit, why));
+    return exit;
+  };
   const specs = parseViewports(opts.viewports);
   if (typeof specs === "string") {
-    console.error(chalk.red(specs));
-    return EXIT_INCONCLUSIVE;
+    return refuse(specs);
   }
   const waitMs = Number.parseInt(opts.wait, 10);
   if (!Number.isFinite(waitMs) || waitMs < 0) {
-    console.error(chalk.red(`--wait inválido: ${opts.wait}`));
-    return EXIT_INCONCLUSIVE;
+    return refuse(`--wait ${opts.wait} is not a number of milliseconds`);
   }
   let loaded: ReturnType<typeof loadGolden> | undefined;
   if (opts.golden) {
     loaded = loadGolden(opts.golden);
     if ("error" in loaded) {
-      console.error(chalk.red(loaded.error));
-      return EXIT_INCONCLUSIVE;
+      return refuse(loaded.error);
     }
   }
   const rec = loaded && "rec" in loaded ? loaded.rec : undefined;
   const page = isValidUrl(opts.cand) ? pathAndQuery(opts.prod ?? opts.cand) : "/";
   const prodUrl = opts.prod ?? (rec ? new URL(page, rec.meta.prodUrl).toString() : "");
   if (!isValidUrl(prodUrl) || !isValidUrl(opts.cand) || (opts.base && !isValidUrl(opts.base))) {
-    console.error(chalk.red("--prod ou --cand inválido (--prod is optional only with --golden)"));
-    return EXIT_INCONCLUSIVE;
+    return refuse("--prod, --cand or --base is not a URL (--prod is optional only with --golden)");
   }
 
   const selector = opts.selector?.trim() || null;
@@ -565,9 +607,11 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
   try {
     browser = await launchBrowser({ headless: true, capture: opts.capture });
   } catch (err) {
-    if (!(err instanceof BrowserPathError)) throw err;
+    // Uncaught it was a stack and exit 1. The same code, as an answer.
+    if (!(err instanceof BrowserPathError)) return refuse((err as Error).message, 1);
     // Nothing was compared: said as such, never a fallback to another browser.
     const report: HeatmapReport = {
+      answer: "error",
       verdict: "inconclusive",
       reason: err.message,
       mode,
@@ -576,8 +620,7 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
       captureOptions: captureOptionsRecord(opts.capture, null),
       viewports: [],
     };
-    if (opts.json) console.log(JSON.stringify(report));
-    else console.log(reportLines(report).join("\n"));
+    console.log(opts.json ? JSON.stringify(report) : heatmapText(report));
     return EXIT_INCONCLUSIVE;
   }
   // Prod from a recording made under other options is not the side this run would have captured.
@@ -729,6 +772,7 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
     ? { verdict: "inconclusive" as const, reason: stoppedRead }
     : aggregated;
   const report: HeatmapReport = {
+    answer: heatmapAnswer({ verdict, viewports: results }),
     verdict,
     reason,
     mode,
@@ -750,8 +794,7 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
     });
   }
 
-  if (opts.json) console.log(JSON.stringify(report));
-  else console.log(reportLines(report).join("\n"));
+  console.log(opts.json ? JSON.stringify(report) : heatmapText(report));
 
   return exitCodeFor(verdict);
 }
@@ -1049,11 +1092,8 @@ export async function compareViewportSafely(
   try {
     return await compareViewport(browser, args);
   } catch (err) {
-    return {
-      ...emptyResult(args.spec),
-      verdict: "inconclusive",
-      reason: `viewport failed to run: ${(err as Error).message}`,
-    };
+    const reason = `viewport failed to run: ${(err as Error).message}`;
+    return { ...emptyResult(args.spec), verdict: "inconclusive", reason, failed: reason };
   }
 }
 
@@ -1573,7 +1613,9 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
   });
   const page = await ctx.newPage();
   try {
-    await page.goto(args.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    const res = await page.goto(args.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    const status = res?.status() ?? 0;
+    if (status >= 500) side.failed = `the page answered HTTP ${status}`;
     await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
     // The full-page scroll owns a 30s budget and is the most expensive step in
     // a capture. A section already inside the first viewport has loaded
@@ -1589,7 +1631,9 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
 
     if (!args.selector) {
       await page.screenshot({ path: args.outPath, fullPage: true, animations: "disabled" });
-      return await probeFullPage(page, args.outPath, args.repeatPath);
+      const whole = await probeFullPage(page, args.outPath, args.repeatPath);
+      if (side.failed) whole.side.failed = side.failed;
+      return whole;
     }
 
     side.devicePixelRatio = await page.evaluate(() => window.devicePixelRatio);
@@ -1627,6 +1671,7 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
     return { side, repeatScreenshot, repeatError, boxTree, ...(placement ? { placement } : {}) };
   } catch (err) {
     side.error = (err as Error).message;
+    side.failed = side.error;
     repeatError ??= (err as Error).message;
   } finally {
     await page.close().catch(() => undefined);
@@ -1903,84 +1948,95 @@ function isValidUrl(s: string): boolean {
   }
 }
 
-const MARK: Record<HeatmapVerdict, string> = {
-  identical: chalk.green("✓"),
-  differs: chalk.red("✗"),
-  inconclusive: chalk.yellow("?"),
+const headOf = (r: HeatmapReport): string => {
+  const answer = r.answer ?? heatmapAnswer(r);
+  const failed = r.viewports.flatMap((v) => {
+    const why = failureOf(v);
+    return why ? [`${v.label} ${why}`] : [];
+  });
+  const why =
+    answer === "error" && failed.length
+      ? failed.join("; ")
+      : (r.reason ?? `0 pixels differ in ${r.viewports.length} viewport(s)`);
+  return headline(answer, `heatmap ${r.mode}`, exitCodeFor(r.verdict), why);
 };
 
 /**
- * The text report. The verdict and what differs in every viewport come first, and the verdict again last: a caller
- * that cuts it with `head` or `tail` still reads the answer. What only explains it (excluded pixels, production's own
- * variation, files) follows, per viewport.
+ * The text report. The answer and what differs in every viewport come first; what only explains it (files, hosts,
+ * URLs) follows, per viewport, and is the first to go when the text is too long. `tail` is always kept: what was left
+ * out of the comparison, and the answer again, because a caller that cuts the text with `tail` must still read it.
  */
-export function reportLines(report: HeatmapReport): string[] {
-  const verdict = `  ${MARK[report.verdict]} ${chalk.bold(report.verdict)}${report.reason ? ` — ${report.reason}` : ""}`;
-  const lines = [chalk.bold(`  parity heatmap — ${report.mode}`), verdict, ""];
+export function reportLines(report: HeatmapReport): { lines: string[]; tail: string[] } {
+  const head = headOf(report);
+  const lines = [head];
   const notes: string[] = [];
+  const tail: string[] = [];
   for (const v of report.viewports) {
     const detail =
+      failureOf(v) ??
       notHeldToProd(v) ??
-      (v.verdict === "identical" ? chalk.dim("0 pixels") : (v.reason ?? chalk.dim("no detail")));
-    lines.push(`  ${MARK[v.verdict]} ${v.label.padEnd(12)} ${detail}`);
+      (v.verdict === "identical" ? "0 pixels" : (v.reason ?? "no detail"));
+    lines.push(`  ${v.label} ${viewportAnswer(v)}: ${detail.replace(/\s+/g, " ")}`);
     const causes = groupFindings(v.findings);
-    for (const f of causes.slice(0, 5)) lines.push(chalk.dim(`      [${f.type}] ${f.summary}`));
-    if (causes.length > 5)
-      lines.push(
-        chalk.dim(`      … ${causes.length - 5} more finding(s): --json lists every region`),
-      );
+    for (const f of causes.slice(0, 5)) lines.push(`      [${f.type}] ${f.summary}`);
+    if (causes.length > 5) lines.push(`      … ${causes.length - 5} more finding(s)`);
     for (const line of v.placement?.judged ?? []) lines.push(`      [placement] ${line}`);
 
-    const about: string[] = [];
+    const out: string[] = [];
     if (v.maskedCoverage != null && v.maskedCoverage > 0)
-      about.push(
-        chalk.dim(
-          `      ${(v.maskedCoverage * 100).toFixed(1)}% of the frame excluded: prod does not reproduce those pixels`,
-        ),
+      out.push(
+        `${(v.maskedCoverage * 100).toFixed(1)}% of the frame excluded (prod does not reproduce those pixels)`,
       );
+    if (v.prodVaries?.setAside.length)
+      out.push(
+        `${v.prodVaries.setAside.length} finding(s) set aside where production varies by itself (prodVaries in the full result)`,
+      );
+    if (v.absolute?.preExisting)
+      out.push(`${v.absolute.preExisting} difference(s) from prod the base already has`);
+    for (const line of v.placement?.named ?? []) out.push(`[placement, not judged] ${line}`);
+    if (out.length) tail.push(clip(`  ${v.label} left out: ${out.join("; ")}`, TEXT_LINE));
+
+    const about: string[] = [];
     // Overflow that is not a cand finding (prod-only, or equal on both) still
     // explains offset noise in the diff above, so say it is there.
     if (!v.findings.some((f) => f.type === "horizontal-overflow")) {
-      for (const [name, s] of [
-        ["prod", v.prod],
-        ["cand", v.cand],
-      ] as const) {
-        const o = s.horizontalOverflow;
+      for (const name of ["prod", "cand"] as const) {
+        const o = v[name].horizontalOverflow;
         if (o)
           about.push(
-            chalk.yellow(
-              `      ${name} overflows sideways by ${o.px}px${o.widest ? ` (\`${o.widest.selector}\`)` : ""}`,
-            ),
+            `      ${name} overflows sideways by ${o.px}px${o.widest ? ` (\`${o.widest.selector}\`)` : ""}`,
           );
       }
     }
-    if (v.prodVaries?.setAside.length)
+    if (
+      v.prodVaries &&
+      !v.prodVaries.setAside.length &&
+      v.prodVaries.state !== "varies" &&
+      v.prodVaries.state !== "steady"
+    )
       about.push(
-        chalk.dim(
-          `      production varies by itself here: ${v.prodVaries.setAside.length} finding(s) set aside (--json lists them under prodVaries)`,
-        ),
+        `      production's own variation: ${v.prodVaries.state}${v.prodVaries.reason ? ` (${v.prodVaries.reason})` : ""}; nothing set aside`,
       );
-    else if (v.prodVaries && v.prodVaries.state !== "varies" && v.prodVaries.state !== "steady")
-      about.push(
-        chalk.dim(
-          `      production's own variation: ${v.prodVaries.state}${v.prodVaries.reason ? ` (${v.prodVaries.reason})` : ""}; nothing set aside`,
-        ),
-      );
-    for (const line of v.placement?.named ?? [])
-      about.push(chalk.dim(`      [placement, not judged] ${line}`));
-    if (v.heatmapPath && v.verdict === "differs") about.push(chalk.dim(`      ${v.heatmapPath}`));
+    if (v.heatmapPath && v.verdict === "differs") about.push(`      ${v.heatmapPath}`);
     const hosts = imageHostDelta(v.prod.imageHosts, v.cand.imageHosts);
     if (hosts.onlyProd.length > 0 || hosts.onlyCand.length > 0)
-      about.push(chalk.yellow(`      image hosts diverge — ${formatHostDelta(hosts)}`));
+      about.push(`      image hosts diverge — ${formatHostDelta(hosts)}`);
     if (about.length) notes.push(`  ${v.label}:`, ...about);
   }
-  if (notes.length) lines.push("", ...notes);
-  lines.push("", chalk.dim(`  prod: ${report.prodUrl}`), chalk.dim(`  cand: ${report.candUrl}`));
+  lines.push(...notes, `  prod: ${report.prodUrl}`, `  cand: ${report.candUrl}`);
   if (report.baseUrl)
-    lines.push(chalk.dim(`  base: ${report.baseUrl} (verdict = what cand introduces over base)`));
-  for (const l of captureOptionsLines(report.captureOptions)) lines.push(chalk.dim(`  ${l}`));
-  lines.push(verdict);
-  return lines;
+    lines.push(`  base: ${report.baseUrl} (answer = what cand introduces over base)`);
+  for (const l of captureOptionsLines(report.captureOptions)) lines.push(`  ${l}`);
+  return { lines, tail: [...tail, clip(head, TEXT_LINE)] };
+}
+
+/** A finding names several properties with both values: cut at the usual length it would lose what to fix. */
+const TEXT_LINE = 400;
+
+function heatmapText(report: HeatmapReport): string {
+  const { lines, tail } = reportLines(report);
+  const full = fullLine(writeFull("heatmap", report), "--json");
+  return bound(lines, [...tail, full], SHORT_MAX, TEXT_LINE);
 }
 
 /**

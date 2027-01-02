@@ -26,6 +26,7 @@ const PAGES: Record<string, string> = {
     fetch('/graphql', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query: 'query { products }' }) })
       .then((r) => r.text()).then((t) => { document.getElementById('shelf').textContent = t; });`),
   "/plain": shell("document.getElementById('shelf').textContent = 'product A, product B';"),
+  "/broken": "<h1>Server error</h1>",
   "/opaque": shell(`
     fetch('/api/shelf', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"page":1}' })
       .then((r) => r.text()).then((t) => { document.getElementById('shelf').textContent = t; }, () => { document.getElementById('shelf').textContent = ''; });`),
@@ -39,6 +40,7 @@ beforeAll(async () => {
       if (req.url === "/graphql" || req.url === "/api/shelf")
         return res.end("product A, product B");
       res.setHeader("content-type", "text/html");
+      if (req.url === "/broken") res.statusCode = 500;
       res.end(PAGES[req.url ?? ""] ?? "<p>404</p>");
     });
   });
@@ -123,10 +125,41 @@ describe("heatmap", () => {
     const r = await heatmap("/plain", { browserPath: "/nonexistent/chromium" });
     expect(r.code).toBe(2);
     expect(r.report.verdict).toBe("inconclusive");
+    expect(r.report.answer).toBe("error");
     expect(r.report.viewports).toEqual([]);
     expect(r.report.reason).toMatch(/--browser-path \/nonexistent\/chromium: no such file/);
     expect(r.arrived).toEqual([]);
   }, 60_000);
+
+  it("the answer's first word, and a page that failed is never `same`", async () => {
+    const text = async (o: { prod: string; cand: string; viewports?: string }) => {
+      const out: string[] = [];
+      vi.spyOn(console, "log").mockImplementation((s: unknown) => void out.push(String(s)));
+      const code = await heatmapCommand({
+        ...{ viewports: "desktop", wait: "0", outDir: tmp.path },
+        ...o,
+      });
+      vi.restoreAllMocks();
+      return { code, lines: out.join("\n").split("\n") };
+    };
+    const plain = `${base}/plain`;
+    const same = await text({ prod: plain, cand: plain });
+    expect([same.code, same.lines[0]]).toEqual([
+      0,
+      "same: heatmap page · exit 0 · 0 pixels differ in 1 viewport(s)",
+    ]);
+    expect(same.lines.at(-1)).toMatch(/^full result: \S+\.json/);
+    // Two equal error pages: the verdict and the exit stay, the answer does not call them the same page.
+    const broken = await text({ prod: `${base}/broken`, cand: `${base}/broken` });
+    expect(broken.code).toBe(0);
+    expect(broken.lines[0]).toMatch(/^error: .*desktop prod: the page answered HTTP 500/);
+    const gone = await text({ prod: plain, cand: "http://127.0.0.1:1/" });
+    expect(gone.code).toBe(2);
+    expect(gone.lines[0]).toMatch(/^error: heatmap page · exit 2 · desktop cand: /);
+    const refused = await text({ prod: plain, cand: plain, viewports: "tiny" });
+    expect([refused.code, refused.lines.length]).toEqual([2, 1]);
+    expect(refused.lines[0]).toMatch(/^error: heatmap · exit 2 · invalid viewport/);
+  }, 120_000);
 });
 
 describe("section", () => {

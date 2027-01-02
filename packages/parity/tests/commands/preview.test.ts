@@ -52,7 +52,7 @@ describe("parity preview up, with the machine full", () => {
     expect(await up()).toBe(0);
     expect(asked.times).toBe(3);
     expect(err).toEqual(["waiting up to 60 s for a place: the machine has no room"]);
-    expect(out.join("\n")).toMatch(/serves aaaaaaaa/);
+    expect(out.join("\n")).toMatch(/^serving: preview up · exit 0 · \S+ serves aaaaaaaa/);
   });
 
   it("gives up at its limit: exit 2, no preview claimed, and what to do", async () => {
@@ -60,7 +60,9 @@ describe("parity preview up, with the machine full", () => {
     const rest = () => new Promise((r) => setTimeout(r, 40));
     expect(await up({ wait: "0.5" }, rest)).toBe(2);
     expect(asked.times).toBeGreaterThan(1);
-    expect(out.join("\n")).toMatch(/no place for this preview after 0\.5 s, nothing is served/);
+    expect(out.join("\n")).toMatch(
+      /^could not judge: preview up · exit 2 · no place for this preview after 0\.5 s, nothing is served/,
+    );
     expect(out.join("\n")).toMatch(/Run the same command once more/);
   });
 
@@ -69,7 +71,7 @@ describe("parity preview up, with the machine full", () => {
     expect(await up({ wait: false, json: true })).toBe(2);
     expect(asked.times).toBe(1);
     expect(err).toEqual([]);
-    expect(out.map((l) => JSON.parse(l))).toEqual([FULL]);
+    expect(out.map((l) => JSON.parse(l))).toEqual([{ answer: "could not judge", ...FULL }]);
   });
 
   it("does not wait for what a place would not change", async () => {
@@ -80,6 +82,10 @@ describe("parity preview up, with the machine full", () => {
       };
       expect(await up({}, rest)).toBe("url" in no ? 0 : "failed" in no ? 1 : 2);
       expect(asked.times).toBe(1);
+      // Nothing served is never said as a served page, and never as `same`.
+      expect(out.pop()).toMatch(
+        "url" in no ? /^serving: / : "failed" in no ? /^error: .*not served/ : /^could not judge: /,
+      );
       end();
     }
     expect(err).toEqual([]);
@@ -89,5 +95,6 @@ describe("parity preview up, with the machine full", () => {
     const asked = hub(UP);
     for (const wait of ["soon", "-1", "Infinity"]) expect(await up({ wait })).toBe(2);
     expect(asked.times).toBe(0);
+    expect(out.every((l) => l.startsWith("error: preview up · exit 2 · --wait "))).toBe(true);
   });
 });
