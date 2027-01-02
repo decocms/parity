@@ -2276,6 +2276,7 @@ async function runCommandInner(
     const {
       products,
       prodVaries,
+      prodFindings,
       allIssues,
       acceptance,
       remainingIssues,
@@ -2284,7 +2285,10 @@ async function runCommandInner(
     } = scoreChecks(
       checks,
       ignore,
-      { ...checkCtx, ...(goldenRec ? { prodVaries: variesMap(goldenVaries) } : {}) },
+      {
+        ...checkCtx,
+        ...(goldenRec ? { prodVaries: variesMap(goldenVaries), prodFindings: goldenVaries?.findings } : {}),
+      },
       planRules,
     );
     // `topIssues` used to come from an LLM ranking call. It hit its 60s timeout on every
@@ -2460,7 +2464,7 @@ async function runCommandInner(
       ...(notCovered.length ? { notCovered } : {}),
       ...(products.length ? { products } : {}),
       ...(waitingLinks.length ? { waitingLinks } : {}),
-      ...(prodVaries ? { prodVaries: prodVariesReport(goldenVaries, prodVaries) } : {}),
+      ...(prodVaries ? { prodVaries: prodVariesReport(goldenVaries, prodVaries, prodFindings) } : {}),
       acceptedFindings:
         acceptance.accepted > 0 || acceptance.stale.length > 0
           ? {

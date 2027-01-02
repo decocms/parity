@@ -18,17 +18,27 @@
  * the page, or the two loads had different heights) and `unchecked` (not compared, with why). A page
  * with no entry at all was not measured either: the reader says `unchecked`, never `steady`.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CheckContext } from "../checks/index.ts";
+import { ALL_CHECKS_BY_NAME, type Check, type CheckContext, runCheckTimed } from "../checks/index.ts";
 import { type OnLoadEvent, steadyEvents } from "../checks/datalayer-on-load.ts";
-import { pairCaptures } from "../checks/lib/pairing.ts";
+import { captureKey, pairCaptures } from "../checks/lib/pairing.ts";
+import { CHECK_GROUP } from "../checks/modules.ts";
 import { TOLERANCES } from "../checks/tolerances.ts";
 import { visualRegressionKeyframes } from "../checks/visual-regression.ts";
-import type { ProdVariesOnPage, VaryingPage } from "../diff/expected-divergence.ts";
+import {
+  type ProdFinding,
+  type ProdFindingSetAside,
+  type ProdVariesOnPage,
+  type VaryingPage,
+  findingPath,
+} from "../diff/expected-divergence.ts";
 import { readPngSize } from "../diff/noise-mask.ts";
 import { loadGolden } from "../engine/golden.ts";
-import type { CheckResult, Run, VisualDiffPage } from "../types/schema.ts";
+import { type FetchLog, UnrecordedFetchError, createReplayFetch } from "../storage/capture-store.ts";
+import { copyPacked } from "../storage/packed-html.ts";
+import type { CheckResult, Issue, PageCapture, Run, VisualDiffPage } from "../types/schema.ts";
 import type { GoldenPointer } from "./golden.ts";
 
 /** Beside the recording's `context.json`: it is a fact about that recording, and is replaced with it. */
@@ -77,6 +87,13 @@ export interface ProdVaries {
   kept: string;
   maxShare: number;
   pages: PageVaries[];
+  /**
+   * What the other checks find on production's two loads (#1264). `[]` = measured, nothing found; absent = not
+   * measured (a file from before it, or the measurement failed), and then nothing is set aside for it.
+   */
+  findings?: ProdFinding[];
+  /** `<check> on <page>` that the recording could not answer offline: what production does there is not known. */
+  findingsUnchecked?: string[];
 }
 
 const area = (r: { width: number; height: number }) => Math.max(0, r.width) * Math.max(0, r.height);
@@ -190,6 +207,90 @@ function withEvents(pages: PageVaries[], ctx: CheckContext): PageVaries[] {
   });
 }
 
+/** Set while a check of `findingsOfItself` runs: only its requests are answered from the recording. */
+const offline = new AsyncLocalStorage<(...a: Parameters<typeof fetch>) => Promise<Response>>();
+
+/**
+ * Every check but the visual one over the recording's two loads, one page at a time as the page loop measures it, so a
+ * finding says the same words here and there (a console error lists its pages, the sitemap its missing ones).
+ *
+ * Left out: a flow's findings (`candFlows` is empty, as in the page loop: production failing its own purchase once
+ * must not excuse a candidate that always does), what a check already calls inconclusive except a console error, and
+ * in the visual group what only the second load lacks: a section production has is still missing, varying or not.
+ */
+async function findingsOfItself(
+  ctx: CheckContext,
+  log: FetchLog,
+  only?: string[],
+): Promise<{ findings: ProdFinding[]; findingsUnchecked: string[] }> {
+  // Both sides of `kind`'s second pass get one answer: the two a recording holds of an address are its two sides'.
+  const seen = new Set<string>();
+  const once: FetchLog = {
+    ...log,
+    entries: log.entries.filter((e) => {
+      const k = `${e.method} ${e.url}`;
+      return !seen.has(k) && seen.add(k);
+    }),
+  };
+  const own = globalThis.fetch;
+  // The hub measures in its own process, where other steps make requests meanwhile: theirs go through untouched.
+  const routed = ((...a: Parameters<typeof fetch>) =>
+    (offline.getStore() ?? own)(...a)) as typeof fetch;
+  /** The check's live findings; null when it threw, or asked for what the recording does not hold. */
+  const run = async (check: Check, c: CheckContext, entries: FetchLog): Promise<Issue[] | null> => {
+    const replay = createReplayFetch(entries);
+    let unrecorded = false;
+    const answer = async (...a: Parameters<typeof fetch>) => {
+      try {
+        return await replay(...a);
+      } catch (err) {
+        // Caught here: a check that swallows it would file "the page does not answer" as production's own.
+        unrecorded ||= err instanceof UnrecordedFetchError;
+        throw err;
+      }
+    };
+    // A check is synchronous work: without a turn of the loop between two, the hub answers nobody meanwhile.
+    await new Promise((r) => setImmediate(r));
+    const r = await offline.run(answer, () => runCheckTimed(check, c)).catch(() => null);
+    return !r || unrecorded
+      ? null
+      : r.issues.filter((i) => !i.inconclusive || i.check === "console-errors-baseline");
+  };
+  const pathOf = (p: PageCapture) => captureKey(p).split("::")[0] ?? "/";
+  const visual = (p: PageCapture) => p.pass === "visual";
+  const findings: ProdFinding[] = [];
+  const findingsUnchecked: string[] = [];
+  globalThis.fetch = routed;
+  try {
+    for (const page of new Set(ctx.prodPages.filter(visual).map(pathOf))) {
+      const of = (side: PageCapture[]) => side.filter((p) => visual(p) && pathOf(p) === page);
+      const two = {
+        ...{ ...ctx, prodPages: of(ctx.prodPages), candPages: of(ctx.candPages) },
+        ...{ prodFlows: [], candFlows: [] },
+      };
+      const one = { ...two, candPages: two.prodPages.map((p) => copyPacked(p, { side: "cand" })) };
+      for (const [name, check] of Object.entries(ALL_CHECKS_BY_NAME)) {
+        if (name === "visual-regression-keyframes" || (only && !only.includes(name))) continue;
+        const found = await run(check, two, log);
+        if (!found) findingsUnchecked.push(`${name} on ${page}`);
+        if (!found?.length) continue;
+        const both = new Set((await run(check, one, once))?.map((i) => i.id));
+        for (const i of found) {
+          const kind = both.has(i.id) ? "both" : "differs";
+          if (kind === "differs" && CHECK_GROUP[name] === "visual") continue;
+          findings.push({
+            ...{ check: i.check, id: i.id, page: findingPath(i) ?? page, severity: i.severity },
+            ...{ summary: i.summary, ...(i.details ? { details: i.details } : {}), kind },
+          });
+        }
+      }
+    }
+  } finally {
+    if (globalThis.fetch === routed) globalThis.fetch = own;
+  }
+  return { findings, findingsUnchecked };
+}
+
 /**
  * Measure a recording against itself and write `prod-varies.json` into it. `outDir` takes the diff images
  * the check draws; the caller drops it. Null when `dir` holds no readable recording.
@@ -213,6 +314,7 @@ export async function measureProdVaries(
     kept: keptVariant(ab),
     maxShare: MAX_VARYING_SHARE,
     pages: withEvents(variesFromVisual(check, recordedKeys(ctx)), ctx),
+    ...(await findingsOfItself(ctx, loaded.rec.fetchLog, loaded.rec.meta.checkNames)),
   };
   const file = join(dir, PROD_VARIES_FILE);
   writeFileSync(`${file}.tmp`, JSON.stringify(out, null, 2));
@@ -278,6 +380,7 @@ export function variesMap(v: ProdVaries | null): Map<string, VaryingPage> {
 export function prodVariesReport(
   v: ProdVaries | null,
   pages: ProdVariesOnPage[],
+  setAside?: ProdFindingSetAside[],
 ): NonNullable<Run["prodVaries"]> {
   const n = (s: VariesState) => pages.filter((p) => p.state === s).length;
   return {
@@ -298,6 +401,7 @@ export function prodVariesReport(
     steady: n("steady"),
     setAside: pages.reduce((s, p) => s + p.setAside.length, 0),
     pages,
+    ...(v?.findings && setAside ? { findings: { known: v.findings.length, setAside } } : {}),
   };
 }
 
@@ -308,8 +412,11 @@ export function prodVariesReport(
 export function prodVariesSummary(r: Run["prodVaries"] | undefined): string {
   if (!r) return "production's own variation: not checked (this run read no golden recording)";
   if (!r.measured) return `production's own variation: not checked (${r.reason ?? "not measured"})`;
+  const own = r.findings?.setAside.length
+    ? `; ${r.findings.setAside.length} finding(s) of other checks set aside, production has them against itself: ${r.findings.setAside.map((f) => f.id).join(", ")}`
+    : "";
   if (!r.pages.length)
-    return "production's own variation: not checked (no page was compared visually)";
+    return `production's own variation: not checked (no page was compared visually)${own}`;
   const parts = [
     `${r.varying} page view(s) vary in ${r.regions} region(s)`,
     `${r.setAside} finding(s) inside them set aside as inconclusive`,
@@ -323,5 +430,5 @@ export function prodVariesSummary(r: Run["prodVaries"] | undefined): string {
       (p) =>
         `${p.page.replace("::", " · ")} ${p.state === "varies" ? `${p.regions} region(s)` : "unsteady"}`,
     );
-  return `production's own variation: ${parts.join(", ")}${which.length ? ` — ${which.join("; ")}` : ""}`;
+  return `production's own variation: ${parts.join(", ")}${which.length ? ` — ${which.join("; ")}` : ""}${own}`;
 }

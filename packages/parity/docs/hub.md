@@ -857,6 +857,19 @@ atual há … e, ao mesmo tempo, escrevendo os componentes das páginas", and th
   is on, every kind for a shared one (the header). A port that starts before the recording ends, and a recording made
   before this, have no list; the page loop's measurement (`datalayer-on-load`, behaviour group) still files what is
   missing when the recording holds the events.
+- And it holds `findings` (#1264): what the checks other than the visual one say of production's two loads, each page by
+  itself and offline, with the requests they make answered from the recording. One entry is `{check, id, page,
+  severity, summary, details?, kind}`; `kind` is `both` (one load compared with itself has it too: a page missing from
+  the sitemap) or `differs` (only the second load has it: a console error, a layout shift, an ad host). Findings of a
+  flow are not in it, and in the visual group neither is what only the second load lacks. `findingsUnchecked` names
+  the checks (`<check> on <page>`) whose requests the recording does not hold. `[]` is measured with nothing found; no
+  `findings` is not measured, and a kept recording is then measured again.
+- A run against the recording sets aside the same finding on the same page: out of the score, and listed with the
+  reason in the report (`prodVaries.findings`, `docs/reports.md`). What counts as the same: word for word, with the
+  candidate's own address read as production's and no number normalised. Three can also be "no worse": a console error
+  by its text and HTTP status (never "Failed to load resource", which names no resource), a web vital no larger than production's
+  second load, and a list (third-party hosts, pages missing from the sitemap) that is part of production's. Anything
+  else, and every critical finding, counts. Only the hub's step writes the file: an agent may not write in `golden/`.
 - `kept`: there was a recording already, and it is measured as above when it never was. A store that changed since
   gets a new one with `parity run --record` and `parity golden replace`.
 - `failed` (nothing recorded, no page answered) installs nothing; two in a row park `run: golden`. The setup and

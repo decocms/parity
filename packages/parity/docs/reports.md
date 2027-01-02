@@ -101,12 +101,18 @@ prodVaries?: {
   recordedAt?: string; measuredAt?: string; seen?: string; kept?: string; maxShare?: number; reason?: string;
   varying: number; regions: number; unsteady: number; unchecked: number; steady: number; setAside: number;
   pages: { page: string; state: "steady" | "varies" | "unsteady" | "unchecked"; regions: number; setAside: string[]; reason?: string }[];
+  findings?: { // the checks other than the visual one (#1264)
+    known: number; // findings the recording has of production against itself
+    setAside: { id: string; check: string; page?: string; kind: "both" | "differs"; summary: string; reason: string }[];
+  };
 }
 ```
 
 `page` is the visual pass's `path::viewport`. `setAside` lists the `visual:heatmap:` findings made `inconclusive`
 because they lie wholly inside a region where the recording's two loads of production differed. Absent = the run read
-no golden: not checked, never "does not vary". The run's summary and the HTML report print one line from it.
+no golden: not checked, never "does not vary". `findings.setAside` lists this run's findings made `inconclusive` because
+production has the same one, and no smaller, against itself on that page (`docs/hub.md`, what counts as the same).
+`findings` absent = the recording was not measured for them, and none was set aside. The run's summary and the HTML report print one line from it.
 
 **It holds full page HTML and screenshots of the captured sites. Do not commit it to this repo**
 (or any public one); keep it next to `parity-output/`, which is gitignored.

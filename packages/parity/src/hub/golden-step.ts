@@ -141,6 +141,10 @@ function variesSaid(v: ProdVaries | null, failed?: string): string {
     `production differs from itself on ${varies.length} of ${v.pages.length} page view(s) (${regions} region(s))`,
     ...(n("unsteady").length ? [`${n("unsteady").length} unsteady`] : []),
     ...(n("unchecked").length ? [`${n("unchecked").length} not checked`] : []),
+    ...(v.findings ? [`${v.findings.length} finding(s) of other checks against itself`] : []),
+    ...(v.findingsUnchecked?.length
+      ? [`${v.findingsUnchecked.length} check(s) the recording could not answer`]
+      : []),
   ].join(", ");
 }
 
@@ -225,7 +229,8 @@ export async function runGolden(
     const at =
       state.golden?.recordedAt ?? readJson<GoldenPointer>(join(held, CONTEXT_FILE))?.recordedAt;
     const v = readProdVaries(held);
-    const varies = v
+    // A file from before the other checks were measured (#1264) is measured again, whole.
+    const varies = v?.findings
       ? variesSaid(v)
       : await measured(held, join(captureOut(dir), "golden.varies"), state.golden?.ab, measure);
     // A recording made before openings were: only they are added, its pages are not recorded again.

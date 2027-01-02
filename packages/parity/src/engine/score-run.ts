@@ -1,8 +1,10 @@
 import { pairCaptures } from "../checks/lib/pairing.ts";
 import { moduleOfCheck } from "../checks/modules.ts";
 import {
+  type ProdFinding,
   type VaryingPage,
   applyAcceptedFindings,
+  applyProdFindings,
   applyProdVariance,
   applyProductDivergence,
   withoutAccepted,
@@ -34,6 +36,8 @@ export function scoreChecks(
      * (`migrate/prod-varies.ts`). Undefined = no golden or never measured: nothing is set aside.
      */
     prodVaries?: ReadonlyMap<string, VaryingPage>;
+    /** What production has against itself, from the same recording. Undefined = never measured: nothing is set aside. */
+    prodFindings?: ProdFinding[];
   },
   planRules: ExpectedDivergence[] = [],
 ) {
@@ -46,6 +50,9 @@ export function scoreChecks(
   // A finding inside a region where production differs from itself is not the candidate's (#908). Same place, same
   // reason: before the score and acceptance read the issues.
   const prodVaries = pages.prodVaries ? applyProdVariance(checks, pages.prodVaries) : null;
+  const prodFindings = pages.prodFindings
+    ? applyProdFindings(checks, pages.prodFindings, pages)
+    : undefined;
   const allIssues = checks.flatMap((c) => c.issues);
   // User-accepted (as-is) findings stay in the report, tagged; everything that measures remaining
   // work — top issues, headline verdict, --fail-on — reads `remainingChecks` instead (#481).
@@ -74,6 +81,7 @@ export function scoreChecks(
   return {
     products,
     prodVaries,
+    prodFindings,
     allIssues,
     acceptance,
     remainingChecks,

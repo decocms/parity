@@ -242,6 +242,39 @@ describe("production recorded once (#1078)", () => {
       expect(existsSync(join(dir, "golden", PROD_VARIES_FILE))).toBe(true);
     });
 
+    it("keeps what production has against itself, and measures again a kept file from before that", async () => {
+      const read = () =>
+        readJson<{ findings?: Array<Record<string, unknown>> }>(
+          join(dir, "golden", PROD_VARIES_FILE),
+        );
+      const r = recorder({ "/": 200 });
+      // Only the second load of production logs an error.
+      const parity = async (args: string[]) => {
+        if (args[0] !== "run") return r.parity(args);
+        const load = (text?: string) =>
+          makePageCapture({
+            ...{ url: `${PROD}/`, pass: "visual", pairKey: "/" },
+            console: text ? [{ type: "error", text }] : [],
+          });
+        const to = args[args.indexOf("--record") + 1] as string;
+        const candPages = [{ ...load("Error: the ad slot is empty"), side: "cand" as const }];
+        saveCheckContext(to, makeContext({ prodPages: [load()], candPages }), {
+          ...{ prodUrl: PROD, candUrl: PROD, checkNames: ["console-errors-baseline"] },
+        });
+        saveFetchLog(to, { formatVersion: 1, entries: [] });
+        return { exit: 1, out: "", err: "" };
+      };
+      const out = await runGolden({ dir }, { parity });
+      expect(out.reason).toContain("1 finding(s) of other checks against itself");
+      const found = [{ check: "console-errors-baseline", page: "/", kind: "differs" }];
+      expect(read()?.findings).toMatchObject(found);
+
+      const { findings: _, ...old } = read() ?? {};
+      put(`golden/${PROD_VARIES_FILE}`, old);
+      expect(await runGolden({ dir }, { parity })).toMatchObject({ status: "kept" });
+      expect(read()?.findings).toMatchObject(found);
+    });
+
     it("records all the same when the measurement fails, and says it was not checked", async () => {
       const measure = async () => {
         throw new Error("no disk");
@@ -264,6 +297,7 @@ describe("production recorded once (#1078)", () => {
       expect(seen).toEqual([join(dir, "golden")]);
       put(`golden/${PROD_VARIES_FILE}`, {
         ...{ version: 1, recordedAt: "t", measuredAt: "t", seen: "s", kept: "k", maxShare: 0.33 },
+        findings: [],
         pages: [
           {
             key: "/::mobile",
