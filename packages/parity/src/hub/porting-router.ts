@@ -38,7 +38,7 @@ export interface PortComponent {
 
 export interface PortRun {
   id: string;
-  step: "port" | "land" | "build" | "builder" | "review";
+  step: "port" | "land" | "build" | "builder" | "review" | "bench";
   /** The commit a build or a review judged. */
   sha?: string;
   /** The batch it ran on: what a review is counted against. */
@@ -54,7 +54,8 @@ export interface PortRun {
    * `aborted`, `usage`, `parked`. A landing: `ok`, `rejected` (the facts or a gate say no), `conflict`, and
    * what judged nothing: `error`, `lost`, `aborted`, and `stale`, a landing on a batch whose PR was merged
    * without it. A build has a landing's, a builder a port's. A review: `ok`, `rejected` (it asked for changes),
-   * and what judged nothing: `inconclusive`, `failed`, `lost`, `aborted`, `usage`, `parked`.
+   * and what judged nothing: `inconclusive`, `failed`, `lost`, `aborted`, `usage`, `parked`. The bench step has a
+   * port's.
    */
   outcome?: string;
   reason?: string;
@@ -104,6 +105,11 @@ export interface PortingState {
    * before the dispatch, so a porter never sits in its seat waiting for a place only another seated porter frees.
    */
   previewRoom?: () => boolean;
+  /**
+   * The target's `/__parity/bench` route at the head ports start from: `at` its file, null = it has none. Absent =
+   * not read now (only while nothing of ours runs).
+   */
+  bench?: { at: string | null };
   /** Across components, since the owner last allowed more. */
   limits: PortLimits;
   /** The contract's `budget.tokens`, over the whole migration. `limit` null = none is set. */
@@ -118,6 +124,8 @@ export type PortingDecision =
   | { do: "skip"; component: string; question: string }
   | { do: "build"; sha: string }
   | { do: "builder"; sha: string; attempt: number }
+  /** One agent adds the target's bench route on the batch's branch, before any port (`benchRouteIn`). */
+  | { do: "bench" }
   | { do: "pr" }
   /** The `reviewer` on the batch PR's head. */
   | { do: "review"; sha: string; attempt: number }
@@ -301,6 +309,19 @@ export function routePorting(s: PortingState): PortingDecision {
 
   // ---- porting ----------------------------------------------------------------------------------------
   const todo = live.filter((o) => !o.land && !atWork(o) && !held(o));
+  // Every porter measures its component on the bench route, and two in parallel each wrote it: the second landing was
+  // a conflict, and its porter was paid again to merge it. Added once, before the ports, each port starts from it.
+  // One attempt that judged (a stopped hub's is none, two at most): a failed one leaves the ports as they were, and its
+  // end is on the record.
+  const benches = s.runs.filter((r) => r.step === "bench");
+  if (
+    todo.length &&
+    s.bench?.at === null &&
+    !running.length &&
+    benches.length < 2 &&
+    !benches.some((r) => /^(ok|failed)$/.test(r.outcome ?? ""))
+  )
+    return settled(funds("the bench route to add")) ?? { do: "bench" };
   if (todo.length) {
     const spent = settled(funds(`${plural(todo.length, "component")} left`));
     if (spent) return spent;
@@ -433,4 +454,16 @@ function choose(all: PortComponent[], todo: Open[], away: Open[]): Open | undefi
   const there = new Set(all.filter((c) => !c.todo).flatMap((c) => c.files));
   const held = new Set(away.flatMap((o) => o.c.files).filter((f) => !there.has(f)));
   return free.find((o) => !o.c.files.some((f) => held.has(f)));
+}
+
+/**
+ * The file of the target's `/__parity/bench` route among a tree's paths, whatever the router's spelling: Next's
+ * `app/%5F%5Fparity/bench/page.tsx` (a bare `_` folder is private, never a route), TanStack's
+ * `routes/[__parity].bench.tsx`. Undefined = the target has none.
+ */
+export function benchRouteIn(paths: string[]): string | undefined {
+  return paths.find((p) => {
+    const plain = p.replace(/%5F/gi, "_").replace(/[[\]]/g, "");
+    return /(^|\/)(app|routes|pages)\/(.+\/)?__parity[./]bench/.test(plain);
+  });
 }
