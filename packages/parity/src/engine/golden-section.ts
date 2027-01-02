@@ -27,7 +27,9 @@ function coveredBy(g: GoldenPage, tree: readonly BoxNode[], node: BoxNode, dpr: 
   );
   if (inFixed) return [];
   const r = node.rect;
-  return (g.cap.fixedElements?.elements ?? []).flatMap((e) => {
+  // As the frame shows it: an accepted cookie banner is out of it.
+  const fixed = g.cap.consent?.fixedElements ?? g.cap.fixedElements;
+  return (fixed?.elements ?? []).flatMap((e) => {
     const paints =
       e.hasBackgroundImage || !/^(transparent|rgba\(.*,\s*0\))$/.test(e.backgroundColor) || e.borderBottomWidth > 0;
     if (e.position !== "fixed" || e.visibility !== "visible" || e.opacity === 0 || !paints) return [];

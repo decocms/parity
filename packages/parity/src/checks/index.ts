@@ -173,6 +173,11 @@ export interface CheckContext {
    * follow links or the sitemap narrow their URL set with it; `withRouteScope` bounds the captures.
    */
   scope?: RoutesScope | null;
+  /**
+   * Addresses of production whose page the plan has as `pending`, and that page (`waitingPaths`). Read by the sitemap
+   * comparison. Undefined = no migration, or no such page: nothing waits.
+   */
+  waitingPaths?: Record<string, string>;
   /** What the migration turned off (`.parity/capabilities.json`). Undefined or empty = nothing. */
   capabilitiesOff?: CapabilitiesOff;
   /**

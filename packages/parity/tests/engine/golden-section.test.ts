@@ -127,6 +127,16 @@ describe("prod's side of one component, cut from the recording", () => {
     ];
     expect(coveredOf(unseen)).toBeUndefined();
   });
+  it("a cookie banner accepted before the frame covers nothing: the component is judged whole", () => {
+    const g = golden();
+    const at = { viewportWidth: 100, viewportHeight: 120, truncated: false };
+    g.cap.fixedElements = { ...at, elements: [fixed([0, 90, 100, 30])] } as never;
+    g.cap.consent = { clicked: true, fixedElements: { ...at, elements: [] } } as never;
+    const p: CaptureResult = { ...probe, boxTree: { found: true, nodes: NODES, truncated: false } };
+    const got = goldenSection(g, p, ".hero", paths());
+    if ("why" in got) throw new Error(got.why);
+    expect(got.capture.covered).toBeUndefined();
+  });
   it("a component that is itself fixed, or inside something fixed, is not covered by itself", () => {
     for (const key of ["body>main[0]>section[0]", "body>main[0]"])
       expect(

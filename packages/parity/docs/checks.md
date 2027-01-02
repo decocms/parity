@@ -82,3 +82,13 @@ the link; the plan is read each time, so it counts as soon as the page is `code`
 not a missing plan, a page the plan lacks (the finding then names it as missing from the plan), or an unknown status. A
 link that leads to the wrong place always counts. The run's own score counts every one of them. In the final
 verification of the whole site nothing waits; in a milestone's, only links to pages outside the milestone do.
+
+The sitemap comparison (`seo-deep-audit`) waits by the same rule. An address of production's sitemap missing on cand is
+not counted while its page is `pending`: a path of the plan, or one the inventory says is of that page's template. They
+are named with their number in `seo:sitemap-waiting` (inconclusive, never a pass); every other missing address counts,
+and the final verification fails on any that still waits. A candidate that serves no sitemap at all is always a finding.
+
+The sitemap comparison (`seo-deep-audit`) waits by the same rule. An address of production's sitemap missing on cand is
+not counted while its page is `pending`: the plan's own path, or one the inventory says is of that page's template. They
+are named with their number as `seo:sitemap-waiting` (inconclusive, never a pass); every other missing address counts,
+and the final verification fails on any that still waits.

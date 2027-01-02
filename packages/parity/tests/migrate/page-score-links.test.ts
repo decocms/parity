@@ -2,7 +2,13 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readiness } from "../../src/hub/readiness.ts";
-import { pageScoresOfRecord, togetherOfRecord, waitingLinksOf } from "../../src/migrate/page-score.ts";
+import type { Inventory } from "../../src/migrate/inventory.ts";
+import {
+  pageScoresOfRecord,
+  togetherOfRecord,
+  waitingLinksOf,
+  waitingPaths,
+} from "../../src/migrate/page-score.ts";
 import type { MigrationPlan } from "../../src/migrate/plan.ts";
 import type { Issue } from "../../src/types/schema.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -122,4 +128,55 @@ describe("a page's score counts its own defects: a link to a page not migrated y
       { id: EMPTY.id, page: "/::mobile", waitsFor: "/sale" },
     ]);
   });
+});
+
+describe("production's addresses that wait for a page of the plan", () => {
+  const pages = (pdp: string) =>
+    ({
+      pages: [
+        { path: "/", kind: "home", status: "done" },
+        { path: "/shirt/p", kind: "pdp", status: pdp },
+        { path: "/sale", kind: "plp", status: "pending", samples: ["/new"] },
+      ],
+    }) as MigrationPlan;
+  const inv = (templates = ["pdp"]) =>
+    ({
+      templates: templates.map((kind, i) => ({ id: `${kind}-${i}`, kind, members: ["/shirt/p"] })),
+      routes: [
+        { path: "/shirt/p", kind: "pdp", status: 200, template: "pdp-0" },
+        { path: "/hat/p", kind: "pdp", status: 200, template: "pdp-0" },
+        { path: "/never-read/p", kind: "pdp" },
+        { path: "/refused/p", kind: "pdp", status: 403, notRead: "blocked" },
+        { path: "/about-us", kind: "other" },
+      ],
+    }) as unknown as Inventory;
+
+  it("the page's own, its samples, and what the inventory says is of its template", () => {
+    expect(waitingPaths(pages("pending"), inv())).toEqual({
+      ...{ "/shirt/p": "/shirt/p", "/hat/p": "/shirt/p", "/never-read/p": "/shirt/p" },
+      ...{ "/sale": "/sale", "/new": "/sale" },
+    });
+  });
+
+  it("FALSE POSITIVE: a built template excuses no address, and neither do no plan and no inventory", () => {
+    for (const status of ["code", "done", "skipped"])
+      expect(Object.keys(waitingPaths(pages(status), inv()))).toEqual(["/sale", "/new"]);
+    expect(Object.keys(waitingPaths(pages("pending"), null))).toEqual(["/shirt/p", "/sale", "/new"]);
+    expect(waitingPaths(null, inv())).toEqual({});
+  });
+
+  it("with two templates of a kind, a page nobody read is of neither", () => {
+    expect(waitingPaths(pages("pending"), inv(["pdp", "pdp"]))).not.toHaveProperty("/never-read/p");
+  });
+});
+
+it("go-live: sitemap addresses still waiting in the newest run are a failed item, and none is no item", () => {
+  const item = () => readiness(dir).items.find((i) => i.id === "waiting-sitemap");
+  plan({ status: "pending" });
+  const at = { timestamp: "2026-11-10T00:00:00.000Z", prodUrl: PROD, issues: [], checks: JUDGED };
+  put("migration.json", { parity: { target: 95 } });
+  put("runs/r1/report.json", { ...at, seo: { sitemap: { waiting: [{ page: "/sale", urls: 9 }] } } });
+  expect(item()).toMatchObject({ status: "fail", detail: expect.stringContaining("/sale (9)") });
+  put("runs/r1/report.json", { ...at, seo: { sitemap: {} } });
+  expect(item()).toBeUndefined();
 });
