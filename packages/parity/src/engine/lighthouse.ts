@@ -163,6 +163,22 @@ export async function measureLighthouse(url: string, opts: LighthouseOptions): P
 
 /** cmd.exe command separators, redirections and quoting characters a URL must not carry into a shell line. */
 const WIN_SHELL_META = /[&|<>^"!()`\s]/;
+/** Variables cmd.exe computes itself: they are in no environment. */
+const CMD_DYNAMIC = ["cd", "date", "time", "random", "errorlevel", "cmdcmdline", "cmdextversion"];
+
+/**
+ * Whether cmd.exe would put `url` on its command line as written. It also expands `%NAME%`, so a link like
+ * `?k=%GITHUB_TOKEN%` would send that value to the site under test. Names are compared with the ones that exist, not by
+ * shape: `%C3%A3` is an accent, and `%DATABASE_URL%` starts as an escape does.
+ */
+export function safeForCmd(url: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (WIN_SHELL_META.test(url)) return false;
+  const u = url.toLowerCase();
+  return ![...Object.keys(env), ...CMD_DYNAMIC].some((name) => {
+    const v = `%${name.toLowerCase()}`;
+    return u.includes(`${v}%`) || u.includes(`${v}:`);
+  });
+}
 
 async function measureLighthouseOnce(
   url: string,
@@ -215,7 +231,7 @@ async function measureLighthouseOnce(
   // Only Windows needs one (`npx` is `npx.cmd`); there cmd.exe re-parses the line,
   // so a URL carrying its metacharacters is refused rather than spliced in.
   const needsShell = process.platform === "win32";
-  if (needsShell && WIN_SHELL_META.test(url)) {
+  if (needsShell && !safeForCmd(url)) {
     return { error: "url has characters that cannot be passed safely to lighthouse" };
   }
   const { code, stderr } = await new Promise<{ code: number; stderr: string }>((resolve) => {

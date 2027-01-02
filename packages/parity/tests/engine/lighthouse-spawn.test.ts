@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { measureLighthouse } from "../../src/engine/lighthouse.ts";
+import { measureLighthouse, safeForCmd } from "../../src/engine/lighthouse.ts";
 
 // A page URL comes from the site under test (scraped links, sitemap paths). It must reach
 // `npx lighthouse` as one argument and never be interpreted by a shell.
@@ -44,4 +44,21 @@ describe.skipIf(process.platform === "win32")("lighthouse runner passes the page
     const argv = readFileSync(join(dir, "argv.txt"), "utf8").split("\n");
     expect(argv.slice(0, 3)).toEqual(["--yes", "lighthouse", url]);
   });
+});
+
+// Runs on every OS: the Windows branch has no other test.
+describe("what may go on a cmd.exe line", () => {
+  const env = { GITHUB_TOKEN: "x", DATABASE_URL: "y" };
+  it.each([
+    "https://a.example/?k=%GITHUB_TOKEN%",
+    "https://a.example/?k=%github_token%",
+    "https://a.example/?k=%DATABASE_URL:~0,9%",
+    "https://a.example/?k=%CD%",
+    "https://a.example/?a=1&calc",
+  ])("refuses %s", (url) => expect(safeForCmd(url, env)).toBe(false));
+  // False positives: percent-encoding, an accent included, is an ordinary URL.
+  it.each(["https://a.example/promo%C3%A7%C3%A3o", "https://a.example/a%20b%2Fc?x=1", "https://a.example/"])(
+    "lets %s pass",
+    (url) => expect(safeForCmd(url, env)).toBe(true),
+  );
 });
