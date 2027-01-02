@@ -134,11 +134,12 @@ This list is right, and `status` in `migration.json` is not: a merge is recorded
 `production_varies` above says that production differs from itself on this page by more than a bounded region (or by its height), so nothing is set aside: every difference the gate finds still counts. When a finding looks like production's own variation, say so in `notes` with what you saw, and do not change the component to match one load.
 
 <!-- part: page-events -->
-## The events production pushes on load
+## The events production pushes
 
 The store's tag container listens for these names on `window.dataLayer`; a page without them counts as a defect, and so does one pushed twice. Names and keys only, one page per kind, recorded with the container blocked:
 - Push the ones your component is about (a product list its impressions, the product's main section its product view) with the same name and the same keys, from the site's own code, once per page view, also on client-side navigation.
 - The page's own events (the page view) are pushed from one place shared by the site. Add them only when you port the site's header and the target does not push them yet; otherwise leave them and say so in `notes`.
+- A line that starts with "when …" is pushed by that action, not by the load: the component that has the card, the option or the button pushes it, once per action, with the same name and keys. Push it before the page is left.
 - The format is the store's. Changing it is the owner's decision.
 
 <!-- part: fixing -->

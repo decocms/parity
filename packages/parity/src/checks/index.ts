@@ -26,6 +26,7 @@ import { consoleErrorsBaseline as consoleErrorsBaselineRaw } from "./console-err
 import { contentStructureParity as contentStructureParityRaw } from "./content-structure.ts";
 import { cookieCepModalCls as cookieCepModalClsRaw } from "./cookie-cep-modal-cls.ts";
 import { datalayerDiff } from "./datalayer-diff.ts";
+import { datalayerOnAction } from "./datalayer-on-action.ts";
 import { datalayerOnLoad } from "./datalayer-on-load.ts";
 import { faviconParity as faviconParityRaw } from "./favicon-parity.ts";
 import { firstViewportSsr as firstViewportSsrRaw } from "./first-viewport-ssr.ts";
@@ -232,6 +233,7 @@ export const ALL_CHECKS: Check[] = [
   plpControls,
   datalayerDiff,
   datalayerOnLoad,
+  datalayerOnAction,
   spaNavigationFlow,
   serverFnHoverFlood,
   serverfnErrorBody,
@@ -309,6 +311,7 @@ export const ALL_CHECKS_BY_NAME: Record<string, Check> = {
   "plp-controls": plpControls,
   "datalayer-diff": datalayerDiff,
   "datalayer-on-load": datalayerOnLoad,
+  "datalayer-on-action": datalayerOnAction,
   "spa-navigation-flow": spaNavigationFlow,
   "serverfn-hover-flood": serverFnHoverFlood,
   "serverfn-error-body": serverfnErrorBody,

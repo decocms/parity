@@ -329,14 +329,15 @@ export function mergeGoldenContext(
   // Recorded against itself (`hub/golden-step.ts`), the "candidate" half is production's second load of each page.
   const again = new Map(
     originOf(rec.meta.prodUrl) === originOf(rec.meta.candUrl)
-      ? rec.ctx.candPages.map((c) => [`${c.pass} ${captureKey(c)}`, c.dataLayer])
+      ? rec.ctx.candPages.map((c) => [`${c.pass} ${captureKey(c)}`, c])
       : [],
   );
   const page = (p: PageCapture): PageCapture => {
-    const dataLayerAgain = again.get(`${p.pass} ${captureKey(p)}`);
+    const second = again.get(`${p.pass} ${captureKey(p)}`);
     return copyPacked(p, {
       screenshotPath: relocate(p.screenshotPath),
-      ...(dataLayerAgain ? { dataLayerAgain } : {}),
+      ...(second?.dataLayer ? { dataLayerAgain: second.dataLayer } : {}),
+      ...(second?.dataLayerActions ? { dataLayerActionsAgain: second.dataLayerActions } : {}),
     });
   };
   const step = (s: StepCapture): StepCapture => ({

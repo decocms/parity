@@ -54,10 +54,13 @@ import { resolveScenarios } from "../engine/scenarios.ts";
 import { captureKey } from "../checks/lib/pairing.ts";
 import { capturePage, installVitalsCollector, newVitalsContext } from "../engine/collect.ts";
 import { installDataLayerRecorder } from "../engine/datalayer.ts";
+import { probeActions } from "../engine/datalayer-actions.ts";
 import { runFlow } from "../engine/flows.ts";
 import { promptForModuleSelection } from "../engine/interactive-module-prompt.ts";
 import { disableInteractive, isInteractiveMode } from "../engine/interactive-selector-prompt.ts";
 import { fetchHomeHtml, runSelectorDiscoveryPass } from "../engine/selector-discovery-pass.ts";
+import { steadyActions } from "../checks/datalayer-on-action.ts";
+import { isPdpPage } from "../checks/lib/product-evidence.ts";
 import {
   BrowserPathError,
   type CaptureOptionSet,
@@ -1932,6 +1935,11 @@ async function runCommandInner(
           // banner itself would read as a difference on every page.
           const dismissCookies =
             !goldenRec || goldenRec.ctx.prodPages.some((p) => p.pass === "visual" && p.consent);
+          // With the container loaded its pushes are mixed in; with writes stopped nothing can be put in a cart.
+          const probesActions =
+            capture?.blockTags &&
+            !capture.blockWrites &&
+            (!hasSelection || selection.checkNames.has("datalayer-on-action"));
           const runTask = async (task: (typeof tasks)[number]) => {
             const baseUrl = task.side === "prod" ? opts.prod : opts.cand;
             const fullUrl = new URL(task.path, baseUrl).toString();
@@ -1997,6 +2005,32 @@ async function runCommandInner(
                   );
                   // The box tree / heatmap read is part of this capture's cost, after capturePage.
                   if (cap.timings) cap.timings.stages.boxTree = Date.now() - probeStart;
+                }
+                // Last: it clicks. On production only while it is recorded, never in a fix loop, and on the candidate
+                // only where the recording has an event to compare.
+                const held = goldenRec?.ctx.prodPages.find(
+                  (p) => p.pass === "visual" && p.viewport === task.viewport && p.pairKey === task.pairKey,
+                );
+                const wanted = goldenRec
+                  ? !!held && steadyActions(held).some((a) => a.events.length > 0)
+                  : Boolean(opts.record);
+                if (wanted && probesActions && cap.status >= 200 && cap.status < 300) {
+                  const actionsStart = Date.now();
+                  cap.dataLayerActions = await probeActions(
+                    page,
+                    {
+                      ...{ baseUrl, side: task.side, viewport: task.viewport, rc, ctx, learned, platform },
+                      outDir: paths.screenshotsDir,
+                    },
+                    {
+                      product: held
+                        ? !held.dataLayerActions?.some((a) => a.action === "product-click")
+                        : isPdpPage(cap),
+                      buy: !capabilitiesOff["purchase-journey"],
+                      scope: routesScope,
+                    },
+                  ).catch(() => undefined);
+                  if (cap.timings) cap.timings.stages.actions = Date.now() - actionsStart;
                 }
               } finally {
                 await page.close().catch(() => undefined);

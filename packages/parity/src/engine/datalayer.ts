@@ -369,6 +369,9 @@ export async function installDataLayerRecorder(
   await ctx.addInitScript({ content: RECORDER });
 }
 
+/** What `page` has pushed until now, with no round-trip: for a reader that has to know it at one moment. */
+export const pushesOf = (page: Page): readonly DataLayerEvent[] => byPage.get(page) ?? [];
+
 const FLUSH_TIMEOUT_MS = 3_000;
 
 /**
