@@ -160,6 +160,25 @@ describe("links to pages not migrated yet, in the final review", () => {
   });
 });
 
+describe("production's sitemap addresses left waiting, in the final review", () => {
+  const waited = (page: string) => () => {
+    const id = report();
+    const file = `runs/${id}/report.json`;
+    const r = JSON.parse(readFileSync(join(dir, file), "utf8"));
+    put(file, { ...r, seo: { sitemap: { waiting: [{ page, urls: 50 }] } } });
+  };
+  it("over the whole site they count, by the page's name; over a milestone, only its own pages'", async () => {
+    const site = await runVerification({ dir, milestone: null }, deps({ run: waited("/late") }).d);
+    expect(site).toMatchObject({ status: "failed", failing: ["sitemap"] });
+    expect(site.unfiled.find((u) => u.what === "sitemap")?.reason).toContain("/late (50)");
+    const later = await runVerification({ dir }, deps({ run: waited("/late") }).d);
+    expect(later).toMatchObject({ status: "passed", failing: [] });
+    put("migration.json", { ...state(), round: 3 });
+    const own = await runVerification({ dir }, deps({ run: waited("/c") }).d);
+    expect(own).toMatchObject({ status: "failed", failing: ["sitemap"] });
+  });
+});
+
 describe("the round's verification, measured part", () => {
   it("passes on a closing run with flows over every page of the milestone, and declares it", async () => {
     const x = deps();

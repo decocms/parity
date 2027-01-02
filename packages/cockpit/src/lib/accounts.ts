@@ -157,6 +157,8 @@ export const ESTIMATE_NOTE =
 
 export const MARGIN_NOTE = "Desligada por padrão: com o uso parcial acima, a margem só dispara tarde. Use só se quiser evitar uma conta que o próprio parity já consumiu muito.";
 
+export const ORG_MARGIN_NOTE = "0 = usar até o limite. Com 10, uma conta para em 90% da semana ou da sessão de 5 horas, pela leitura da Anthropic, e o hub passa para a próxima. Se a conta tem um limite próprio, vale o mais baixo. Um agente já em andamento termina nela.";
+
 export function scopeText(m: { labels?: string[]; roles?: string[] }): string {
   return `contas: ${m.labels?.length ? m.labels.join(", ") : "todas"} · papéis: ${m.roles?.length ? m.roles.join(", ") : "todos"}`;
 }
@@ -280,7 +282,7 @@ export function dayPreset(days: number[]): string {
 export const isSubscriptionSource = (s: AccountView["source"]) => s === "token" || s === "login" || s === "import";
 
 /** Why the hub passes over an organization's credential, in the order the server asks (`credential()`, hub-accounts.ts). */
-export type SkipReason = "refused" | "expired" | "subscription" | "parked" | "limited" | "outside-window" | "cap-5h" | "cap-week";
+export type SkipReason = "refused" | "expired" | "subscription" | "parked" | "limited" | "outside-window" | "cap-5h" | "cap-week" | "margin-5h" | "margin-week";
 export const SKIP_TEXT: Record<SkipReason, string> = {
   refused: "recusada pela Anthropic na última verificação",
   expired: "expirou",
@@ -290,6 +292,8 @@ export const SKIP_TEXT: Record<SkipReason, string> = {
   "outside-window": "fora do horário dela",
   "cap-5h": "chegou à parte das 5 horas que você liberou",
   "cap-week": "chegou à parte da semana que você liberou",
+  "margin-5h": "perto do limite das 5 horas (margem)",
+  "margin-week": "perto do limite da semana (margem)",
 };
 
 /**

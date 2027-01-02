@@ -305,6 +305,37 @@ describe("pages in sequence", () => {
   const events = (type: string) =>
     readJsonl<Record<string, unknown>>(join(s.dir, "events.jsonl")).filter((e) => e.type === type);
 
+  it("a page a measurement shows production has and the plan lacks is added, and worked in the same run", async () => {
+    twoPages();
+    s.scores.splice(0, s.scores.length, 100);
+    const measuring = s.commands.run?.[0] as (a: string[]) => { exit: number };
+    let first = true;
+    s.commands.run = [
+      (args) => {
+        const r = measuring(args);
+        if (!first) return r;
+        first = false;
+        const file = "runs/p-1/report.json";
+        const report = JSON.parse(readFileSync(join(s.dir, file), "utf8"));
+        const gone = {
+          ...{ id: "nav:broken:/stores", severity: "high", category: "functional", page: "/::mobile" },
+          ...{ check: "nav-links-health", waitsFor: "/stores" },
+          summary: 'Link de nav "/stores" retornou HTTP 404 no candidato (prod: 200) — regressão',
+        };
+        s.put(file, { ...report, issues: [gone] });
+        return r;
+      },
+    ];
+    const before = planNow().pages.map((p: { path: string }) => p.path);
+    const out = await run();
+    expect(events("plan-page-added")).toMatchObject([{ page: "/stores", runId: "p-1" }]);
+    expect(planNow().pages.map((p: { path: string }) => p.path)).toEqual([...before, "/stores"]);
+    expect(out.decisions).toContain("page /stores #1");
+    expect(out.decisions.indexOf("page /stores #1")).toBeLessThan(
+      out.decisions.indexOf("verification #1"),
+    );
+  });
+
   it("writes a page done with its measurement, moves the milestone on once it is verified, and reopens a page a later run has below target", async () => {
     twoPages({
       activeMilestone: "first",

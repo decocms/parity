@@ -127,9 +127,10 @@ One server, two faces:
   are grouped by page or by kind, filtered by kind of task (Preparar, Componente, Página / QA, Correção, Publicação),
   page, agent and text, counted per lane, and a lane shows 40 before "mais N". Titles are the plan's own words (a
   component's role, a page's kind); the raw id is under "detalhes". An empty plan says it is empty, never "all done".
-  Owner tasks and the queue's findings join as Correção. While porting runs, the overview says how many components
-  are written of how many and which is being written. The MCP App, and a migration this hub reads from another one,
-  keep the older board: work only (queue and hunter cards, owner tasks, components with an agent, an open task or
+  Owner tasks and the queue's findings join as Correção, the worst first: a finding says its severity ("Gravidade
+  alta") and a task its priority on the card's face, in an icon and words; a card nobody rated says neither.
+  While porting runs, the overview says how many components are written of how many and which is being written. The
+  MCP App, and a migration this hub reads from another one, keep the older board: work only (queue and hunter cards, owner tasks, components with an agent, an open task or
   finding, or a failed check). The whole plan inventory is also the **Components** lens. On a phone the board is one
   lane at a time. Motion is CSS only and off under `prefers-reduced-motion`.
 - **What a setup step does now** (`GET /api/step-progress`, `src/step-progress.ts`): `{<step>: {what, label?, done?,
@@ -1081,6 +1082,13 @@ While one runs it says **Medindo…** and offers **Parar**. **relatório** opens
 The control is in the web app only; the MCP app has no admin to send.
 
 ### Owner tasks in a run the hub drives
+
+**A page the plan lacks.** When a measurement shows a link of the header or the footer that opens in production and
+answers 404 or 410 on the candidate, and no page of the plan is that path, the run loop adds it as `pending`
+(`src/hub/missing-pages.ts`, event `plan-page-added`) and works it like any other; its link waits for it meanwhile. No
+question is asked: the contract's scope is `routes.json`, and a path outside it is not added. A page already in the plan,
+`skipped` included, is left as it is. Not added either: a product when the plan has a product page, a sign-in page with
+the login off, a file. The card of the link, when there is one, stays.
 
 A task sent from Tarefas, Lado a lado, `TASK_ADD` or `parity task add` is taken by the run loop at a round boundary:
 every page of the round closed, before its verification, or between the go-live's steps (`owner-tasks`,
@@ -2851,6 +2859,11 @@ admin of the active organization adds, checks and removes; a member sees the nam
   then name order. The share is judged by what Anthropic says the whole account has used, its person's own use included,
   read again at most every two minutes while a share is set; an agent already running ends on the account it started
   with. An API key has no such windows, so it takes hours and no share.
+- **A margin before the real limit.** "Margem antes do limite" (`marginPct`, 0 to 99, default 0 = off), one for all the
+  organization's subscriptions: with 10, an account is passed over from 90% of its week or of its 5-hour session, until
+  that window resets. It is judged by the same reading as the share, and the lower of the two applies. An account with
+  no reading yet is used, and an API key is not concerned. With every account inside the margin the run waits for the
+  first one back. (The machine's own pool has its own margin, over the estimate, and there it only prefers another account.)
 - **At a usage limit the work goes on.** The account rests until the reset Anthropic gave, and a minute later the same
   work starts on the next. Only when none may work does the run wait, until the first is back.
 - **The screen says which one runs** ("Quem roda as migrações de Acme"): the credential in use now, marked "em uso" in
@@ -2863,7 +2876,7 @@ admin of the active organization adds, checks and removes; a member sees the nam
 
 Routes: `GET` / `POST /api/org-accounts` (`{label, token}`), `POST /api/org-accounts/probe/<label>`,
 `PUT /api/org-accounts/accounts/<label>` (`{cap5h, capWeek, window, roles, models, parked, token}`, each optional),
-`DELETE /api/org-accounts/accounts/<label>`. They are 404 on a hub without sign-in.
+`PUT /api/org-accounts` (`{marginPct}`), `DELETE /api/org-accounts/accounts/<label>`. They are 404 on a hub without sign-in.
 
 **What runs on it.** Launching a migration and the general chat, the two agents the hub starts today. Without a
 valid key they are refused (409), saying what is missing: the machine's own login is never the fallback. In a
