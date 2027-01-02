@@ -2,7 +2,12 @@ import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { agentKitRoot } from "../agent-kit.ts";
 import { registry } from "../timeline/registry.ts";
-import { type ToolUsageReport, type ToolUsageResult, toolUsage } from "../timeline/tool-usage.ts";
+import {
+  PILOT_FLOOR,
+  type ToolUsageReport,
+  type ToolUsageResult,
+  toolUsage,
+} from "../timeline/tool-usage.ts";
 
 /**
  * `parity tools [dirs...] [--json]` — which tools the hub's agents used, which they were told to use and left
@@ -93,6 +98,22 @@ export function renderTools(r: ToolUsageReport): string {
     L.push(
       `  same card ${x.card}: ${x.files} file(s) read and ${x.pages} page(s) fetched by more than one of its agents, ${x.reads} reads${ids(x.dispatches)}`,
     );
+
+  if (r.pilot) {
+    L.push(
+      "",
+      "Typed tools, pilot (each figure per dispatch: dispatches · calls · refused · minutes · cost)",
+    );
+    const f = (x: number | null, digits = 1) => (x === null ? "-" : x.toFixed(digits));
+    for (const p of r.pilot)
+      L.push(
+        `  ${p.role.padEnd(12)} ${(p.tools === "mcp" ? "with tools" : "by the shell").padEnd(12)} ${String(p.dispatches).padStart(4)} ${f(p.calls).padStart(7)} ${f(p.refused).padStart(6)} ${f(p.minutes).padStart(6)} ${(p.costUsd === null ? "-" : `US$ ${f(p.costUsd, 2)}`).padStart(9)}  (read for ${p.over.calls}, ${p.over.minutes} and ${p.over.cost})`,
+      );
+    for (const role of new Set(r.pilot.filter((p) => !p.enough).map((p) => p.role)))
+      L.push(
+        `  ${role}: not enough data to compare (each group needs ${PILOT_FLOOR} finished dispatches)`,
+      );
+  }
 
   if (r.skipped.length) {
     L.push(

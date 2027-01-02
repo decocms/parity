@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { renderTools } from "../../src/commands/tools.ts";
 import { type RegistryEntry, resolveCommand } from "../../src/timeline/registry.ts";
-import { type ToolUsageReport, toolUsage } from "../../src/timeline/tool-usage.ts";
+import { PILOT_FLOOR, type ToolUsageReport, toolUsage } from "../../src/timeline/tool-usage.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const T0 = Date.parse("2026-01-01T10:00:00Z");
@@ -36,6 +36,7 @@ function migration(dir: string) {
       phase?: string;
       expects?: { agent: string[][]; brief: string[][] } | null;
       skipped?: unknown;
+      tools?: "mcp" | "shell";
       ledger?: "none" | "broken";
     } = {},
   ) => {
@@ -46,6 +47,7 @@ function migration(dir: string) {
       source: "dispatch",
       card: o.card,
       phase: o.phase ?? "fix",
+      tools: o.tools,
       ...(o.expects === null ? {} : { expects: o.expects ?? { agent: [], brief: [] } }),
     });
     let seq = 0;
@@ -92,6 +94,13 @@ function migration(dir: string) {
         const tu = `${id}-t${++n}`;
         step({ type: "tool-start", toolUseId: tu, toolName: "Read", input: { file_path: file } });
         step({ type: "tool-end", toolUseId: tu, isError: false, output: out, durationMs: 5 });
+        return api;
+      },
+      /** A typed tool's call and its answer. */
+      typed(name: string, out: string, error = false) {
+        const tu = `${id}-t${++n}`;
+        step({ type: "tool-start", toolUseId: tu, toolName: name, input: { page: "/" } });
+        step({ type: "tool-end", toolUseId: tu, toolName: name, isError: error, output: out });
         return api;
       },
       lost(count: number) {
@@ -565,6 +574,85 @@ describe("parity tools", () => {
     const r = report([dir, other]);
     expect(r.sources.map((s) => s.migration)).toEqual(["m1", "m2"]);
     expect(row(r, "probe")).toMatchObject({ calls: 7, dispatches: 3, migrations: 2 });
+  });
+
+  describe("the pilot of the typed tools", () => {
+    const PROBE = "mcp__base__PROBE";
+    const costs = (...ids: string[]) =>
+      appendFileSync(
+        join(dir, "llm-usage.jsonl"),
+        ids.map((dispatchId) => `${JSON.stringify({ ...LINE, dispatchId })}\n`).join(""),
+      );
+    const LINE = {
+      ...{ ts: iso(0), kind: "agent", feature: "agent", provider: "claude-agent-sdk" },
+      ...{ model: "claude-sonnet-5", ms: 1, outcome: "ok", costUsd: 0.5 },
+      ...{ inputTokens: 1000, outputTokens: 1000 },
+    };
+
+    it("is not there when no dispatch was in it", () => {
+      migration(dir).dispatch("d-1", "fixer").bash("ls").done();
+      const r = report();
+      expect(r).not.toHaveProperty("pilot");
+      expect(renderTools(r)).not.toContain("pilot");
+    });
+
+    it("reads an empty group as not enough data, never as zero or as a win", () => {
+      const m = migration(dir);
+      for (let i = 0; i < PILOT_FLOOR; i++)
+        m.dispatch(`d-${i}`, "fixer", { tools: "mcp" })
+          .typed(PROBE, "same: x")
+          .done({ durationMs: 60_000 });
+      const r = report();
+      const [mcp, shell] = r.pilot ?? [];
+      expect(mcp).toMatchObject({ tools: "mcp", dispatches: PILOT_FLOOR, calls: 1, enough: false });
+      expect(shell).toEqual({
+        ...{ role: "fixer", tools: "shell", dispatches: 0, enough: false },
+        ...{ calls: null, refused: null, minutes: null, costUsd: null },
+        over: { calls: 0, minutes: 0, cost: 0 },
+      });
+      expect(renderTools(r)).toContain("fixer: not enough data to compare");
+    });
+
+    it("gives both groups' figures per dispatch, over those that could be read", () => {
+      const m = migration(dir);
+      const ids: string[] = [];
+      for (let i = 0; i < PILOT_FLOOR; i++) {
+        m.dispatch(`m-${i}`, "porter", { tools: "mcp" })
+          .typed(PROBE, "refused: /x is not a page of this task", true)
+          .typed(PROBE, "different: 2 finding(s)")
+          .done({ durationMs: 120_000 });
+        m.dispatch(`s-${i}`, "porter", { tools: "shell" })
+          .bash("parity probe --json")
+          .bash("ls")
+          .bash("ls -a")
+          .done({ durationMs: 240_000 });
+        ids.push(`m-${i}`, `s-${i}`);
+      }
+      // One of a joined computer: its ledger stays there. It counts, and its calls are not zero.
+      m.dispatch("m-far", "porter", { tools: "mcp", ledger: "none" }).done({ durationMs: 120_000 });
+      // And one still at work.
+      m.ev({
+        type: "agent-start",
+        agent: "parity:porter",
+        id: "m-now",
+        source: "dispatch",
+        tools: "mcp",
+      });
+      costs(...ids);
+      const r = report();
+      expect(r.pilot).toMatchObject([
+        ...[{ tools: "mcp", dispatches: PILOT_FLOOR + 2, calls: 2, refused: 1, minutes: 2 }],
+        ...[{ tools: "shell", dispatches: PILOT_FLOOR, calls: 3, refused: 0, minutes: 4 }],
+      ]);
+      expect(r.pilot?.[0]?.over).toEqual({
+        ...{ calls: PILOT_FLOOR, minutes: PILOT_FLOOR + 1, cost: PILOT_FLOOR },
+      });
+      expect(r.pilot?.every((p) => p.enough && p.costUsd !== null)).toBe(true);
+      expect(renderTools(r)).not.toContain("not enough data to compare");
+      // The same command by both doors.
+      expect(row(r, "probe")).toMatchObject({ calls: PILOT_FLOOR * 3 });
+      expect(r.refusals.byReason).toEqual({ tool: PILOT_FLOOR });
+    });
   });
 });
 

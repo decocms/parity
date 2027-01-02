@@ -37,6 +37,7 @@ import { openSteps } from "../steps/ledger.ts";
 import { namedCommands } from "../timeline/shell-usage.ts";
 import { briefFacts, fitBrief } from "./agent-brief.ts";
 import { serversOf } from "./agent-grants.ts";
+import type { AgentServers, AgentTools } from "./agent-tools.ts";
 import type { ApprovalVerifier } from "./approval-seal.ts";
 import { readJsonl } from "./data.ts";
 import { type ApprovalAnswer, askOwner } from "./dispatch-approval.ts";
@@ -114,6 +115,8 @@ export interface DispatchInput {
   cmsCreate?: string;
   /** Its report is read for what it found out (`shared-findings.ts`), so it is told how to say it. */
   shares?: true;
+  /** Its group in the pilot of the typed tools, and what they may measure (`agent-tools.ts`). Absent = not in it. */
+  agentTools?: AgentTools;
   signal?: AbortSignal;
 }
 
@@ -158,6 +161,8 @@ export interface DispatchDeps {
   abortGraceMs?: number;
   /** How long an agent that gave its `PARITY_RESULT` may keep its query open before it is closed. */
   reportedGraceMs?: number;
+  /** Runs the commands behind the typed tools (`agent-tools.ts`). */
+  run?: Parameters<typeof import("./agent-tools.ts").agentServers>[1]["run"];
 }
 
 // ---- the agent's definition -----------------------------------------------------------------------
@@ -490,6 +495,8 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
       model,
       session: HUB_SESSION,
       source: "dispatch",
+      // Which group of the pilot it is in; `parity tools` compares the two.
+      tools: input.agentTools?.use,
       // What it may cost at most: a running dispatch, or one nobody could price, counts at it (`run-ceiling.ts`).
       maxBudgetUsd: input.maxBudgetUsd,
       // The parity commands it was told to run, by name, as this version of its file and its brief say
@@ -653,6 +660,41 @@ async function servePreview(
   });
 }
 
+/** The pilot's servers of a dispatch that is given them, and the part of its prompt that says so. */
+async function typedTools(
+  input: DispatchInput,
+  deps: DispatchDeps,
+  sdk: Sdk,
+  { id, dir, repo, controller }: Pick<Context, "id" | "dir" | "repo" | "controller">,
+  hide: <T>(v: T) => T,
+): Promise<(AgentServers & { told: string }) | null> {
+  if (input.agentTools?.use !== "mcp") return null;
+  // Loaded when asked: these import the worker, which imports this file.
+  const [{ agentServers }, { deliveryOf }] = await Promise.all([
+    import("./agent-tools.ts"),
+    import("./deliver.ts"),
+  ]);
+  // A porter's branch lands in the batch's pull request, which the hub opens.
+  const pr = input.agent !== "porter";
+  const delivery = await deliveryOf(dir, repo, { pr, orgTools: !!input.tools });
+  const made = agentServers(sdk, {
+    ...{ dir, tools: input.agentTools, delivery, hide, signal: controller.signal, run: deps.run },
+    env: {
+      ...Object.fromEntries(Object.entries(process.env).filter(([k]) => INHERITED.test(k))),
+      // As its own shell would run them: an author may read its last measurement back (`measure-cache.ts`).
+      PARITY_AGENT: input.agent,
+      PARITY_DISPATCH_ID: id,
+    },
+  });
+  const how =
+    "off" in delivery
+      ? skillPart("dispatch", "tools-no-deliver", { why: delivery.off })
+      : pr
+        ? skillPart("dispatch", "tools-deliver-pr")
+        : skillPart("dispatch", "tools-deliver");
+  return { ...made, told: `${skillPart("dispatch", "tools")}\n${how}` };
+}
+
 async function consume(
   input: DispatchInput,
   deps: DispatchDeps,
@@ -672,10 +714,14 @@ async function consume(
   const { steps } = o;
   const { servers, missing } = serversOf(def.tools);
   heard.mcpDown = Object.fromEntries(missing.map((n) => [n, "not configured"]));
+  const typed = await typedTools(input, deps, sdk, { id, dir, repo, controller }, o.hide);
   const policy: Policy = {
     agent: input.agent,
     tools: {
-      [input.agent]: def.tools.filter((t) => !input.withhold?.includes(t)),
+      // Granted here and not in its front matter: an agent in the other group, or in the plugin, has no such server.
+      [input.agent]: [...def.tools, ...(typed?.names ?? [])].filter(
+        (t) => !input.withhold?.includes(t),
+      ),
       ...(runner ? { runner: runner.tools } : {}),
     },
     worktree: repo.root,
@@ -861,6 +907,7 @@ async function consume(
         def.prompt,
         houseRules(repo),
         ...(input.shares ? [skillPart("dispatch", "sharing")] : []),
+        ...(typed ? [typed.told] : []),
       ].join("\n\n"),
       model: o.model,
       effort: input.effort ?? def.effort,
@@ -886,7 +933,7 @@ async function consume(
       // Nobody's settings, hooks, CLAUDE.md or MCP servers: the same dispatch is the same on every machine.
       settingSources: [],
       strictMcpConfig: true,
-      mcpServers: { ...servers, parity: dispatchTools(sdk, dir) },
+      mcpServers: { ...servers, parity: dispatchTools(sdk, dir), ...typed?.servers },
       // The prompt quotes findings and page text: an `@path` or a `/name` in it is not a command.
       verbatimPrompts: true,
       // A subagent's own text belongs in the ledger too.
@@ -949,6 +996,7 @@ async function consume(
     clearTimeout(grace);
     clearTimeout(leftover);
     stream.close?.();
+    typed?.close();
   }
 }
 

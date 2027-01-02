@@ -21,9 +21,10 @@ import { basename, join } from "node:path";
 import type { ToolSkipped } from "../agent-runtime/parity-result.mjs";
 import type { MigrationEvent } from "../events.ts";
 import { fingerprint } from "../feedback.ts";
-import { readEvents } from "../hub/data.ts";
+import { readEvents, readJsonl } from "../hub/data.ts";
 import { redactSecrets } from "../hub/redact.ts";
 import { WRITERS } from "../hub/router.ts";
+import { type UsageLine, priceLines } from "../llm/usage.ts";
 import { capabilitiesOff } from "../scope/capabilities.ts";
 import { type Step, readWholeSteps } from "../steps/ledger.ts";
 import { type RegistryEntry, resolveCommand } from "./registry.ts";
@@ -244,6 +245,11 @@ export interface ToolUsageReport {
       dispatches: string[];
     }>;
   };
+  /**
+   * The pilot of the typed tools (#1225): each role that was in it, with (`mcp`) and without (`shell`). Absent = no
+   * dispatch was. Both rows are there even when one is empty, and its figures are null then: nothing was measured.
+   */
+  pilot?: PilotRow[];
   skipped: Array<{
     command: string;
     expected: number;
@@ -296,6 +302,22 @@ export interface ToolUsageReport {
   notes: string[];
 }
 
+/** Under this many finished dispatches in either group, the two say nothing about each other. Ours. */
+export const PILOT_FLOOR = 10;
+export interface PilotRow {
+  role: string;
+  tools: "mcp" | "shell";
+  dispatches: number;
+  /** Per dispatch, over the ones each figure could be read for (`over`). Null = none could, never zero. */
+  calls: number | null;
+  refused: number | null;
+  minutes: number | null;
+  costUsd: number | null;
+  over: { calls: number; minutes: number; cost: number };
+  /** Every figure of BOTH groups of this role stands on `PILOT_FLOOR` dispatches. Without it there is no comparison. */
+  enough: boolean;
+}
+
 export type ToolUsageResult = ToolUsageReport | { noData: true; reason: string };
 
 // ---- reading ------------------------------------------------------------------------------------
@@ -314,6 +336,11 @@ interface Dispatch {
   expectsNow: boolean;
   toolsSkipped: ToolSkipped[];
   read: boolean;
+  /** Its group in the pilot of the typed tools. */
+  tools?: "mcp" | "shell";
+  /** Only of one that ended, and only a full price: a floor in one group would read as a cheaper group. */
+  ms?: number;
+  costUsd?: number;
 }
 
 interface Call {
@@ -339,6 +366,7 @@ interface Call {
   toolUseId?: string;
 }
 
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 const bare = (a: string) => a.replace(/^parity:/, "");
 const hash = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 10);
@@ -436,6 +464,14 @@ export function toolUsage(
     const stepStops = new Map(
       events.filter((e) => e.type === "step-stop" && str(e.id)).map((e) => [e.id as string, e]),
     );
+    const cost = new Map(
+      priceLines(readJsonl<Partial<UsageLine>>(join(src.dir, "llm-usage.jsonl"))).lines.flatMap(
+        (l) =>
+          l.dispatchId && typeof l.costUsd === "number" && !l.costPartial
+            ? [[l.dispatchId, l.costUsd] as const]
+            : [],
+      ),
+    );
     let mine = 0;
     for (const e of events) {
       if (e.type === "review-verdict") verdicts.push({ migration, event: e });
@@ -470,6 +506,9 @@ export function toolUsage(
         expectsNow: !ex && fromFile !== null,
         toolsSkipped: (stops.get(e.id as string)?.toolsSkipped as ToolSkipped[] | undefined) ?? [],
         read: false,
+        ...(e.tools === "mcp" || e.tools === "shell" ? { tools: e.tools } : {}),
+        ms: num(stops.get(e.id as string)?.durationMs),
+        costUsd: cost.get(e.id as string),
       };
       dispatches.push(d);
       let ledger: ReturnType<typeof readWholeSteps>;
@@ -552,6 +591,7 @@ export function toolUsage(
     refusals: refusalRows(calls, deniedWithoutCall),
     failures: failureRows(calls),
     output: outputRows(calls, keep),
+    ...(dispatches.some((d) => d.tools) ? { pilot: pilotRows(dispatches, calls) } : {}),
     skipped: skippedRows(read, calls, offByMigration, resolve),
     neverSeen: [],
     candidates: candidateRows(calls),
@@ -643,13 +683,32 @@ function readCalls(
       }
       call.targets = sh.targets;
       if (call.outcome === "failed") call.outcome = answerOf(call, textOf(end?.output));
+    } else if (TYPED[tool]) {
+      // The same command by another door: counted with it, or a told command would read as left.
+      call.commands.push(TYPED[tool]);
+      const said = textOf(end?.output);
+      if (call.outcome === "ok" && said.startsWith("different:")) call.outcome = "differs";
+      if (call.outcome === "ok" && said.startsWith("could not judge:"))
+        call.outcome = "inconclusive";
     } else if (typeof input.file_path === "string") call.targets = [`file:${input.file_path}`];
     else if (typeof input.url === "string") call.targets = [`url:${input.url}`];
+    // What a typed tool would not do is a refusal as the policy's is: counted as a failure it would flatter its group.
+    if (/^mcp__(base|visual)__/.test(tool) && textOf(end?.output).startsWith("refused:")) {
+      call.outcome = "refused";
+      call.refusal ??= "tool";
+      call.failCause = undefined;
+    }
     out.push(call);
   }
   const withoutCall = [...denied.keys()].filter((k) => !starts.has(k)).length;
   return { calls: out, deniedWithoutCall: withoutCall };
 }
+
+/** The typed tools (`hub/agent-tools.ts`) that answer as a command does. */
+const TYPED: Record<string, string> = {
+  mcp__base__PROBE: "probe",
+  mcp__visual__HEATMAP: "heatmap",
+};
 
 /** What a call that did not exit 0 says, when the code is a parity command's own and not of what ran around it. */
 function answerOf(c: Call, text: string): Call["outcome"] {
@@ -1021,6 +1080,33 @@ function outputRows(calls: Call[], keep: boolean): ToolUsageReport["output"] {
       .map(([t, r]) => ({ target: hash(t), kind: r.kind, reads: r.reads, dispatches: r.d.size })),
     sameCard: sameCard.sort((a, b) => b.reads - a.reads),
   };
+}
+
+function pilotRows(all: Dispatch[], calls: Call[]): PilotRow[] {
+  const by = new Map<Dispatch, Call[]>();
+  for (const c of calls) if (c.d.tools) by.set(c.d, [...(by.get(c.d) ?? []), c]);
+  const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+  return [...new Set(all.filter((d) => d.tools).map((d) => d.role))].sort().flatMap((role) => {
+    const rows = (["mcp", "shell"] as const).map((tools) => {
+      const ds = all.filter((d) => d.role === role && d.tools === tools);
+      // One still at work has made only part of its calls.
+      const read = ds.filter((d) => d.read && d.ms !== undefined).map((d) => by.get(d) ?? []);
+      const ms = ds.flatMap((d) => d.ms ?? []);
+      const usd = ds.flatMap((d) => d.costUsd ?? []);
+      return {
+        role,
+        tools,
+        dispatches: ds.length,
+        calls: mean(read.map((cs) => cs.length)),
+        refused: mean(read.map((cs) => cs.filter((c) => c.outcome === "refused").length)),
+        minutes: mean(ms.map((x) => x / 60_000)),
+        costUsd: mean(usd),
+        over: { calls: read.length, minutes: ms.length, cost: usd.length },
+      };
+    });
+    const enough = rows.every((r) => Object.values(r.over).every((x) => x >= PILOT_FLOOR));
+    return rows.map((r) => ({ ...r, enough }));
+  });
 }
 
 function skippedRows(
