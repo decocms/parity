@@ -157,6 +157,10 @@ export interface RouterState {
    * with `qa`, `auto-merge.ts`). That merge was owed a QA of the page: until one passes, the page is not done.
    */
   qaOwedSince?: number | null;
+  /** Epoch ms when production's recording took the place of another (`golden.replacedAt`); null or absent = never. */
+  recordingReplacedAt?: number | null;
+  /** What each triage of the page left for a person to decide, with its round (`findings-left-out`, kind `blocked`). */
+  leftToOwner?: Array<{ round: number; reason: string }>;
 }
 
 /** What was measured. */
@@ -1035,12 +1039,14 @@ export function route(state: RouterState, results: RouterResults): Decision {
     });
 
   // Any merge counts, not only this page's: a fix to a shared component moves pages nobody touched.
-  const candidateAt = latest([
+  const siteAt = latest([
     ...state.cards.map((c) => c.mergedAtMs),
     ...runs
       .filter((r) => r.outcome === "ok" && (r.step === "merge" || r.step === "cms-writer"))
       .map((r) => r.stopMs),
   ]);
+  // A new recording of production counts the same: what was measured and triaged against the old one proves nothing now.
+  const candidateAt = latest([siteAt, state.recordingReplacedAt ?? undefined]);
   // The candidate is what the last triage saw, so its findings are on cards already: measuring and triaging it
   // again would pay for the same answer. Cards with no room this round are the exception: they need the next one.
   const left = mine.filter((c) => !merged(c));
@@ -1094,13 +1100,19 @@ export function route(state: RouterState, results: RouterResults): Decision {
     if (empty && empties.length >= MAX_ATTEMPTS && retriedAt(blocks) === NEVER) {
       const why = `${short}, and ${empties.length} triages of the unchanged page filed no card`;
       const spent = spentRounds >= (state.fixRounds as number);
+      const rounds = new Set(empties.map((r) => r.round));
+      const asks = [
+        ...new Set((state.leftToOwner ?? []).filter((x) => rounds.has(x.round)).map((x) => x.reason)),
+      ];
+      const owners = `${asks.slice(0, MAX_NAMED).join("; ")}${asks.length > MAX_NAMED ? "; and more" : ""}`;
       return ask(
         "page-empty-triage",
         blocks,
-        `${why}; ${bareSaid || "the measurement lists no issue on it either"}. Put what is missing on a card, or triage it again?${spent ? ` The ${state.fixRounds} fix rounds are spent: a retry needs a higher budget.fixRounds.` : ""}`,
+        `${why}; ${owners && `it left to you: ${owners}; `}${bareSaid || "the measurement lists no issue on it either"}. Put what is missing on a card, or triage it again?${spent ? ` The ${state.fixRounds} fix rounds are spent: a retry needs a higher budget.fixRounds.` : ""}`,
         why,
         undefined,
         { triages: empties.map((r) => r.id), issues: bare.slice(0, MAX_LISTED) },
+        owners ? { reason: owners } : undefined,
       );
     }
   }
@@ -1151,7 +1163,11 @@ export function route(state: RouterState, results: RouterResults): Decision {
   const pageQa = (): Decision | null => {
     if (state.qaOwedSince == null) return null;
     const blocks = `page ${page}: QA after porting`;
-    const since = Math.max(state.qaOwedSince, changedAt, retriedAt(blocks));
+    // Not a new recording: the QA judged the site, which did not change, and the page is measured against the new one.
+    const since = Math.max(
+      ...[state.qaOwedSince, siteAt, retriedAt(blocks)],
+      ...filed.map((r) => r.stopMs ?? NEVER),
+    );
     const tries = runs.filter(
       (r) => r.step === "qa" && !r.cards.length && onPage(r) && r.startMs >= since,
     );

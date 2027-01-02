@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readEvents } from "../../src/hub/data.ts";
-import { addCards, sayLeftOut } from "../../src/hub/page-loop-record.ts";
+import { addCards, leftToOwner, sayLeftOut } from "../../src/hub/page-loop-record.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 describe("what a triage left out", () => {
@@ -37,15 +37,30 @@ describe("what a triage left out", () => {
           { kind: "blocked", reason: "is the banner as-is?" },
         ],
       },
+      // Asked again is said again, with its round: the page's question carries it.
+      { round: 2, count: 1, items: [{ kind: "blocked", reason: "is the banner as-is?" }] },
     ]);
+    expect(leftToOwner(readEvents(tmp.path), "/")).toEqual([
+      { round: 1, reason: "is the banner as-is?" },
+      { round: 2, reason: "is the banner as-is?" },
+    ]);
+    expect(leftToOwner(readEvents(tmp.path), "/p")).toEqual([]);
     const many = Array.from({ length: 30 }, (_, i) => `item ${i} ${"x".repeat(500)}`);
     const third = triage(3, { deferred: many });
     sayLeftOut(tmp.path, third, "/", 3);
-    const items = events()[1]?.items as Array<{ reason: string }>;
-    expect([events()[1]?.count, items.length, items[0]?.reason.length]).toEqual([30, 20, 240]);
+    const items = events()[2]?.items as Array<{ reason: string }>;
+    expect([events()[2]?.count, items.length, items[0]?.reason.length]).toEqual([30, 20, 240]);
     // The ten that had no room are said by the next filing that still has them.
     sayLeftOut(tmp.path, third, "/", 4);
-    expect(events()[2]?.count).toBe(10);
+    expect(events()[3]?.count).toBe(10);
+  });
+
+  it("questions asked again leave room for the new ones", () => {
+    const ask = (from: number) => Array.from({ length: 25 }, (_, i) => `choice ${from + i}`);
+    sayLeftOut(tmp.path, triage(1, { blocked: ask(0) }), "/", 1);
+    sayLeftOut(tmp.path, triage(2, { blocked: ask(0) }), "/", 2);
+    const said = leftToOwner(readEvents(tmp.path), "/").map((i) => i.reason);
+    expect(new Set(said).size).toBe(25);
   });
 
   it("nothing left out is no event", () => {

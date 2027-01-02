@@ -2,7 +2,7 @@ import { type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type Browser, chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { probeActions } from "../../src/engine/datalayer-actions.ts";
+import { actionsToProbe, probeActions } from "../../src/engine/datalayer-actions.ts";
 import { installDataLayerRecorder } from "../../src/engine/datalayer.ts";
 import { loadParityRc } from "../../src/ignore/parser.ts";
 import type { Side } from "../../src/types/schema.ts";
@@ -24,6 +24,11 @@ const PAGES: Record<string, string> = {
   // The site's own router: the product page's view is pushed in the same document, after the address changed.
   "/spa": html(`<div data-product-card><a href="/shoe/p" onclick="event.preventDefault();dataLayer.push({event:'acmeClick'});
     history.pushState({},'','/shoe/p');dataLayer.push({event:'acmeProductView'})">Shoe</a></div>`),
+  // The address changes before the site tracks the click.
+  "/spa-late": html(`<div data-product-card><a href="/shoe/p" onclick="event.preventDefault();history.pushState({},'','/shoe/p');
+    setTimeout(()=>dataLayer.push({event:'acmeClick'}),100)">Shoe</a></div>`),
+  // A variant that fetches first, then pushes two events apart.
+  "/slow/p": html(`${sizes.replace("dataLayer.push(", "setTimeout(()=>dataLayer.push({event:'acmeMore'}),1700);setTimeout(()=>dataLayer.push(").replace("'secret-value'})", "1}),1400)")}<button data-buy-button>Comprar</button>`),
   "/empty": html("<h1>Acme</h1>"),
 };
 let server: Server;
@@ -105,6 +110,31 @@ describe("probeActions", () => {
     ]);
     expect((await probe("/empty")).said).toEqual([["product-click", "no product link was found on the page"]]);
   }, 60_000);
+
+  it("waits for a slow push, and does not give production's click an event it cannot place", async () => {
+    expect((await probe("/slow/p", { buy: false })).said).toEqual([["variant", ["acmeVariant", "acmeMore"]]]);
+    expect((await probe("/spa-late")).said).toEqual([
+      ["product-click", "the click's events could not be told from those of the page it opens"],
+    ]);
+    expect((await probe("/spa-late", { side: "cand" })).said).toEqual([["product-click", ["acmeClick"]]]);
+  }, 60_000);
+
+  it("clicks production only while it is recorded, the candidate only where there is something to compare", () => {
+    const o = {
+      ...{ held: undefined, hasEvents: false, recording: true, isProduct: true },
+      ...{ tagsBlocked: true, writesBlocked: false, purchaseOff: false },
+    };
+    const list = { dataLayerActions: [{ action: "product-click" as const, done: true, dataLayer: [] }] };
+    expect(actionsToProbe(o)).toEqual({ product: true, buy: true });
+    expect(actionsToProbe({ ...o, recording: false })).toBeNull();
+    expect(actionsToProbe({ ...o, tagsBlocked: false })).toBeNull();
+    expect(actionsToProbe({ ...o, writesBlocked: true })).toEqual({ product: true, buy: false });
+    expect(actionsToProbe({ ...o, purchaseOff: true })).toEqual({ product: true, buy: false });
+    // Against a recording: a page it has not, one with no event, and a list (whatever the candidate looks like).
+    expect(actionsToProbe({ ...o, held: null, hasEvents: true })).toBeNull();
+    expect(actionsToProbe({ ...o, held: list })).toBeNull();
+    expect(actionsToProbe({ ...o, held: list, hasEvents: true })).toEqual({ product: false, buy: true });
+  });
 
   it("stays in scope, buys nothing when told not to, and ends in its time", async () => {
     const scope = { version: 1, allow: ["/list"], deny: [] } as never;

@@ -310,6 +310,22 @@ describe("mergeGoldenContext", () => {
     expect(pairs.map((p) => p.key).sort()).toEqual(["/::mobile", "/a::mobile", "/x::mobile"]);
   });
 
+  it("gives production's page what its second load pushed on each action, only when recorded against itself", async () => {
+    const f = fixture(tmp());
+    const rec = await recorded(f);
+    const second = [{ action: "buy" as const, done: true, dataLayer: [{ event: "acmeAdd", keys: [] }] }];
+    for (const p of rec.ctx.candPages) p.dataLayerActions = second;
+    const again = (candUrl: string) =>
+      mergeGoldenContext(
+        { ...rec, meta: { ...rec.meta, candUrl } },
+        planGoldenRun(rec, input()),
+        { pages: f.candPages, flows: f.candFlows, visualProbes: undefined },
+        makeRelocator(join(tmp(), "s")),
+      ).pages.find((p) => p.side === "prod" && p.pass === "visual" && p.pairKey === "/")?.dataLayerActionsAgain;
+    expect(again(rec.meta.prodUrl)).toEqual(second);
+    expect(again(CAND)).toBeUndefined();
+  });
+
   it("reports an unpaired cand page and an uncaptured golden page through the orphan lists", async () => {
     const f = fixture(tmp());
     const rec = await recorded(f);

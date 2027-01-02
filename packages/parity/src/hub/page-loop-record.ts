@@ -7,7 +7,7 @@ import { dirname, join, relative } from "node:path";
 import { brief } from "../agent-runtime/redact.mjs";
 import { proofGate } from "../commands/qa.ts";
 import { agentIssues, applyCardReview, readCardReview } from "../commands/sweep.ts";
-import { emitEvent } from "../events.ts";
+import { type MigrationEvent, emitEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { writeStateAtomic } from "../migrate/state-file.ts";
@@ -292,7 +292,7 @@ function leftOut(issues: string): LeftOut[] {
         const text = o
           ? [o.id, o.summary ?? o.what, o.reason, o.status].filter(Boolean).join(": ")
           : x;
-        const reason = brief(text || (o ? JSON.stringify(o) : ""), 240);
+        const reason = brief(text || (o ? JSON.stringify(o) : ""), kind === "blocked" ? 600 : 240);
         const page = typeof o?.page === "string" ? o.page : /^\/[^\s:,;]*/.exec(reason)?.[0];
         return reason ? [{ kind, ...(page ? { page: brief(page, 200) } : {}), reason }] : [];
       }),
@@ -301,9 +301,22 @@ function leftOut(issues: string): LeftOut[] {
 }
 const leftOutKey = (i: LeftOut) => `${i.kind} ${i.page ?? ""} ${i.reason}`.toLowerCase();
 
+/** What the triages of `page` left for a person to decide, by round. */
+export const leftToOwner = (events: MigrationEvent[], page: string) =>
+  events.flatMap((e) =>
+    e.type === "findings-left-out" && normPath(String(e.page)) === page && Array.isArray(e.items)
+      ? (e.items as LeftOut[])
+          .filter((i) => i.kind === "blocked")
+          .map((i) => ({ round: Number(e.round), reason: i.reason }))
+      : [],
+  );
+
 /** Left-out items in one event. The rest are counted, and said by the next filing that still has them. */
 const MAX_LEFT_OUT = 20;
-/** Said once per page: a triage repeats in each round what it does not draft. */
+/**
+ * Said once per page: a triage repeats in each round what it does not draft. Not what it leaves for a person: that is
+ * asked with its round (`leftToOwner`), so a round that asks it again says it again.
+ */
 export function sayLeftOut(dir: string, issues: string, page: string, round: number): void {
   const said = new Set(
     readEvents(dir).flatMap((e) =>
@@ -312,7 +325,10 @@ export function sayLeftOut(dir: string, issues: string, page: string, round: num
         : [],
     ),
   );
-  const items = leftOut(issues).filter((i) => !said.has(leftOutKey(i)));
+  const items = leftOut(issues)
+    .filter((i) => i.kind === "blocked" || !said.has(leftOutKey(i)))
+    // What was never said first: the repeats must not take its place in the event.
+    .sort((a, b) => Number(said.has(leftOutKey(a))) - Number(said.has(leftOutKey(b))));
   if (!items.length) return;
   emitEvent(dir, "findings-left-out", {
     ...{ page, round, count: items.length, items: items.slice(0, MAX_LEFT_OUT) },

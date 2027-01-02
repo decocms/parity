@@ -193,6 +193,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The `dataLayer` events of a visitor's actions: the review of #1277.** A slow page gets twice the wait before "pushes
+  nothing" is said, and an action ends when the pushes stop, so the next one does not get them. An event pushed once on
+  load and again by the action (a product view by a variant) is judged; only one that repeats by itself is not. A click
+  whose events cannot be told from the next page's says so. `--block-writes` keeps every action but buying.
+* **A page is measured again after production was recorded again, before anyone triages it.** The page loop did not
+  count a new recording as a change: it sent the triager with the measurement made against the old one, and when nothing
+  new was filed it stopped the page and asked a person.
+* **What a triage leaves for a person to decide is the question on the screen.** It was only in the record, and the
+  screen said "não achou o que corrigir". What production shows and the new site lacks is now a finding, not a question.
+
 * **`plp-pagination` and `plp-sorting` read the same listing on both sides.** Each side looked for its own, so with none
   found on production the new site was judged alone: a store that ignores `?page=N` itself read as two criticals.
 * **The hub answers while it compares a new recording with itself.** That comparison ran in the hub's own process, and
