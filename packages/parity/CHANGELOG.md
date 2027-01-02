@@ -171,6 +171,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The purchase journey reaches a category in a closed menu, and products of a store with no `<main>`.** With no visible
+  category link, it reads the hidden ones of the header's menu (it only navigates to the address), those with
+  sub-categories first. Product links ending in `/p` count anywhere outside header, nav and footer.
 * **Two readings of one store agree on the slide of every carousel.** A store compared with itself two hours later was
   "different" because of its carousels. The pin to the first slide now reaches slick's React build, also while a strip
   that never rests is moving, and a shelf with dots goes back by its own first dot. An autoplay no longer runs between
