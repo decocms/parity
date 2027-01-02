@@ -445,6 +445,7 @@ export const S = {
     needTogether: (total: number) => `falta um run com as ${total} juntas`,
     together: (runId: string, ok: number, total: number) => `no run ${runId}, que comparou as ${total} juntas: ${ok}/${total} na meta`,
     notMeasured: "não medida",
+    beforeRecording: "nota da gravação anterior da loja: será medida de novo",
     pagesBelow: (n: number) => `${n} abaixo da meta`,
     doneUnmeasured: (n: number) => `${n === 1 ? "1 componente marcado done" : `${n} componentes marcados done`} sem veredito medido: contam como "sem medir" até rodar parity plan audit (ou plan verify).`,
   },

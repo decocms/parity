@@ -501,6 +501,8 @@ export interface PageAttainment {
   said?: string;
   runId: string | null;
   atTarget: boolean;
+  /** Measured against the recording of the store that was replaced since: not measured against the one in use yet. */
+  beforeRecording?: true;
 }
 export interface Attainment {
   target: number;
