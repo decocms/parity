@@ -63,7 +63,9 @@ export interface WhereInput {
   /** By normalized path; no entry = never measured, `score: null` = measured with no verdict. */
   measured: Record<
     string,
-    Partial<Pick<PageReading, "score" | "groups" | "left" | "waiting">> & { target: number | null }
+    Partial<Pick<PageReading, "score" | "groups" | "left" | "waiting" | "beforeRecording">> & {
+      target: number | null;
+    }
   >;
 }
 
@@ -212,7 +214,10 @@ export function whereView(i: WhereInput): WhereView {
         ? `ainda sem nota${goal}`
         : m.score === null
           ? `a última medição não deu nota${goal}`
-          : `nota ${m.score}${m.groups ? ` · ${groupsSaid(m.groups, m.target)}` : goal}`;
+          : `nota ${m.score}${m.groups ? ` · ${groupsSaid(m.groups, m.target)}` : goal}${
+              // Production was recorded again since: the number is of the old recording, never read as the new one's.
+              m.beforeRecording ? " · medida na gravação anterior da loja, será medida de novo" : ""
+            }`;
     const cards = cardsOf(p);
     // Closed by a fix, left for later, or accepted as it is: three ends, and only the first one solves anything.
     const later = cards.filter((c) => !c.merged && c.status === "deferred").length;
@@ -343,6 +348,7 @@ function readRuns(dir: string, output: string, state: Record<string, any>, paths
         ...{ score: read.get(p)?.score, groups: read.get(p)?.groups, left: read.get(p)?.left },
         target: targetOf(milestones, state, p),
         waiting: read.get(p)?.waiting,
+        beforeRecording: read.get(p)?.beforeRecording,
       },
     ]),
   );

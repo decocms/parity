@@ -121,6 +121,8 @@ export type RunStep =
   | "go-live-sources"
   /** `runDriftNow` (`drift-now.ts`): the source's changes an admin asked for in the hub, read at a round boundary. */
   | "drift-now"
+  /** `runGoldenAgain` (`golden-again.ts`): production recorded again, as an admin asked in the hub, at a round boundary. */
+  | "golden-again"
   /** `runOwnerTasks` (`owner-tasks.ts`): the owner's tasks nobody took, filed as cards at a round boundary. */
   | "owner-tasks"
   | "perf-optimization"
@@ -138,6 +140,7 @@ export const ENDS: Record<Exclude<RunStep, "porting">, readonly string[]> = {
   verification: ["verify-round-end"],
   "go-live-sources": ["golive-sources-end", "golive-sources-error"],
   "drift-now": ["drift-now-end"],
+  "golden-again": ["golden-again-end"],
   "owner-tasks": ["owner-tasks-end"],
   "perf-optimization": ["perf-opt-end"],
   "go-live": ["golive-end"],
@@ -241,6 +244,11 @@ export interface RunState {
     tries: number;
     filed: { ids: string[]; cards: string[]; pages: string[] } | null;
   };
+  /**
+   * Production recorded again as an admin asked (`goldenAgainOf`): the ask no recording ended yet (`tries`: its killed
+   * starts), and the asks whose recording replaced the old one that no round was opened for yet. Absent = neither.
+   */
+  goldenAgain?: { asked: string | null; tries: number; recorded: string[] };
   /**
    * The owner's tasks (`ownerTasksOf`): those nobody took, each end of the step that files them, and the tasks filed
    * as cards (a card has its task's id) that no round was opened for yet. Absent = none.
@@ -393,7 +401,15 @@ export type RunDecision = {
    * The round's verification sent `pages` back: the next round starts on them (`state.round`). `drift`: the asks of
    * the source drift whose cards it was opened for, so none opens another. `tasks`: the owner's tasks, alike.
    */
-  | { do: "step"; step: "round"; round: number; pages: string[]; drift?: string[]; tasks?: string[] }
+  | {
+      do: "step";
+      step: "round";
+      round: number;
+      pages: string[];
+      drift?: string[];
+      tasks?: string[];
+      golden?: string[];
+    }
   /** A person answered "run: candidate" with the candidate's URL: the run loop records it as `parity.preview`. */
   | { do: "step"; step: "candidate"; url: string }
   /**
@@ -1507,7 +1523,12 @@ function decide(state: RunState): RunDecision {
         !ofAct.has(page) &&
         !plan.pages.some((p) => ofAct.has(normPath(p.path)) && unclosed(p, null))
       )
-        return ownerAsk() ?? driftAsk() ?? verify(`every page of the milestone ${act.id} is closed`);
+        return (
+          ownerAsk() ??
+          driftAsk() ??
+          goldenAsk() ??
+          verify(`every page of the milestone ${act.id} is closed`)
+        );
       if (scope && !inScope(page, scope)) {
         deferred.push({ page, reason: "outside the migration's routes" });
         continue;
@@ -1752,6 +1773,7 @@ function decide(state: RunState): RunDecision {
     return (
       ownerAsk() ??
       driftAsk() ??
+      goldenAsk() ??
       verify(`every page of the plan is closed (${atTarget} of ${considered} at target${short})`)
     );
   }
@@ -1779,7 +1801,7 @@ function decide(state: RunState): RunDecision {
         facts: { round: r },
       });
     // Between the go-live's steps is a round boundary too: an ask is read here, and its cards open a round.
-    const between = filedRound(false) ?? ownerAsk() ?? driftAsk();
+    const between = filedRound(false) ?? ownerAsk() ?? driftAsk() ?? goldenAsk();
     if (between) return between;
     if (!state.candidate)
       return candidate(
@@ -2139,6 +2161,25 @@ function decide(state: RunState): RunDecision {
       })
     );
   }
+  /**
+   * Production recorded again, as an admin asked, at the same boundary: no page's agent is at work there, so none
+   * reads the recording while it is swapped. Null = none waiting.
+   */
+  function goldenAsk(): RunDecision | null {
+    const g = state.goldenAgain;
+    if (!g?.asked) return null;
+    const about = { round: state.round, ask: g.asked, tries: g.tries };
+    return (
+      github(about) ??
+      say({
+        do: "run",
+        step: "golden-again",
+        attempt: g.tries + 1,
+        reason: `${g.asked} asked in the hub for production to be recorded again: recorded at the end of round ${state.round}`,
+        facts: about,
+      })
+    );
+  }
   /** The owner's tasks nobody took, filed as cards at the same boundary. Null = none waiting. */
   function ownerAsk(): RunDecision | null {
     const t = state.ownerTasks;
@@ -2164,7 +2205,9 @@ function decide(state: RunState): RunDecision {
   function filedRound(afterVerification: boolean): RunDecision | null {
     const drift = state.driftNow?.filed;
     const tasks = state.ownerTasks?.filed;
-    if (!drift && !tasks) return null;
+    // A new recording of production: a round with no page of its own, whose verification measures every page again.
+    const golden = state.goldenAgain?.recorded.length ? state.goldenAgain.recorded : null;
+    if (!drift && !tasks && !golden) return null;
     const v = afterVerification ? state.verification : null;
     if (v?.next && v.next.do !== "round") return null;
     const sent = v?.next?.do === "round" ? v.next.pages : [];
@@ -2179,17 +2222,27 @@ function decide(state: RunState): RunDecision {
       ...(sent.length
         ? [`round ${state.round}'s verification sent back ${sent.join(", ")}`]
         : []),
+      ...(golden
+        ? [
+            "production was recorded again: the round's verification measures every page against the new recording",
+          ]
+        : []),
     ];
     return opensRound(
       {
         ...{ round: state.round + 1, pages },
         ...(drift ? { drift: drift.ids } : {}),
         ...(tasks ? { tasks: tasks.ids } : {}),
+        ...(golden ? { golden } : {}),
         reason: said.join(", and "),
       },
-      drift ? "the source drift asked in the hub" : "the owner's tasks",
+      drift
+        ? "the source drift asked in the hub"
+        : tasks
+          ? "the owner's tasks"
+          : "production's new recording",
       [...(drift?.cards ?? []), ...(tasks?.ids ?? []), ...(sent.length ? (v?.cards ?? []) : [])],
-      { round: state.round, drift: drift?.ids, tasks: tasks?.ids },
+      { round: state.round, drift: drift?.ids, tasks: tasks?.ids, golden: golden ?? undefined },
       sent.length ? v?.runId : undefined,
       sent.length ? v?.fell : [],
     );
@@ -2200,7 +2253,14 @@ function decide(state: RunState): RunDecision {
    * would close it again. `by`: who sent them back, for the reasons.
    */
   function opensRound(
-    next: { round: number; pages: string[]; reason: string; drift?: string[]; tasks?: string[] },
+    next: {
+      round: number;
+      pages: string[];
+      reason: string;
+      drift?: string[];
+      tasks?: string[];
+      golden?: string[];
+    },
     by: string,
     cards: string[],
     about: Record<string, unknown>,
@@ -2239,6 +2299,7 @@ function decide(state: RunState): RunDecision {
       ...{ do: "step", step: "round", round: next.round, pages: next.pages },
       ...(next.drift ? { drift: next.drift } : {}),
       ...(next.tasks ? { tasks: next.tasks } : {}),
+      ...(next.golden ? { golden: next.golden } : {}),
       reason: next.reason,
       facts: about,
     });

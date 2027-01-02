@@ -114,6 +114,11 @@ export interface PageReading {
   left?: string[];
   /** Paths this page links to that the plan has as `pending`: those links are out of `score`. Absent = none. */
   waiting?: string[];
+  /**
+   * Measured before production was recorded again (`state.golden.replacedAt`): against the old recording. Said with
+   * the number until the page is measured again, and never a page at target. Absent = measured against the one in use.
+   */
+  beforeRecording?: true;
 }
 
 export interface PageAttainment {
@@ -123,6 +128,8 @@ export interface PageAttainment {
   said?: string;
   runId: string | null;
   atTarget: boolean;
+  /** Its reading is from before production was recorded again (`PageReading.beforeRecording`): not at target. */
+  beforeRecording?: true;
 }
 
 /**
@@ -175,9 +182,12 @@ export function attainment(m: ResolvedMilestone & { target: number }, readings: 
   const pages = m.resolved.map((path): PageAttainment => {
     const r = readings.get(path);
     const score = r?.score ?? null;
+    // Against the old recording: the number is shown, and the page waits to be measured against the new one.
+    const stale = r?.beforeRecording === true;
     return {
-      ...{ path, score, runId: r?.runId ?? null, atTarget: !belowTarget(r, m.target).length },
+      ...{ path, score, runId: r?.runId ?? null, atTarget: !stale && !belowTarget(r, m.target).length },
       ...(r && score !== null ? { said: groupsSaid(r.groups, m.target) } : {}),
+      ...(stale ? { beforeRecording: true as const } : {}),
     };
   });
   const atTarget = pages.filter((p) => p.atTarget).length;

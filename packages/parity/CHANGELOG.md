@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Record production again, from the hub.** When the recording in use is wrong (a cookie banner over the page) or the
+  store changed, an admin clicks **Gravar a loja atual de novo**. Before the click it says what happens: a new recording
+  is made beside the one in use, which is replaced only when the new one ends with at least the same pages; every page
+  is measured again; no component is ported again and no decision is lost. It also says how long the last recording
+  took. With a run going it is taken at the round's end, where no agent is at work. A recording that fails or has fewer
+  pages leaves the old one, with the reason on the screen. Until a page is measured again its score says it is from the
+  previous recording, and a page already ready becomes work again only if its new reading is below target.
+
 * **`parity deco field <file> <path>` reads or changes one field of a content block.** Agents wrote a script for it each
   time. A field the block does not have is refused with the fields it has, and only that value's bytes change: the file
   keeps its indentation, key order and escapes. Exit 2 writes nothing.
@@ -322,6 +330,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   "Fotografar agora" (admin) takes it for a component that landed before. The card's history now reads in plain
   Portuguese (raw lines under "Detalhes técnicos"), its status is "Em andamento" while an agent works, and Páginas /
   Tipo are left out when nothing is recorded.
+* **A measurement asked again answers from what did not change.** Inside a migration, `.parity/measure-cache/` keeps
+  production's cut of a component from the recording (`heatmap --golden --selector`: the recorded frame was decoded
+  twice each call, half of the command's time), a whole `heatmap` viewport when the candidate is a hub preview at the
+  same commit (only for the author's own run: QA, the reviewer and the hub's gate always measure the new site), and a
+  clean `parity html` read of live production for 15 minutes. Keys name the recording, the commit, the page, viewport,
+  selector, the options that change the answer and parity's build. A failed, incomplete or inconclusive measurement is
+  never kept. Every reused answer says so and from when, on stderr and in `reused`; `--fresh` measures again. On a
+  made-up 2.2 MB page, second call: the component heatmap 12.4 s → 4.8 s (0.9 s for a porter at the same preview
+  commit), the whole page 62 s → 1.3 s for that porter, `html` 3.7 s → 0.8 s, the same findings byte for byte.
+* **`parity heatmap` no longer reads an identical page's diff again.** Nothing differed, yet the diff image was
+  decoded to find no region: 4 s on a long page, on the answer every fix loop waits for.
 * **`parity probe` answers several questions in one call.** `--select` and `--page` repeat: every selector is read
   on the same load, and several pages share one browser. Agents looped the command over selectors, paying a process,
   a browser and a page load each (five selectors: 21.6 s in a loop, 4.2 s in one call, the same findings).
