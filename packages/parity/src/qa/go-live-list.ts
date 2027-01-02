@@ -8,8 +8,8 @@
  * - Each item names who does it and what proves it. The tag manager is also a card of the run from its start
  *   (`hub/go-live-list.ts`): installed so that it loads only on the real address, so no test reaches the store's
  *   analytics. It is a task, not a measurement: it changes no page's score.
- * - Which items hold go-live is {@link GO_LIVE_HOLDS}. OWNER DECISION PENDING (#1225, "Open for the owner"): the
- *   values are the proposal, kept as data so the answer is a one-line change, and the screen says they are a proposal.
+ * - deco's own analytics is asked of every migration ({@link ALWAYS}), whatever production has.
+ * - Which items hold go-live is {@link GO_LIVE_HOLDS}, decided by the owner (#1225).
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -26,7 +26,8 @@ export type GoLiveKind =
   | "indexing"
   | "speed"
   | "chat"
-  | "pixels";
+  | "pixels"
+  | "deco-analytics";
 export const GO_LIVE_KINDS: readonly GoLiveKind[] = [
   "tag-manager",
   "purchase",
@@ -36,11 +37,15 @@ export const GO_LIVE_KINDS: readonly GoLiveKind[] = [
   "speed",
   "chat",
   "pixels",
+  "deco-analytics",
 ];
 
+/** Kinds no reading of production decides: the new site needs them, the old one having them or not. */
+const ALWAYS: ReadonlySet<GoLiveKind> = new Set(["deco-analytics"]);
+
 /**
- * Which items hold go-live (`true`) and which only warn. The owner has not answered yet: this is the proposal of
- * #1225. Changing a value here changes the gate and the screen at the run's next step; no plan is redone.
+ * Which items hold go-live (`true`) and which only warn: the owner's decision (#1225, 2027-01-01). Changing a value
+ * here changes the gate and the screen at the run's next step; no plan is redone.
  */
 export const GO_LIVE_HOLDS: Record<GoLiveKind, boolean> = {
   "tag-manager": true,
@@ -50,10 +55,9 @@ export const GO_LIVE_HOLDS: Record<GoLiveKind, boolean> = {
   indexing: true,
   speed: false,
   chat: false,
-  pixels: false,
+  pixels: true,
+  "deco-analytics": true,
 };
-/** Shown beside the list until the owner decides. */
-export const HOLDS_PROPOSED = true;
 
 export const itemId = (k: GoLiveKind) => `golive-${k}`;
 
@@ -102,6 +106,12 @@ const WORDS: Record<GoLiveKind, { label: string; who: string; proof: string }> =
     who: "Pessoa",
     proof: "Cada pixel da produção dispara no endereço real (Tag Assistant, Pixel Helper).",
   },
+  "deco-analytics": {
+    label: "Deco Analytics",
+    who: "Pessoa cadastra a loja no Studio, que dá a tag com a chave; agente ou pessoa instala",
+    proof:
+      "No endereço real, em toda página: o script /_dq/a.js carregando e, depois de navegar, um POST para /_dq/e com resposta 2xx. Numa prévia os eventos são descartados: a prova é só no endereço real.",
+  },
 };
 
 /** Hosts of a tag manager's container. */
@@ -131,7 +141,9 @@ export function productionKnowledge(
   inv: Inventory | null,
   siteProfile?: unknown,
 ): ProductionKnowledge {
-  const none = Object.fromEntries(GO_LIVE_KINDS.map((k) => [k, null])) as Record<GoLiveKind, null>;
+  const none = Object.fromEntries(
+    GO_LIVE_KINDS.map((k) => [k, ALWAYS.has(k) ? true : null]),
+  ) as Record<GoLiveKind, boolean | null>;
   const pagesRead = inv ? Object.values(inv.kinds ?? {}).reduce((n, k) => n + (k.read || 0), 0) : 0;
   if (!inv || !pagesRead)
     return {
@@ -173,6 +185,7 @@ export function productionKnowledge(
           (h) => !TAG_MANAGER.test(h.host) && isTagVendorDomain(registrableDomain(h.host)),
         ),
       ),
+      "deco-analytics": true,
     },
     containers,
     from: `inventory.json de ${inv.finishedAt}${complete ? "" : " (parcial)"}`,
@@ -193,7 +206,9 @@ export function wantedItems(
     const detail =
       has === null
         ? `Não deu para saber se a loja tem isto: ${k.read ? "a leitura da produção foi parcial" : "a produção não foi lida"} (${k.from}). Confira na produção; se a loja não tem, registre feito com essa nota.`
-        : `A produção tem${ids} (${k.from}).`;
+        : ALWAYS.has(kind)
+          ? "Obrigatório em toda migração, a loja atual tendo ou não: sem ele o site novo entra no ar sem a nossa medição."
+          : `A produção tem${ids} (${k.from}).`;
     return [
       {
         id: itemId(kind),
@@ -220,8 +235,6 @@ export function knowledgeOf(dir: string, siteProfile?: unknown): ProductionKnowl
 export interface GoLiveListView {
   state: "ok" | "invalid";
   reason?: string;
-  /** The hold/warn values are the proposal; the owner has not decided. */
-  proposed: boolean;
   items: Array<
     Pick<ChecklistItem, "id" | "label" | "status" | "who" | "proof" | "detail" | "note"> & {
       holds: boolean;
@@ -235,7 +248,7 @@ export interface GoLiveListView {
 
 export function goLiveListView(dir: string): GoLiveListView {
   const read = readChecklist(dir);
-  const empty = { proposed: HOLDS_PROPOSED, items: [], holding: 0, warning: 0 };
+  const empty = { items: [], holding: 0, warning: 0 };
   if (read.state === "invalid") return { state: "invalid", reason: read.reason, ...empty };
   if (read.state === "none") return { state: "ok", ...empty };
   const items = read.checklist.items

@@ -1138,8 +1138,7 @@ no page loop and takes none.
 Before each decision the run loop brings the go-live list in line with what it knows of production (`inventory.json`):
 the QA checklist's `cutover` items with who does each, what proves it and whether it holds go-live, and the tag manager
 as a card of the run on the plan's home page. It is bookkeeping with no decision of its own. The go-live screen shows the
-list under *Lista de go-live*, apart from the scores, in `/api/readiness`'s `goLiveList`, and says that which items hold
-is a proposal. Rules and defaults: `docs/qa-checklist.md`, "The go-live list (hub)".
+list under *Lista de go-live*, apart from the scores, in `/api/readiness`'s `goLiveList`. Rules and defaults: `docs/qa-checklist.md`, "The go-live list (hub)".
 
 ### Bringing the source's changes in mid-run (#907)
 

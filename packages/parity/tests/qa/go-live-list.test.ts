@@ -74,7 +74,7 @@ const FULL = inv({
 describe("what production has, for the go-live list", () => {
   it("names each kind a store read in full has, with its tag manager's container", () => {
     const k = productionKnowledge(FULL);
-    expect(Object.keys(k.has)).toHaveLength(8);
+    expect(Object.keys(k.has)).toHaveLength(9);
     expect(Object.values(k.has).every((v) => v === true)).toBe(true);
     expect(k.containers).toEqual(["GTM-ABC123"]);
   });
@@ -101,6 +101,7 @@ describe("what production has, for the go-live list", () => {
       itemId("purchase"),
       itemId("indexing"),
       itemId("speed"),
+      itemId("deco-analytics"),
     ]);
   });
 
@@ -109,7 +110,11 @@ describe("what production has, for the go-live list", () => {
       expect(k.read).toBeNull();
       const items = wantedItems(k);
       expect(items).toHaveLength(GO_LIVE_KINDS.length);
-      for (const i of items) {
+      // deco's own analytics is asked of every migration: no reading of production is needed to know it.
+      const own = items.filter((i) => i.id === itemId("deco-analytics"));
+      expect(own).toHaveLength(1);
+      expect(own[0]).toMatchObject({ known: true, holds: true, label: "Deco Analytics" });
+      for (const i of items.filter((i) => !own.includes(i))) {
         expect(i.known).toBe(false);
         expect(i.label).toContain("não deu para saber");
       }
@@ -133,9 +138,9 @@ describe("what production has, for the go-live list", () => {
     ).toBe(true);
   });
 
-  it("holds go-live by the proposed defaults, each item with who does it and what proves it", () => {
+  it("holds go-live as the owner decided, each item with who does it and what proves it", () => {
     const items = wantedItems(productionKnowledge(FULL));
-    expect(items).toHaveLength(8);
+    expect(items).toHaveLength(9);
     const holds = Object.fromEntries(items.map((i) => [i.id.replace("golive-", ""), i.holds]));
     expect(holds).toEqual(GO_LIVE_HOLDS);
     expect(holds).toMatchObject({
@@ -146,7 +151,8 @@ describe("what production has, for the go-live list", () => {
       indexing: true,
       speed: false,
       chat: false,
-      pixels: false,
+      pixels: true,
+      "deco-analytics": true,
     });
     for (const i of items) {
       expect(i.section).toBe("cutover");
@@ -170,7 +176,7 @@ describe("the list in the checklist", () => {
 
   it("adds, refreshes and drops only what the hub wrote and nobody touched; a person's verdict stays", () => {
     const unknown = wantedItems(productionKnowledge(null));
-    expect(syncHubItems(dir, "go-live-list", unknown).added).toHaveLength(8);
+    expect(syncHubItems(dir, "go-live-list", unknown).added).toHaveLength(9);
     recordItem(dir, itemId("chat"), { status: "partial", note: "abre, não responde", by: "ana" });
     // A second call with the same list writes nothing.
     expect(syncHubItems(dir, "go-live-list", unknown)).toEqual({
@@ -220,11 +226,11 @@ describe("the list in the checklist", () => {
   it("the cutover gate: holding items decide, warnings are said and never hold, and warnings alone are no pass", () => {
     syncHubItems(dir, "go-live-list", wantedItems(productionKnowledge(FULL)));
     const holding = wantedItems(productionKnowledge(FULL)).filter((i) => i.holds);
-    expect(holding).toHaveLength(5);
+    expect(holding).toHaveLength(7);
     for (const i of holding) recordItem(dir, i.id, { status: "done", note: "ok", by: "ana" });
     const r = cutoverReadinessItem(dir);
     expect(r?.status).toBe("pass");
-    expect(r?.detail).toContain("só avisam, em aberto: Velocidade, Chat, Pixels pequenos");
+    expect(r?.detail).toContain("só avisam, em aberto: Velocidade, Chat");
     recordItem(dir, itemId("purchase"), { status: "todo" });
     expect(cutoverReadinessItem(dir)?.status).toBe("unknown");
     // Only warnings left: nothing that holds was checked.
@@ -254,12 +260,11 @@ describe("the list in the checklist", () => {
       state: "ok",
       items: [],
       holding: 0,
-      proposed: true,
     });
     syncHubItems(dir, "go-live-list", wantedItems(productionKnowledge(FULL)));
     const v = goLiveListView(dir);
-    expect(v.items).toHaveLength(8);
-    expect(v).toMatchObject({ holding: 5, warning: 3 });
+    expect(v.items).toHaveLength(9);
+    expect(v).toMatchObject({ holding: 7, warning: 2 });
     expect(v.items[0]).toMatchObject({ id: itemId("tag-manager"), holds: true, known: true });
   });
 });

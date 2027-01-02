@@ -77,6 +77,7 @@ describe("the go-live list in a run the hub conducts", () => {
       itemId("purchase"),
       itemId("indexing"),
       itemId("speed"),
+      itemId("deco-analytics"),
     ]);
     const queue = read("migration.json").queue;
     expect(queue).toHaveLength(1);
@@ -116,14 +117,15 @@ describe("the go-live list in a run the hub conducts", () => {
     expect(read("migration.json").queue).toEqual([]);
   });
 
-  it("production not read: every item says it could not tell, and no card is put (false positive)", () => {
+  it("production not read: every item it decides says it could not tell, and no card is put (false positive)", () => {
     const r = syncGoLiveList({ dir });
-    expect(r?.added).toHaveLength(8);
+    expect(r?.added).toHaveLength(9);
     expect(r?.card).toBeUndefined();
     expect(read("migration.json").queue).toEqual([]);
     const items = JSON.parse(readFileSync(checklistFile(dir), "utf8")).items;
-    expect(items).toHaveLength(8);
-    expect(items.every((i: { known: boolean }) => i.known === false)).toBe(true);
+    expect(items).toHaveLength(9);
+    const known = items.filter((i: { known: boolean }) => i.known !== false);
+    expect(known.map((i: { id: string }) => i.id)).toEqual([itemId("deco-analytics")]);
   });
 
   it("a store with no tag manager gets no tag manager item and no card (false positive)", () => {

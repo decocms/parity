@@ -105,15 +105,17 @@ parity qa checklist add canonical-prefix --section cutover \
 
 In a run the hub conducts, the run loop writes the go-live list into this section by itself, before each of its
 decisions (`src/hub/go-live-list.ts`). It adds one item for each of tag manager, purchase, forms, redirects, indexing,
-speed, chat and small pixels that production has, as `inventory.json` read it, each with who does it (`who`) and what
+speed, chat and small pixels that production has, as `inventory.json` read it, plus Deco Analytics in every migration, each with who does it (`who`) and what
 proves it (`proof`). Production not read, or read in part, is "could not tell" (`known: false`): the item is there and
 says so, never dropped as "has none". A migration already running gets the list at its next step: its plan is not
 redone, and the hub changes only the fields it wrote (label, detail, `holds`, `who`, `proof`, `known`), never a status,
 note or evidence. An item it no longer wants is dropped only while nobody touched it.
 
-- **Which items hold go-live** is `GO_LIVE_HOLDS` in `src/qa/go-live-list.ts`: tag manager, purchase, forms, redirects
-  and indexing hold; speed, chat and small pixels only warn. This is a proposal the owner has not answered yet; the
-  screen says so, and a change there applies at the run's next step.
+- **Which items hold go-live** is `GO_LIVE_HOLDS` in `src/qa/go-live-list.ts`: tag manager, purchase, forms, redirects,
+  indexing, small pixels and Deco Analytics hold; speed and chat only warn. A change there applies at the run's next
+  step.
+- **Deco Analytics** is asked of every migration, whatever production has. A person registers the store in Studio, which
+  gives the tag with its key; the proof is on the real address, because a preview's events are dropped.
 - **The tag manager** is also a card of the run from its start (`golive-tag-manager`, `from: "go-live-list"`, on the
   plan's home page): install the container so that it loads only on the store's real address, never on localhost or a
   preview, so no test reaches the store's analytics. Before the switch, its proof is the host check in the code and no

@@ -74,6 +74,11 @@ const ALLOWED: Array<[file: string, text: RegExp, why: string]> = [
     /^(deco Fresh to|VTEX IO \(or|deco TanStack major)/,
     "titles of the stack pairs the owner picks with --kind",
   ],
+  [
+    "qa/go-live-list.ts",
+    /^(deco-analytics|Deco Analytics)$/,
+    "the product every migrated store is measured by, whatever its stack",
+  ],
   ["report/deck-html.ts", /powered by deco/, "the vendor's name, not a stack"],
   ["report/html-template.ts", /deco site family/, "a comment about the palette"],
   [

@@ -273,6 +273,7 @@ describe("the go-live list", () => {
       "golive-tag-manager",
       "golive-indexing",
       "golive-speed",
+      "golive-deco-analytics",
     ]);
     expect(
       state().queue.filter((c: { id: string }) => c.id === "golive-tag-manager"),
